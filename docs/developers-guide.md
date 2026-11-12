@@ -7,12 +7,12 @@ keeps operational guidance in one place.
 ## Rust toolchain and build routing
 
 The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares no
-minimum supported Rust version: its crates are unpublished (`publish = false`)
-and no job tests a floor. The AVX-512 kernels need Rust 1.89 or newer. Every
-standard Cargo gate runs on that stable pin and reads `.cargo/config.toml`,
-which supplies the documentation-warning flags and, on Linux, the `mold` linker.
-[The build standard](#the-build-standard) describes those recipes and the
-contract tests that hold them.
+minimum supported Rust version: no job tests a floor, so neither the workspace
+nor a published crate states a `rust-version`. The AVX-512 kernels need Rust
+1.89 or newer. Every standard Cargo gate runs on that stable pin and reads
+`.cargo/config.toml`, which supplies the documentation-warning flags and, on
+Linux, the `mold` linker. [The build standard](#the-build-standard) describes
+those recipes and the contract tests that hold them.
 
 Kani and Verus sit outside that statement: each verifier runs on the toolchain
 its own release requires. Provisioning is delegated to the pinned
@@ -1179,6 +1179,31 @@ that the pipeline has produced contiguously from zero. It may panic when that
 precondition fails, including when an identifier reaches or exceeds the host
 pointer-width limit. See the [design document](./chutoro-design.md) for the
 architectural rationale and boundary details.
+
+## Publishing crates
+
+Four crates are published to crates.io: `chutoro-core`,
+`chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`. Every
+other workspace member sets `publish = false`. Each published crate inherits
+`version`, `edition`, `license`, and `repository` from `[workspace.package]`
+and declares its own `description`, `keywords`, and `categories`. None declares
+a `rust-version`, because no job tests a minimum supported Rust version.
+`chutoro-core` ships the repository `README.md` as its crates.io page.
+
+The workspace carries a single version. During a prerelease series it is a
+prerelease such as `0.1.0-beta1`. A plain `0.1.0` requirement does not match a
+prerelease, so every internal path dependency between published crates states
+the exact workspace version alongside its `path`. Path dev-dependencies on
+`chutoro-test-support` carry no version: Cargo strips version-less path
+dev-dependencies when packaging, which keeps the unpublished helper crate out
+of the published manifests.
+
+Check that every published crate packages and builds from its packaged sources
+before tagging a release:
+
+```sh
+cargo publish --workspace --dry-run
+```
 
 ## Workspace lint and check-cfg policy
 
@@ -2719,10 +2744,10 @@ or feature-starved crate, not to ship.
   includes dev-dependencies because the only current `digest` path is dev-only.
   Registry wildcards are denied. The path-dependency exemption is narrow: path
   dev-dependencies are exempt in every crate, and path dependencies are exempt
-  in a `publish = false` crate. Every workspace member is now unpublished, so
-  the workspace's path entries are covered; a publishable crate's ordinary path
-  dependency would still need a version, because publishing would otherwise
-  record no requirement.
+  in a `publish = false` crate. The four published crates give every ordinary
+  path dependency the workspace version, as
+  [publishing crates](#publishing-crates) requires, so no exemption is needed
+  for them; the unpublished members' path entries are covered by the exemption.
 
 #### Changing the pin
 
