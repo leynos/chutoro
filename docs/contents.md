@@ -78,6 +78,10 @@ open each document.
   proposed whole-file re-hash after an interruption, no hash state across
   processes, the durable restart counter, and the rejection of chunk and
   midstate staging digests.
+- [ADR 012: upper-layer isolation
+  policy](adrs/adr-0012-upper-layer-isolation.md): accepted guidance for
+  base-layer reachability, permitted upper-layer isolation after eviction, and
+  the search-quality trade-off.
 
 ## Requests for comments
 
