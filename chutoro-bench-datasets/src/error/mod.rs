@@ -325,6 +325,10 @@ impl RecipeError {
     }
 }
 
+// The 32-byte bound is a hard budget, not a target: `clippy::result_large_err`
+// is denied workspace-wide. `tests/error.rs` asserts the same bound in
+// `recipe_error_size_budget_is_respected`, so a breach is visible from the
+// test suite as well as at compile time.
 const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);
 
 // `RecipeError` boxes cleanup payloads as `dyn Error + Send + Sync`, so the
