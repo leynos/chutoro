@@ -733,9 +733,13 @@ Timestamps are mandatory (Tolerance 8).
 
 ### Revision 2 findings, still true
 
-- `try_union` takes no lock on the cycle-rejection path
-  (`mst/union_find.rs:57-62`). That is why a post-sort connectivity sweep earns
-  nothing.
+- `try_union` rejects an already-connected pair without taking a lock: the
+  first root comparison is a lock-free fast path (`mst/union_find.rs:57-64`).
+  That fast path is not the definitive cycle check. If the roots change after
+  the lock-free lookup, the edge is re-examined while the root locks are held,
+  and it is rejected there (`union_find.rs:73-78`). A post-sort connectivity
+  sweep still earns nothing, because every rejection happens inside the
+  existing union.
 - The development machine has no AVX-512, and no workflow runs on ARM. Every
   `runs-on` is `ubuntu-latest` or an x86-64 `ubicloud-standard-*` runner.
 - `googletest`, `pretty_assertions` and `insta` are absent from `Cargo.lock`.
@@ -1275,7 +1279,9 @@ is the record's width, not the comparator. Keep the key a sign-bit test, never
 Enter only if Gate A passed, the union-find walk is measurably dominant, and a
 written algorithmic case shows partitioning removes sort work. A fast mask or
 `compress` primitive is not evidence that an extra filtering pass helps, and
-`try_union` already rejects cycles without locking.
+`try_union` rejects an already-connected pair on a lock-free fast path, and
+only re-examines a pair, under the held root locks, when concurrent unions
+changed its roots (`union_find.rs:57-89`).
 
 If it is entered, implement real Filter-Kruskal and amend §6.3's "Keep the
 global sort in Rayon" through an ADR. Several obligations follow:
