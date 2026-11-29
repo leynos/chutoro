@@ -213,18 +213,15 @@ impl PipelineStage {
     }
 }
 
-
 /// Records a stage duration when the `metrics` feature is compiled in.
 #[cfg(all(feature = "cpu", feature = "metrics"))]
 fn record_stage(label: &'static str, elapsed: Duration) {
     crate::batch_metrics::record_pipeline_stage(label, elapsed);
 }
 
-
 /// Discards a stage timing when the `metrics` feature is not compiled in.
 #[cfg(all(feature = "cpu", not(feature = "metrics")))]
 const fn record_stage(_label: &'static str, _elapsed: Duration) {}
-
 
 /// Computes every point's core distance from its nearest non-self neighbours.
 ///

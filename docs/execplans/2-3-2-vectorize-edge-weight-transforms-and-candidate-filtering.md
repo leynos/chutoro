@@ -4,16 +4,19 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Tolerances`, `Risks`, `Progress`, `Surprises & discoveries`, `Decision log`,
 and `Outcomes & retrospective` must be kept up to date as work proceeds.
 
-Status: IN PROGRESS (revision 10, 2026-11-26); implementation and record are
+Status: IN PROGRESS (revision 11, 2026-11-29); implementation and record are
 complete, with one planned gate pending. The maintainer approved the plan and
-authorized production work for Milestones 0 to 2. Gate A was measured and
-fails: the decision-size ratio is 0.16% to 0.69% at head `7368d8d` and 0.0512%
-to 0.3024% at head `4e96416`, far below the pre-registered 5%, so Milestones 3
-to 6 are declined and the roadmap item closes as a measured null result.
-Milestones 0 to 2 and 7 are delivered. **Pending:** the literal local
-`make test` has no passing run on this host, for the infrastructure reason
-recorded under "Gate disposition for the literal `make test`". That gate is
-pending, not waived, and no equivalence is claimed to have been approved.
+authorized production work for Milestones 0 to 2. The branch is rebased onto
+`origin/main` at `6538283`, and the rebase's two conflicts were resolved by
+keeping main's `&[CandidateEdge]` API and this branch's lowest-index rule. Gate
+A was measured and fails: the decision-size ratio is 0.16% to 0.69% at head
+`7368d8d` and 0.0512% to 0.3024% at head `4e96416`, far below the
+pre-registered 5%, so Milestones 3 to 6 are declined and the roadmap item
+closes as a measured null result. Milestones 0 to 2 and 7 are delivered.
+**Pending:** the literal local `make test` has no passing run on this host, for
+the infrastructure reason recorded under "Gate disposition for the literal
+`make test`". That gate is pending, not waived, and no equivalence is claimed
+to have been approved.
 
 The literal local `make test` was not produced, and this record does not claim
 it. Its setup script expires under this host's saturated compile queue, which
@@ -562,6 +565,18 @@ Timestamps are mandatory (Tolerance 8).
       [45673781589 job
       139415750440](https://github.com/leynos/chutoro/actions/runs/45673781589/job/139415750440),
       `1642 tests run: 1642 passed, 1 skipped` in 123.5 s.
+- [x] (2026-11-29) Rebased onto `origin/main` at `6538283` to clear the
+      `CONFLICTING` merge state that blocked the pull request's checks. Main
+      had independently changed `mutual_reachability_edges` to take
+      `&[CandidateEdge]`, while this branch still took `&EdgeHarvest` and
+      routed the transform through `collect_ordered_results`. The rebased
+      function keeps main's slice signature and this branch's lowest-index
+      rule, and the property tests pass `harvest.as_slice()`. The semantic
+      merge driver duplicated the shared `proptest!` block in
+      `tests/mutual_reachability.rs`; the resolution keeps one copy.
+      `cargo check -p chutoro-core --all-targets --all-features` passes on the
+      rebased tree. The rebase rewrote every commit hash, so the hashes quoted
+      in the pull request body were replaced.
 
 ## Surprises & discoveries
 
@@ -740,6 +755,15 @@ On those numbers the Gate A ratio would be about 1.25% at n = 1000 and 0.16% at
 n = 10 000. That is an expectation for Milestone 1, not its outcome.
 
 ## Decision log
+
+- Decision (2026-11-29): resolve the rebase by keeping main's
+  `&[CandidateEdge]` signature and this branch's `collect_ordered_results`
+  rule, not by restoring `&EdgeHarvest`. Main's callers use the slice API; this
+  branch's guarantee is about _which_ error is reported, not about the
+  parameter type. Restoring the old signature would add a conversion at every
+  caller and would conflict again on the next rebase. The transform calls in
+  the tests therefore pass `harvest.as_slice()`, while the sequential reference
+  keeps `sequential_mutual_edges(&harvest, ...)`.
 
 - Decision (2026-11-24): the milestone CodeRabbit CLI review raised three
   minor findings and all three were repaired.
@@ -1657,6 +1681,12 @@ Close (2026-11-23). **Roadmap item 2.3.2 closes as a measured null result.**
   §6.3 entry records the same conclusion for future readers.
 
 ## Revision note
+
+**Revision 11 (2026-11-29).** Recorded the rebase onto `origin/main` at
+`6538283`, the two semantic conflicts in `mutual_reachability_edges` and its
+test file, and their resolution: main's `&[CandidateEdge]` signature with this
+branch's `collect_ordered_results` rule and one copy of the shared property
+block. Every pre-rebase commit hash quoted elsewhere was rewritten.
 
 **Revision 10 (2026-11-26).** Recorded the gate as pending rather than
 complete, the two red hosted results on `9cc610e` and `6be75ac` with both
