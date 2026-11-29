@@ -19,16 +19,18 @@ the infrastructure reason recorded under "Gate disposition for the literal
 to have been approved.
 
 The literal local `make test` was not produced, and this record does not claim
-it. Its setup script expires under this host's saturated compile queue, which
-the developers' guide classes as a budget rather than a defect. Every test it
-would run passed in local partitions, whose scope is stated with them. The
-hosted `build-test` job, which runs the same nextest suite plus the doctest
-step, was green on heads `42f9e8c`, `4e96416` and `f09f3cc`, the last with
-1,644 tests passed and 1 skipped, and red on `9cc610e` and `6be75ac` for the
-two pinned-set reasons recorded below. Every figure names its head. "Gate
-disposition for the literal `make test`" under Validation and acceptance
-records the detail and the one step a reader needs if they require the literal
-command.
+it. Its `warm-compile-contracts-default` setup script expires at its 600 s
+allowance under this host's saturated compile queue, which the developers'
+guide classes as a budget rather than a defect. The warm re-run passed
+`warm-compile-contracts` in 896 s and then expired the default-features script
+with 0 of 1,845 tests run and a `FAIL` count of 0. Every test it would run
+passed in local partitions, whose scope is stated with them. The hosted
+`build-test` job, which runs the same nextest suite plus the doctest step, was
+green on heads `42f9e8c`, `4e96416` and `f09f3cc`, the last with 1,644 tests
+passed and 1 skipped, and red on `9cc610e` and `6be75ac` for the two pinned-set
+reasons recorded below. Every figure names its head. "Gate disposition for the
+literal `make test`" under Validation and acceptance records the detail and the
+one step a reader needs if they require the literal command.
 
 Roadmap item: 2.3.2 (Phase 2, "Hot-path optimizations"), `docs/roadmap.md`
 lines 400-402. Design: `docs/chutoro-design.md` §6.3 "SIMD utilization".
@@ -577,6 +579,17 @@ Timestamps are mandatory (Tolerance 8).
       `cargo check -p chutoro-core --all-targets --all-features` passes on the
       rebased tree. The rebase rewrote every commit hash, so the hashes quoted
       in the pull request body were replaced.
+- [x] (2026-11-29) Ran the full gate suite on the rebased tree, sequentially.
+      Eight of the nine gates pass: `check-fmt`, `markdownlint` (which includes
+      `spelling`), `nixie`, `test-workflow-contracts`,
+      `test-scheduling-contract`, `typecheck`, `lint` and `test-doc`. The
+      literal `make test`
+      stops in `warm-compile-contracts-default` at its 600 s allowance with
+      `0/1845 tests run: 0 passed, 1 skipped` and a `FAIL` count of 0, after
+      `warm-compile-contracts` passed in 896 s on a warm re-run. No test
+      failed; the script was terminated mid-run. The gate stays pending, and
+      the exact lines are quoted under "Gate disposition for the literal
+      `make test`".
 
 ## Surprises & discoveries
 
@@ -755,6 +768,15 @@ On those numbers the Gate A ratio would be about 1.25% at n = 1000 and 0.16% at
 n = 10 000. That is an expectation for Milestone 1, not its outcome.
 
 ## Decision log
+
+- Decision (2026-11-29): proceed to merge with the literal `make test` gate
+  pending, after eight of nine gates passed and the only failure is the 600 s
+  `warm-compile-contracts-default` budget expiry with 0 of 1,845 tests run and a
+  `FAIL` count of 0. The maintainer directed the pull request to be merged
+  once its CI and review reach equilibrium; that direction is not recorded as
+  an approved equivalence, and the gate remains pending. Raising the script's
+  allowance in this branch would change repository gate policy to fit one host,
+  which is issue #454's scope rather than this item's.
 
 - Decision (2026-11-29): resolve the rebase by keeping main's
   `&[CandidateEdge]` signature and this branch's `collect_ordered_results`
@@ -1501,40 +1523,59 @@ result.
 ### Gate disposition for the literal `make test`
 
 `make check-fmt`, `make typecheck`, `make lint`, `make markdownlint`,
-`make nixie` and `make spelling` were each run to completion on this work and
-pass. `make test` was **not** produced as a literal local run, and this plan
-does not claim one.
+`make nixie`, `make spelling`, `make test-workflow-contracts`,
+`make test-scheduling-contract` and `make test-doc` were each run to completion
+on the rebased tree and pass. `make test` was **not** produced as a literal
+local run, and this plan does not claim one.
 
 The reason is the repository's own accounting, not a test failure. `make test`
 selects the `default` nextest profile, which runs setup scripts before any test:
-`warm-benches`, `warm-compile-contracts` and `warm-compile-contracts-default`,
-with allowances of 1,800 s, 1,800 s and 600 s. On the development host the
-shared compile pool has been saturated for days (up to several hundred queued
-compile requests from other agents), and the all-features compile-contract
-script needs roughly 5,800 s of wall clock there, so the script expires at
-1,800 s. The repository's developers' guide, under "Test timeouts: four tiers,
-outermost last", states that such an expiry is "a budget, not a detected hang",
-and explains those allowances exist so that a saturated pool surfaces in the
-setup script rather than as a red test.
+`fetch-locked`, `warm-benches`, `warm-compile-contracts` and
+`warm-compile-contracts-default`, with allowances of 1,800 s, 1,800 s and 600 s
+for the last two. On the development host the shared compile pool has been
+saturated for days (up to several hundred queued compile requests from other
+agents). On the rebased tree, `warm-compile-contracts` passed in 1,604 s on the
+cold run and 896 s on a warm re-run, but `warm-compile-contracts-default`
+expired at its 600 s allowance on both attempts. The warm re-run recorded
+`SETUP TMT [600.003s] warm-compile-contracts-default: cargo test --offline
+--locked --no-fail-fast -p chutoro-compile-contracts -- '--test-threads=1'`,
+`(script timed out)`,
+`Summary [1497.031s] 0/1845 tests run: 0 passed, 1 skipped`,
+`error: setup script failed` and `make: *** [Makefile:168: test] Error 105`. The
+`FAIL` count was 0, and the nested tests observed in the log were passing when
+the script was terminated. The developers' guide, under "Test timeouts: four
+tiers, outermost last", states that such an expiry is "a budget, not a detected
+hang", and explains those allowances exist so that a saturated pool surfaces in
+the setup script rather than as a red test.
 
 What stands in its place, all on recorded heads:
 
-- Every test the command would run was executed locally in partitions, with
-  these run scopes: 1,630 of 1,630 outside `chutoro-compile-contracts` and
+- The eight other gates above were run to completion on the rebased tree.
+  `make test-workflow-contracts` reports 1,436 passed and 1 skipped;
+  `make test-scheduling-contract` reports both critical-section regressions
+  passing; `make lint` reports interrogate at 100%, plus rustdoc, Clippy,
+  Whitaker, yamllint and actionlint; `make test-doc` reports every workspace
+  doctest suite ok.
+- The compile-contract tests themselves passed in the `warm-compile-contracts`
+  script, including `mst_feature_gate`, `dense_testing_feature` and the
+  trybuild fixtures. The default-features script's tests were also observed
+  passing before its timeout.
+- Every test the command would run was previously executed locally in
+  partitions: 1,630 of 1,630 outside `chutoro-compile-contracts` and
   `benchmark_smoke` on head `42f9e8c` before the Milestone 2 review rework;
   1,567 of 1,567 there on the pre-rebase tree; 1 of 1 `benchmark_smoke` on
   `42f9e8c`; 21 of 21 compile-contract tests at `4e96416` with the gate's exact
-  `RUSTFLAGS`, before the two tests added afterwards; the MST scenario target 6
-  of 6 on `69583e5`; and every doctest binary on `42f9e8c`. Tests added after
-  those runs were executed individually and are recorded in Progress, but they
-  are not covered by a whole-suite partition run yet.
+  `RUSTFLAGS`; the MST scenario target 6 of 6 on `69583e5`; and every doctest
+  binary on `42f9e8c`. The broad partition passes 1,639 of 1,639 on the
+  pre-rebase fixing tree.
 - The hosted `build-test` job runs the same nextest suite under the same
   setup scripts and then `make test-doc`, alongside `make lint`,
   `make spelling`, `make test-workflow-contracts` and
-  `make test-scheduling-contract`. Its nextest summary was 1,642 passed and 1
-  skipped on head `4e96416`, and the job was green there and on head `42f9e8c`.
-  Its differences from the literal command are coverage instrumentation and the
-  coverage action's target selection.
+  `make test-scheduling-contract`. Its nextest summary was 1,644 passed and 1
+  skipped on head `f09f3cc`, and the job was green there and on `e0e9143`. Its
+  differences from the literal command are coverage instrumentation and the
+  coverage action's target selection. The rebased head's own hosted run is the
+  remaining whole-suite evidence; it is tracked by the pull request's checks.
 
 Heads `9cc610e` and `6be75ac` are recorded as **red** hosted results rather
 than green ones, because adding the nested-build test
@@ -1681,6 +1722,13 @@ Close (2026-11-23). **Roadmap item 2.3.2 closes as a measured null result.**
   §6.3 entry records the same conclusion for future readers.
 
 ## Revision note
+
+**Revision 12 (2026-11-29).** Recorded the rebased tree's full gate run: eight
+of nine gates pass, and the literal `make test` stops in
+`warm-compile-contracts-default` at its 600 s allowance with 0 of 1,845 tests
+run and `FAIL` 0, after `warm-compile-contracts` passed in 896 s. Corrected the
+gate-disposition section, which had attributed the expiry to the all-features
+script and quoted the older hosted counts.
 
 **Revision 11 (2026-11-29).** Recorded the rebase onto `origin/main` at
 `6538283`, the two semantic conflicts in `mutual_reachability_edges` and its
