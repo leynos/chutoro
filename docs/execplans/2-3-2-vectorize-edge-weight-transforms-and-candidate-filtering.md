@@ -1686,7 +1686,22 @@ Close (2026-11-23). **Roadmap item 2.3.2 closes as a measured null result.**
 `6538283`, the two semantic conflicts in `mutual_reachability_edges` and its
 test file, and their resolution: main's `&[CandidateEdge]` signature with this
 branch's `collect_ordered_results` rule and one copy of the shared property
-block. Every pre-rebase commit hash quoted elsewhere was rewritten.
+block. The rebase rewrote every commit hash, so the heads that carry hosted
+results in earlier revisions map as follows.
+
+| Pre-rebase head | Rebased head | Commit                                                        |
+| --------------- | ------------ | ------------------------------------------------------------- |
+| `42f9e8c`       | `6b10a14`    | Reflow the roadmap item to the documentation line width       |
+| `4e96416`       | `9e8ab9e`    | Guard preparation-time deduplication directly                 |
+| `69583e5`       | `0878a52`    | Rename the Gate A inventory row                               |
+| `9cc610e`       | `2796ed3`    | Answer the hosted review's pre-merge checks                   |
+| `6be75ac`       | `753c97e`    | Register the new nested-build test and mark the gate pending  |
+| `f09f3cc`       | `665db1b`    | Teach the nextest config contract the new nested-build binary |
+| `e0e9143`       | `925b18d`    | Record the green hosted result on `f09f3cc`                   |
+| `99ad5e6`       | `8a44e87`    | Record the approved review and the green head                 |
+
+`7368d8d`, `6e95659` and `6f2f0c9` name earlier branch states that predate this
+history, and `16042ce` is PR #453's head; none has a rebased counterpart.
 
 **Revision 10 (2026-11-26).** Recorded the gate as pending rather than
 complete, the two red hosted results on `9cc610e` and `6be75ac` with both
