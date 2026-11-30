@@ -55,7 +55,7 @@ jobs:
       # nothing ever moves, which reports a healthy cache that stores
       # nothing. Skipping the install also saves the download.
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@767d5d22b8a5e4303b71624bc01207f28d313c77
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           install-mold: 'true'
           use-sccache: 'false'
@@ -102,7 +102,7 @@ jobs:
       # nothing ever moves, which reports a healthy cache that stores
       # nothing. Skipping the install also saves the download.
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@767d5d22b8a5e4303b71624bc01207f28d313c77
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           install-mold: 'true'
           use-sccache: 'false'
@@ -151,7 +151,7 @@ jobs:
       # nothing ever moves, which reports a healthy cache that stores
       # nothing. Skipping the install also saves the download.
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@767d5d22b8a5e4303b71624bc01207f28d313c77
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           install-mold: 'true'
           use-sccache: 'false'

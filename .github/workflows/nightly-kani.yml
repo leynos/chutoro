@@ -46,7 +46,7 @@ jobs:
           printf 'Verified commit: %s\n' "$head" >> "$GITHUB_STEP_SUMMARY"
           printf 'verified commit %s\n' "$head"
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@767d5d22b8a5e4303b71624bc01207f28d313c77
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           install-mold: 'true'
           # Kani compiles through `kani-compiler`, which sccache does not
@@ -76,7 +76,7 @@ jobs:
           # path a second owner with a competing key.
           enable-cache: false
       - name: Install Kani
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@767d5d22b8a5e4303b71624bc01207f28d313c77
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           tools: kani
           runner-image: ubuntu2404
