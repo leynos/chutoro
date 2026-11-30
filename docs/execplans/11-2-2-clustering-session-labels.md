@@ -6,8 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (community-of-experts design review applied; awaiting user
-approval)
+Status: DRAFT (design review applied; maintainer decisions recorded on
+2026-11-30; awaiting explicit approval to begin `EP-M1`)
 
 Branch: `11-2-2-clustering-session-labels`
 
@@ -169,8 +169,11 @@ independently:
 
 - Files: if more than 28 non-ExecPlan files change, stop and escalate.
 - Code: if code exceeds +1,300 net lines, stop and escalate.
-- Configuration: any configuration change at all is an exception, because no
-  dependency is added. Stop and escalate.
+- Configuration: if configuration changes by more than +8 net lines, or
+  changes anything other than one `[[test]]` block for `session_snapshot_bdd`
+  with `required-features = ["cpu"]` in `chutoro-core/Cargo.toml` (decision
+  `D13`), stop and escalate. No dependency is added, so `Cargo.lock` must not
+  change.
 - Documentation: if documentation exceeds +600 net lines, stop and escalate.
 - Interface: any public item beyond `ClusteringSnapshot`, `SnapshotReader`,
   `ClusteringSession::snapshot`, `ClusteringSession::snapshot_reader` and the
@@ -195,18 +198,20 @@ pipeline, a Verus proof file, a build-script example loader and five milestones
 of documentation, and none of those recur here. 11.1.2, 11.1.3 and 11.1.4
 stayed inside 8–12 file limits with no recorded increase. This item adds one
 small module, rewires two fields, and is test-heavy. The estimate is about 20
-files and +800–1,000 code lines, roughly 70% of them tests, with zero
-configuration lines and +400–480 documentation lines. The limits carry about
-30% contingency because 11.2.1 showed that `-D warnings`, the 400-line cap and
-compile contracts add files late.
+files and +800–1,000 code lines, roughly 70% of them tests, with about six
+configuration lines (the `D13` test-target block) and +400–480 documentation
+lines. The limits carry about 30% contingency because 11.2.1 showed that
+`-D warnings`, the 400-line cap and compile contracts add files late.
 
 ## Risks
 
 - Risk: the std lock makes "never blocks" weaker than §12.6's wording.
-  Severity: medium. Likelihood: certain. Mitigation: the plan states the
-  precise guarantee and updates §12.6, ADR-0010 (by amendment banner), the
-  roadmap wording and the users' guide to match. The guarantee is that
-  publication never waits for a refresh, for reader code, or for a held
+  Severity: medium. Likelihood: certain. Status: accepted by the maintainer on
+  2026-11-30, who ruled that "without blocking the writer" permits
+  synchronization around a single `Arc` clone (`D1`). Mitigation: the plan
+  states the precise guarantee and updates §12.6, ADR-0010 (by amendment
+  banner), the roadmap wording and the users' guide to match. The guarantee is
+  that publication never waits for a refresh, for reader code, or for a held
   snapshot. It can wait only for another thread's single pointer copy, and that
   wait is longer only if the scheduler preempts (interrupts) the thread holding
   the lock. ADR-0012 records the lock-free alternative and the evidence that
@@ -263,7 +268,17 @@ compile contracts add files late.
   structure and contracts, failure modes and cost, verification and tests,
   alternatives and long-term fit) applied in this revision.
 - [x] (2026-11-28 17:20Z) Branch pushed; draft pull request #482 opened.
-- [ ] Plan approved by the user.
+- [x] (2026-11-30) Maintainer decisions recorded: "without blocking the
+  writer" permits synchronization around a single `Arc` clone (`D1`); removing
+  `const` from `snapshot_version` is accepted (`D12`); the no-Verus, no-Kani,
+  no-`loom` decision is accepted (`D10`).
+- [x] (2026-11-30) Plan reconciled with `main` at `1950f5b`. The only material
+  change is the new convention that a test target using a `cpu`-gated export
+  declares `required-features` (`D13`). Session code, ADR numbering and the
+  11.x and 12.1 roadmap entries are unchanged.
+- [ ] Plan approved by the user for implementation.
+- [ ] Before `EP-M1`: rebase the branch onto current `main` and re-run the
+  focused session tests to confirm the baseline.
 - [ ] `EP-M1` Internal rewire: the session publishes through a private
   `SnapshotPublisher`; all existing tests stay green.
 - [ ] `EP-M2` Public reader surface: `ClusteringSnapshot`, `SnapshotReader`,
@@ -329,8 +344,20 @@ compile contracts add files late.
   `std::sync::RwLock<Arc<ClusteringSnapshot>>` shared between the session's
   publisher and its readers. Each critical section is one pointer replacement
   (writer) or one `Arc` clone (reader), and the old snapshot is dropped after
-  the lock is released. Rationale:
-  - It meets the roadmap's need. Readers never wait for a refresh, and the
+  the lock is released. Maintainer decision (2026-11-30): "without blocking the
+  writer" permits synchronization around a single `Arc` clone; a lock-free
+  publication path is not required. The guarantee callers receive is therefore
+  exact:
+  - The writer never waits for a refresh, for reader code, or for a held
+    snapshot.
+  - The writer can wait only for readers that are inside their critical
+    section, between taking the read guard and finishing one `Arc::clone`.
+  - A reader can wait only for the writer's pointer replacement.
+  - Either wait lasts one critical section, unless the scheduler preempts the
+    thread holding the guard.
+  Rationale:
+  - It meets the roadmap's need as the maintainer defined it. Readers never
+    wait for a refresh, and the
     writer never waits for reader code or for a held snapshot.
   - It adds no dependency, no imported `unsafe` code and no MSRV risk, and it
     can later be modelled with `loom` or paired with a `Condvar` for change
@@ -419,12 +446,30 @@ compile contracts add files late.
   count trigger that would replace it. Date/Author: 2026-11-28, design review.
 - D10. Decision: no Verus proof, Kani harness or `loom` model.
   Rationale: see `Formal verification decision`. Date/Author: 2026-11-28,
-  planning, wording revised after design review.
+  planning, wording revised after design review; accepted by the maintainer on
+  2026-11-30.
 - D11. Decision: `insta` is not used for label data. The two handwritten
   `Debug` outputs are new formatted output, so each is pinned with an exact
   `assert_eq!` on `format!("{:?}", …)` instead. Rationale: each output is one
   short line, and an exact assertion is clearer than a snapshot file.
   Date/Author: 2026-11-28, design review.
+- D12. Decision: `ClusteringSession::snapshot_version` stops being a
+  `const fn`, because it now reads through the published `Arc`. Rationale: the
+  crate is pre-1.0 and unreleased, and nothing calls the method in a `const`
+  context. `docs/migration-notes.md` records the change. Date/Author:
+  2026-11-28, planning; accepted by the maintainer on 2026-11-30.
+- D13. Decision: declare the new behavioural suite in
+  `chutoro-core/Cargo.toml` as `[[test]] name = "session_snapshot_bdd"` with
+  `required-features = ["cpu"]`. Rationale: `main` at `1950f5b` added the
+  developers' guide convention "Test targets that need a crate feature": a test
+  target that imports a feature-gated export declares the requirement, so that a
+  `--no-default-features` build skips the target instead of failing to resolve
+  its imports. The new suite imports the `cpu`-gated session types. Rejected: a
+  crate-level `#![cfg(feature = "cpu")]`. The older
+  `users_guide_session_refresh.rs` uses that pattern, but the guide now
+  prescribes the manifest block. The existing `session_append_bdd.rs` has
+  neither guard; that pre-existing gap is out of scope here and is left for a
+  separate change. Date/Author: 2026-11-30, reconciliation with `main`.
 
 ## Outcomes & retrospective
 
@@ -433,7 +478,13 @@ Not started. To be completed at each milestone and at the end.
 ## Context and orientation
 
 Inspected base revision: `028c976` (`main`, "Cancel superseded pull-request
-runs in every PR workflow (#481)"). To relocate symbols, run
+runs in every PR workflow (#481)"). Re-checked on 2026-11-30 against `main` at
+`1950f5b`. Nothing changed under `chutoro-core/src/session/`, in
+`chutoro-core/src/lib.rs`, in the compile contracts, or in the ADR list.
+`chutoro-core/Cargo.toml` gained a `[[test]]` block with
+`required-features = ["cpu"]` for `mst_edge_preparation_bdd`, and the
+developers' guide gained the matching convention "Test targets that need a
+crate feature" (`D13`). To relocate symbols, run
 `rg -n 'fn labels|fn snapshot_version|fn publish_refresh' chutoro-core/src/session`.
 
 The session module lives in `chutoro-core/src/session/` and is compiled only
@@ -632,17 +683,19 @@ Upstream artefacts at revision `028c976`:
 
 `DES-12.6-NONBLOCK` is refined, not followed literally (decision `D1`). The
 refined statement is that readers never wait for a refresh, and the writer
-never waits for reader code or held snapshots. The two can contend only for a
-single pointer copy. Design §12.6 and ADR-0010 (by amendment banner) are
-updated to match. This refinement is part of the plan the user is asked to
-approve.
+never waits for reader code or held snapshots. The two synchronize only around
+a single `Arc` clone or pointer replacement. The maintainer accepted this
+interpretation of the roadmap's "without blocking the writer" on 2026-11-30.
+Design §12.6, ADR-0010 (by amendment banner), ADR-0012 and the roadmap entry
+are updated to state it.
 
 Requirements derived here:
 
 - `REQ-LATEST`: any reader can obtain the most recently published snapshot.
-- `REQ-NONBLOCK`: no reader waits for a refresh, and the writer never waits for
-  reader code or for held snapshots. Contention is limited to O(1) critical
-  sections.
+- `REQ-NONBLOCK`: no reader waits for a refresh, and the writer never waits
+  for reader code or for held snapshots. Synchronization is limited to O(1)
+  critical sections around a single `Arc` clone or pointer replacement, as the
+  maintainer ruled on 2026-11-30.
 - `REQ-PAIR`: a reader obtains version and labels as one consistent value.
 - `REQ-SIGNATURE`: `labels(&self) -> Arc<Vec<usize>>` is unchanged.
 - `REQ-PRESERVE`: the length, per-refresh increment, saturation and
@@ -731,7 +784,9 @@ malformed input is impossible.
   (`Arc::ptr_eq`).
 - `INV-NONBLOCK` (`REQ-NONBLOCK`):
   - The writer holds the lock only to replace one pointer, and readers hold it
-    only to clone one `Arc`.
+    only to clone one `Arc`. The writer can therefore wait only for readers
+    already inside that clone, which is the synchronization the maintainer
+    accepted.
   - No lock is held during refresh computation, during reader code, or while
     an old snapshot is freed.
   - Holding any number of snapshots never delays publication.
@@ -1186,7 +1241,10 @@ to compile with error E0599 (no method `snapshot_reader`) or error E0412/E0433
   `FailableSource::with_values`.
 - Add the behavioural suite:
   `chutoro-core/tests/features/session_snapshot.feature` and
-  `chutoro-core/tests/session_snapshot_bdd.rs`.
+  `chutoro-core/tests/session_snapshot_bdd.rs`. Declare the target in
+  `chutoro-core/Cargo.toml` with a `[[test]]` block naming
+  `session_snapshot_bdd` and `required-features = ["cpu"]`, next to the existing
+  `mst_edge_preparation_bdd` block (`D13`).
 - Add the compile contracts:
   - the `pass` fixture `tests/trybuild/session_snapshot_reader.rs`;
   - the `compile_fail` fixture `tests/trybuild/snapshot_publisher_is_private.rs`
@@ -1307,7 +1365,9 @@ Assigned: the task's documentation requirements. This milestone closes
   dependency or error variant is added.
 - `docs/contents.md`: add ADR-0012 and this ExecPlan.
 - `docs/roadmap.md`:
-  - mark 11.2.2 `[x]`;
+  - mark 11.2.2 `[x]`, and add a sub-bullet stating the contract: readers
+    synchronize with the writer only around a single `Arc` clone, and never
+    wait for a refresh (see ADR-0012);
   - reword 11.4.4 so that concurrent readers use `snapshot_reader()`;
   - reword 12.1.1 from "Define" to "Extend the `ClusteringSnapshot`
     introduced by 11.2.2".
@@ -1377,6 +1437,19 @@ history preserved under its amendment banner.
 
 Working directory: the repository root. Use `set -o pipefail` so a failing gate
 cannot appear to pass through `tee`.
+
+Before `EP-M1`, rebase onto the current `main`, which carries changes made
+after this plan's base revision, and confirm the baseline:
+
+```bash
+git fetch origin
+git rebase origin/main
+cargo nextest run -p chutoro-core -E 'test(/session::/)'
+```
+
+Every session test must pass before any edit. If the rebase touches
+`chutoro-core/src/session/`, re-read `Context and orientation` against the new
+code first.
 
 ```plaintext
 EP-M1 red:   cargo nextest run -p chutoro-core -E 'test(/session::snapshot::/)'
@@ -1595,3 +1668,21 @@ type is involved, because every new function is infallible.
   - Effect on remaining work: the public API names changed, configuration is
     now zero lines, and the documentation budget rose by 100 lines. The plan
     needs user approval before `EP-M1`.
+- 2026-11-30 (maintainer decisions and `main` reconciliation):
+  - Changed:
+    - Recorded the maintainer's ruling that "without blocking the writer"
+      permits synchronization around a single `Arc` clone. `D1`, the first
+      risk, the conformance refinement, `REQ-NONBLOCK` and `INV-NONBLOCK` now
+      state the exact guarantee callers receive. That guarantee is that the
+      writer waits only for a reader already inside its `Arc::clone`.
+    - Recorded acceptance of the `const` removal (`D12`) and of the
+      no-Verus, no-Kani, no-`loom` decision (`D10`).
+    - Reconciled with `main` at `1950f5b`. The new suite gets a `[[test]]`
+      block with `required-features = ["cpu"]` (`D13`), the configuration
+      tolerance now admits exactly that block, and a rebase step precedes
+      `EP-M1`.
+    - The roadmap's 11.2.2 entry will carry the contract as a sub-bullet.
+  - Effect on remaining work: no milestone order, obligation or public API
+    changed. The re-planning blocker on `D1` is resolved by the maintainer's
+    ruling, so the publication design stands. Implementation still waits for
+    explicit approval.
