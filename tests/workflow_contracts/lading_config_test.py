@@ -96,14 +96,14 @@ def test_the_published_crates_share_one_version() -> None:
     """One tag releases the workspace, so its crates carry one version."""
     version = _load(REPOSITORY_ROOT / "Cargo.toml")["workspace"]["package"]["version"]
     publishable = _publishable_packages()
-    for package in _workspace_packages():
-        if package["name"] in publishable:
-            assert package["version"] == version, package["name"]
-            for dependency in package["dependencies"]:
-                if dependency["kind"] == "dev" and dependency["req"] == "*":
-                    continue  # Cargo omits path-only development dependencies.
-                if dependency["name"] in publishable and dependency["path"]:
-                    assert dependency["req"] == f"^{version}", dependency["name"]
+    for package in filter(_is_publishable, _workspace_packages()):
+        assert package["version"] == version, package["name"]
+        for dependency in package["dependencies"]:
+            if dependency["name"] not in publishable or not dependency["path"]:
+                continue
+            if dependency["kind"] == "dev" and dependency["req"] == "*":
+                continue  # Cargo omits path-only development dependencies.
+            assert dependency["req"] == f"^{version}", dependency["name"]
 
 
 def test_the_package_target_covers_the_release_order() -> None:
