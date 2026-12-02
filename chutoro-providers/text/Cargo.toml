@@ -2,6 +2,12 @@
 name = "chutoro-providers-text"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "UTF-8 text data source with Levenshtein distance for chutoro clustering."
+keywords = ["clustering", "levenshtein", "text", "strings", "fishdbc"]
+categories = ["algorithms", "text-processing"]
 
 [dependencies]
 [dependencies.strsim]
