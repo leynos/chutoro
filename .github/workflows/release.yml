@@ -1,0 +1,206 @@
+name: Release
+
+# Publishes the workspace when a version tag is pushed. Nothing else starts this
+# workflow: it has no `workflow_call` and no `workflow_dispatch`, so no caller
+# can ask it to publish.
+#
+# Adapted from `leynos/wireframe`. ADR 0012 records the decision, and
+# docs/releasing-crates.md gives the procedure.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+# A release never cancels a run in progress, which could abandon it half
+# published. A second push of the same tag waits instead.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  package:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/release-package.yml
+    with:
+      release-tag: ${{ github.ref_name }}
+
+  # Every later job needs this one, so a commit that is not on `main` is never
+  # published, verified or announced, even when every crate is already on
+  # crates.io and publication is skipped.
+  require-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          # The whole history, to find the commit on `main`.
+          fetch-depth: 0
+          persist-credentials: false
+      # `main` accepts only commits that passed the required checks. That is
+      # what makes skipping lading's pre-flight in `publish-crates-io` safe.
+      - name: Require a commit that is on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Require configured release publishing
+        env:
+          RELEASE_ENABLED: ${{ vars.CRATES_IO_RELEASE_ENABLED }}
+        run: |
+          if [[ "$RELEASE_ENABLED" != true ]]; then
+            echo "Configure the crates-io environment and enable releases first." >&2
+            exit 1
+          fi
+
+  publish-crates-io:
+    needs: [package, require-main]
+    if: needs.package.outputs.action == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # crates.io accepts this workflow file and this environment, and nothing
+    # else. The environment's reviewers and tag rule are the human gate.
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          use-sccache: "false"
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - name: Download the candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+      # An upload cannot be undone, so prove first that this runner packages the
+      # candidate's exact bytes. lading packages from the same commit.
+      - name: Reproduce the candidate
+        run: |
+          set -euo pipefail
+          make package-crates
+          uv run --no-project --python 3.14 \
+            scripts/release/release_workspace_cli.py check \
+            --candidate "$RUNNER_TEMP/release-candidate/candidate.json" \
+            --package-directory target/package \
+            --commit "$GITHUB_SHA" \
+            --tag "$GITHUB_REF_NAME"
+      # lading compares each staged archive against this list before invoking
+      # Cargo's upload, then checks the archive produced by Cargo during upload.
+      - name: Write the expected digests
+        run: >-
+          uv run --no-project --python 3.14
+          scripts/release/release_workspace_cli.py digests
+          --candidate "$RUNNER_TEMP/release-candidate/candidate.json"
+          --output "$RUNNER_TEMP/expected-digests"
+      # Installed before the token exists, so the publishing step downloads
+      # nothing that could read it.
+      - name: Install the release tool
+        run: make install-lading
+      - name: Exchange the GitHub identity for a short-lived token
+        id: auth
+        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
+      - name: Publish the workspace with lading
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: make publish-crates EXPECTED_DIGESTS="$RUNNER_TEMP/expected-digests"
+
+  verify-crates-io:
+    # Runs when publication succeeded, or when every crate was already there, so
+    # an interrupted release can be completed by running the tag again.
+    needs: [package, require-main, publish-crates-io]
+    if: >-
+      !cancelled() &&
+      needs.package.result == 'success' &&
+      needs.require-main.result == 'success' &&
+      (needs.publish-crates-io.result == 'success' ||
+      (needs.publish-crates-io.result == 'skipped' &&
+      needs.package.outputs.action == 'skip'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Every byte read here is public, so this job holds no credential.
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          use-sccache: "false"
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - name: Download the candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+      - name: Verify the published bytes
+        run: >-
+          uv run --no-project --python 3.14
+          scripts/release/release_workspace_cli.py verify
+          --candidate "$RUNNER_TEMP/release-candidate/candidate.json"
+      - name: Build a consumer from crates.io
+        env:
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: scripts/release/consumer-smoke.sh "$RELEASE_VERSION"
+      - name: Build and exercise the verified CLI archive
+        env:
+          RELEASE_VERSION: ${{ needs.package.outputs.version }}
+        run: |
+          set -euo pipefail
+          toolchain=$(rustup show active-toolchain)
+          toolchain=${toolchain%% *}
+          package="chutoro-cli-$RELEASE_VERSION"
+          work=$(mktemp -d)
+          trap 'rm -rf "$work"' EXIT
+          tar -xzf "$RUNNER_TEMP/release-candidate/$package.crate" -C "$work"
+          cd "$work/$package"
+          cargo "+$toolchain" build --locked
+          target/debug/chutoro-cli --help
+
+  github-release:
+    # The GitHub release announces what crates.io serves, so it comes last.
+    needs: [package, verify-crates-io]
+    if: >-
+      !cancelled() &&
+      needs.package.result == 'success' &&
+      needs.verify-crates-io.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Download the candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release/github-release.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-candidate"

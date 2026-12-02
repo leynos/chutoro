@@ -27,6 +27,8 @@ open each document.
 
 ## Maintainer references
 
+- [Releasing the Chutoro crates](releasing-crates.md): packaging, registry
+  setup, publication, and recovery.
 - [Roadmap](roadmap.md): the active development roadmap and sequenced work
   items.
 - [Complexity antipatterns and refactoring strategies](complexity-antipatterns-and-refactoring-strategies.md):
@@ -94,6 +96,9 @@ open each document.
 - [FV07 delivery notes](planning/issue-396-ruleset-change-request.md): draft
   comment for #215 and the draft request to add `kani` to the required-checks
   ruleset, with the verification an administrator should run.
+- [ADR 0012: Trusted workspace publishing](
+  adrs/adr-0012-trusted-workspace-publishing.md): proposed release automation
+  and registry verification.
 
 ## Execution plans
 
