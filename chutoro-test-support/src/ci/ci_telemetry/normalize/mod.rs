@@ -7,16 +7,18 @@
 //! all match the REST job, and a lane that started without a valid record is
 //! reported rather than omitted.
 
-use std::collections::{BTreeMap, BTreeSet};
-
 use thiserror::Error;
 
 use super::health::Health;
 use super::inventory::{Inventory, Lane, Workflow};
 use super::observation::{LaneIdentity, Observation};
-use super::record::{LaneKey, LaneRecord, lenient_identity};
+use super::record::LaneKey;
 use super::rest::{Job, RestError, Run};
 use super::schema::{Event, MAX_ARTEFACTS, MAX_PROBLEM_CHARS, MAX_PROBLEMS, RecordState};
+
+mod candidates;
+
+use candidates::{Candidate, Candidates};
 
 mod evidence;
 
@@ -101,27 +103,6 @@ impl Instance<'_> {
             matrix_value: self.matrix_value.clone(),
         }
     }
-}
-
-/// A valid record matched to its instance.
-struct Candidate {
-    /// The parsed record.
-    record: LaneRecord,
-    /// The sccache payload from the same artefact, when present.
-    sccache: Option<String>,
-}
-
-/// The records collected for one run, indexed by identity.
-#[derive(Default)]
-struct Candidates {
-    /// Identities the run's inventory lanes expect.
-    expected: BTreeSet<LaneKey>,
-    /// Records that parsed and matched an instance.
-    valid: BTreeMap<LaneKey, Candidate>,
-    /// Identities whose only record failed to parse or match the attempt.
-    invalid: BTreeSet<LaneKey>,
-    /// Identities claimed by more than one valid record.
-    duplicate: BTreeSet<LaneKey>,
 }
 
 /// The run-wide inputs every observation shares.
@@ -288,75 +269,6 @@ fn is_matrix_value(value: &str) -> bool {
         return false;
     }
     !value.contains(',')
-}
-
-impl Candidates {
-    /// Collect and classify the artefacts against the expected identities.
-    fn collect(
-        workflow: &Workflow,
-        run: &Run,
-        instances: &[Instance<'_>],
-        artefacts: &[Artefact],
-    ) -> Self {
-        let mut candidates = Self {
-            expected: instances
-                .iter()
-                .map(|instance| instance.key(workflow))
-                .collect(),
-            ..Self::default()
-        };
-        for artefact in artefacts {
-            candidates.add(run, artefact);
-        }
-        candidates
-    }
-
-    /// Classify one artefact.
-    fn add(&mut self, run: &Run, artefact: &Artefact) {
-        match LaneRecord::parse(&artefact.record) {
-            Ok(record) => self.add_valid(run, artefact, record),
-            Err(_) => self.add_invalid(&artefact.record),
-        }
-    }
-
-    /// Classify a record that parsed.
-    fn add_valid(&mut self, run: &Run, artefact: &Artefact, record: LaneRecord) {
-        let key = record.key();
-        if !self.expected.contains(&key) {
-            return;
-        }
-        if record.run_id != run.id || record.run_attempt != run.run_attempt {
-            self.invalid.insert(key);
-            return;
-        }
-        if self.valid.contains_key(&key) {
-            self.duplicate.insert(key);
-            return;
-        }
-        self.valid.insert(
-            key,
-            Candidate {
-                record,
-                sccache: artefact.sccache.clone(),
-            },
-        );
-    }
-
-    /// Attribute an unparseable record to its lane, if its identity survives.
-    fn add_invalid(&mut self, record: &str) {
-        let Some(identity) = lenient_identity(record) else {
-            return;
-        };
-        let key = LaneKey {
-            workflow: identity.workflow,
-            job: identity.job,
-            matrix_axis: identity.matrix_axis,
-            matrix_value: identity.matrix_value,
-        };
-        if self.expected.contains(&key) && !self.valid.contains_key(&key) {
-            self.invalid.insert(key);
-        }
-    }
 }
 
 /// Build the observation for one instance.

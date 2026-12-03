@@ -9,10 +9,10 @@
 use chutoro_test_support::ci::ci_telemetry::inventory::Inventory;
 use chutoro_test_support::ci::ci_telemetry::normalize::{Artefact, normalize};
 use chutoro_test_support::ci::ci_telemetry::record::{LaneRecord, lenient_identity};
-use chutoro_test_support::ci::ci_telemetry::rest::{Run, parse_jobs_pages};
+use chutoro_test_support::ci::ci_telemetry::rest::{RestError, Run, parse_jobs_pages};
 use chutoro_test_support::ci::ci_telemetry::sccache::SccacheStats;
 use chutoro_test_support::ci::ci_telemetry::schema::{
-    MAX_PROBLEM_CHARS, MAX_PROBLEMS, SCHEMA_VERSION, is_identifier,
+    MAX_FIELD_CHARS, MAX_LABELS, MAX_PROBLEM_CHARS, MAX_PROBLEMS, SCHEMA_VERSION, is_identifier,
 };
 use proptest::prelude::*;
 
@@ -102,6 +102,88 @@ proptest! {
         let stats = SccacheStats::parse(&payload).expect("structured payload must parse");
         let denominator = stats.cache_hits.saturating_add(stats.cache_misses);
         prop_assert_eq!(stats.hit_rate.is_none(), denominator == 0);
+    }
+
+    /// Arbitrary run text is rejected or parsed with bounded fields.
+    #[test]
+    fn arbitrary_run_payloads_stay_bounded(payload in any::<String>()) {
+        if let Ok(run) = Run::parse(&payload) {
+            prop_assert!(run.id > 0);
+            prop_assert!(run.run_attempt > 0);
+            prop_assert!(run.name.chars().count() <= MAX_FIELD_CHARS);
+            prop_assert!(run.event.chars().count() <= MAX_FIELD_CHARS);
+            prop_assert!(run.created_at.chars().count() <= MAX_FIELD_CHARS);
+        }
+    }
+
+    /// Arbitrary jobs text is rejected or parsed with bounded jobs.
+    #[test]
+    fn arbitrary_jobs_payloads_stay_bounded(payload in any::<String>()) {
+        if let Ok(jobs) = parse_jobs_pages(&payload) {
+            for job in &jobs {
+                prop_assert!(job.id > 0);
+                prop_assert!(job.run_attempt > 0);
+                prop_assert!(job.name.chars().count() <= MAX_FIELD_CHARS);
+                prop_assert!(job.labels.len() <= MAX_LABELS);
+                prop_assert!(
+                    job.labels
+                        .iter()
+                        .all(|label| label.chars().count() <= MAX_FIELD_CHARS)
+                );
+            }
+        }
+    }
+
+    /// A structured run parses, and an over-long name is rejected.
+    #[test]
+    fn a_structured_run_parses_and_an_over_long_name_is_rejected(
+        run_id in 1u64..1_000_000,
+        attempt in 1u32..100,
+    ) {
+        let valid = format!(
+            r#"{{"id":{run_id},"name":"CI","event":"pull_request","run_attempt":{attempt},"created_at":"2026-12-03T12:00:00Z","status":"completed","conclusion":"success"}}"#
+        );
+        let run = Run::parse(&valid).expect("structured run must parse");
+        prop_assert_eq!(run.id, run_id);
+        prop_assert_eq!(run.run_attempt, attempt);
+
+        let name = "x".repeat(MAX_FIELD_CHARS + 1);
+        let oversized = valid.replace("\"CI\"", &format!("\"{name}\""));
+        prop_assert_eq!(
+            Run::parse(&oversized),
+            Err(RestError::InvalidRun("name"))
+        );
+    }
+
+    /// A structured jobs page parses, and an over-long name is rejected.
+    #[test]
+    fn a_structured_jobs_page_parses_and_an_over_long_name_is_rejected(count in 1usize..8) {
+        let jobs = (0..count)
+            .map(|index| {
+                format!(
+                    r#"{{"id":{},"name":"build-test","status":"completed","conclusion":"success","run_attempt":1}}"#,
+                    index + 1
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        let parsed = parse_jobs_pages(&format!(r#"{{"jobs":[{jobs}]}}"#))
+            .expect("structured page must parse");
+        prop_assert_eq!(parsed.len(), count);
+        prop_assert!(
+            parsed
+                .iter()
+                .all(|job| job.name.chars().count() <= MAX_FIELD_CHARS)
+        );
+
+        let name = "x".repeat(MAX_FIELD_CHARS + 1);
+        let oversized = format!(
+            r#"{{"jobs":[{{"id":1,"name":"{name}","status":"completed","run_attempt":1}}]}}"#
+        );
+        prop_assert_eq!(
+            parse_jobs_pages(&oversized),
+            Err(RestError::InvalidJob("name"))
+        );
     }
 
     /// Arbitrary artefact content produces bounded observations.
