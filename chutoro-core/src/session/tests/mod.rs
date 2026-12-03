@@ -14,7 +14,6 @@ use crate::{DataSource, DataSourceError, MetricDescriptor};
 mod append;
 mod builder;
 mod common;
-mod concurrency;
 mod core_distance;
 mod core_distance_errors;
 mod core_distance_parallel;
@@ -33,3 +32,5 @@ mod refresh_errors;
 #[cfg(feature = "metrics")]
 mod refresh_metrics;
 mod refresh_properties;
+mod snapshot_reader;
+mod snapshot_reader_model;

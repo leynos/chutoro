@@ -59,5 +59,11 @@ path = "../chutoro-test-support"
 name = "mst_edge_preparation_bdd"
 required-features = ["cpu"]
 
+# This suite imports the `cpu`-gated snapshot reader types; declaring the
+# requirement skips the target on a `--no-default-features` build.
+[[test]]
+name = "session_snapshot_bdd"
+required-features = ["cpu"]
+
 [lints]
 workspace = true

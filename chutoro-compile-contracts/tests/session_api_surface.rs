@@ -10,8 +10,11 @@ fn session_api_compiles_when_cpu_feature_is_enabled() {
     cases.pass("tests/trybuild/public_const_apis.rs");
     cases.pass("tests/trybuild/point_pair_api.rs");
     cases.pass("tests/trybuild/session_api_cpu_enabled.rs");
+    cases.pass("tests/trybuild/session_snapshot_reader.rs");
     cases.compile_fail("tests/trybuild/session_api_non_send_sync_source.rs");
     cases.compile_fail("tests/trybuild/run_cpu_pipeline_is_private.rs");
+    cases.compile_fail("tests/trybuild/snapshot_publisher_is_private.rs");
+    cases.compile_fail("tests/trybuild/clustering_snapshot_fields_are_private.rs");
 }
 
 /// Verifies CPU-disabled builds reject every CPU-gated session type and method.
@@ -51,5 +54,7 @@ fn session_api_is_unavailable_without_cpu_feature() {
     assert!(stderr.contains("cannot find type `SessionConfig` in crate `chutoro_core`"));
     assert!(stderr.contains("could not find `SessionRefreshPolicy` in `chutoro_core`"));
     assert!(stderr.contains("cannot find type `ClusteringSession` in crate `chutoro_core`"));
+    assert!(stderr.contains("cannot find type `ClusteringSnapshot` in crate `chutoro_core`"));
+    assert!(stderr.contains("cannot find type `SnapshotReader` in crate `chutoro_core`"));
     assert!(stderr.contains("no method named `build_session`"));
 }
