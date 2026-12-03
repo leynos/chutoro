@@ -85,6 +85,21 @@ fn assert_incomplete(error: &BaselineError) {
     assert_eq!(error.outcome(), Some(Outcome::Incomplete));
 }
 
+/// Assert that a manifest pair is refused as incompatible.
+fn assert_pair_incompatible(
+    reference_manifest: &BaselineManifest,
+    current_manifest: &BaselineManifest,
+    fragments: &[&str],
+) {
+    let error = check_pair_error(
+        reference_manifest,
+        current_manifest,
+        "the pair must be refused as incompatible",
+    );
+    assert_incompatible(&error);
+    assert_mentions(&error, fragments);
+}
+
 fn reference(cases: Vec<BaselineCase>) -> BaselineManifest {
     manifest("ci-reference", cases)
 }
@@ -179,14 +194,7 @@ fn incompatible_fields_are_incompatible(#[case] mutate: Mutator, #[case] fragmen
     let mut current_manifest = current(vec![case("fixture/alpha", true)]);
     mutate(&mut reference_manifest, &mut current_manifest);
 
-    let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
-        "an incompatible field must be refused",
-    );
-
-    assert_incompatible(&error);
-    assert_mentions(&error, &[fragment]);
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &[fragment]);
 }
 
 #[test]
@@ -264,14 +272,7 @@ fn identical_baseline_names_are_incompatible() {
     let reference_manifest = reference(vec![case("fixture/alpha", true)]);
     let current_manifest = reference(vec![case("fixture/alpha", true)]);
 
-    let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
-        "staging into the current baseline must be refused",
-    );
-
-    assert_incompatible(&error);
-    assert_mentions(&error, &["baseline names"]);
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline names"]);
 }
 
 #[rstest]
@@ -283,14 +284,7 @@ fn baseline_names_must_be_plain_directory_components(#[case] name: &str) {
     let mut current_manifest = current(vec![case("fixture/alpha", true)]);
     current_manifest.baseline = name.to_owned();
 
-    let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
-        "an aliased baseline name must be refused",
-    );
-
-    assert_incompatible(&error);
-    assert_mentions(&error, &["baseline name"]);
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline name"]);
 }
 
 #[test]
@@ -299,14 +293,7 @@ fn a_baseline_alias_cannot_impersonate_the_current_baseline() {
     reference_manifest.baseline = "./ci-current".to_owned();
     let current_manifest = current(vec![case("fixture/alpha", true)]);
 
-    let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
-        "a relative alias of the current baseline must be refused",
-    );
-
-    assert_incompatible(&error);
-    assert_mentions(&error, &["baseline name"]);
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline name"]);
 }
 
 #[test]
@@ -373,12 +360,5 @@ fn unsupported_schema_is_incompatible() {
     reference_manifest.schema_version = 99;
     let current_manifest = current(vec![case("fixture/alpha", true)]);
 
-    let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
-        "an unknown schema cannot be compared",
-    );
-
-    assert_incompatible(&error);
-    assert_mentions(&error, &["schema"]);
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &["schema"]);
 }

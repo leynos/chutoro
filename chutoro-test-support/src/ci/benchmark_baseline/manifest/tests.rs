@@ -181,8 +181,8 @@ fn an_unrelated_empty_baseline_directory_is_ignored() {
     assert_eq!(cases, []);
 }
 
-#[test]
-fn a_fresh_measurement_without_a_baseline_directory_is_incomplete() {
+/// Create an identifier with a pending measurement and no baseline directory.
+fn pending_measurement(marker_seconds: u64, pending_seconds: u64) -> TempDir {
     let directory = TempDir::new().expect("temporary directory");
     let identifier = directory.path().join("fixture/beta");
     fs::create_dir_all(identifier.join("new")).expect("new directory");
@@ -193,8 +193,18 @@ fn a_fresh_measurement_without_a_baseline_directory_is_incomplete() {
     .expect("pending benchmark.json must be written");
     let marker = directory.path().join("verdict.json");
     fs::write(&marker, "{}").expect("marker must be written");
-    set_modified(&marker, instant(1_000));
-    set_modified(&identifier.join("new/benchmark.json"), instant(2_000));
+    set_modified(&marker, instant(marker_seconds));
+    set_modified(
+        &identifier.join("new/benchmark.json"),
+        instant(pending_seconds),
+    );
+    directory
+}
+
+#[test]
+fn a_fresh_measurement_without_a_baseline_directory_is_incomplete() {
+    let directory = pending_measurement(1_000, 2_000);
+    let marker = directory.path().join("verdict.json");
 
     let error = discover_cases(directory.path(), "ci-reference", Some(&marker))
         .expect_err("a fresh save without its baseline must fail");
@@ -205,18 +215,8 @@ fn a_fresh_measurement_without_a_baseline_directory_is_incomplete() {
 
 #[test]
 fn a_stale_measurement_without_a_baseline_directory_is_historical() {
-    let directory = TempDir::new().expect("temporary directory");
-    let identifier = directory.path().join("fixture/beta");
-    fs::create_dir_all(identifier.join("new")).expect("new directory");
-    fs::write(
-        identifier.join("new/benchmark.json"),
-        "{\"full_id\":\"fixture/beta\",\"directory_name\":\"fixture/beta\"}",
-    )
-    .expect("pending benchmark.json must be written");
+    let directory = pending_measurement(2_000, 1_000);
     let marker = directory.path().join("verdict.json");
-    fs::write(&marker, "{}").expect("marker must be written");
-    set_modified(&marker, instant(2_000));
-    set_modified(&identifier.join("new/benchmark.json"), instant(1_000));
 
     let cases = discover_cases(directory.path(), "ci-reference", Some(&marker))
         .expect("historical pending data must be ignored");

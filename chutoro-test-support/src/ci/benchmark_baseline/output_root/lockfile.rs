@@ -13,31 +13,27 @@ pub(super) fn lockfile_path(workspace: &Path) -> PathBuf {
     // A relative `--workspace .` would otherwise walk `./Cargo.lock` and an
     // empty path, never reaching the workspace root above it.
     let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    let mut candidate = start.as_path();
-    loop {
-        let manifest = candidate.join("Cargo.toml");
-        if manifest.is_file() && declares_workspace(&manifest) {
-            return candidate.join("Cargo.lock");
-        }
-        let Some(parent) = candidate.parent() else {
-            break;
-        };
-        candidate = parent;
-    }
+    workspace_root(&start)
+        .map(|root| root.join("Cargo.lock"))
+        .or_else(|| nearest_lockfile(&start))
+        .unwrap_or_else(|| workspace.join("Cargo.lock"))
+}
 
-    // A tree that is not a Cargo workspace has no workspace root to find, so
-    // fall back to the nearest lockfile.
-    let mut nearest = start.as_path();
-    loop {
-        let lockfile = nearest.join("Cargo.lock");
-        if lockfile.is_file() {
-            return lockfile;
-        }
-        let Some(parent) = nearest.parent() else {
-            return workspace.join("Cargo.lock");
-        };
-        nearest = parent;
-    }
+/// Walk up to the nearest directory whose manifest declares a workspace.
+fn workspace_root(start: &Path) -> Option<&Path> {
+    ancestors(start).find(|candidate| declares_workspace(&candidate.join("Cargo.toml")))
+}
+
+/// Walk up to the nearest existing lockfile.
+fn nearest_lockfile(start: &Path) -> Option<PathBuf> {
+    ancestors(start)
+        .map(|candidate| candidate.join("Cargo.lock"))
+        .find(|lockfile| lockfile.is_file())
+}
+
+/// Yield `start` followed by each of its ancestors.
+fn ancestors(start: &Path) -> impl Iterator<Item = &Path> {
+    std::iter::successors(Some(start), |path| path.parent())
 }
 
 /// Return `true` when the manifest declares a `[workspace]` table.
