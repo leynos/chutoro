@@ -1,7 +1,9 @@
 //! Unit tests for benchmark baseline compatibility rules.
 
+mod layout;
+
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use rstest::rstest;
 
@@ -226,75 +228,6 @@ fn argument_diagnostics_preserve_token_boundaries() {
     let message = error.to_string();
     assert!(message.contains("[\"a\", \"b\", \"c\"]"), "{message}");
     assert!(message.contains("[\"a b\", \"c\"]"), "{message}");
-}
-
-#[rstest]
-#[case::change_cleanup("fixture/change")]
-#[case::staging_reference("fixture/ci-reference")]
-#[case::beneath_cleanup("fixture/change/deep")]
-fn identifier_directories_that_overlap_staging_paths_are_rejected(#[case] nested_id: &str) {
-    let cases = vec![case("fixture", true), case(nested_id, true)];
-
-    let error = check_pair_error(
-        &reference(cases.clone()),
-        &current(cases),
-        "an identifier directory on a staging path must be refused",
-    );
-
-    assert_incompatible(&error);
-    assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
-    assert!(error.to_string().contains(nested_id), "{error}");
-}
-
-#[test]
-fn nested_identifiers_without_a_path_collision_are_comparable() {
-    let cases = vec![case("fixture", true), case("fixture/alpha", true)];
-
-    let compatibility = check(&reference(cases.clone()), &current(cases))
-        .expect("nested identifiers without a collision are comparable");
-
-    assert_eq!(compatibility.comparable.len(), 2);
-}
-
-#[test]
-fn a_staging_destination_cannot_cover_another_reference_source() {
-    let reference_manifest = manifest(
-        "ci-reference",
-        vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
-    );
-    let current_manifest = manifest(
-        "ci-current",
-        vec![case_at("fixture/a", "x_2"), case_at("fixture/b", "x")],
-    );
-
-    let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
-        "a staging destination on another reference source must be refused",
-    );
-
-    assert_incompatible(&error);
-    assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
-    assert!(error.to_string().contains("reference source"), "{error}");
-}
-
-#[test]
-fn separate_output_roots_keep_swapped_directories_comparable() {
-    let mut reference_manifest = manifest(
-        "ci-reference",
-        vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
-    );
-    let mut current_manifest = manifest(
-        "ci-current",
-        vec![case_at("fixture/a", "x_2"), case_at("fixture/b", "x")],
-    );
-    reference_manifest.output_root = PathBuf::from("/reference/target/criterion");
-    current_manifest.output_root = PathBuf::from("/current/target/criterion");
-
-    let compatibility = check(&reference_manifest, &current_manifest)
-        .expect("separate roots cannot share a source path");
-
-    assert_eq!(compatibility.comparable.len(), 2);
 }
 
 #[test]
