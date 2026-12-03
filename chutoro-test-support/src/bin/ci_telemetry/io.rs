@@ -279,7 +279,7 @@ fn observations_from_text(text: &str) -> Result<Vec<Observation>, CliError> {
 
 /// Collect `.jsonl` files under `directory`, bounded by depth and count.
 fn collect_jsonl(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<(), CliError> {
-    if depth > MAX_SERIES_DEPTH {
+    if depth >= MAX_SERIES_DEPTH {
         return Ok(());
     }
     let entries = std::fs::read_dir(directory).map_err(|error| read_error(directory, error))?;
@@ -291,14 +291,26 @@ fn collect_jsonl(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Re
         let path = entry.path();
         if file_type.is_dir() {
             collect_jsonl(&path, depth.saturating_add(1), files)?;
-        } else if file_type.is_file() && has_jsonl_extension(&path) {
-            files.push(path);
-            if files.len() > MAX_SERIES_FILES {
-                return Err(CliError::Input(
-                    "the series directory exceeds its file bound",
-                ));
-            }
+        } else {
+            push_jsonl(file_type.is_file(), path, files)?;
         }
+    }
+    Ok(())
+}
+
+/// Append one regular `.jsonl` file, enforcing the file bound.
+fn push_jsonl(is_file: bool, path: PathBuf, files: &mut Vec<PathBuf>) -> Result<(), CliError> {
+    if !is_file {
+        return Ok(());
+    }
+    if !has_jsonl_extension(&path) {
+        return Ok(());
+    }
+    files.push(path);
+    if files.len() > MAX_SERIES_FILES {
+        return Err(CliError::Input(
+            "the series directory exceeds its file bound",
+        ));
     }
     Ok(())
 }
@@ -371,16 +383,22 @@ mod tests {
         assert_eq!(read_artefacts(&missing).expect("artefacts"), Vec::new());
     }
 
-    #[test]
-    fn github_output_is_appended_when_set() {
-        let directory = tempdir().expect("temp dir");
-        let path = directory.path().join("output");
+    /// Build a mock environment whose GitHub output file is `path`.
+    fn output_env(path: &Path) -> MockEnv {
         let mut env = MockEnv::new();
-        let output = path.clone();
+        let output = path.to_path_buf();
         env.expect_raw().returning(move |name| match name {
             "GITHUB_OUTPUT" => Ok(output.display().to_string()),
             _ => Err(VarError::NotPresent),
         });
+        env
+    }
+
+    #[test]
+    fn github_output_is_appended_when_set() {
+        let directory = tempdir().expect("temp dir");
+        let path = directory.path().join("output");
+        let env = output_env(&path);
         append_github_output(&env, &[("run_id", "7".to_owned())]).expect("append");
         assert_eq!(fs::read_to_string(path).expect("read"), "run_id=7\n");
     }
@@ -389,12 +407,7 @@ mod tests {
     fn a_line_break_in_a_github_output_is_rejected() {
         let directory = tempdir().expect("temp dir");
         let path = directory.path().join("output");
-        let mut env = MockEnv::new();
-        let output = path.clone();
-        env.expect_raw().returning(move |name| match name {
-            "GITHUB_OUTPUT" => Ok(output.display().to_string()),
-            _ => Err(VarError::NotPresent),
-        });
+        let env = output_env(&path);
         assert!(append_github_output(&env, &[("run_id", "7\n8".to_owned())]).is_err());
     }
 }

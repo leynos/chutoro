@@ -146,20 +146,24 @@ def _is_telemetry_step(step: dict[str, object]) -> bool:
     run = step.get("run")
     if isinstance(run, str) and "scripts/ci-telemetry.sh" in run:
         return True
+    return _is_telemetry_upload(step)
+
+
+def _is_telemetry_upload(step: dict[str, object]) -> bool:
+    """Return whether a step uploads the telemetry artefact."""
     uses = step.get("uses")
+    if not isinstance(uses, str):
+        return False
+    if not uses.startswith("actions/upload-artifact@"):
+        return False
     name = step.get("name")
-    return (
-        isinstance(uses, str)
-        and uses.startswith("actions/upload-artifact@")
-        and isinstance(name, str)
-        and "telemetry" in name.lower()
-    )
+    return isinstance(name, str) and "telemetry" in name.lower()
 
 
-def test_the_kani_job_cannot_be_skipped(workflow: dict[str, object]) -> None:
-    """Neither the job nor any of its steps carries a condition.
+def test_the_kani_job_has_no_tolerance(workflow: dict[str, object]) -> None:
+    """Neither the job nor a proof step carries a condition or a tolerance.
 
-    A `if:` on the job or on setup, install or verification would let the run
+    An `if:` on the job or on setup, install or verification would let the run
     finish without verifying anything while the required context still
     reported a conclusion. The job is the check, so it runs whole.
 
@@ -185,12 +189,20 @@ def test_the_kani_job_cannot_be_skipped(workflow: dict[str, object]) -> None:
         "no proof step of the Kani gate may set continue-on-error; a failed "
         f"proof must fail the job. Found {tolerant!r}"
     )
+
+
+def test_the_kani_job_closes_with_the_disk_reading(
+    workflow: dict[str, object],
+) -> None:
+    """The closing disk reading is the only non-telemetry conditional step.
+
+    `always()` is allowed on the disk reading that closes the job, so a failed
+    suite still records its headroom, and on telemetry steps. Anywhere else it
+    could run a step after an earlier failure or during cancellation.
+    Identifying the step by position rather than by accepting any `always()`
+    is what keeps checkout from acquiring one unnoticed.
+    """
     steps = _steps(workflow)
-    # `always()` is allowed only on the disk reading that closes the job, so a
-    # failed suite still records its headroom, and on telemetry steps. Anywhere
-    # else it could run a step after an earlier failure or during cancellation.
-    # Identifying the step by position rather than by accepting any `always()`
-    # is what keeps checkout from acquiring one unnoticed.
     closing = len(steps) - 1
     assert closing >= 0 and steps[closing].get("run") == "df -h .", (
         "the job must end with the disk reading, got "

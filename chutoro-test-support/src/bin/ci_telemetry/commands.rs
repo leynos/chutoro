@@ -20,7 +20,7 @@ use chutoro_test_support::ci::ci_telemetry::series::{SeriesFilter, parse_window,
 use chutoro_test_support::ci::ci_telemetry::time::parse_rfc3339_utc;
 use mockable::Env;
 
-use crate::args::{Args, Command};
+use crate::args::{Args, Command, OptionName};
 use crate::error::CliError;
 use crate::io::{
     MAX_INVENTORY_BYTES, MAX_JOBS_BYTES, MAX_RUN_BYTES, append_github_output, read_artefacts,
@@ -50,25 +50,35 @@ pub fn run(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
 
 /// Join one run's REST data with its lane artefacts.
 fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
-    args.only(&["lanes", "run", "jobs", "artifacts", "output", "health"])?;
+    args.only(&[
+        OptionName::Lanes,
+        OptionName::Run,
+        OptionName::Jobs,
+        OptionName::Artifacts,
+        OptionName::Output,
+        OptionName::Health,
+    ])?;
     let inventory = Inventory::parse(&read_text(
-        Path::new(args.require("lanes")?),
+        Path::new(args.require(OptionName::Lanes)?),
         MAX_INVENTORY_BYTES,
     )?)?;
-    let run = Run::parse(&read_text(Path::new(args.require("run")?), MAX_RUN_BYTES)?)?;
+    let run = Run::parse(&read_text(
+        Path::new(args.require(OptionName::Run)?),
+        MAX_RUN_BYTES,
+    )?)?;
     let jobs = parse_jobs_pages(&read_text(
-        Path::new(args.require("jobs")?),
+        Path::new(args.require(OptionName::Jobs)?),
         MAX_JOBS_BYTES,
     )?)?;
-    let artefacts = read_artefacts(Path::new(args.require("artifacts")?))?;
+    let artefacts = read_artefacts(Path::new(args.require(OptionName::Artifacts)?))?;
     let normalized = normalize(&inventory, &run, &jobs, &artefacts)?;
     write_text(
-        Path::new(args.require("output")?),
+        Path::new(args.require(OptionName::Output)?),
         &records_text(&normalized.observations)?,
     )?;
     let health = normalized.health();
     write_text(
-        Path::new(args.require("health")?),
+        Path::new(args.require(OptionName::Health)?),
         &serde_json::to_string_pretty(&health)?,
     )?;
     append_github_output(
@@ -89,8 +99,12 @@ fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
 
 /// Summarize health from published observations.
 fn health_command(args: &Args) -> Result<u8, CliError> {
-    args.only(&["records", "output", "fail-on-missing"])?;
-    let observations = read_observations(Path::new(args.require("records")?))?;
+    args.only(&[
+        OptionName::Records,
+        OptionName::Output,
+        OptionName::FailOnMissing,
+    ])?;
+    let observations = read_observations(Path::new(args.require(OptionName::Records)?))?;
     let metadata = observations.first().map(|observation| {
         (
             observation.workflow.as_str(),
@@ -100,11 +114,11 @@ fn health_command(args: &Args) -> Result<u8, CliError> {
         )
     });
     let health = Health::from_observations(metadata, &observations);
-    if let Some(output) = args.option("output") {
+    if let Some(output) = args.option(OptionName::Output) {
         write_text(Path::new(output), &serde_json::to_string_pretty(&health)?)?;
     }
     write_stdout(&health.markdown())?;
-    if args.flag("fail-on-missing") && !health.ok {
+    if args.flag(OptionName::FailOnMissing) && !health.ok {
         return Ok(1);
     }
     Ok(0)
@@ -112,8 +126,8 @@ fn health_command(args: &Args) -> Result<u8, CliError> {
 
 /// List started lanes whose record is absent or invalid.
 fn missing_command(args: &Args) -> Result<u8, CliError> {
-    args.only(&["records"])?;
-    let observations = read_observations(Path::new(args.require("records")?))?;
+    args.only(&[OptionName::Records])?;
+    let observations = read_observations(Path::new(args.require(OptionName::Records)?))?;
     let mut text = String::new();
     for observation in &observations {
         if matches!(
@@ -138,18 +152,24 @@ fn missing_command(args: &Args) -> Result<u8, CliError> {
 
 /// Print the placement series for one window.
 fn series_command(args: &Args) -> Result<u8, CliError> {
-    args.only(&["dir", "window", "workflow", "job", "now"])?;
-    let observations = read_series(Path::new(args.require("dir")?))?;
+    args.only(&[
+        OptionName::Dir,
+        OptionName::Window,
+        OptionName::Workflow,
+        OptionName::Job,
+        OptionName::Now,
+    ])?;
+    let observations = read_series(Path::new(args.require(OptionName::Dir)?))?;
     let filter = SeriesFilter {
-        workflow: args.option("workflow").map(str::to_owned),
-        job: args.option("job").map(str::to_owned),
-        now_epoch: match args.option("now") {
+        workflow: args.option(OptionName::Workflow).map(str::to_owned),
+        job: args.option(OptionName::Job).map(str::to_owned),
+        now_epoch: match args.option(OptionName::Now) {
             Some(value) => {
                 parse_rfc3339_utc(value).ok_or(CliError::Input("the --now timestamp is invalid"))?
             }
             None => now_epoch()?,
         },
-        window_seconds: parse_window(args.option("window").unwrap_or("7d"))?,
+        window_seconds: parse_window(args.option(OptionName::Window).unwrap_or("7d"))?,
     };
     let selected = select(&observations, &filter)?;
     write_stdout(&series_text(&selected))?;

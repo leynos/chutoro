@@ -80,19 +80,44 @@ pub(super) fn is_known_key(key: &str) -> bool {
 /// Return the checkpoint label for a disk key, if it is one.
 pub(super) fn disk_label(key: &str) -> Option<String> {
     let rest = key.strip_prefix("disk_")?;
-    let label = rest
-        .strip_suffix("_total_bytes")
-        .or_else(|| rest.strip_suffix("_available_bytes"))?;
-    if label.is_empty()
-        || label.len() > 24
-        || !label.bytes().enumerate().all(|(index, byte)| match index {
-            0 => byte.is_ascii_lowercase(),
-            _ => byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-',
-        })
-    {
+    let label = disk_suffix(rest)?;
+    if !is_disk_label(label) {
         return None;
     }
     Some(label.to_owned())
+}
+
+/// Strip the total or available suffix from a disk key's remainder.
+fn disk_suffix(rest: &str) -> Option<&str> {
+    if let Some(label) = rest.strip_suffix("_total_bytes") {
+        return Some(label);
+    }
+    rest.strip_suffix("_available_bytes")
+}
+
+/// Report whether a checkpoint label is bounded and lower-case.
+fn is_disk_label(label: &str) -> bool {
+    if label.is_empty() {
+        return false;
+    }
+    if label.len() > 24 {
+        return false;
+    }
+    label
+        .bytes()
+        .enumerate()
+        .all(|(index, byte)| is_disk_label_byte(index, byte))
+}
+
+/// Report whether one byte is allowed at `index` in a checkpoint label.
+const fn is_disk_label_byte(index: usize, byte: u8) -> bool {
+    if byte.is_ascii_lowercase() {
+        return true;
+    }
+    if byte == b'-' {
+        return true;
+    }
+    index != 0 && byte.is_ascii_digit()
 }
 
 /// Read a required textual field.
@@ -133,75 +158,151 @@ pub(super) fn validate_cache(
     reset: CacheReset,
     sccache: SccacheStatus,
 ) -> Result<(), RecordError> {
-    let restore_ok = matches!(
+    match kind {
+        CacheKind::None => validate_no_cache(restore, reset, sccache),
+        CacheKind::Archive => validate_archive_cache(restore, reset, sccache),
+        CacheKind::Sccache => validate_sccache_cache(restore, sccache),
+    }
+}
+
+/// Validate a lane that declares no cache.
+fn validate_no_cache(
+    restore: CacheRestore,
+    reset: CacheReset,
+    sccache: SccacheStatus,
+) -> Result<(), RecordError> {
+    if restore != CacheRestore::NotApplicable {
+        return Err(no_cache_error());
+    }
+    if reset != CacheReset::NotApplicable {
+        return Err(no_cache_error());
+    }
+    if sccache != SccacheStatus::NotApplicable {
+        return Err(no_cache_error());
+    }
+    Ok(())
+}
+
+/// The inconsistency reported for a lane that declares no cache.
+const fn no_cache_error() -> RecordError {
+    RecordError::Inconsistent("a lane without a cache must report no cache evidence")
+}
+
+/// Validate a lane that restores a tool archive.
+fn validate_archive_cache(
+    restore: CacheRestore,
+    reset: CacheReset,
+    sccache: SccacheStatus,
+) -> Result<(), RecordError> {
+    validate_restore_evidence(
+        restore,
+        "an archive cache carries restore evidence and no sccache evidence",
+    )?;
+    if reset != CacheReset::NotApplicable {
+        return Err(RecordError::Inconsistent(
+            "an archive cache carries restore evidence and no sccache evidence",
+        ));
+    }
+    if sccache != SccacheStatus::NotApplicable {
+        return Err(RecordError::Inconsistent(
+            "an archive cache carries restore evidence and no sccache evidence",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate a lane that restores an sccache compiler cache.
+fn validate_sccache_cache(
+    restore: CacheRestore,
+    sccache: SccacheStatus,
+) -> Result<(), RecordError> {
+    validate_restore_evidence(
+        restore,
+        "an sccache lane carries restore and sccache evidence",
+    )?;
+    if sccache == SccacheStatus::NotApplicable {
+        return Err(RecordError::Inconsistent(
+            "an sccache lane carries restore and sccache evidence",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate that a cache kind carries a real restore classification.
+const fn validate_restore_evidence(
+    restore: CacheRestore,
+    message: &'static str,
+) -> Result<(), RecordError> {
+    let valid = matches!(
         restore,
         CacheRestore::ExactHit
             | CacheRestore::PrefixHit
             | CacheRestore::Miss
             | CacheRestore::Failed
     );
-    match kind {
-        CacheKind::None => {
-            if restore != CacheRestore::NotApplicable
-                || reset != CacheReset::NotApplicable
-                || sccache != SccacheStatus::NotApplicable
-            {
-                return Err(RecordError::Inconsistent(
-                    "a lane without a cache must report no cache evidence",
-                ));
-            }
-        }
-        CacheKind::Archive => {
-            if !restore_ok
-                || reset != CacheReset::NotApplicable
-                || sccache != SccacheStatus::NotApplicable
-            {
-                return Err(RecordError::Inconsistent(
-                    "an archive cache carries restore evidence and no sccache evidence",
-                ));
-            }
-        }
-        CacheKind::Sccache => {
-            if !restore_ok || sccache == SccacheStatus::NotApplicable {
-                return Err(RecordError::Inconsistent(
-                    "an sccache lane carries restore and sccache evidence",
-                ));
-            }
-        }
+    if valid {
+        return Ok(());
     }
-    Ok(())
+    Err(RecordError::Inconsistent(message))
 }
 
 /// Collect and validate the disk readings.
 pub(super) fn disk_readings(
     fields: &BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, DiskReading>, RecordError> {
+    let (totals, available) = split_disk_values(fields)?;
+    pair_disk_values(totals, &available)
+}
+
+/// One lane's total and available disk byte maps.
+type DiskValues = (BTreeMap<String, u64>, BTreeMap<String, u64>);
+
+/// Split the disk fields into total and available maps.
+fn split_disk_values(fields: &BTreeMap<String, String>) -> Result<DiskValues, RecordError> {
     let mut totals = BTreeMap::new();
     let mut available = BTreeMap::new();
     for (key, value) in fields {
         let Some(label) = disk_label(key) else {
             continue;
         };
-        let parsed = value
-            .parse::<u64>()
-            .map_err(|_| RecordError::InvalidNumber(key.clone()))?;
+        let parsed = parse_disk_value(value, key)?;
         if key.ends_with("_total_bytes") {
             totals.insert(label, parsed);
         } else {
             available.insert(label, parsed);
         }
     }
-    if totals.len() > MAX_DISK_CHECKPOINTS || available.len() > MAX_DISK_CHECKPOINTS {
+    if totals.len() > MAX_DISK_CHECKPOINTS {
         return Err(RecordError::TooManyDiskCheckpoints);
     }
+    if available.len() > MAX_DISK_CHECKPOINTS {
+        return Err(RecordError::TooManyDiskCheckpoints);
+    }
+    Ok((totals, available))
+}
+
+/// Parse one disk value, naming the key on failure.
+fn parse_disk_value(value: &str, key: &str) -> Result<u64, RecordError> {
+    value
+        .parse::<u64>()
+        .map_err(|_| RecordError::InvalidNumber(key.to_owned()))
+}
+
+/// Pair each total with its available reading and validate the pair.
+fn pair_disk_values(
+    totals: BTreeMap<String, u64>,
+    available: &BTreeMap<String, u64>,
+) -> Result<BTreeMap<String, DiskReading>, RecordError> {
     let mut readings = BTreeMap::new();
     for (label, total) in totals {
-        let free = available
-            .get(&label)
-            .copied()
-            .ok_or_else(|| RecordError::IncompleteDiskReading(label.clone()))?;
-        if total == 0 || free > total {
-            return Err(RecordError::ImpossibleDiskReading(label.clone()));
+        let Some(free) = available.get(&label).copied() else {
+            return Err(RecordError::IncompleteDiskReading(label));
+        };
+        if total == 0 {
+            return Err(RecordError::ImpossibleDiskReading(label));
+        }
+        if free > total {
+            return Err(RecordError::ImpossibleDiskReading(label));
         }
         readings.insert(
             label,
@@ -211,15 +312,24 @@ pub(super) fn disk_readings(
             },
         );
     }
-    if readings.len() != available.len() {
-        let label = available
-            .keys()
-            .find(|label| !readings.contains_key(*label))
-            .cloned()
-            .unwrap_or_default();
-        return Err(RecordError::IncompleteDiskReading(label));
-    }
+    ensure_all_paired(&readings, available)?;
     Ok(readings)
+}
+
+/// Reject an available reading that has no total.
+fn ensure_all_paired(
+    readings: &BTreeMap<String, DiskReading>,
+    available: &BTreeMap<String, u64>,
+) -> Result<(), RecordError> {
+    if readings.len() == available.len() {
+        return Ok(());
+    }
+    let label = available
+        .keys()
+        .find(|label| !readings.contains_key(*label))
+        .cloned()
+        .unwrap_or_default();
+    Err(RecordError::IncompleteDiskReading(label))
 }
 
 /// An identity recovered from a malformed record, for attribution only.

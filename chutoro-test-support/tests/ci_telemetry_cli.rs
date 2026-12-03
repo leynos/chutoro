@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 use tempfile::TempDir;
@@ -71,17 +71,17 @@ impl Fixture {
     }
 
     /// Return a path inside the workspace.
-    fn path(&self, name: &str) -> PathBuf {
+    fn path(&self, name: impl AsRef<Path>) -> PathBuf {
         self.directory.path().join(name)
     }
 
     /// Return a path as text; temporary directories are always UTF-8 here.
-    fn path_text(&self, name: &str) -> String {
+    fn path_text(&self, name: impl AsRef<Path>) -> String {
         self.path(name).to_string_lossy().into_owned()
     }
 
     /// Write one file, creating its parent directory.
-    fn write(&self, name: &str, content: &str) -> io::Result<PathBuf> {
+    fn write(&self, name: impl AsRef<Path>, content: &str) -> io::Result<PathBuf> {
         let path = self.path(name);
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
@@ -91,7 +91,7 @@ impl Fixture {
     }
 
     /// Read one output file.
-    fn read(&self, name: &str) -> io::Result<String> {
+    fn read(&self, name: impl AsRef<Path>) -> io::Result<String> {
         fs::read_to_string(self.path(name))
     }
 
@@ -143,9 +143,9 @@ impl Fixture {
     }
 
     /// Publish the normalized records under a series root.
-    fn publish_series(&self, run: &str, attempt: &str) -> io::Result<PathBuf> {
+    fn publish_series(&self, run_id: u64, attempt: u32) -> io::Result<PathBuf> {
         let records = self.read("records.jsonl")?;
-        self.write(&format!("series/runs/{run}/{attempt}.jsonl"), &records)?;
+        self.write(format!("series/runs/{run_id}/{attempt}.jsonl"), &records)?;
         Ok(self.path("series"))
     }
 }
@@ -254,7 +254,7 @@ fn series_prints_the_lane_row() {
     let fixture = Fixture::new().expect("fixture");
     fixture.add_record(RECORD).expect("record");
     assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
-    let series = fixture.publish_series("7", "1").expect("series");
+    let series = fixture.publish_series(7, 1).expect("series");
     let series_text = series.to_string_lossy().into_owned();
     let output = run_binary(
         &[
@@ -286,7 +286,7 @@ fn series_excludes_a_run_outside_the_window() {
     let fixture = Fixture::new().expect("fixture");
     fixture.add_record(RECORD).expect("record");
     assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
-    let series = fixture.publish_series("7", "1").expect("series");
+    let series = fixture.publish_series(7, 1).expect("series");
     let series_text = series.to_string_lossy().into_owned();
     let output = run_binary(
         &[

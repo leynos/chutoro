@@ -1,8 +1,8 @@
 //! Parse the small, fixed command line the collector invokes.
 //!
-//! The binary has four subcommands and a handful of `--name value` options. A
-//! hand-written parser keeps the dependency surface unchanged and lets every
-//! option be bounded before it reaches a filesystem call.
+//! The binary has four subcommands and a closed set of `--name value` options.
+//! A hand-written parser keeps the dependency surface unchanged and rejects an
+//! unknown name before it reaches a filesystem call.
 
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -44,13 +44,66 @@ impl Command {
     }
 }
 
+/// One option name the collector understands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum OptionName {
+    /// The lane inventory path.
+    Lanes,
+    /// The REST run payload path.
+    Run,
+    /// The REST jobs pages path.
+    Jobs,
+    /// The downloaded artefacts directory.
+    Artifacts,
+    /// The normalized JSON Lines output path.
+    Output,
+    /// The health summary output path.
+    Health,
+    /// The published observations path.
+    Records,
+    /// Enforce a health failure as a nonzero exit.
+    FailOnMissing,
+    /// The published series directory.
+    Dir,
+    /// The series window, such as `7d`.
+    Window,
+    /// A workflow file filter.
+    Workflow,
+    /// A job identifier filter.
+    Job,
+    /// A fixed current time for a reproducible query.
+    Now,
+}
+
+impl OptionName {
+    /// Parse one name without the leading `--`.
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "lanes" => Some(Self::Lanes),
+            "run" => Some(Self::Run),
+            "jobs" => Some(Self::Jobs),
+            "artifacts" => Some(Self::Artifacts),
+            "output" => Some(Self::Output),
+            "health" => Some(Self::Health),
+            "records" => Some(Self::Records),
+            "fail-on-missing" => Some(Self::FailOnMissing),
+            "dir" => Some(Self::Dir),
+            "window" => Some(Self::Window),
+            "workflow" => Some(Self::Workflow),
+            "job" => Some(Self::Job),
+            "now" => Some(Self::Now),
+            _ => None,
+        }
+    }
+}
+
 /// A parsed invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Args {
     /// The requested operation.
     pub command: Command,
-    /// Options keyed by their name without the leading `--`.
-    pub options: BTreeMap<String, String>,
+    /// Options keyed by their closed name.
+    pub options: BTreeMap<OptionName, String>,
 }
 
 impl Args {
@@ -58,14 +111,14 @@ impl Args {
     ///
     /// # Errors
     ///
-    /// Returns [`CliError::Usage`] for an unknown command, a malformed option,
-    /// a duplicate option, a missing value, or an over-long value.
+    /// Returns [`CliError::Usage`] for an unknown command or option, a
+    /// duplicate option, a missing value, or an over-long value.
     ///
     /// # Examples
     ///
     /// ```text
     /// Args::parse(["normalize", "--lanes", "lanes.toml"])
-    ///     .map(|args| args.option("lanes")) == Ok(Some("lanes.toml"))
+    ///     .map(|args| args.option(OptionName::Lanes)) == Ok(Some("lanes.toml"))
     /// ```
     pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Self, CliError> {
         let mut remaining = arguments;
@@ -81,12 +134,9 @@ impl Args {
                 .map_err(|_| CliError::Usage(USAGE))?;
             let name = option
                 .strip_prefix("--")
-                .ok_or(CliError::Usage(USAGE))?
-                .to_owned();
-            if !is_option_name(&name) {
-                return Err(CliError::Usage(USAGE));
-            }
-            if name == "fail-on-missing" {
+                .and_then(OptionName::parse)
+                .ok_or(CliError::Usage(USAGE))?;
+            if name == OptionName::FailOnMissing {
                 insert(&mut options, name, "true".to_owned())?;
                 continue;
             }
@@ -94,12 +144,7 @@ impl Args {
                 .next()
                 .and_then(|value| value.into_string().ok())
                 .ok_or(CliError::Usage(USAGE))?;
-            if value.is_empty()
-                || value.len() > MAX_OPTION_VALUE
-                || value.chars().any(char::is_control)
-            {
-                return Err(CliError::Usage(USAGE));
-            }
+            validate_value(&value)?;
             insert(&mut options, name, value)?;
         }
         Ok(Self { command, options })
@@ -107,8 +152,8 @@ impl Args {
 
     /// Return one option value.
     #[must_use]
-    pub fn option(&self, name: &str) -> Option<&str> {
-        self.options.get(name).map(String::as_str)
+    pub fn option(&self, name: OptionName) -> Option<&str> {
+        self.options.get(&name).map(String::as_str)
     }
 
     /// Return one required option value.
@@ -116,14 +161,14 @@ impl Args {
     /// # Errors
     ///
     /// Returns [`CliError::Usage`] when the option is absent.
-    pub fn require(&self, name: &'static str) -> Result<&str, CliError> {
+    pub fn require(&self, name: OptionName) -> Result<&str, CliError> {
         self.option(name).ok_or(CliError::Usage(USAGE))
     }
 
     /// Report whether a flag is present.
     #[must_use]
-    pub fn flag(&self, name: &str) -> bool {
-        self.options.contains_key(name)
+    pub fn flag(&self, name: OptionName) -> bool {
+        self.options.contains_key(&name)
     }
 
     /// Reject any option the subcommand does not understand.
@@ -132,36 +177,42 @@ impl Args {
     ///
     /// Returns [`CliError::Usage`] when an unexpected option is present, so a
     /// workflow typo cannot be silently ignored.
-    pub fn only(&self, allowed: &[&str]) -> Result<(), CliError> {
-        if self
-            .options
-            .keys()
-            .all(|key| allowed.contains(&key.as_str()))
-        {
+    pub fn only(&self, allowed: &[OptionName]) -> Result<(), CliError> {
+        if self.options.keys().all(|key| allowed.contains(key)) {
             return Ok(());
         }
         Err(CliError::Usage(USAGE))
     }
 }
 
+/// Validate one option value.
+fn validate_value(value: &str) -> Result<(), CliError> {
+    if value.is_empty() {
+        return Err(CliError::Usage(USAGE));
+    }
+    if value.len() > MAX_OPTION_VALUE {
+        return Err(CliError::Usage(USAGE));
+    }
+    if value.chars().any(char::is_control) {
+        return Err(CliError::Usage(USAGE));
+    }
+    Ok(())
+}
+
 /// Insert one option, rejecting a duplicate and an excessive count.
 fn insert(
-    options: &mut BTreeMap<String, String>,
-    name: String,
+    options: &mut BTreeMap<OptionName, String>,
+    name: OptionName,
     value: String,
 ) -> Result<(), CliError> {
-    if options.len() >= MAX_OPTIONS || options.contains_key(&name) {
+    if options.len() >= MAX_OPTIONS {
+        return Err(CliError::Usage(USAGE));
+    }
+    if options.contains_key(&name) {
         return Err(CliError::Usage(USAGE));
     }
     options.insert(name, value);
     Ok(())
-}
-
-/// Report whether `name` is a bounded option name.
-fn is_option_name(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 32
-        && name.chars().all(|ch| ch.is_ascii_lowercase() || ch == '-')
 }
 
 #[cfg(test)]
@@ -179,19 +230,27 @@ mod tests {
     fn a_normalize_invocation_parses() {
         let args = parse(&["normalize", "--lanes", "lanes.toml"]).expect("must parse");
         assert_eq!(args.command, Command::Normalize);
-        assert_eq!(args.option("lanes"), Some("lanes.toml"));
+        assert_eq!(args.option(OptionName::Lanes), Some("lanes.toml"));
     }
 
     #[test]
     fn the_flag_needs_no_value() {
         let args = parse(&["health", "--records", "records.jsonl", "--fail-on-missing"])
             .expect("must parse");
-        assert!(args.flag("fail-on-missing"));
+        assert!(args.flag(OptionName::FailOnMissing));
     }
 
     #[test]
     fn an_unknown_command_is_a_usage_error() {
         assert!(matches!(parse(&["publish"]), Err(CliError::Usage(_))));
+    }
+
+    #[test]
+    fn an_unknown_option_is_a_usage_error() {
+        assert!(matches!(
+            parse(&["missing", "--records", "a", "--unknown", "b"]),
+            Err(CliError::Usage(_))
+        ));
     }
 
     #[test]
@@ -221,8 +280,11 @@ mod tests {
 
     #[test]
     fn an_unexpected_option_is_rejected_by_the_command() {
-        let args = parse(&["missing", "--records", "a", "--other", "b"]).expect("must parse");
-        assert!(args.only(&["records"]).is_err());
-        assert!(args.only(&["records", "other"]).is_ok());
+        let args = parse(&["missing", "--records", "a", "--window", "7d"]).expect("must parse");
+        assert!(args.only(&[OptionName::Records]).is_err());
+        assert!(
+            args.only(&[OptionName::Records, OptionName::Window])
+                .is_ok()
+        );
     }
 }

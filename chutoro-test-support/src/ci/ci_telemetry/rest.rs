@@ -116,30 +116,10 @@ impl Run {
 
     /// Validate the run's bounded fields.
     fn validate(&self) -> Result<(), RestError> {
-        if self.id == 0 || self.run_attempt == 0 {
-            return Err(RestError::InvalidRun("id or run_attempt"));
-        }
-        if !is_display_name(&self.name) {
-            return Err(RestError::InvalidRun("name"));
-        }
-        if self.event.chars().count() > MAX_FIELD_CHARS {
-            return Err(RestError::InvalidRun("event"));
-        }
-        if Event::parse(&self.event).is_none() {
-            return Err(RestError::UnsupportedEvent(self.event.clone()));
-        }
-        if !is_status(&self.status) {
-            return Err(RestError::InvalidRun("status"));
-        }
-        if let Some(conclusion) = &self.conclusion
-            && !is_conclusion(conclusion)
-        {
-            return Err(RestError::InvalidRun("conclusion"));
-        }
-        if self.created_at.is_empty() || self.created_at.chars().count() > MAX_FIELD_CHARS {
-            return Err(RestError::InvalidRun("created_at"));
-        }
-        Ok(())
+        validate_run_identity(self)?;
+        validate_run_event(self)?;
+        validate_run_status(self)?;
+        validate_run_timestamp(self)
     }
 
     /// Return the run's event in the closed vocabulary.
@@ -155,34 +135,124 @@ impl Run {
 impl Job {
     /// Validate the job's bounded fields.
     fn validate(&self) -> Result<(), RestError> {
-        if self.id == 0 || self.run_attempt == 0 {
-            return Err(RestError::InvalidJob("id or run_attempt"));
-        }
-        if !is_identifier(&self.name) && !is_matrix_name(&self.name) {
-            return Err(RestError::InvalidJob("name"));
-        }
-        if !is_status(&self.status) {
-            return Err(RestError::InvalidJob("status"));
-        }
-        if let Some(conclusion) = &self.conclusion
-            && !is_conclusion(conclusion)
-        {
-            return Err(RestError::InvalidJob("conclusion"));
-        }
-        if self.labels.len() > MAX_LABELS || !self.labels.iter().all(|label| is_runner_label(label))
-        {
+        validate_job_identity(self)?;
+        validate_job_name(self)?;
+        validate_job_status(self)?;
+        validate_job_labels(self)?;
+        validate_job_timestamps(self)
+    }
+}
+
+/// Validate the run's identifiers and display name.
+fn validate_run_identity(run: &Run) -> Result<(), RestError> {
+    if run.id == 0 {
+        return Err(RestError::InvalidRun("id"));
+    }
+    if run.run_attempt == 0 {
+        return Err(RestError::InvalidRun("run_attempt"));
+    }
+    if is_display_name(&run.name) {
+        return Ok(());
+    }
+    Err(RestError::InvalidRun("name"))
+}
+
+/// Validate the run's event against the closed vocabulary.
+fn validate_run_event(run: &Run) -> Result<(), RestError> {
+    if run.event.chars().count() > MAX_FIELD_CHARS {
+        return Err(RestError::InvalidRun("event"));
+    }
+    if Event::parse(&run.event).is_none() {
+        return Err(RestError::UnsupportedEvent(run.event.clone()));
+    }
+    Ok(())
+}
+
+/// Validate the run's status and conclusion.
+fn validate_run_status(run: &Run) -> Result<(), RestError> {
+    if !is_status(&run.status) {
+        return Err(RestError::InvalidRun("status"));
+    }
+    let Some(conclusion) = &run.conclusion else {
+        return Ok(());
+    };
+    if is_conclusion(conclusion) {
+        return Ok(());
+    }
+    Err(RestError::InvalidRun("conclusion"))
+}
+
+/// Validate the run's creation timestamp.
+fn validate_run_timestamp(run: &Run) -> Result<(), RestError> {
+    if run.created_at.is_empty() {
+        return Err(RestError::InvalidRun("created_at"));
+    }
+    if run.created_at.chars().count() > MAX_FIELD_CHARS {
+        return Err(RestError::InvalidRun("created_at"));
+    }
+    Ok(())
+}
+
+/// Validate the job's identifiers.
+const fn validate_job_identity(job: &Job) -> Result<(), RestError> {
+    if job.id == 0 {
+        return Err(RestError::InvalidJob("id"));
+    }
+    if job.run_attempt == 0 {
+        return Err(RestError::InvalidJob("run_attempt"));
+    }
+    Ok(())
+}
+
+/// Validate the job's reported name, plain or matrix-expanded.
+fn validate_job_name(job: &Job) -> Result<(), RestError> {
+    if is_identifier(&job.name) {
+        return Ok(());
+    }
+    if is_matrix_name(&job.name) {
+        return Ok(());
+    }
+    Err(RestError::InvalidJob("name"))
+}
+
+/// Validate the job's status and conclusion.
+fn validate_job_status(job: &Job) -> Result<(), RestError> {
+    if !is_status(&job.status) {
+        return Err(RestError::InvalidJob("status"));
+    }
+    let Some(conclusion) = &job.conclusion else {
+        return Ok(());
+    };
+    if is_conclusion(conclusion) {
+        return Ok(());
+    }
+    Err(RestError::InvalidJob("conclusion"))
+}
+
+/// Validate the job's requested runner labels.
+fn validate_job_labels(job: &Job) -> Result<(), RestError> {
+    if job.labels.len() > MAX_LABELS {
+        return Err(RestError::InvalidJob("labels"));
+    }
+    for label in &job.labels {
+        if !is_runner_label(label) {
             return Err(RestError::InvalidJob("labels"));
         }
-        for timestamp in [&self.created_at, &self.started_at, &self.completed_at]
-            .into_iter()
-            .flatten()
-        {
-            if timestamp.chars().count() > MAX_FIELD_CHARS {
-                return Err(RestError::InvalidJob("timestamp"));
-            }
-        }
-        Ok(())
     }
+    Ok(())
+}
+
+/// Validate the job's optional timestamps.
+fn validate_job_timestamps(job: &Job) -> Result<(), RestError> {
+    for timestamp in [&job.created_at, &job.started_at, &job.completed_at]
+        .into_iter()
+        .flatten()
+    {
+        if timestamp.chars().count() > MAX_FIELD_CHARS {
+            return Err(RestError::InvalidJob("timestamp"));
+        }
+    }
+    Ok(())
 }
 
 /// Parse one or more concatenated jobs pages, as `gh api --paginate` emits.
@@ -211,15 +281,21 @@ pub fn parse_jobs_pages(input: &str) -> Result<Vec<Job>, RestError> {
             return Err(RestError::TooManyPages);
         }
         let page = parsed_page.map_err(|_| RestError::NotJson)?;
-        for job in page.jobs {
-            job.validate()?;
-            jobs.push(job);
-            if jobs.len() > MAX_JOBS {
-                return Err(RestError::TooManyPages);
-            }
-        }
+        extend_jobs(&mut jobs, page.jobs)?;
     }
     Ok(jobs)
+}
+
+/// Validate and append one page's jobs, enforcing the total bound.
+fn extend_jobs(jobs: &mut Vec<Job>, page: Vec<Job>) -> Result<(), RestError> {
+    for job in page {
+        job.validate()?;
+        jobs.push(job);
+        if jobs.len() > MAX_JOBS {
+            return Err(RestError::TooManyPages);
+        }
+    }
+    Ok(())
 }
 
 /// Report whether `value` is a bounded GitHub status token.

@@ -215,35 +215,53 @@ fn instances<'a>(workflow: &'a Workflow, jobs: &'a [Job]) -> Vec<Instance<'a>> {
 
 /// Match one REST job name to a lane and its matrix value.
 fn match_lane<'a>(workflow: &'a Workflow, job: &'a Job) -> Option<Instance<'a>> {
-    for lane in &workflow.lane {
-        if job.name == lane.job {
-            if lane.matrix_axis.is_none() {
-                return Some(Instance {
-                    lane,
-                    job,
-                    matrix_value: "none".to_owned(),
-                });
-            }
-            continue;
-        }
-        let Some((prefix, rest)) = job.name.split_once(" (") else {
-            continue;
-        };
-        if prefix != lane.job || lane.matrix_axis.is_none() {
-            continue;
-        }
-        let Some(value) = rest.strip_suffix(')') else {
-            continue;
-        };
-        if super::schema::is_identifier(value) && !value.contains(',') {
-            return Some(Instance {
-                lane,
-                job,
-                matrix_value: value.to_owned(),
-            });
-        }
+    let (prefix, matrix) = split_matrix_name(&job.name);
+    workflow
+        .lane
+        .iter()
+        .find_map(|lane| match_lane_entry(lane, job, prefix, matrix))
+}
+
+/// Split a reported job name into its base name and optional matrix value.
+fn split_matrix_name(name: &str) -> (&str, Option<&str>) {
+    let Some((prefix, rest)) = name.split_once(" (") else {
+        return (name, None);
+    };
+    rest.strip_suffix(')')
+        .map_or((name, None), |value| (prefix, Some(value)))
+}
+
+/// Match one lane definition against a split job name.
+fn match_lane_entry<'a>(
+    lane: &'a Lane,
+    job: &'a Job,
+    prefix: &str,
+    matrix: Option<&str>,
+) -> Option<Instance<'a>> {
+    if lane.job != prefix {
+        return None;
     }
-    None
+    match (lane.matrix_axis.is_some(), matrix) {
+        (false, None) => Some(Instance {
+            lane,
+            job,
+            matrix_value: "none".to_owned(),
+        }),
+        (true, Some(value)) if is_matrix_value(value) => Some(Instance {
+            lane,
+            job,
+            matrix_value: value.to_owned(),
+        }),
+        _ => None,
+    }
+}
+
+/// Report whether a matrix value is a single bounded identifier.
+fn is_matrix_value(value: &str) -> bool {
+    if !super::schema::is_identifier(value) {
+        return false;
+    }
+    !value.contains(',')
 }
 
 impl Candidates {

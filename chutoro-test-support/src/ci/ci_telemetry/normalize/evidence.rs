@@ -92,11 +92,21 @@ fn validate_disk(lane: &Lane, record: &LaneRecord, problems: &mut Vec<String>) {
         problems.push("the record disk checkpoints disagree with the inventory".to_owned());
         return;
     }
+    check_required_checkpoints(lane, record, problems);
+    check_undeclared_checkpoints(lane, record, problems);
+}
+
+/// Report a declared checkpoint the record did not take.
+fn check_required_checkpoints(lane: &Lane, record: &LaneRecord, problems: &mut Vec<String>) {
     for checkpoint in &lane.disk_checkpoints {
         if !record.disk.contains_key(checkpoint) {
             problems.push("the record is missing a declared disk checkpoint".to_owned());
         }
     }
+}
+
+/// Report a recorded checkpoint the inventory did not declare.
+fn check_undeclared_checkpoints(lane: &Lane, record: &LaneRecord, problems: &mut Vec<String>) {
     for checkpoint in record.disk.keys() {
         if !lane.disk_checkpoints.contains(checkpoint) {
             problems.push("the record has an undeclared disk checkpoint".to_owned());

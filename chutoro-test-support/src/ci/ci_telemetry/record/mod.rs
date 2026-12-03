@@ -250,35 +250,40 @@ impl LaneRecord {
 
     /// Validate the identifier-shaped fields.
     fn validate_identity_values(&self) -> Result<(), RecordError> {
-        if !is_identifier(&self.workflow) {
-            return Err(RecordError::InvalidValue("workflow".to_owned()));
-        }
-        if !is_identifier(&self.job) {
-            return Err(RecordError::InvalidValue("job".to_owned()));
-        }
-        for (name, value) in [
-            ("matrix_axis", &self.matrix_axis),
-            ("matrix_value", &self.matrix_value),
-        ] {
-            if !is_identifier(value) {
-                return Err(RecordError::InvalidValue(name.to_owned()));
-            }
-        }
-        if self.matrix_axis == "none" && self.matrix_value != "none" {
-            return Err(RecordError::Inconsistent(
-                "a non-matrix lane must use none for its matrix value",
-            ));
-        }
-        if self.matrix_axis != "none" && self.matrix_value == "none" {
-            return Err(RecordError::Inconsistent(
-                "a matrix lane must name its matrix value",
-            ));
-        }
-        Ok(())
+        validate_identifier("workflow", &self.workflow)?;
+        validate_identifier("job", &self.job)?;
+        validate_identifier("matrix_axis", &self.matrix_axis)?;
+        validate_identifier("matrix_value", &self.matrix_value)?;
+        validate_matrix_pair(&self.matrix_axis, &self.matrix_value)
     }
 }
 
-/// Register a disk checkpoint label, rejecting one over the bound.
+/// Validate one identifier-shaped field.
+fn validate_identifier(name: &'static str, value: &str) -> Result<(), RecordError> {
+    if is_identifier(value) {
+        return Ok(());
+    }
+    Err(RecordError::InvalidValue(name.to_owned()))
+}
+
+/// Validate that the matrix axis and value agree about being absent.
+fn validate_matrix_pair(axis: &str, value: &str) -> Result<(), RecordError> {
+    if axis == "none" {
+        if value == "none" {
+            return Ok(());
+        }
+        return Err(RecordError::Inconsistent(
+            "a non-matrix lane must use none for its matrix value",
+        ));
+    }
+    if value == "none" {
+        return Err(RecordError::Inconsistent(
+            "a matrix lane must name its matrix value",
+        ));
+    }
+    Ok(())
+}
+
 mod fields;
 
 pub use fields::{LenientIdentity, lenient_identity};

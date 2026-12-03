@@ -2,6 +2,25 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Generate a `parse` method from a table of stable spellings.
+///
+/// The four cache enumerations have the same parsing shape, so the table is
+/// written once in the macro body and each type supplies only its spellings.
+macro_rules! string_enum {
+    ($type:ty, { $($name:literal => $variant:ident),+ $(,)? }) => {
+        impl $type {
+            /// Parse the stable record spelling.
+            #[must_use]
+            pub fn parse(value: &str) -> Option<Self> {
+                match value {
+                    $($name => Some(Self::$variant),)+
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
 /// The kind of cache a lane restores.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CacheKind {
@@ -17,6 +36,12 @@ pub enum CacheKind {
     Archive,
 }
 
+string_enum!(CacheKind, {
+    "none" => None,
+    "sccache" => Sccache,
+    "archive" => Archive,
+});
+
 impl CacheKind {
     /// Return the stable record spelling of this kind.
     #[must_use]
@@ -25,17 +50,6 @@ impl CacheKind {
             Self::None => "none",
             Self::Sccache => "sccache",
             Self::Archive => "archive",
-        }
-    }
-
-    /// Parse the stable record spelling of a kind.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "none" => Some(Self::None),
-            "sccache" => Some(Self::Sccache),
-            "archive" => Some(Self::Archive),
-            _ => None,
         }
     }
 }
@@ -60,6 +74,14 @@ pub enum CacheRestore {
     Failed,
 }
 
+string_enum!(CacheRestore, {
+    "not-applicable" => NotApplicable,
+    "exact-hit" => ExactHit,
+    "prefix-hit" => PrefixHit,
+    "miss" => Miss,
+    "failed" => Failed,
+});
+
 impl CacheRestore {
     /// Return the stable record spelling of this outcome.
     #[must_use]
@@ -70,19 +92,6 @@ impl CacheRestore {
             Self::PrefixHit => "prefix-hit",
             Self::Miss => "miss",
             Self::Failed => "failed",
-        }
-    }
-
-    /// Parse the stable record spelling of an outcome.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "not-applicable" => Some(Self::NotApplicable),
-            "exact-hit" => Some(Self::ExactHit),
-            "prefix-hit" => Some(Self::PrefixHit),
-            "miss" => Some(Self::Miss),
-            "failed" => Some(Self::Failed),
-            _ => None,
         }
     }
 
@@ -113,6 +122,14 @@ pub enum CacheReset {
     Skipped,
 }
 
+string_enum!(CacheReset, {
+    "not-applicable" => NotApplicable,
+    "success" => Success,
+    "failure" => Failure,
+    "cancelled" => Cancelled,
+    "skipped" => Skipped,
+});
+
 impl CacheReset {
     /// Return the stable record spelling of this outcome.
     #[must_use]
@@ -123,19 +140,6 @@ impl CacheReset {
             Self::Failure => "failure",
             Self::Cancelled => "cancelled",
             Self::Skipped => "skipped",
-        }
-    }
-
-    /// Parse the stable record spelling of an outcome.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "not-applicable" => Some(Self::NotApplicable),
-            "success" => Some(Self::Success),
-            "failure" => Some(Self::Failure),
-            "cancelled" => Some(Self::Cancelled),
-            "skipped" => Some(Self::Skipped),
-            _ => None,
         }
     }
 }
@@ -154,6 +158,12 @@ pub enum SccacheStatus {
     Unavailable,
 }
 
+string_enum!(SccacheStatus, {
+    "not-applicable" => NotApplicable,
+    "ok" => Ok,
+    "unavailable" => Unavailable,
+});
+
 impl SccacheStatus {
     /// Return the stable record spelling of this status.
     #[must_use]
@@ -162,17 +172,6 @@ impl SccacheStatus {
             Self::NotApplicable => "not-applicable",
             Self::Ok => "ok",
             Self::Unavailable => "unavailable",
-        }
-    }
-
-    /// Parse the stable record spelling of a status.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "not-applicable" => Some(Self::NotApplicable),
-            "ok" => Some(Self::Ok),
-            "unavailable" => Some(Self::Unavailable),
-            _ => None,
         }
     }
 }

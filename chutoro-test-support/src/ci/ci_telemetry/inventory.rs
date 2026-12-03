@@ -146,43 +146,39 @@ impl Inventory {
 
     /// Validate the document's bounds and uniqueness.
     fn validate(&self) -> Result<(), InventoryError> {
+        self.validate_header()?;
+        self.validate_workflows()
+    }
+
+    /// Validate the schema version and the workflow count bounds.
+    fn validate_header(&self) -> Result<(), InventoryError> {
         if self.schema_version != SCHEMA_VERSION {
             return Err(InventoryError::SchemaVersion {
                 found: self.schema_version,
                 expected: SCHEMA_VERSION,
             });
         }
-        let lane_count = self
+        let lane_count: usize = self
             .workflow
             .iter()
             .map(|workflow| workflow.lane.len())
             .sum();
-        if self.workflow.is_empty() || lane_count == 0 {
+        if lane_count == 0 {
             return Err(InventoryError::Empty);
         }
         if lane_count > 64 {
             return Err(InventoryError::TooManyLanes(lane_count));
         }
+        Ok(())
+    }
 
+    /// Validate each workflow and every lane it declares.
+    fn validate_workflows(&self) -> Result<(), InventoryError> {
         let mut files = Vec::new();
         let mut names = Vec::new();
         let mut coordinates = Vec::new();
         for workflow in &self.workflow {
-            if !is_workflow_file(&workflow.file) {
-                return Err(InventoryError::WorkflowFile(workflow.file.clone()));
-            }
-            if !is_display_name(&workflow.name) {
-                return Err(InventoryError::WorkflowName(workflow.name.clone()));
-            }
-            if files.contains(&workflow.file) {
-                return Err(InventoryError::DuplicateWorkflowFile(workflow.file.clone()));
-            }
-            if names.contains(&workflow.name) {
-                return Err(InventoryError::DuplicateWorkflowName(workflow.name.clone()));
-            }
-            files.push(workflow.file.clone());
-            names.push(workflow.name.clone());
-
+            register_workflow(workflow, &mut files, &mut names)?;
             for lane in &workflow.lane {
                 validate_lane(workflow, lane, &mut coordinates)?;
             }
@@ -213,37 +209,101 @@ impl Inventory {
     }
 }
 
+/// Validate one workflow's names and record them for duplicate detection.
+fn register_workflow(
+    workflow: &Workflow,
+    files: &mut Vec<String>,
+    names: &mut Vec<String>,
+) -> Result<(), InventoryError> {
+    if !is_workflow_file(&workflow.file) {
+        return Err(InventoryError::WorkflowFile(workflow.file.clone()));
+    }
+    if !is_display_name(&workflow.name) {
+        return Err(InventoryError::WorkflowName(workflow.name.clone()));
+    }
+    if files.contains(&workflow.file) {
+        return Err(InventoryError::DuplicateWorkflowFile(workflow.file.clone()));
+    }
+    if names.contains(&workflow.name) {
+        return Err(InventoryError::DuplicateWorkflowName(workflow.name.clone()));
+    }
+    files.push(workflow.file.clone());
+    names.push(workflow.name.clone());
+    Ok(())
+}
+
 /// Validate one lane and record its coordinate for duplicate detection.
 fn validate_lane(
     workflow: &Workflow,
     lane: &Lane,
     coordinates: &mut Vec<(String, String)>,
 ) -> Result<(), InventoryError> {
-    if !is_identifier(&lane.job) {
-        return Err(InventoryError::Job(lane.job.clone()));
+    validate_job(lane)?;
+    validate_matrix_axis(lane)?;
+    validate_disk_checkpoints(lane)?;
+    register_coordinate(workflow, lane, coordinates)
+}
+
+/// Validate the lane's job identifier.
+fn validate_job(lane: &Lane) -> Result<(), InventoryError> {
+    if is_identifier(&lane.job) {
+        return Ok(());
     }
-    if let Some(axis) = &lane.matrix_axis
-        && (axis == "none" || !is_identifier(axis))
-    {
+    Err(InventoryError::Job(lane.job.clone()))
+}
+
+/// Validate the optional matrix axis.
+fn validate_matrix_axis(lane: &Lane) -> Result<(), InventoryError> {
+    let Some(axis) = &lane.matrix_axis else {
+        return Ok(());
+    };
+    if axis == "none" {
         return Err(InventoryError::MatrixAxis(axis.clone()));
     }
+    if !is_identifier(axis) {
+        return Err(InventoryError::MatrixAxis(axis.clone()));
+    }
+    Ok(())
+}
+
+/// Validate the disk checkpoints: bounded, unique, and not the sentinel.
+fn validate_disk_checkpoints(lane: &Lane) -> Result<(), InventoryError> {
     if lane.disk_checkpoints.len() > MAX_DISK_CHECKPOINTS {
         return Err(InventoryError::DiskCheckpoint(format!(
             "{} checkpoints",
             lane.disk_checkpoints.len()
         )));
     }
-    let mut checkpoints = Vec::new();
+    let mut seen = Vec::new();
     for checkpoint in &lane.disk_checkpoints {
-        if !is_identifier(checkpoint)
-            || checkpoint.chars().count() > MAX_FIELD_CHARS
-            || checkpoint == "none"
-            || checkpoints.contains(checkpoint)
-        {
+        if !is_bounded_checkpoint(checkpoint) {
             return Err(InventoryError::DiskCheckpoint(checkpoint.clone()));
         }
-        checkpoints.push(checkpoint.clone());
+        if checkpoint == "none" {
+            return Err(InventoryError::DiskCheckpoint(checkpoint.clone()));
+        }
+        if seen.contains(checkpoint) {
+            return Err(InventoryError::DiskCheckpoint(checkpoint.clone()));
+        }
+        seen.push(checkpoint.clone());
     }
+    Ok(())
+}
+
+/// Report whether a checkpoint is an identifier within the field bound.
+fn is_bounded_checkpoint(value: &str) -> bool {
+    if !is_identifier(value) {
+        return false;
+    }
+    value.chars().count() <= MAX_FIELD_CHARS
+}
+
+/// Record the lane coordinate, rejecting a duplicate.
+fn register_coordinate(
+    workflow: &Workflow,
+    lane: &Lane,
+    coordinates: &mut Vec<(String, String)>,
+) -> Result<(), InventoryError> {
     let coordinate = (workflow.file.clone(), lane.job.clone());
     if coordinates.contains(&coordinate) {
         return Err(InventoryError::DuplicateLane {

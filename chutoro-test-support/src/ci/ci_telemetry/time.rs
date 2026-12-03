@@ -23,93 +23,189 @@
 /// assert_eq!(parse_rfc3339_utc("2026-12-03T12:34:56.250Z"), Some(1_796_301_296));
 /// assert_eq!(parse_rfc3339_utc("2026-12-03 12:34:56"), None);
 /// ```
+#[must_use]
 pub fn parse_rfc3339_utc(input: &str) -> Option<i64> {
-    let bytes = input.as_bytes();
-    let mut index = 0usize;
-    let year = read_number(bytes, &mut index, 4)?;
-    expect(bytes, &mut index, b'-')?;
-    let month = read_number(bytes, &mut index, 2)?;
-    expect(bytes, &mut index, b'-')?;
-    let day = read_number(bytes, &mut index, 2)?;
-    expect(bytes, &mut index, b'T')?;
-    let hour = read_number(bytes, &mut index, 2)?;
-    expect(bytes, &mut index, b':')?;
-    let minute = read_number(bytes, &mut index, 2)?;
-    expect(bytes, &mut index, b':')?;
-    let second = read_number(bytes, &mut index, 2)?;
+    let mut cursor = Cursor::new(input);
+    let (year, month, day) = cursor.read_date()?;
+    let (hour, minute, second) = cursor.read_time()?;
+    cursor.expect(b'Z')?;
+    if !cursor.is_at_end() {
+        return None;
+    }
+    let time = CivilTime {
+        year,
+        month,
+        day,
+        hour,
+        minute,
+        second,
+    };
+    if !is_valid_date(&time) {
+        return None;
+    }
+    if !is_valid_time(&time) {
+        return None;
+    }
+    seconds_since_epoch(&time)
+}
 
-    if bytes.get(index) == Some(&b'.') {
-        index += 1;
-        let start = index;
-        while bytes.get(index).is_some_and(u8::is_ascii_digit) {
-            index += 1;
+/// One parsed calendar date and time of day.
+struct CivilTime {
+    /// Calendar year.
+    year: i64,
+    /// Calendar month, 1 to 12.
+    month: i64,
+    /// Day of month.
+    day: i64,
+    /// Hour of day.
+    hour: i64,
+    /// Minute of hour.
+    minute: i64,
+    /// Second of minute.
+    second: i64,
+}
+
+/// A byte cursor over one timestamp.
+struct Cursor<'a> {
+    /// The input bytes.
+    bytes: &'a [u8],
+    /// The current offset.
+    index: usize,
+}
+
+impl<'a> Cursor<'a> {
+    /// Start at the first byte.
+    const fn new(input: &'a str) -> Self {
+        Self {
+            bytes: input.as_bytes(),
+            index: 0,
         }
-        let digits = index.checked_sub(start)?;
-        if digits == 0 || digits > 9 {
+    }
+
+    /// Read `YYYY-MM-DDT`.
+    fn read_date(&mut self) -> Option<(i64, i64, i64)> {
+        let year = self.read_number(4)?;
+        self.expect(b'-')?;
+        let month = self.read_number(2)?;
+        self.expect(b'-')?;
+        let day = self.read_number(2)?;
+        self.expect(b'T')?;
+        Some((year, month, day))
+    }
+
+    /// Read `HH:MM:SS` and an optional fractional second.
+    fn read_time(&mut self) -> Option<(i64, i64, i64)> {
+        let hour = self.read_number(2)?;
+        self.expect(b':')?;
+        let minute = self.read_number(2)?;
+        self.expect(b':')?;
+        let second = self.read_number(2)?;
+        self.skip_fraction()?;
+        Some((hour, minute, second))
+    }
+
+    /// Read a fixed-width decimal field, rejecting a short field.
+    fn read_number(&mut self, width: usize) -> Option<i64> {
+        let mut value = 0i64;
+        for _ in 0..width {
+            let digit = self.byte()?.checked_sub(b'0')?;
+            if digit > 9 {
+                return None;
+            }
+            value = value.checked_mul(10)?.checked_add(i64::from(digit))?;
+            self.index += 1;
+        }
+        Some(value)
+    }
+
+    /// Consume one expected separator byte.
+    fn expect(&mut self, expected: u8) -> Option<()> {
+        if self.byte() != Some(expected) {
             return None;
         }
+        self.index += 1;
+        Some(())
     }
 
-    expect(bytes, &mut index, b'Z')?;
-    if index != bytes.len() {
-        return None;
-    }
-
-    if !(1..=12).contains(&month)
-        || day == 0
-        || day > days_in_month(year, month)
-        || hour > 23
-        || minute > 59
-        || second > 59
-    {
-        return None;
-    }
-
-    let days = days_from_civil(year, month, day);
-    let seconds = days
-        .checked_mul(86_400)?
-        .checked_add(hour * 3_600)?
-        .checked_add(minute * 60)?
-        .checked_add(second)?;
-    Some(seconds)
-}
-
-/// Read a fixed-width decimal field, rejecting a short field.
-fn read_number(bytes: &[u8], index: &mut usize, width: usize) -> Option<i64> {
-    let mut value = 0i64;
-    for _ in 0..width {
-        let digit = bytes.get(*index)?.checked_sub(b'0')?;
-        if digit > 9 {
+    /// Consume an optional fractional second, rejecting an empty or long one.
+    fn skip_fraction(&mut self) -> Option<()> {
+        if self.byte() != Some(b'.') {
+            return Some(());
+        }
+        self.index += 1;
+        let start = self.index;
+        while self.byte().is_some_and(|byte| byte.is_ascii_digit()) {
+            self.index += 1;
+        }
+        let digits = self.index.checked_sub(start)?;
+        if digits == 0 {
             return None;
         }
-        value = value.checked_mul(10)?.checked_add(i64::from(digit))?;
-        *index += 1;
+        if digits > 9 {
+            return None;
+        }
+        Some(())
     }
-    Some(value)
+
+    /// Return the current byte.
+    fn byte(&self) -> Option<u8> {
+        self.bytes.get(self.index).copied()
+    }
+
+    /// Report whether the cursor consumed every byte.
+    const fn is_at_end(&self) -> bool {
+        self.index == self.bytes.len()
+    }
 }
 
-/// Consume one expected separator byte.
-fn expect(bytes: &[u8], index: &mut usize, expected: u8) -> Option<()> {
-    if bytes.get(*index) != Some(&expected) {
-        return None;
+/// Report whether the fields form a real calendar date.
+fn is_valid_date(time: &CivilTime) -> bool {
+    if !(1..=12).contains(&time.month) {
+        return false;
     }
-    *index += 1;
-    Some(())
+    if time.day < 1 {
+        return false;
+    }
+    time.day <= days_in_month(time)
 }
 
-/// Return the number of days in `month` of `year` in the Gregorian calendar.
-const fn days_in_month(year: i64, month: i64) -> i64 {
-    match month {
+/// Report whether the fields form a real time of day.
+fn is_valid_time(time: &CivilTime) -> bool {
+    if !(0..24).contains(&time.hour) {
+        return false;
+    }
+    if !(0..60).contains(&time.minute) {
+        return false;
+    }
+    (0..60).contains(&time.second)
+}
+
+/// Convert one valid timestamp into seconds since the epoch.
+fn seconds_since_epoch(time: &CivilTime) -> Option<i64> {
+    let days = days_from_civil(time);
+    let day_seconds = days.checked_mul(86_400)?;
+    let hour_seconds = time.hour.checked_mul(3_600)?;
+    let minute_seconds = time.minute.checked_mul(60)?;
+    day_seconds
+        .checked_add(hour_seconds)?
+        .checked_add(minute_seconds)?
+        .checked_add(time.second)
+}
+
+/// Return the number of days in the time's month.
+const fn days_in_month(time: &CivilTime) -> i64 {
+    match time.month {
         1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
         4 | 6 | 9 | 11 => 30,
-        2 if is_leap_year(year) => 29,
+        2 if is_leap_year(time) => 29,
         2 => 28,
         _ => 0,
     }
 }
 
-/// Report whether `year` is a Gregorian leap year.
-const fn is_leap_year(year: i64) -> bool {
+/// Report whether the time's year is a Gregorian leap year.
+const fn is_leap_year(time: &CivilTime) -> bool {
+    let year = time.year;
     year.rem_euclid(4) == 0 && (year.rem_euclid(100) != 0 || year.rem_euclid(400) == 0)
 }
 
@@ -119,12 +215,16 @@ const fn is_leap_year(year: i64) -> bool {
 /// `rem_euclid` are used deliberately: they have the floor semantics the
 /// algorithm assumes for negative years, and they keep the calculation out of
 /// the repository's ban on bare integer division.
-const fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
-    let adjusted_year = if month <= 2 { year - 1 } else { year };
+const fn days_from_civil(time: &CivilTime) -> i64 {
+    let adjusted_year = if time.month <= 2 {
+        time.year - 1
+    } else {
+        time.year
+    };
     let era = adjusted_year.div_euclid(400);
     let year_of_era = adjusted_year - era * 400;
-    let month_prime = (month + 9).rem_euclid(12);
-    let day_of_year = (153 * month_prime + 2).div_euclid(5) + day - 1;
+    let month_prime = (time.month + 9).rem_euclid(12);
+    let day_of_year = (153 * month_prime + 2).div_euclid(5) + time.day - 1;
     let day_of_era =
         year_of_era * 365 + year_of_era.div_euclid(4) - year_of_era.div_euclid(100) + day_of_year;
     era * 146_097 + day_of_era - 719_468

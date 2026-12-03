@@ -11,10 +11,20 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import typing as typ
 from pathlib import Path
 
 import pytest
 from ci_telemetry_support import RECORD_LINE, run_finalize
+
+
+class ArmCase(typ.NamedTuple):
+    """One event-arm case: the pull request fields and the expected arm."""
+
+    fork: str
+    author: str
+    actor: str
+    expected: str
 
 
 def test_the_lane_record_never_contains_a_cache_key(tmp_path: Path) -> None:
@@ -37,25 +47,23 @@ def test_the_lane_record_never_contains_a_cache_key(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("fork", "author", "actor", "expected"),
+    "case",
     [
-        ("false", "someone", "dependabot[bot]", "pull-request"),
-        ("false", "dependabot[bot]", "someone", "dependabot-fallback"),
-        ("true", "dependabot[bot]", "someone", "fork-fallback"),
+        ArmCase("false", "someone", "dependabot[bot]", "pull-request"),
+        ArmCase("false", "dependabot[bot]", "someone", "dependabot-fallback"),
+        ArmCase("true", "dependabot[bot]", "someone", "fork-fallback"),
     ],
 )
-def test_the_event_arm_ignores_the_actor(
-    tmp_path: Path, fork: str, author: str, actor: str, expected: str
-) -> None:
+def test_the_event_arm_ignores_the_actor(tmp_path: Path, case: ArmCase) -> None:
     """The actor changes when someone pushes; the author does not."""
     completed, record_path = run_finalize(
         tmp_path,
-        TELEMETRY_PR_FORK=fork,
-        TELEMETRY_PR_AUTHOR=author,
-        GITHUB_ACTOR=actor,
+        TELEMETRY_PR_FORK=case.fork,
+        TELEMETRY_PR_AUTHOR=case.author,
+        GITHUB_ACTOR=case.actor,
     )
     assert completed.returncode == 0, completed.stderr
-    assert f"event_arm={expected}" in record_path.read_text(encoding="utf-8")
+    assert f"event_arm={case.expected}" in record_path.read_text(encoding="utf-8")
 
 
 def test_a_missing_event_is_refused(tmp_path: Path) -> None:
