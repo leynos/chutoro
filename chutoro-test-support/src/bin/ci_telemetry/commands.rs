@@ -9,7 +9,7 @@
 
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chutoro_test_support::ci::ci_telemetry::health::Health;
@@ -68,9 +68,9 @@ fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
     let artifacts_path = args.require(OptionName::Artifacts)?;
     let output = args.require(OptionName::Output)?;
     let health_path = args.require(OptionName::Health)?;
-    if output == health_path {
+    if same_destination(output, health_path)? {
         // The health summary is written after the observations, so a shared
-        // path would silently replace the requested record file.
+        // destination would silently replace the requested record file.
         return Err(CliError::Usage(
             "the --output and --health paths must differ",
         ));
@@ -217,6 +217,40 @@ fn series_text(observations: &[&Observation]) -> String {
         .unwrap_or(());
     }
     text
+}
+
+/// Return whether two output paths name the same filesystem destination.
+///
+/// Existing files are compared after resolving symlinks. Paths that do not
+/// exist yet are made absolute and lexically normalised, so `results.jsonl`
+/// and `nested/../results.jsonl` compare equal.
+fn same_destination(left: &str, right: &str) -> Result<bool, CliError> {
+    let left_path = Path::new(left);
+    let right_path = Path::new(right);
+    if let (Ok(left_canon), Ok(right_canon)) = (
+        std::fs::canonicalize(left_path),
+        std::fs::canonicalize(right_path),
+    ) {
+        return Ok(left_canon == right_canon);
+    }
+    Ok(absolute_normalised(left_path)? == absolute_normalised(right_path)?)
+}
+
+/// Make one path absolute and remove `.` and `..` components.
+fn absolute_normalised(path: &Path) -> Result<PathBuf, CliError> {
+    let absolute =
+        std::path::absolute(path).map_err(|_| CliError::Input("an output path is invalid"))?;
+    let mut normalised = PathBuf::new();
+    for component in absolute.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                normalised.pop();
+            }
+            other => normalised.push(other.as_os_str()),
+        }
+    }
+    Ok(normalised)
 }
 
 /// Render one TSV cell, replacing delimiters so a hostile published value

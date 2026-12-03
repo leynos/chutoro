@@ -220,6 +220,18 @@ def _assert_collection_evidence(source_environment: str, collect_scripts: str) -
     assert "runs/$run_id/$attempt.jsonl" in collect_scripts, (
         "collection must write one file per attempt"
     )
+    assert "MAX_ARTEFACTS_PER_ATTEMPT" in collect_scripts, (
+        "collection must bound the artefact count"
+    )
+    assert "MAX_EXTRACTED_BYTES" in collect_scripts, (
+        "collection must bound the aggregate extracted bytes"
+    )
+    assert "du -sb" in collect_scripts, (
+        "collection must measure each extracted artefact"
+    )
+    assert 'rm -rf "$attempt_input"' in collect_scripts, (
+        "collection must release an attempt's extracted input"
+    )
 
 
 def _assert_publish_evidence(publish_scripts: str) -> None:

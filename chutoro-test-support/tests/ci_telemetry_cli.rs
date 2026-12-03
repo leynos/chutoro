@@ -81,10 +81,13 @@ fn missing_lists_an_invalid_record_and_fails() {
     assert!(text.contains("record-invalid"));
 }
 
-#[test]
-fn normalize_refuses_identical_output_destinations() {
+#[rstest]
+#[case::identical("results.jsonl")]
+#[case::equivalent("nested/../results.jsonl")]
+fn normalize_refuses_a_shared_output_destination(#[case] health_name: &str) {
     let fixture = Fixture::new().expect("fixture");
-    let shared = fixture.path_text("results.jsonl");
+    let output_path = fixture.path_text("results.jsonl");
+    let health_path = fixture.path_text(health_name);
     let output = run_binary(
         &[
             "normalize",
@@ -97,9 +100,9 @@ fn normalize_refuses_identical_output_destinations() {
             "--artifacts",
             &fixture.path_text("artifacts"),
             "--output",
-            &shared,
+            &output_path,
             "--health",
-            &shared,
+            &health_path,
         ],
         &[],
     )
@@ -107,7 +110,7 @@ fn normalize_refuses_identical_output_destinations() {
     assert_eq!(code(&output), 2);
     assert!(
         String::from_utf8_lossy(&output.stderr).contains("must differ"),
-        "a shared output path must be a usage error"
+        "a shared output destination must be a usage error"
     );
     assert!(
         !fixture.path("results.jsonl").exists(),

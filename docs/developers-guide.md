@@ -519,12 +519,18 @@ Both run on `ubuntu-latest`, so the collector never becomes a paid lane or a
 candidate for one.
 
 The collector checks out `github.event.repository.default_branch` and never the
-event head. It downloads lane artefacts with `gh run download` and hands them
-to the `ci_telemetry` binary, which reads only regular files with bounded
-prefix reads and never executes their content. Queue wait is computed from the
-REST job's `created_at` to `started_at`; duration is `started_at` to
-`completed_at`; conclusion and requested labels come from REST, which is
-authoritative for them.
+event head. It downloads each matching artefact through a byte-capped API
+stream, checks the compressed size, and extracts it with
+`scripts/ci-telemetry-extract.py`. That extractor refuses an archive with too
+many entries, more than 32 MiB of expanded data, a traversal path, or a
+symlink; the attempt also stops at 16 artefacts or 128 MiB of extracted data.
+An oversized or malformed artefact is skipped, so its lane reports missing
+rather than consuming the runner's disk, and each attempt's extracted input is
+released after normalization. The `ci_telemetry` binary then reads only regular
+files with bounded prefix reads and never executes their content. Queue wait is
+computed from the REST job's `created_at` to `started_at`; duration is
+`started_at` to `completed_at`; conclusion and requested labels come from REST,
+which is authoritative for them.
 
 Publication is idempotent per attempt: `runs/<run_id>/<attempt>.jsonl`,
 `health/<run_id>-<attempt>.json`, and `health/latest.json` are written to the

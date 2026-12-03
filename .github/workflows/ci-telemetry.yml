@@ -139,6 +139,8 @@ jobs:
           # A compressed artefact is bounded too: an oversized archive is
           # skipped before the extractor sees it, and the lane reports missing.
           MAX_ARCHIVE_BYTES: '67108864'
+          MAX_ARTEFACTS_PER_ATTEMPT: '16'
+          MAX_EXTRACTED_BYTES: '134217728'
         run: |
           set -euo pipefail
           bin="$GITHUB_WORKSPACE/target/debug/ci_telemetry"
@@ -166,12 +168,15 @@ jobs:
             for attempt in $attempts; do
               attempt_input="$input/attempt-$attempt"
               mkdir -p "$attempt_input/artifacts"
+              artefact_count=0
+              extracted_bytes=0
               gh api "repos/$REPOSITORY/actions/runs/$run_id/attempts/$attempt" \
                 > "$attempt_input/run.json"
               status="$(sed -n 's/.*"status":"\([^"]*\)".*/\1/p' \
                 "$attempt_input/run.json" | head -n 1)"
               if [[ "$status" != "completed" ]]; then
                 echo "ci-telemetry: attempt $attempt of run $run_id is not complete; deferring" >&2
+                rm -rf "$attempt_input"
                 continue
               fi
               created="$(sed -n 's/.*"created_at":"\([^"]*\)".*/\1/p' \
@@ -191,6 +196,10 @@ jobs:
                   | \"\(.id)\t\(.name)\"" > "$attempt_input/artefacts.tsv"
               while IFS=$'\t' read -r artifact_id artifact_name; do
                 [[ -n "$artifact_id" ]] || continue
+                if (( artefact_count >= MAX_ARTEFACTS_PER_ATTEMPT )); then
+                  echo "ci-telemetry: attempt $attempt of run $run_id has more artefacts than the bound; skipping the rest" >&2
+                  break
+                fi
                 archive="$attempt_input/$artifact_name.zip"
                 target="$attempt_input/artifacts/$artifact_name"
                 rm -rf "$target"
@@ -215,6 +224,14 @@ jobs:
                   rm -rf "$target"
                   continue
                 fi
+                extracted="$(du -sb "$target" | cut -f1)"
+                if (( extracted_bytes + extracted > MAX_EXTRACTED_BYTES )); then
+                  echo "ci-telemetry: extracted artefacts exceed the aggregate bound; skipping $artifact_name" >&2
+                  rm -rf "$target" "$archive"
+                  break
+                fi
+                extracted_bytes=$((extracted_bytes + extracted))
+                artefact_count=$((artefact_count + 1))
                 rm -f "$archive"
               done < "$attempt_input/artefacts.tsv"
 
@@ -231,6 +248,7 @@ jobs:
                 printf '%s\t%s\terror\n' "$run_id" "$attempt" \
                   >> "$out/reconciliation.txt"
                 failed=$((failed + 1))
+                rm -rf "$attempt_input"
                 continue
               fi
               if [[ "$enforce" == "true" ]]; then
@@ -248,6 +266,9 @@ jobs:
               printf '%s\t%s\t%s\n' "$run_id" "$attempt" "$ok" \
                 >> "$out/reconciliation.txt"
               collected=$((collected + 1))
+              # Release the extracted input before the next attempt; the
+              # collected record and health summary are all that remain.
+              rm -rf "$attempt_input"
             done
           done < "$source_dir/run-targets"
           echo "collected=$collected" >> "$GITHUB_OUTPUT"
