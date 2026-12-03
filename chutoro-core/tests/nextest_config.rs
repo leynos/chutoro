@@ -391,4 +391,3 @@ fn property_tests_runners_satisfy_the_ci_thread_count(
 // second integration-test crate of its own.
 #[path = "nextest_config/dense_parity_overrides.rs"]
 mod dense_parity_overrides;
-// weave: run 'weave explain chutoro-core/tests/nextest_config.rs' for per-hunk detail, 'weave check' to verify your resolution
