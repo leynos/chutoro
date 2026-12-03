@@ -1750,9 +1750,13 @@ cross-layer traversal crosses the bridge, even though level-0 search cannot
 cross between the base components, so recall depends on where descent lands. A
 split with no upper-layer bridge is not a divergence: every component other
 than the entry's is unreachable at every layer, and `reachability()` reports
-it. So the gap is specifically a bridged split, tracked by
-[issue #393](https://github.com/leynos/chutoro/issues/393); the policy above
-does not claim more enforcement than the implementation provides.
+it. So the gap is specifically a bridged split. The checker and oracle work is
+tracked by [issue #393](https://github.com/leynos/chutoro/issues/393), and
+production enforcement of base-layer reachability by
+[issue #495](https://github.com/leynos/chutoro/issues/495); the policy above
+does not claim more enforcement than the implementation provides. The
+sequential-insertion assertion covers one fixed bootstrap fixture and does not
+claim that public insertion produces a bridged split.
 
 #### 6.6. Search correctness property
 

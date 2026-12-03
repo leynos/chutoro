@@ -247,12 +247,13 @@ difference is stated rather than implied.
     there, but level-0 search cannot leave the component it starts in, so
     reachability from any given entry point is not guaranteed. This
     "bridged split" is a known divergence, recorded in
-    `docs/chutoro-design.md` §6.5.1 and tracked by
-    [issue #393](https://github.com/leynos/chutoro/issues/393). The test-only
-    oracle in `chutoro-core/src/hnsw/tests/base_layer_reachability.rs`
-    performs the base-layer-only breadth-first traversal. A node that becomes
-    disconnected is no longer reliably searchable, violating the core purpose
-    of the index.
+    `docs/chutoro-design.md` §6.5.1. Checker and oracle work is tracked by
+    [issue #393](https://github.com/leynos/chutoro/issues/393), and production
+    enforcement by [issue #495](https://github.com/leynos/chutoro/issues/495).
+    The test-only oracle in
+    `chutoro-core/src/hnsw/tests/base_layer_reachability.rs` performs the
+    base-layer-only breadth-first traversal. A node that becomes disconnected
+    is no longer reliably searchable, violating the core purpose of the index.
 
 - **Invariant 4: Bidirectional Links and permitted upper-layer isolation:**
     Many HNSW implementations rely on symmetric edges for efficient traversal.

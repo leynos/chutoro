@@ -121,9 +121,10 @@ and reflected in `docs/property-testing-design.md` §2.2.
 - Non-goals:
   - Changing production reconciliation behaviour.
   - Adding a public API for upper-layer connectivity.
-  - Claiming full base-layer enforcement. The global base-layer component gap
-    remains open and is tracked by
-    [issue #393](https://github.com/leynos/chutoro/issues/393).
+  - Claiming full base-layer enforcement. The checker and oracle gap is
+    tracked by [issue #393](https://github.com/leynos/chutoro/issues/393), and
+    production enforcement of base-layer reachability is tracked separately by
+    [issue #495](https://github.com/leynos/chutoro/issues/495).
 
 ## Known risks and limitations
 
@@ -139,6 +140,9 @@ and reflected in `docs/property-testing-design.md` §2.2.
   split in which every node still has a neighbour inside its own component and
   upper-layer edges connect those components. A split with no upper-layer
   bridge is caught, because the components are then unreachable at every layer.
+  The checker gap is
+  [issue #393](https://github.com/leynos/chutoro/issues/393); production
+  enforcement is [issue #495](https://github.com/leynos/chutoro/issues/495).
 - **The cross-layer checker is not the normative check.** A base-layer split
   bridged by an upper-layer edge passes `check_all()`. The test-only base-layer
   oracle exists to make the normative requirement testable.
@@ -164,8 +168,9 @@ turning it into an unverified production claim.
 - The base-layer requirement is stated normatively and checked by a dedicated
   test-only oracle.
 - Insertion reconciliation keeps its current behaviour and cost.
-- The global base-layer component gap is documented as a divergence and
-  remains owned by issue #393.
+- The bridged base-layer split is documented as a divergence. Checker and
+  oracle work remains owned by issue #393, and production enforcement by issue
+  #495.
 - ADR 0001's per-layer guarantee wording is amended to a commit-time attempt.
 
 ## Validation evidence
@@ -187,5 +192,6 @@ turning it into an unverified production claim.
 - [Issue #233: decide and document the HNSW upper-layer isolation policy](https://github.com/leynos/chutoro/issues/233)
 - [PR #227 review comment that raised the question](https://github.com/leynos/chutoro/pull/227#issuecomment-5400755118)
 - [Issue #393: complete the HNSW invariant oracle](https://github.com/leynos/chutoro/issues/393)
+- [Issue #495: enforce base-layer reachability in insertion reconciliation](https://github.com/leynos/chutoro/issues/495)
 - [Chutoro design §6.5.1](../chutoro-design.md#651-layer-specific-connectivity-policy)
 - [Property testing design §2.2](../property-testing-design.md#22-core-structural-invariants-of-a-valid-hnsw-graph)

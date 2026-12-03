@@ -226,7 +226,8 @@ ______________________________________________________________________
   - [ ] Add a base-layer-only reachability check to the invariant oracle.
     Production must enforce base-layer reachability, which ADR 0012 and design
     §6.5.1 make normative; only the enforcement mechanism is still open. The
-    remaining bridged-split gap is tracked by issue #393.
+    checker gap is tracked by issue #393 and production enforcement by
+    issue #495.
 - [x] 1.4.3. Add HNSW search correctness property comparing index
   results against a brute-force oracle with a configurable recall threshold and
   timing capture. (See property-testing-design §2.3.1)

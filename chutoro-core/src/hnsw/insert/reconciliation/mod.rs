@@ -113,7 +113,8 @@ impl<'graph> EdgeReconciler<'graph> {
 
         neighbours.remove(pos);
         // Base-only by policy: an emptied upper-layer list is permitted
-        // because level-0 search still reaches the node (ADR 0012).
+        // because the node stays level-0 reachable when the base layer is
+        // connected (ADR 0012); bounded search may stop before visiting it.
         ctx.level == 0 && neighbours.is_empty()
     }
 

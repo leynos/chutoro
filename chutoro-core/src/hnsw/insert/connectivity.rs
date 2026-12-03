@@ -100,9 +100,11 @@ impl<'graph> ConnectivityHealer<'graph> {
     ///
     /// Healing is deliberately limited to level 0. Upper-layer isolation is a
     /// permitted state after eviction: an upper-isolated node cannot guide
-    /// greedy descent, but level-0 best-first search still reaches it, so the
-    /// effect is a possible recall reduction that a larger `ef` can offset.
-    /// The policy, its layer rationale and the trade-off are recorded in
+    /// greedy descent, but it stays structurally reachable through level-0
+    /// edges when the base layer is connected, so bounded best-first search
+    /// can still visit it. A bounded `ef` may stop before it does, which is
+    /// the possible recall reduction a larger `ef` can offset. The policy,
+    /// its layer rationale and the trade-off are recorded in
     /// `docs/chutoro-design.md` §6.5.1 and ADR 0012.
     ///
     /// Uses an iterative work queue to process any nodes that become isolated
