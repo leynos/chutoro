@@ -259,9 +259,9 @@ fn validate_job_timestamps(job: &Job) -> Result<(), RestError> {
 ///
 /// # Errors
 ///
-/// Returns [`RestError`] when a page is not JSON, more than [`MAX_PAGES`]
-/// pages appear, the total job count exceeds its bound, or a job field is
-/// outside its bound.
+/// Returns [`RestError`] when a page is not JSON, more pages than the
+/// internal bound appear, the total job count exceeds its bound, or a job
+/// field is outside its bound.
 ///
 /// # Examples
 ///

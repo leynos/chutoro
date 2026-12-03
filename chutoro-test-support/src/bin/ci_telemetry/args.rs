@@ -1,7 +1,7 @@
 //! Parse the small, fixed command line the collector invokes.
 //!
 //! The binary has four subcommands and a closed set of `--name value` options.
-//! A hand-written parser keeps the dependency surface unchanged and rejects an
+//! A handwritten parser keeps the dependency surface unchanged and rejects an
 //! unknown name before it reaches a filesystem call.
 
 use std::collections::BTreeMap;
