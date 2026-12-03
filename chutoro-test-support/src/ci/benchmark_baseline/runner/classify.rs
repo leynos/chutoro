@@ -66,7 +66,14 @@ pub fn run_classify_with_env(
     };
     verdict.bench.clone_from(&args.bench);
     verdict.write(&args.verdict)?;
-    write_step_summary(&verdict, env)?;
+    // The verdict is the authoritative record. A summary sink that cannot be
+    // written must not turn that verdict into a failed command.
+    if let Err(error) = write_step_summary(&verdict, env) {
+        tracing::warn!(
+            error = %error,
+            "could not append the verdict to GITHUB_STEP_SUMMARY",
+        );
+    }
 
     Ok(verdict)
 }

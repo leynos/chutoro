@@ -173,7 +173,7 @@ pub fn inventory_tree(
         }
     });
     env.expect_all().returning(std::collections::HashMap::new);
-    let root = output_root::resolve_workspace_output_root(criterion_home, &env)?;
+    let root = output_root::resolve_workspace_output_root(criterion_home, "baseline", &env)?;
     if root != criterion_home {
         return Err(BaselineError::OutputRoot {
             reason: format!(

@@ -163,12 +163,17 @@ fn measurement_arguments_differ(_: &mut BaselineManifest, current: &mut Baseline
     current.bench_arguments = vec!["--quick".to_owned()];
 }
 
+fn baseline_name_is_reserved(_: &mut BaselineManifest, current: &mut BaselineManifest) {
+    current.baseline = "change".to_owned();
+}
+
 #[rstest]
 #[case::criterion_versions(criterion_versions_differ, "criterion version support")]
 #[case::unsupported_version(criterion_version_is_unsupported, "0.6.0")]
 #[case::rustc_versions(rustc_versions_differ, "rustc -Vv")]
 #[case::benchmark_targets(benchmark_targets_differ, "benchmark target")]
 #[case::measurement_arguments(measurement_arguments_differ, "benchmark arguments")]
+#[case::reserved_baseline(baseline_name_is_reserved, "baseline name")]
 fn incompatible_fields_are_incompatible(#[case] mutate: Mutator, #[case] fragment: &str) {
     let mut reference_manifest = reference(vec![case("fixture/alpha", true)]);
     let mut current_manifest = current(vec![case("fixture/alpha", true)]);

@@ -61,7 +61,7 @@ pub use classify::{run_classify, run_classify_with_env};
 /// ```
 pub fn run_inventory(args: &InventoryArgs) -> Result<BaselineManifest, BaselineError> {
     let env = DefaultEnv;
-    let output_root = resolve_workspace_output_root(&args.workspace, &env)?;
+    let output_root = resolve_workspace_output_root(&args.workspace, &args.bench, &env)?;
     let environment: BTreeMap<String, String> = collect_bench_environment(&env);
     let manifest = inventory(
         &super::manifest::InventoryRequest {
@@ -128,13 +128,12 @@ pub fn run_stage(args: &StageArgs) -> Result<PreflightReport, BaselineError> {
     let compatibility = match check(&reference, &current) {
         Ok(compatibility) => compatibility,
         Err(error) => {
-            report.outcome = error.outcome().unwrap_or(Outcome::Incomplete);
-            report.reason = Some(error.to_string());
-            report
-                .diagnostics
-                .push(error.diagnostic().with_stage("compatibility"));
-            report.write(&report_path)?;
-            return Err(error);
+            return Err(record_stage_failure(
+                &mut report,
+                &report_path,
+                "compatibility",
+                error,
+            ));
         }
     };
 
@@ -146,13 +145,12 @@ pub fn run_stage(args: &StageArgs) -> Result<PreflightReport, BaselineError> {
     }) {
         Ok(outcome) => outcome,
         Err(error) => {
-            report.outcome = error.outcome().unwrap_or(Outcome::Incomplete);
-            report.reason = Some(error.to_string());
-            report
-                .diagnostics
-                .push(error.diagnostic().with_stage("stage"));
-            report.write(&report_path)?;
-            return Err(error);
+            return Err(record_stage_failure(
+                &mut report,
+                &report_path,
+                "stage",
+                error,
+            ));
         }
     };
 
@@ -295,11 +293,15 @@ fn write_filter(path: &Path, filter: &str) -> Result<(), BaselineError> {
 /// ```no_run
 /// use chutoro_test_support::ci::benchmark_baseline::runner::workspace_output_root;
 ///
-/// let root = workspace_output_root(std::path::Path::new(".")).expect("root resolves");
+/// let root = workspace_output_root(std::path::Path::new("."), "hnsw")
+///     .expect("root resolves");
 /// assert!(root.ends_with("criterion"));
 /// ```
-pub fn workspace_output_root(workspace: &Path) -> Result<std::path::PathBuf, BaselineError> {
-    resolve_workspace_output_root(workspace, &DefaultEnv)
+pub fn workspace_output_root(
+    workspace: &Path,
+    bench: &str,
+) -> Result<std::path::PathBuf, BaselineError> {
+    resolve_workspace_output_root(workspace, bench, &DefaultEnv)
 }
 
 #[cfg(test)]
