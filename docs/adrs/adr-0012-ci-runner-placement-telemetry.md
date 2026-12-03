@@ -103,8 +103,9 @@ report are not treated as loss.
 
 ## Known risks and limitations
 
-- The series is per run attempt and the branch grows without automatic
-  pruning. Compaction is an administrative action if it becomes necessary.
+- The series is per run attempt. The branch keeps 180 days of attempts;
+  scheduled reconciliation prunes older files during publication. Compaction
+  beyond that retention remains an administrative action.
 - Only one matrix axis per lane is supported. A second axis needs a schema
   change and a new artefact-name dimension.
 - The REST label cross-check is sound only when the label array names a pool;

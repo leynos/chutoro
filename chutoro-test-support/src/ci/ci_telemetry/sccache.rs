@@ -111,10 +111,9 @@ fn counter(value: Option<&Value>, name: &'static str) -> Result<u64, SccacheErro
                     .ok_or(SccacheError::InvalidCounter(name))
             })
         }
-        // A counter the server omits is a zero, not a parse failure: older
-        // payloads leave an unused counter out entirely.
-        None => Ok(0),
-        Some(_) => Err(SccacheError::InvalidCounter(name)),
+        // The pinned payload carries every counter. An absent or non-numeric
+        // counter means the payload is not the shape this evidence measures.
+        _ => Err(SccacheError::InvalidCounter(name)),
     }
 }
 
@@ -181,11 +180,11 @@ mod tests {
     }
 
     #[test]
-    fn absent_counters_are_zero() {
-        let stats =
-            SccacheStats::parse(r#"{"stats":{"compile_requests":0}}"#).expect("payload must parse");
-        assert_eq!(stats.cache_hits, 0);
-        assert_eq!(stats.cache_misses, 0);
+    fn absent_counters_are_rejected() {
+        assert_eq!(
+            SccacheStats::parse(r#"{"stats":{"compile_requests":0}}"#),
+            Err(SccacheError::InvalidCounter("cache_hits"))
+        );
     }
 
     #[test]

@@ -397,7 +397,8 @@ Feature: Durable runner-placement telemetry
   Scenario: A failed lane still reports
     Given a paid lane whose suite fails
     When the lane finalizes
-    Then a record exists with the lane identity and the failure conclusion
+    Then a record exists with the lane identity
+    And the published observation carries the failure conclusion
     And the collector publishes it for that attempt
 
   Scenario: A lane stops reporting

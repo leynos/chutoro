@@ -194,7 +194,9 @@ jobs:
 
   publish:
     needs: collect
-    if: ${{ needs.collect.outputs.collected != '0' }}
+    if: >-
+      ${{ needs.collect.outputs.collected != '0'
+      || needs.collect.outputs.prune == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -276,8 +278,8 @@ jobs:
             done
           }
           publish_once() {
-            git worktree prune || return 1
             rm -rf "$worktree"
+            git worktree prune || return 1
             if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
               git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
                 return 1

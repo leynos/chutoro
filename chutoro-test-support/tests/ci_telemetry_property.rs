@@ -31,6 +31,18 @@ const JOBS: &str = r#"{"jobs":[{"id":2,"name":"build-test","status":"completed",
 "completed_at":"2026-12-03T12:01:10Z",
 "labels":["self-hosted","ubicloud-standard-4"]}]}"#;
 
+/// A valid no-cache build-test record with the supplied run identity.
+fn build_record(run_id: u64, attempt: u32) -> String {
+    format!(
+        "schema_version=1\nworkflow=ci.yml\njob=build-test\n\
+         matrix_axis=none\nmatrix_value=none\nevent=pull_request\n\
+         event_arm=pull-request\nrunner_class=paid\nrunner_environment=self-hosted\n\
+         run_id={run_id}\nrun_attempt={attempt}\ncache_kind=none\n\
+         cache_restore=not-applicable\ncache_reset=not-applicable\n\
+         sccache_status=not-applicable\n"
+    )
+}
+
 proptest! {
     /// Arbitrary record text is rejected or parsed, never a panic.
     #[test]
@@ -51,6 +63,32 @@ proptest! {
             let denominator = stats.cache_hits.saturating_add(stats.cache_misses);
             prop_assert_eq!(stats.hit_rate.is_none(), denominator == 0);
         }
+    }
+
+    /// A structured record parses, and one broken field rejects it.
+    #[test]
+    fn a_structured_record_parses_and_a_broken_one_is_rejected(
+        run_id in 1u64..1_000_000,
+        attempt in 1u32..100,
+    ) {
+        let record = build_record(run_id, attempt);
+        prop_assert!(LaneRecord::parse(&record).is_ok());
+        let broken = record.replace("event_arm=pull-request", "event_arm=scheduled");
+        prop_assert!(LaneRecord::parse(&broken).is_err());
+    }
+
+    /// A structured sccache payload parses and keeps the hit-rate rule.
+    #[test]
+    fn a_structured_sccache_payload_parses(
+        hits in 0u64..1_000_000,
+        misses in 0u64..1_000_000,
+    ) {
+        let payload = format!(
+            r#"{{"stats":{{"compile_requests":{hits},"cache_hits":{{"counts":{{"Rust":{hits}}}}},"cache_misses":{{"counts":{{"Rust":{misses}}}}}}}}}"#
+        );
+        let stats = SccacheStats::parse(&payload).expect("structured payload must parse");
+        let denominator = stats.cache_hits.saturating_add(stats.cache_misses);
+        prop_assert_eq!(stats.hit_rate.is_none(), denominator == 0);
     }
 
     /// Arbitrary artefact content produces bounded observations.

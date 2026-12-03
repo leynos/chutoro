@@ -113,6 +113,11 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "comm -23" in publish_scripts
     assert "completed-with-record" in publish_scripts
     assert "180 days" in publish_scripts
+    publish_condition = str(job(COLLECTOR_NAME, "publish").get("if", ""))
+    assert "prune" in publish_condition, (
+        "publishing must still run for a reconciliation with no new runs, so "
+        "expired records are pruned"
+    )
 
 
 def test_the_collector_installs_mold_before_building() -> None:
