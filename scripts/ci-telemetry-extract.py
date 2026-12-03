@@ -14,6 +14,7 @@ from __future__ import annotations
 import sys
 import zipfile
 from pathlib import Path
+from typing import BinaryIO
 
 #: Largest number of entries one artefact may carry.
 MAX_ENTRIES = 64
@@ -57,21 +58,35 @@ def _validate(bundle: zipfile.ZipFile) -> bool:
     return True
 
 
+def _prepare_target(entry: zipfile.ZipInfo, destination: Path) -> Path | None:
+    """Create the entry's parent, or its directory, and return the file path."""
+    target = destination / entry.filename
+    if entry.is_dir():
+        target.mkdir(parents=True, exist_ok=True)
+        return None
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target
+
+
+def _copy(source: BinaryIO, sink: BinaryIO, remaining: int) -> int:
+    """Copy one stream, returning the remaining expanded-size budget."""
+    while chunk := source.read(CHUNK_BYTES):
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise ValueError("expanded size bound exceeded")
+        sink.write(chunk)
+    return remaining
+
+
 def _extract(bundle: zipfile.ZipFile, destination: Path) -> None:
     """Write every entry, enforcing the expanded bound on actual bytes."""
-    written = 0
+    remaining = MAX_EXPANDED_BYTES
     for entry in bundle.infolist():
-        target = destination / entry.filename
-        if entry.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
+        target = _prepare_target(entry, destination)
+        if target is None:
             continue
-        target.parent.mkdir(parents=True, exist_ok=True)
         with bundle.open(entry) as source, target.open("wb") as sink:
-            while chunk := source.read(CHUNK_BYTES):
-                written += len(chunk)
-                if written > MAX_EXPANDED_BYTES:
-                    raise ValueError("expanded size bound exceeded")
-                sink.write(chunk)
+            remaining = _copy(source, sink, remaining)
 
 
 def main() -> int:
