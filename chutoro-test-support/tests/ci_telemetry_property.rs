@@ -123,7 +123,6 @@ proptest! {
             for job in &jobs {
                 prop_assert!(job.id > 0);
                 prop_assert!(job.run_attempt.is_none_or(|attempt| attempt > 0));
-                prop_assert!(job.name.chars().count() <= MAX_FIELD_CHARS);
                 prop_assert!(job.labels.len() <= MAX_LABELS);
                 prop_assert!(
                     job.labels
@@ -157,7 +156,7 @@ proptest! {
 
     /// A structured jobs page parses, and an over-long name is rejected.
     #[test]
-    fn a_structured_jobs_page_parses_and_an_over_long_name_is_rejected(count in 1usize..8) {
+    fn a_structured_jobs_page_parses_and_an_over_long_name_is_accepted(count in 1usize..8) {
         let jobs = (0..count)
             .map(|index| {
                 format!(
@@ -170,19 +169,16 @@ proptest! {
         let parsed = parse_jobs_pages(&format!(r#"{{"jobs":[{jobs}]}}"#))
             .expect("structured page must parse");
         prop_assert_eq!(parsed.len(), count);
-        prop_assert!(
-            parsed
-                .iter()
-                .all(|job| job.name.chars().count() <= MAX_FIELD_CHARS)
-        );
 
+        // The join bounds the names it considers; an unrelated name must
+        // reach the join so it can be ignored rather than reject the page.
         let name = "x".repeat(MAX_FIELD_CHARS + 1);
         let oversized = format!(
             r#"{{"jobs":[{{"id":1,"name":"{name}","status":"completed","run_attempt":1}}]}}"#
         );
         prop_assert_eq!(
-            parse_jobs_pages(&oversized),
-            Err(RestError::InvalidJob("name"))
+            parse_jobs_pages(&oversized).map(|loaded| loaded.len()),
+            Ok(1)
         );
     }
 

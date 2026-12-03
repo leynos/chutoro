@@ -37,7 +37,9 @@ pub struct Job {
     /// Job identifier.
     pub id: u64,
     /// Reported job name: the matrix value when expanded, or the caller
-    /// prefix GitHub adds for a called reusable workflow.
+    /// prefix GitHub adds for a called reusable workflow. The join bounds the
+    /// names it considers; a name for an unrelated job is not rejected here,
+    /// because GitHub accepts any workflow `name:` value.
     pub name: String,
     /// Status such as `completed`.
     pub status: String,
@@ -132,7 +134,6 @@ impl Job {
     /// Validate the job's bounded fields.
     fn validate(&self) -> Result<(), RestError> {
         validate_job_identity(self)?;
-        validate_job_name(self)?;
         validate_job_status(self)?;
         validate_job_labels(self)?;
         validate_job_timestamps(self)
@@ -193,20 +194,6 @@ fn validate_job_identity(job: &Job) -> Result<(), RestError> {
         return Err(RestError::InvalidJob("run_attempt"));
     }
     Ok(())
-}
-
-/// Validate that the reported job name is bounded and free of control
-/// characters.
-///
-/// GitHub reports the workflow's `name:` verbatim, and prefixes the caller
-/// when a reusable workflow is called (`automerge / build`), so the
-/// vocabulary is open. Only jobs that match an inventory lane are used by the
-/// join, so an unrelated name must not reject the whole jobs payload.
-fn validate_job_name(job: &Job) -> Result<(), RestError> {
-    if job.name.chars().count() <= MAX_FIELD_CHARS && !job.name.chars().any(char::is_control) {
-        return Ok(());
-    }
-    Err(RestError::InvalidJob("name"))
 }
 
 /// Validate the job's status and conclusion.

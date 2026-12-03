@@ -111,15 +111,9 @@ fn health_command(args: &Args) -> Result<u8, CliError> {
         OptionName::FailOnMissing,
     ])?;
     let observations = read_observations(Path::new(args.require(OptionName::Records)?))?;
-    let metadata = observations.first().map(|observation| {
-        (
-            observation.workflow.as_str(),
-            observation.workflow_name.as_str(),
-            observation.run_id,
-            observation.run_attempt,
-        )
-    });
-    let health = Health::from_observations(metadata, &observations);
+    // `from_observations` takes the identity from the first observation and
+    // only reads its run argument when the slice is empty.
+    let health = Health::from_observations(None, &observations);
     if let Some(output) = args.option(OptionName::Output) {
         write_text(Path::new(output), &serde_json::to_string_pretty(&health)?)?;
     }

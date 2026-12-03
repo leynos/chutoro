@@ -14,7 +14,9 @@ use super::inventory::{Inventory, Lane, Workflow};
 use super::observation::{LaneIdentity, Observation};
 use super::record::LaneKey;
 use super::rest::{Job, RestError, Run};
-use super::schema::{Event, MAX_ARTEFACTS, MAX_PROBLEM_CHARS, MAX_PROBLEMS, RecordState};
+use super::schema::{
+    Event, MAX_ARTEFACTS, MAX_FIELD_CHARS, MAX_PROBLEM_CHARS, MAX_PROBLEMS, RecordState,
+};
 
 mod candidates;
 
@@ -218,11 +220,20 @@ fn instances<'a>(workflow: &'a Workflow, run: &Run, jobs: &'a [Job]) -> Vec<Inst
 
 /// Match one REST job name to a lane and its matrix value.
 fn match_lane<'a>(workflow: &'a Workflow, job: &'a Job) -> Option<Instance<'a>> {
+    if !is_bounded_job_name(&job.name) {
+        return None;
+    }
     let (prefix, matrix) = split_matrix_name(&job.name);
     workflow
         .lane
         .iter()
         .find_map(|lane| match_lane_entry(lane, job, prefix, matrix))
+}
+
+/// Report whether a reported job name can match a lane: bounded and free of
+/// control characters.
+fn is_bounded_job_name(name: &str) -> bool {
+    name.chars().count() <= MAX_FIELD_CHARS && !name.chars().any(char::is_control)
 }
 
 /// Split a reported job name into its base name and optional matrix value.

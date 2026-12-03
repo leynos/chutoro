@@ -131,23 +131,30 @@ pub fn read_artefacts(directory: &Path) -> Result<Vec<Artefact>, CliError> {
 
     let mut artefacts = Vec::new();
     for candidate in candidates {
-        let record_path = candidate.join("record.kv");
-        if !is_regular_file(&record_path)? {
-            continue;
-        }
-        let record = read_prefix(&record_path, MAX_RECORD_BYTES)?;
-        let sccache_path = candidate.join("sccache.json");
-        let sccache = if is_regular_file(&sccache_path)? {
-            read_prefix(&sccache_path, MAX_SCCACHE_BYTES).ok()
-        } else {
-            None
-        };
-        artefacts.push(Artefact { record, sccache });
-        if artefacts.len() > MAX_ARTEFACTS {
-            return Err(CliError::Input("the artefact set exceeds its bound"));
+        if let Some(artefact) = read_artefact(&candidate)? {
+            artefacts.push(artefact);
+            if artefacts.len() > MAX_ARTEFACTS {
+                return Err(CliError::Input("the artefact set exceeds its bound"));
+            }
         }
     }
     Ok(artefacts)
+}
+
+/// Read one candidate directory's record and optional sccache payload.
+fn read_artefact(candidate: &Path) -> Result<Option<Artefact>, CliError> {
+    let record_path = candidate.join("record.kv");
+    if !is_regular_file(&record_path)? {
+        return Ok(None);
+    }
+    let record = read_prefix(&record_path, MAX_RECORD_BYTES)?;
+    let sccache_path = candidate.join("sccache.json");
+    let sccache = if is_regular_file(&sccache_path)? {
+        read_prefix(&sccache_path, MAX_SCCACHE_BYTES).ok()
+    } else {
+        None
+    };
+    Ok(Some(Artefact { record, sccache }))
 }
 
 /// Read and validate one published observations file.

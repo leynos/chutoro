@@ -155,6 +155,25 @@ fn a_job_without_an_attempt_is_attributed_to_the_run() {
 }
 
 #[test]
+fn an_overlong_unrelated_job_name_is_ignored() {
+    let mut noisy = job("build-test", "success", &["self-hosted"], true).expect("job");
+    noisy.name = "x".repeat(128);
+    let jobs = vec![
+        job("build-test", "success", &["self-hosted"], true).expect("job"),
+        noisy,
+    ];
+    let normalized = normalize(
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 1).expect("run"),
+        &jobs,
+        &[],
+    )
+    .expect("join must succeed");
+    assert_eq!(normalized.observations.len(), 1);
+    assert!(normalized.structural_ok);
+}
+
+#[test]
 fn a_jobs_payload_with_no_inventory_lane_is_not_healthy() {
     let jobs = vec![job("unrelated", "success", &["ubuntu-latest"], true).expect("job")];
     let normalized = normalize(

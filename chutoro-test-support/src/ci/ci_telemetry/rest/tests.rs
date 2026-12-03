@@ -69,12 +69,13 @@ fn a_reusable_workflow_job_name_is_accepted() {
 }
 
 #[test]
-fn an_overlong_matrix_job_name_is_rejected() {
+fn an_overlong_job_name_is_accepted_at_the_boundary() {
     let matrix = vec!["a"; 100].join(", ");
     let name = format!("property-tests-pr ({matrix})");
     let page =
         format!(r#"{{"jobs":[{{"id":1,"name":"{name}","status":"completed","run_attempt":1}}]}}"#);
-    assert_eq!(parse_jobs_pages(&page), Err(RestError::InvalidJob("name")));
+    let jobs = parse_jobs_pages(&page).expect("an unrelated name must not reject the page");
+    assert_eq!(jobs.len(), 1);
 }
 
 #[test]

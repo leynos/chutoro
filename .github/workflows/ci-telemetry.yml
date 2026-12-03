@@ -200,6 +200,7 @@ jobs:
                   echo "ci-telemetry: attempt $attempt of run $run_id has more artefacts than the bound; skipping the rest" >&2
                   break
                 fi
+                artefact_count=$((artefact_count + 1))
                 archive="$attempt_input/$artifact_name.zip"
                 target="$attempt_input/artifacts/$artifact_name"
                 rm -rf "$target"
@@ -221,7 +222,7 @@ jobs:
                 fi
                 if ! python3 scripts/ci-telemetry-extract.py "$archive" "$target"; then
                   echo "ci-telemetry: artefact $artifact_name was rejected; skipping" >&2
-                  rm -rf "$target"
+                  rm -rf "$target" "$archive"
                   continue
                 fi
                 extracted="$(du -sb "$target" | cut -f1)"
@@ -231,7 +232,6 @@ jobs:
                   break
                 fi
                 extracted_bytes=$((extracted_bytes + extracted))
-                artefact_count=$((artefact_count + 1))
                 rm -f "$archive"
               done < "$attempt_input/artefacts.tsv"
 
