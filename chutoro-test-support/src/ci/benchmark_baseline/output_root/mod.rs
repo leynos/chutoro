@@ -9,16 +9,20 @@
 //! resolving it from `cargo metadata` alone would miss `CRITERION_HOME`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use mockable::Env;
-use serde::Deserialize;
 
 use super::BaselineError;
 
 mod lockfile;
+mod metadata;
+mod tools;
 
 pub use lockfile::lockfile_package_version;
+pub use metadata::{
+    CargoMetadata, benchmark_package_from_metadata, metadata_target_directory, parse_metadata,
+};
+pub use tools::{RecordedTools, record_tool_versions};
 
 /// Environment variable that names Criterion's output root directly.
 pub const CRITERION_HOME_ENV: &str = "CRITERION_HOME";
@@ -124,7 +128,7 @@ pub fn resolve_workspace_output_root(
         None
     };
     let metadata_target_dir = if criterion_home.is_none() && cargo_target_dir.is_none() {
-        Some(metadata_target_directory(workspace, env)?)
+        Some(metadata::metadata_target_directory(workspace, env)?)
     } else {
         None
     };
@@ -133,7 +137,7 @@ pub fn resolve_workspace_output_root(
     let has_relative_override = criterion_home.as_deref().is_some_and(Path::is_relative)
         || cargo_target_dir.as_deref().is_some_and(Path::is_relative);
     let working_directory = if has_relative_override {
-        benchmark_package_directory(workspace, bench, env)?
+        metadata::benchmark_package_directory(workspace, bench, env)?
     } else {
         absolute_path(workspace, "workspace")?
     };
@@ -149,7 +153,7 @@ pub fn resolve_workspace_output_root(
 
 /// Make a path absolute so a recorded root does not depend on the caller's
 /// working directory.
-fn absolute_path(path: &Path, subject: &str) -> Result<PathBuf, BaselineError> {
+pub(super) fn absolute_path(path: &Path, subject: &str) -> Result<PathBuf, BaselineError> {
     std::path::absolute(path).map_err(|source| BaselineError::OutputRoot {
         reason: format!(
             "cannot make the {subject} path {} absolute: {source}",
@@ -173,307 +177,6 @@ fn path_override(env: &dyn Env, key: &'static str) -> Result<Option<PathBuf>, Ba
             reason: format!("{key} is set to a non-Unicode path"),
             remedy: "set the override to a UTF-8 path, or unset it so metadata is consulted",
         }),
-    }
-}
-
-/// Parsed subset of `cargo metadata` output.
-#[derive(Debug, Deserialize)]
-pub struct CargoMetadata {
-    /// Directory Cargo writes build artefacts into.
-    target_directory: PathBuf,
-    /// Workspace member packages and their targets.
-    #[serde(default)]
-    packages: Vec<MetadataPackage>,
-}
-
-/// One workspace member package as reported by `cargo metadata`.
-#[derive(Debug, Deserialize)]
-struct MetadataPackage {
-    /// Absolute path of the package's `Cargo.toml`.
-    manifest_path: PathBuf,
-    /// Targets declared by the package.
-    #[serde(default)]
-    targets: Vec<MetadataTarget>,
-}
-
-impl MetadataPackage {
-    /// Return the package directory when it declares a benchmark target.
-    fn has_bench_target(&self, bench: &str) -> bool {
-        self.targets
-            .iter()
-            .any(|target| target.name == bench && target.kind.iter().any(|kind| kind == "bench"))
-    }
-
-    /// Return the package directory that contains the manifest.
-    fn directory(&self) -> Option<&Path> {
-        self.manifest_path.parent()
-    }
-}
-
-/// One build target as reported by `cargo metadata`.
-#[derive(Debug, Deserialize)]
-struct MetadataTarget {
-    /// Target name, as accepted by `cargo bench --bench`.
-    name: String,
-    /// Target kinds such as `lib`, `bin`, or `bench`.
-    #[serde(default)]
-    kind: Vec<String>,
-}
-
-impl CargoMetadata {
-    /// Return Cargo's target directory.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use chutoro_test_support::ci::benchmark_baseline::output_root::parse_metadata;
-    ///
-    /// let metadata = parse_metadata(
-    ///     br#"{"target_directory":"/work/target","packages":[]}"#,
-    ///     std::path::Path::new("/work"),
-    /// )
-    /// .expect("valid metadata");
-    /// assert_eq!(metadata.target_directory(), std::path::Path::new("/work/target"));
-    /// ```
-    #[must_use]
-    pub fn target_directory(&self) -> &Path {
-        &self.target_directory
-    }
-}
-
-/// Parse `cargo metadata` output.
-///
-/// # Errors
-///
-/// Returns an error when `cargo metadata` fails or a tool version cannot be read.
-///
-/// # Examples
-///
-/// ```
-/// use chutoro_test_support::ci::benchmark_baseline::output_root::parse_metadata;
-///
-/// assert!(parse_metadata(b"not json", std::path::Path::new(".")).is_err());
-/// ```
-pub fn parse_metadata(bytes: &[u8], workspace: &Path) -> Result<CargoMetadata, BaselineError> {
-    serde_json::from_slice(bytes).map_err(|source| BaselineError::MetadataJson {
-        workspace: workspace.to_path_buf(),
-        source,
-        remedy: "run `cargo metadata --format-version 1 --locked` in the workspace and fix the reported error",
-    })
-}
-
-/// Return Cargo's target directory from `cargo metadata`.
-///
-/// # Errors
-///
-/// Returns an error when `cargo metadata` fails or a tool version cannot be read.
-///
-/// # Examples
-///
-/// ```
-/// # use mockable::DefaultEnv;
-/// # use chutoro_test_support::ci::benchmark_baseline::output_root::metadata_target_directory;
-/// # let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-/// let target = metadata_target_directory(workspace, &DefaultEnv).expect("metadata must run");
-/// assert!(target.is_absolute());
-/// ```
-pub fn metadata_target_directory(
-    workspace: &Path,
-    env: &dyn Env,
-) -> Result<PathBuf, BaselineError> {
-    let metadata = run_metadata(workspace, env)?;
-    Ok(metadata.target_directory)
-}
-
-/// Return the directory of the package that declares `bench`.
-///
-/// Cargo runs a benchmark binary with its package's directory as the working
-/// directory, so this is the base for Criterion's relative overrides.
-fn benchmark_package_directory(
-    workspace: &Path,
-    bench: &str,
-    env: &dyn Env,
-) -> Result<PathBuf, BaselineError> {
-    let metadata = run_metadata(workspace, env)?;
-    let directory = benchmark_package_from_metadata(&metadata, bench).ok_or_else(|| {
-        BaselineError::OutputRoot {
-            reason: format!(
-                "no workspace package declares a benchmark target named `{bench}` in {}",
-                workspace.display()
-            ),
-            remedy: "pass the --bench name of a benchmark target declared in the workspace",
-        }
-    })?;
-    absolute_path(&directory, "benchmark package")
-}
-
-/// Return the package directory for `bench` from parsed metadata.
-///
-/// # Examples
-///
-/// ```
-/// use chutoro_test_support::ci::benchmark_baseline::output_root::{
-///     benchmark_package_from_metadata, parse_metadata,
-/// };
-///
-/// let metadata = parse_metadata(
-///     br#"{
-///         "target_directory": "/work/target",
-///         "packages": [{
-///             "manifest_path": "/work/benches/Cargo.toml",
-///             "targets": [{"name": "load", "kind": ["bench"]}]
-///         }]
-///     }"#,
-///     std::path::Path::new("/work"),
-/// )
-/// .expect("valid metadata");
-/// let directory = benchmark_package_from_metadata(&metadata, "load");
-/// assert_eq!(
-///     directory,
-///     Some(std::path::PathBuf::from("/work/benches"))
-/// );
-/// ```
-#[must_use]
-pub fn benchmark_package_from_metadata(metadata: &CargoMetadata, bench: &str) -> Option<PathBuf> {
-    metadata
-        .packages
-        .iter()
-        .find(|package| package.has_bench_target(bench))
-        .and_then(MetadataPackage::directory)
-        .map(Path::to_path_buf)
-}
-
-/// Return the resolved Criterion version recorded by the workspace lockfile.
-///
-/// The version is read from `Cargo.lock` rather than from `cargo metadata`.
-/// Full metadata resolves the whole dependency graph, which needs the crate
-/// cache and can block behind other builds on a shared host; the lockfile is
-/// already the resolved answer for a `--locked` build and costs one file read.
-fn criterion_version(workspace: &Path) -> Result<String, BaselineError> {
-    let lock_path = lockfile::lockfile_path(workspace);
-    let text = std::fs::read_to_string(&lock_path).map_err(|source| BaselineError::Read {
-        path: lock_path.clone(),
-        source,
-        remedy: "run `cargo generate-lockfile` in the workspace before recording a baseline",
-    })?;
-    lockfile_package_version(&text, "criterion").ok_or_else(|| BaselineError::ToolVersion {
-        tool: "criterion",
-        message: format!(
-            "no criterion package is resolved in {}",
-            lock_path.display()
-        ),
-        remedy: "add criterion to the benchmark crate and run `cargo update -p criterion`",
-    })
-}
-
-/// Tool versions recorded in every inventory manifest.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RecordedTools {
-    /// Resolved Criterion version.
-    pub criterion: String,
-    /// `cargo --version` output.
-    pub cargo: String,
-    /// `rustc -Vv` output.
-    pub rustc: String,
-}
-
-/// Record the tool versions that produced a baseline.
-///
-/// # Errors
-///
-/// Returns an error when `cargo metadata` fails or a tool version cannot be read.
-///
-/// # Examples
-///
-/// ```
-/// # use mockable::DefaultEnv;
-/// # use chutoro_test_support::ci::benchmark_baseline::output_root::record_tool_versions;
-/// # let crate_directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-/// # let workspace = crate_directory.parent().expect("crate is in the workspace");
-/// let tools = record_tool_versions(workspace, &DefaultEnv).expect("tool versions must run");
-/// assert!(!tools.cargo.is_empty());
-/// ```
-pub fn record_tool_versions(
-    workspace: &Path,
-    env: &dyn Env,
-) -> Result<RecordedTools, BaselineError> {
-    Ok(RecordedTools {
-        criterion: criterion_version(workspace)?,
-        cargo: run_tool_version(workspace, env, "cargo", &["--version"])?,
-        rustc: run_tool_version(workspace, env, "rustc", &["-Vv"])?,
-    })
-}
-
-/// Run `cargo metadata` in the workspace and parse its output.
-///
-/// `--no-deps` is deliberate: only `target_directory` and the workspace
-/// members' targets are needed, and full metadata resolution needs the crate
-/// cache and can block behind another build on a shared host.
-fn run_metadata(workspace: &Path, env: &dyn Env) -> Result<CargoMetadata, BaselineError> {
-    let cargo = env.string("CARGO").unwrap_or_else(|| "cargo".to_owned());
-    let output = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--no-deps"])
-        .current_dir(workspace)
-        .output()
-        .map_err(|error| BaselineError::MetadataCommand {
-            workspace: workspace.to_path_buf(),
-            message: error.to_string(),
-            remedy: "make the Cargo binary named by `CARGO` available on PATH",
-        })?;
-    if !output.status.success() {
-        return Err(BaselineError::MetadataCommand {
-            workspace: workspace.to_path_buf(),
-            message: captured_stderr(&output.stderr),
-            remedy: "run `cargo metadata --format-version 1 --locked` in the workspace and fix the reported error",
-        });
-    }
-
-    parse_metadata(&output.stdout, workspace)
-}
-
-/// Run a tool version command and return its trimmed output.
-fn run_tool_version(
-    workspace: &Path,
-    env: &dyn Env,
-    tool: &'static str,
-    arguments: &[&str],
-) -> Result<String, BaselineError> {
-    let executable = env
-        .string(tool.to_ascii_uppercase().as_str())
-        .unwrap_or_else(|| tool.to_owned());
-    let output = Command::new(executable)
-        .args(arguments)
-        .current_dir(workspace)
-        .output()
-        .map_err(|error| BaselineError::ToolVersion {
-            tool,
-            message: error.to_string(),
-            remedy: "make the tool available on PATH before recording a baseline",
-        })?;
-    if !output.status.success() {
-        return Err(BaselineError::ToolVersion {
-            tool,
-            message: captured_stderr(&output.stderr),
-            remedy: "make the tool available on PATH before recording a baseline",
-        });
-    }
-
-    String::from_utf8(output.stdout)
-        .map(|text| text.trim().to_owned())
-        .map_err(|error| BaselineError::ToolVersion {
-            tool,
-            message: error.to_string(),
-            remedy: "record the baseline on a host whose tool output is UTF-8",
-        })
-}
-
-/// Return captured stderr, or a placeholder when the tool wrote nothing.
-fn captured_stderr(stderr: &[u8]) -> String {
-    let text = String::from_utf8_lossy(stderr).trim().to_owned();
-    if text.is_empty() {
-        "tool exited without a diagnostic".to_owned()
-    } else {
-        text
     }
 }
 
