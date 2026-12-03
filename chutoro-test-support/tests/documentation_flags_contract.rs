@@ -316,34 +316,40 @@ fn every_recipe_that_assigns_rustflags_restates_the_documentation_flags() -> Res
     Ok(())
 }
 
-#[test]
-fn the_fixture_exemption_is_held_by_a_command_that_still_exists() -> Result<(), String> {
-    let exempt = assignments_in(&make_output("test")?)
+/// Asserts that exactly one assignment in a target's recipe matches.
+fn assert_single_exemption(
+    target: &str,
+    matches: impl Fn(&Assignment) -> bool,
+    description: &str,
+) -> Result<(), String> {
+    let count = assignments_in(&make_output(target)?)
         .iter()
-        .filter(|assignment| assignment.line.contains(FIXTURE_MARKER))
+        .filter(|assignment| matches(assignment))
         .count();
-    if exempt == 1 {
+    if count == 1 {
         Ok(())
     } else {
         Err(format!(
-            "`make test` should warm the isolated Criterion fixture once, found {exempt}; \
-             remove the exemption if the warm-up is gone"
+            "`make {target}` should {description} once, found {count}; remove the exemption if \
+             the command is gone"
         ))
     }
 }
 
 #[test]
 fn the_exemption_is_held_by_a_command_that_still_exists() -> Result<(), String> {
-    let exempt = assignments_in(&make_output("lint")?)
-        .iter()
-        .filter(|assignment| assignment.command.ends_with(EXEMPT_COMMAND))
-        .count();
-    if exempt == 1 {
-        Ok(())
-    } else {
-        Err(format!(
-            "`make lint` should run `{EXEMPT_COMMAND}` once under an assignment, found {exempt}; \
-             remove the exemption if the command is gone"
-        ))
-    }
+    assert_single_exemption(
+        "lint",
+        |assignment| assignment.command.ends_with(EXEMPT_COMMAND),
+        "run Whitaker under an assignment",
+    )
+}
+
+#[test]
+fn the_fixture_exemption_is_held_by_a_command_that_still_exists() -> Result<(), String> {
+    assert_single_exemption(
+        "test",
+        |assignment| assignment.line.contains(FIXTURE_MARKER),
+        "warm the isolated Criterion fixture",
+    )
 }
