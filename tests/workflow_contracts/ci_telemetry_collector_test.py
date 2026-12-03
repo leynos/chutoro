@@ -12,6 +12,9 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import re
+import typing as typ
+
 from ci_telemetry_support import (
     COLLECTOR_NAME,
     COLLECTOR_PATH,
@@ -22,12 +25,86 @@ from workflow_support import (
     job,
     jobs,
     load_workflow,
-    runner_labels,
     run_script,
+    runner_labels,
     steps,
     triggers,
     uses_reference,
 )
+
+#: Words that would execute downloaded content if handed a file to run.
+INTERPRETER_COMMANDS = frozenset(
+    {
+        ".",
+        "bash",
+        "dash",
+        "eval",
+        "exec",
+        "ksh",
+        "node",
+        "perl",
+        "pwsh",
+        "python",
+        "python3",
+        "ruby",
+        "sh",
+        "source",
+        "zsh",
+    }
+)
+
+#: Shell keywords that may precede the executable in a compound command.
+SHELL_KEYWORDS = frozenset(
+    {"do", "done", "elif", "else", "fi", "for", "if", "then", "until", "while"}
+)
+
+
+def _is_assignment(token: str) -> bool:
+    """Return whether a token is a leading shell variable assignment."""
+    return "=" in token and not token.startswith(("$", "("))
+
+
+def _is_prefix_token(token: str) -> bool:
+    """Return whether a token is a shell keyword or an assignment."""
+    return token in SHELL_KEYWORDS or _is_assignment(token)
+
+
+def _skip_prefix_tokens(tokens: list[str]) -> list[str]:
+    """Drop shell keywords and environment assignments before the command."""
+    index = 0
+    while index < len(tokens):
+        if not _is_prefix_token(tokens[index]):
+            return tokens[index:]
+        index += 1
+    return []
+
+
+def _command_words(line: str) -> list[str]:
+    """Return the first word of each simple command on one shell line.
+
+    The split treats command substitutions as their own command position, so
+    an interpreter hidden inside ``$(...)`` is still seen. Words in an echo
+    message are not command positions and are not returned.
+    """
+    words = []
+    for segment in re.split(r"\|\||&&|[|;]|\$\(", line):
+        tokens = segment.strip(" \t()").split()
+        if not tokens or tokens[0].startswith("#"):
+            continue
+        tokens = _skip_prefix_tokens(tokens)
+        if tokens:
+            words.append(tokens[0].strip("'\"").removeprefix("./"))
+    return words
+
+
+def _script_lines(workflow: dict[str, typ.Any]) -> list[tuple[str, object, str]]:
+    """Return every (job, step name, line) in the collector's shell scripts."""
+    lines = []
+    for name, definition in jobs(workflow).items():
+        for step in steps(definition):
+            for line in run_script(step).splitlines():
+                lines.append((name, step.get("name"), line))
+    return lines
 
 
 def test_collector_triggers_and_workflow_names() -> None:
@@ -35,23 +112,29 @@ def test_collector_triggers_and_workflow_names() -> None:
     workflow = load_workflow(COLLECTOR_NAME)
     declared = triggers(workflow)
     workflow_run = declared.get("workflow_run")
-    assert isinstance(workflow_run, dict)
-    assert workflow_run.get("types") == ["completed"]
+    assert isinstance(workflow_run, dict), "workflow_run must be a mapping"
+    assert workflow_run.get("types") == ["completed"], (
+        "the collector must run when a workflow completes"
+    )
     expected_names = {entry["name"] for entry in INVENTORY["workflow"]}
     assert set(workflow_run.get("workflows", [])) == expected_names, (
         "the collector's workflow_run list must match the inventory names"
     )
     schedule = declared.get("schedule")
-    assert isinstance(schedule, list) and schedule
+    assert isinstance(schedule, list), "the collector must declare a schedule list"
+    assert schedule, "the collector must declare a cron entry"
     minute = str(schedule[0].get("cron", "")).split()[0]
-    assert minute.isdigit() and minute != "0", (
+    assert minute.isdigit(), "the cron minute must be numeric"
+    assert minute != "0", (
         "reconciliation must run off the hour so it does not race the estate"
     )
     dispatch = declared.get("workflow_dispatch")
-    assert isinstance(dispatch, dict)
+    assert isinstance(dispatch, dict), "the collector must be dispatchable"
     inputs = dispatch.get("inputs", {})
-    assert inputs.get("window_hours", {}).get("default") == "48"
-    assert "run_id" in inputs
+    assert inputs.get("window_hours", {}).get("default") == "48", (
+        "dispatch must default to a 48-hour reconciliation window"
+    )
+    assert "run_id" in inputs, "dispatch must accept one run id"
 
 
 def test_collector_uses_hosted_runners_and_least_privilege() -> None:
@@ -61,16 +144,27 @@ def test_collector_uses_hosted_runners_and_least_privilege() -> None:
         "the collector must grant nothing at the workflow level"
     )
     definitions = jobs(workflow)
-    assert set(definitions) == {"collect", "publish"}
+    assert set(definitions) == {"collect", "publish"}, (
+        "the collector must keep exactly one collect and one publish job"
+    )
     for name, definition in definitions.items():
         assert runner_labels(definition) == ["ubuntu-latest"], (
             f"collector job {name} must stay on GitHub-hosted runners"
         )
-    assert definitions["collect"].get("permissions") == {
-        "actions": "read",
-        "contents": "read",
-    }
-    assert definitions["publish"].get("permissions") == {"contents": "write"}
+    collect_permissions = definitions["collect"].get("permissions")
+    assert isinstance(collect_permissions, dict), (
+        "the collect job must declare its permissions"
+    )
+    assert collect_permissions == {"actions": "read", "contents": "read"}, (
+        "the collect job must only read actions and contents"
+    )
+    publish_permissions = definitions["publish"].get("permissions")
+    assert isinstance(publish_permissions, dict), (
+        "the publish job must declare its permissions"
+    )
+    assert publish_permissions == {"contents": "write"}, (
+        "the publish job must only write contents"
+    )
 
 
 def test_collector_checks_out_only_the_default_branch() -> None:
@@ -82,7 +176,9 @@ def test_collector_checks_out_only_the_default_branch() -> None:
             if not uses_reference(step).startswith("actions/checkout@"):
                 continue
             with_block = step.get("with", {})
-            assert isinstance(with_block, dict)
+            assert isinstance(with_block, dict), (
+                f"collector job {name} checkout must declare its inputs"
+            )
             assert with_block.get("ref") == checkout, (
                 f"collector job {name} must check out the default branch"
             )
@@ -91,39 +187,76 @@ def test_collector_checks_out_only_the_default_branch() -> None:
         assert forbidden not in raw, f"the collector must not reference {forbidden!r}"
 
 
-def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> None:
-    """Publication is idempotent per attempt and reconciliation can fail."""
-    workflow = load_workflow(COLLECTOR_NAME)
-    collect_steps = steps(job(COLLECTOR_NAME, "collect"))
-    collect_scripts = "\n".join(run_script(step) for step in collect_steps)
-    source_environment = "\n".join(str(step.get("env", {})) for step in collect_steps)
-    publish_scripts = "\n".join(
-        run_script(step) for step in steps(job(COLLECTOR_NAME, "publish"))
+def _assert_collection_evidence(source_environment: str, collect_scripts: str) -> None:
+    """The collect job must use attempt endpoints and bound the rollout."""
+    assert "github.event.workflow_run.run_attempt" in source_environment, (
+        "the source environment must carry the completed attempt"
     )
-    assert "github.event.workflow_run.run_attempt" in source_environment
-    assert "/attempts/$attempt" in collect_scripts
-    assert "/attempts/$attempt/jobs" in collect_scripts
-    assert "ENFORCE_SINCE" in collect_scripts
-    assert "is not complete; deferring" in collect_scripts
-    assert "could not be normalized" in collect_scripts
-    assert "runs/$run_id/$attempt.jsonl" in collect_scripts
-    assert "health/latest.json" in publish_scripts
-    assert "-name '*-*.json'" in publish_scripts
-    assert "HEAD:refs/heads/$branch" in publish_scripts
-    assert "missing.txt" in publish_scripts
-    assert "reconciliation.txt" in publish_scripts
-    assert "PRUNE" in publish_scripts
-    assert "merge_records" in publish_scripts
-    assert "health --records" in publish_scripts
-    assert "completed-with-record" in publish_scripts
-    assert "180 days" in publish_scripts
-    assert "ci-telemetry-binary" in COLLECTOR_PATH.read_text(encoding="utf-8")
-    # A normalize failure must fail the collector even when no attempt was
-    # collected; otherwise a skipped publish job hides it.
+    assert "/attempts/$attempt" in collect_scripts, (
+        "collection must use the attempt-specific run endpoint"
+    )
+    assert "/attempts/$attempt/jobs" in collect_scripts, (
+        "collection must use the attempt-specific jobs endpoint"
+    )
+    assert "ENFORCE_SINCE" in collect_scripts, (
+        "collection must apply the rollout bound"
+    )
+    assert "is not complete; deferring" in collect_scripts, (
+        "an incomplete attempt must be deferred, not recorded"
+    )
+    assert "could not be normalized" in collect_scripts, (
+        "a normalization failure must be reported"
+    )
+    assert "runs/$run_id/$attempt.jsonl" in collect_scripts, (
+        "collection must write one file per attempt"
+    )
+
+
+def _assert_publish_evidence(publish_scripts: str) -> None:
+    """The publish job must merge, recompute health, and push the branch."""
+    assert "health/latest.json" in publish_scripts, (
+        "publication must update the latest health summary"
+    )
+    assert "-name '*-*.json'" in publish_scripts, (
+        "the latest health summary must be selected by attempt identifier"
+    )
+    assert "HEAD:refs/heads/$branch" in publish_scripts, (
+        "publication must push the telemetry branch"
+    )
+    assert "missing.txt" in publish_scripts, (
+        "the final gate must report the missing rows"
+    )
+    assert "reconciliation.txt" in publish_scripts, (
+        "the final gate must read the reconciliation rows"
+    )
+    assert "PRUNE" in publish_scripts, "publication must honour the prune output"
+    assert "merge_records" in publish_scripts, (
+        "publication must merge recovered lanes"
+    )
+    assert "health --records" in publish_scripts, (
+        "publication must recompute health from records"
+    )
+    assert "completed-with-record" in publish_scripts, (
+        "publication must preserve valid lanes"
+    )
+    assert "180 days" in publish_scripts, "publication must prune after 180 days"
+    assert "ci-telemetry-binary" in COLLECTOR_PATH.read_text(encoding="utf-8"), (
+        "publication must reuse the collector binary"
+    )
+
+
+def _assert_failure_reporting(collect_scripts: str, publish_scripts: str) -> None:
+    """A normalization failure must fail the run even with no collection."""
     collect_outputs = job(COLLECTOR_NAME, "collect").get("outputs", {})
-    assert collect_outputs.get("failed") == "${{ steps.collect.outputs.failed }}"
-    assert "failed=$failed" in collect_scripts
-    assert "FAILED" in publish_scripts
+    assert collect_outputs.get("failed") == "${{ steps.collect.outputs.failed }}", (
+        "the collect job must export its normalization-failure count"
+    )
+    assert "failed=$failed" in collect_scripts, (
+        "collection must count a failed normalization"
+    )
+    assert "FAILED" in publish_scripts, (
+        "publication must read the failure count"
+    )
     assert "health --fail-on-missing" in publish_scripts, (
         "the final gate must judge the merged records, not the single "
         "collection that observed them"
@@ -137,6 +270,19 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
         "publishing must still run for a reconciliation with no new runs, so "
         "expired records are pruned"
     )
+
+
+def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> None:
+    """Publication is idempotent per attempt and reconciliation can fail."""
+    collect_steps = steps(job(COLLECTOR_NAME, "collect"))
+    collect_scripts = "\n".join(run_script(step) for step in collect_steps)
+    source_environment = "\n".join(str(step.get("env", {})) for step in collect_steps)
+    publish_scripts = "\n".join(
+        run_script(step) for step in steps(job(COLLECTOR_NAME, "publish"))
+    )
+    _assert_collection_evidence(source_environment, collect_scripts)
+    _assert_publish_evidence(publish_scripts)
+    _assert_failure_reporting(collect_scripts, publish_scripts)
 
 
 def test_the_collector_installs_mold_before_building() -> None:
@@ -160,28 +306,26 @@ def test_the_collector_installs_mold_before_building() -> None:
 
 
 def test_the_collector_downloads_artifacts_without_executing_them() -> None:
-    """The workflow downloads artefacts and hands paths to the parser."""
+    """No collector command may hand downloaded content to an interpreter."""
     workflow = load_workflow(COLLECTOR_NAME)
     scripts = "\n".join(
         run_script(step)
         for definition in jobs(workflow).values()
         for step in steps(definition)
     )
-    assert "gh run download" in scripts
-    assert "--artifacts" in scripts
-    # A download must feed the parser, not a shell interpreter.
-    for line in scripts.splitlines():
-        stripped = line.strip()
-        if "artifacts" not in stripped:
-            continue
-        assert not stripped.startswith(("bash ", "sh ", "source ", ". ")), (
-            f"the collector must not execute artefact content: {stripped!r}"
-        )
+    assert "gh run download" in scripts, "the collector must download artefacts"
+    assert "--artifacts" in scripts, "the parser must receive the artefact path"
+    for name, step_name, line in _script_lines(workflow):
+        for command in _command_words(line):
+            assert command not in INTERPRETER_COMMANDS, (
+                f"collector job {name} step {step_name!r} may execute "
+                f"downloaded content with {command!r}: {line.strip()!r}"
+            )
 
 
 def test_the_series_target_reads_the_published_branch() -> None:
     """The maintainer-facing query must be a Make target, not a hand command."""
     text = MAKEFILE_PATH.read_text(encoding="utf-8")
-    assert "ci-telemetry-series:" in text
-    assert "series --dir" in text
-    assert "CI_TELEMETRY_WINDOW" in text
+    assert "ci-telemetry-series:" in text, "the series query must be a Make target"
+    assert "series --dir" in text, "the target must invoke the series command"
+    assert "CI_TELEMETRY_WINDOW" in text, "the target must expose the query window"

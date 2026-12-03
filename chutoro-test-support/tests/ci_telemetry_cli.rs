@@ -355,6 +355,27 @@ fn series_replaces_a_tab_in_a_published_field() {
 }
 
 #[test]
+fn missing_replaces_a_tab_in_an_identity_field() {
+    let fixture = Fixture::new().expect("fixture");
+    assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
+    let records = fixture.read("records.jsonl").expect("records");
+    let tampered = records.replace("\"job\":\"build-test\"", "\"job\":\"build-test\\tforged\"");
+    fixture.write("records.jsonl", &tampered).expect("records");
+    let output = fixture.missing().expect("missing");
+    assert_eq!(code(&output), 1);
+    let text = stdout(&output);
+    assert_eq!(
+        text.matches('\t').count(),
+        3,
+        "the row must keep the four fields"
+    );
+    assert!(
+        text.contains("build-test forged"),
+        "a tab in a published field must not forge another column"
+    );
+}
+
+#[test]
 fn a_stale_attempt_is_invalid() {
     let fixture = Fixture::new().expect("fixture");
     fixture

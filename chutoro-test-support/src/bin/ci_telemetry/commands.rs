@@ -136,9 +136,9 @@ fn missing_command(args: &Args) -> Result<u8, CliError> {
             writeln!(
                 text,
                 "{}\t{}\t{}\t{}",
-                observation.workflow,
-                observation.job,
-                observation.matrix_value,
+                cell(&observation.workflow),
+                cell(&observation.job),
+                cell(&observation.matrix_value),
                 observation.state.as_str()
             )
             .unwrap_or(());

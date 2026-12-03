@@ -92,9 +92,66 @@ def test_the_inventory_records_the_matrix_axis_the_workflow_declares(
             f"declare a strategy.matrix; found {matrix!r}"
         )
         return
-    assert isinstance(matrix, dict) and axis in matrix, (
+    assert isinstance(matrix, dict), (
+        f"{workflow_file}:{job_name} matrix must be a mapping, got {matrix!r}"
+    )
+    assert axis in matrix, (
         f"{workflow_file}:{job_name} records matrix axis {axis!r}, but the "
         f"job's matrix is {matrix!r}"
+    )
+
+
+def _assert_telemetry_obligations(
+    workflow_file: str, job_name: str, definition: dict[str, typ.Any]
+) -> None:
+    """Every telemetry script step must tolerate failure and stay cheap."""
+    for step in telemetry_steps(definition):
+        step_name = step.get("name")
+        assert step.get("continue-on-error") is True, (
+            f"{workflow_file}:{job_name} telemetry step {step_name!r} must "
+            "tolerate failure"
+        )
+        step_timeout = step.get("timeout-minutes")
+        assert isinstance(step_timeout, int), (
+            f"{workflow_file}:{job_name} telemetry step {step_name!r} must "
+            "declare an integer timeout"
+        )
+        assert 0 < step_timeout <= 2, (
+            f"{workflow_file}:{job_name} telemetry step {step_name!r} timeout "
+            f"must be small, got {step_timeout!r}"
+        )
+
+
+def _assert_upload_defaults(
+    workflow_file: str, job_name: str, upload: dict[str, typ.Any]
+) -> None:
+    """The upload must run on failure and name one bounded artefact."""
+    assert normalised(upload.get("if")) == "always()", (
+        f"{workflow_file}:{job_name} must upload telemetry on always()"
+    )
+    assert upload.get("continue-on-error") is True, (
+        f"{workflow_file}:{job_name} telemetry upload must tolerate failure"
+    )
+    with_block = upload.get("with", {})
+    assert isinstance(with_block, dict), (
+        f"{workflow_file}:{job_name} telemetry upload must declare its inputs"
+    )
+    name = str(with_block.get("name", ""))
+    assert name.startswith("ci-telemetry-"), (
+        f"{workflow_file}:{job_name} telemetry artefact must use the shared prefix"
+    )
+    assert "${{ github.run_attempt }}" in name, (
+        f"{workflow_file}:{job_name} artefact name must include the attempt"
+    )
+    assert "${{ runner.temp }}/ci-telemetry" in str(with_block.get("path", "")), (
+        f"{workflow_file}:{job_name} must upload the lane telemetry directory"
+    )
+    retention = with_block.get("retention-days")
+    assert isinstance(retention, int), (
+        f"{workflow_file}:{job_name} telemetry retention must be an integer"
+    )
+    assert 0 < retention <= 7, (
+        f"{workflow_file}:{job_name} telemetry retention must be at most seven days"
     )
 
 
@@ -120,32 +177,16 @@ def test_each_paid_lane_finalizes_and_uploads_telemetry(
         f"{workflow_file}:{job_name} telemetry must not fail the lane"
     )
     timeout = finalizer.get("timeout-minutes")
-    assert isinstance(timeout, int) and 0 < timeout <= 2, (
+    assert isinstance(timeout, int), (
+        f"{workflow_file}:{job_name} telemetry timeout must be an integer"
+    )
+    assert 0 < timeout <= 2, (
         f"{workflow_file}:{job_name} telemetry timeout must be small, got "
         f"{timeout!r}"
     )
 
-    upload = telemetry_upload(definition)
-    assert normalised(upload.get("if")) == "always()", (
-        f"{workflow_file}:{job_name} must upload telemetry on always()"
-    )
-    assert upload.get("continue-on-error") is True
-    with_block = upload.get("with", {})
-    assert isinstance(with_block, dict)
-    name = str(with_block.get("name", ""))
-    assert name.startswith("ci-telemetry-"), (
-        f"{workflow_file}:{job_name} telemetry artefact must use the shared prefix"
-    )
-    assert "${{ github.run_attempt }}" in name, (
-        f"{workflow_file}:{job_name} artefact name must include the attempt"
-    )
-    assert "${{ runner.temp }}/ci-telemetry" in str(with_block.get("path", "")), (
-        f"{workflow_file}:{job_name} must upload the lane telemetry directory"
-    )
-    retention = with_block.get("retention-days")
-    assert isinstance(retention, int) and 0 < retention <= 7, (
-        f"{workflow_file}:{job_name} telemetry retention must be at most seven days"
-    )
+    _assert_telemetry_obligations(workflow_file, job_name, definition)
+    _assert_upload_defaults(workflow_file, job_name, telemetry_upload(definition))
 
 
 @pytest.mark.parametrize(("workflow_file", "job_name"), LANE_COORDINATES)
@@ -160,25 +201,35 @@ def test_the_finalizer_identity_matches_the_inventory(
         if "finalize" in run_script(step)
     )
     environment = finalizer.get("env", {})
-    assert isinstance(environment, dict)
+    assert isinstance(environment, dict), (
+        f"{workflow_file}:{job_name} finalizer must declare its environment"
+    )
     for required in REQUIRED_ENVIRONMENT:
         assert required in environment, (
             f"{workflow_file}:{job_name} finalizer lacks {required}"
         )
-    assert environment["TELEMETRY_WORKFLOW"] == workflow_file
-    assert environment["TELEMETRY_JOB"] == job_name
+    assert environment["TELEMETRY_WORKFLOW"] == workflow_file, (
+        f"{workflow_file}:{job_name} finalizer names the wrong workflow"
+    )
+    assert environment["TELEMETRY_JOB"] == job_name, (
+        f"{workflow_file}:{job_name} finalizer names the wrong job"
+    )
     assert environment["TELEMETRY_MATRIX_AXIS"] == lane_definition.get(
         "matrix_axis", "none"
-    )
+    ), f"{workflow_file}:{job_name} finalizer names the wrong matrix axis"
     expected_value = (
         f"${{{{ matrix.{lane_definition['matrix_axis']} }}}}"
         if "matrix_axis" in lane_definition
         else "none"
     )
-    assert str(environment["TELEMETRY_MATRIX_VALUE"]) == expected_value
+    assert str(environment["TELEMETRY_MATRIX_VALUE"]) == expected_value, (
+        f"{workflow_file}:{job_name} finalizer names the wrong matrix value"
+    )
 
     cache_kind = lane_definition.get("cache", "none")
-    assert environment["TELEMETRY_CACHE_KIND"] == cache_kind
+    assert environment["TELEMETRY_CACHE_KIND"] == cache_kind, (
+        f"{workflow_file}:{job_name} finalizer names the wrong cache kind"
+    )
     for required in EXPECTED_CACHE_ENVIRONMENT.get(cache_kind, ()):
         assert required in environment, (
             f"{workflow_file}:{job_name} {cache_kind} lane lacks {required}"

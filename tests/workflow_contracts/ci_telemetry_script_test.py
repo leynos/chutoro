@@ -46,8 +46,10 @@ def test_the_lane_record_never_contains_a_cache_key(tmp_path: Path) -> None:
     )
     assert completed.returncode == 0, completed.stderr
     record = record_path.read_text(encoding="utf-8")
-    assert "sentinel" not in record
-    assert "cache_restore=prefix-hit" in record
+    assert "sentinel" not in record, "a cache key leaked into the record"
+    assert "cache_restore=prefix-hit" in record, (
+        "the restore must be classified as a prefix hit"
+    )
     for line in record.splitlines():
         assert RECORD_LINE.match(line), f"unbounded record line: {line!r}"
 
@@ -69,7 +71,9 @@ def test_the_event_arm_ignores_the_actor(tmp_path: Path, case: ArmCase) -> None:
         GITHUB_ACTOR=case.actor,
     )
     assert completed.returncode == 0, completed.stderr
-    assert f"event_arm={case.expected}" in record_path.read_text(encoding="utf-8")
+    assert f"event_arm={case.expected}" in record_path.read_text(encoding="utf-8"), (
+        f"the record must carry the {case.expected!r} arm"
+    )
 
 
 def test_a_missing_event_is_refused(tmp_path: Path) -> None:
@@ -77,8 +81,8 @@ def test_a_missing_event_is_refused(tmp_path: Path) -> None:
     completed, record_path = run_finalize(
         tmp_path, TELEMETRY_EVENT_NAME="repository_dispatch"
     )
-    assert completed.returncode != 0
-    assert not record_path.exists()
+    assert completed.returncode != 0, "an unrecognised event must be refused"
+    assert not record_path.exists(), "a refused event must not write a record"
 
 
 def test_a_partial_checkpoint_does_not_reuse_the_previous_file(
@@ -98,6 +102,8 @@ def test_a_partial_checkpoint_does_not_reuse_the_previous_file(
         encoding="utf-8",
     )
     completed, record_path = run_finalize(tmp_path)
-    assert completed.returncode != 0
-    assert "disk reading is incomplete" in completed.stderr
-    assert not record_path.exists()
+    assert completed.returncode != 0, "a partial checkpoint must be refused"
+    assert "disk reading is incomplete" in completed.stderr, (
+        "the refusal must name the incomplete reading"
+    )
+    assert not record_path.exists(), "a refused reading must not write a record"
