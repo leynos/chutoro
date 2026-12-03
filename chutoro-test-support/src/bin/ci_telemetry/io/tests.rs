@@ -6,6 +6,9 @@ use std::fs;
 use mockable::MockEnv;
 use tempfile::tempdir;
 
+use super::series::{
+    MAX_SERIES_BYTES, MAX_SERIES_ENTRIES, MAX_SERIES_OBSERVATIONS, add_budget, collect_jsonl,
+};
 use super::*;
 
 #[test]
