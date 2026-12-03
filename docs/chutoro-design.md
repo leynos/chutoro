@@ -1754,9 +1754,15 @@ it. So the gap is specifically a bridged split. The checker and oracle work is
 tracked by [issue #393](https://github.com/leynos/chutoro/issues/393), and
 production enforcement of base-layer reachability by
 [issue #495](https://github.com/leynos/chutoro/issues/495); the policy above
-does not claim more enforcement than the implementation provides. The
-sequential-insertion assertion covers one fixed bootstrap fixture and does not
-claim that public insertion produces a bridged split.
+does not claim more enforcement than the implementation provides.
+
+Two tests cover the normative requirement, and neither claims it for every
+public insertion. The fixed bootstrap test covers one fixture.
+`sequential_insertions_preserve_base_layer_invariants` extends that to small
+uniform fixtures with generous fan-out, and its generator bounds its scope. The
+stateful mutation harness observes the oracle before and after its cross-layer
+test healing and records both results; it cannot attribute a remaining split to
+insertion, mutation, or healing, so it does not assert there.
 
 #### 6.6. Search correctness property
 

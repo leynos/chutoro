@@ -282,13 +282,14 @@ sequential public insertion in that regime, not every admissible HNSW
 configuration. The fixed-fixture bootstrap and isolation tests remain in place
 alongside it.
 
-The stateful mutation harness also runs the oracle after its cross-layer test
-healing and records any non-empty result at debug level. It does not assert the
-normative requirement there: `heal_for_test` repairs reachability over every
-layer, so a remaining base-layer split is the documented bridged-split
-divergence rather than a defect in the mutation step. That divergence is
-tracked by issues #393 and #495; enforcement lives in the sequential-insertion
-property and the fixed bootstrap test.
+The stateful mutation harness observes the oracle both before and after its
+cross-layer test healing and records each result at debug level. It does not
+assert the normative requirement there. The harness does not classify the graph
+between those two observations, so it cannot attribute a remaining split to
+insertion, to a mutation, or to healing; the observation is diagnostic evidence
+for the divergence tracked by issues #393 and #495, not a connectivity
+assertion. Enforcement lives in the sequential-insertion property and the fixed
+bootstrap test, whose scopes are stated above.
 
 ### 2.3. Property-based tests for HNSW
 

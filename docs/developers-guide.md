@@ -3796,9 +3796,10 @@ unpopulated slot, or when a followed level-0 edge targets an invalid node.
 Tests that check the normative base-layer requirement must use this oracle, not
 `HnswInvariantChecker::reachability`. The public checker traverses every layer,
 so an upper-layer edge can bridge two base-layer components and let a split
-pass. The oracle is test-only; production enforcement of base-layer
-reachability remains tracked by issue #393 (checker and oracle work) and by
-issue #495 (production enforcement).
+pass. The oracle is test-only. The
+[checker and oracle gap](https://github.com/leynos/chutoro/issues/393) is
+tracked separately from
+[production enforcement](https://github.com/leynos/chutoro/issues/495).
 
 ## Benchmark dataset recipes
 

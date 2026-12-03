@@ -199,11 +199,9 @@ mod tests {
         assert_eq!(unreachable, Vec::<usize>::new());
     }
 
-    /// Pins the documented bridged split: base components `0-1` and `2-3`
-    /// joined only by an upper-layer edge `0-2`. The public cross-layer check
-    /// passes, while the oracle reports the second component.
-    #[test]
-    fn oracle_reports_a_bridged_base_layer_split_that_the_public_check_accepts() {
+    /// Builds the documented bridged split: base components `0-1` and `2-3`
+    /// joined only by an upper-layer edge `0-2`.
+    fn bridged_split_index() -> CpuHnsw {
         let params = HnswParams::new(2, 4).expect("params must be valid");
         let index = CpuHnsw::with_capacity(params, 4).expect("capacity must be valid");
         index
@@ -237,20 +235,56 @@ mod tests {
                 Ok(())
             })
             .expect("test graph must be writable");
+        index
+    }
+
+    /// Reads the oracle's unreachable set from one index snapshot.
+    fn unreachable_from(index: &CpuHnsw) -> Vec<usize> {
+        index
+            .inspect_graph(unreachable_base_layer_nodes)
+            .expect("graph inspection must succeed")
+            .expect("oracle must evaluate a valid graph")
+    }
+
+    /// Pins the documented bridged split: the public cross-layer check passes,
+    /// while the oracle reports the second component.
+    #[test]
+    fn oracle_reports_a_bridged_base_layer_split_that_the_public_check_accepts() {
+        let index = bridged_split_index();
 
         index
             .invariants()
             .reachability()
             .expect("the cross-layer bridge must satisfy the public checker");
-        let unreachable = index
-            .inspect_graph(unreachable_base_layer_nodes)
-            .expect("graph inspection must succeed")
-            .expect("oracle must evaluate a valid graph");
         assert_eq!(
-            unreachable,
+            unreachable_from(&index),
             vec![2, 3],
             "the second base component is unreachable through level-0 edges",
         );
+    }
+
+    /// Cross-layer test healing does not close a bridged base split.
+    ///
+    /// This establishes the observed persistence without attributing it to an
+    /// insertion or mutation: the split exists before healing and is unchanged
+    /// after it.
+    #[test]
+    fn cross_layer_healing_preserves_a_bridged_base_split() {
+        let index = bridged_split_index();
+        let before = unreachable_from(&index);
+
+        index.heal_for_test();
+
+        let after = unreachable_from(&index);
+        assert_eq!(before, vec![2, 3], "the fixture starts split");
+        assert_eq!(
+            after, before,
+            "cross-layer healing must not be claimed to close the split",
+        );
+        index
+            .invariants()
+            .reachability()
+            .expect("healing leaves the cross-layer bridge in place");
     }
 
     #[test]

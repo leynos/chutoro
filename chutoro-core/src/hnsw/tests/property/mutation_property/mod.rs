@@ -5,10 +5,13 @@
 //! operations are derived from [`MutationPlan`] so the shrinking process can
 //! replay the failing sequence deterministically.
 //!
-//! Each step also runs the test-only base-layer oracle. Because this harness
-//! heals across every layer, a non-empty result is recorded as the documented
-//! bridged-split divergence rather than asserted; see
-//! `docs/property-testing-design.md` §2.2 and issues #393 and #495.
+//! Each step also observes the test-only base-layer oracle before and after
+//! its cross-layer healing and records both results at debug level. The
+//! harness does not classify the graph between those observations, so it
+//! cannot attribute a remaining split to insertion, mutation, or healing; the
+//! observation is diagnostic evidence for the divergence tracked by issues
+//! #393 and #495, not a connectivity assertion. See
+//! `docs/property-testing-design.md` §2.2.
 
 use proptest::{
     prop_assume,
@@ -96,6 +99,8 @@ fn bootstrap_and_validate(
         })?;
     }
 
+    record_base_layer_result(ctx.index, "bootstrap before healing")?;
+
     #[cfg(test)]
     heal_graph(ctx.index);
 
@@ -105,36 +110,30 @@ fn bootstrap_and_validate(
             "invariants failed after bootstrap (len={len}): {err}"
         ))
     })?;
-    record_base_layer_result(ctx.index, "bootstrap")?;
+    record_base_layer_result(ctx.index, "bootstrap after healing")?;
     debug!(len, "invariants passed after bootstrap");
     Ok(())
 }
 
 /// Records the normative base-layer result on the current graph.
 ///
-/// This harness calls `heal_for_test`, which repairs reachability over every
-/// layer rather than over level 0 alone. A non-empty oracle result is therefore
-/// the documented bridged-split divergence in design §6.5.1, not a regression
-/// introduced by the mutation step: the public `check_all()` call that precedes
-/// this helper has already established cross-layer reachability. The normative
+/// Callers observe this before and after `heal_for_test`, which repairs
+/// reachability over every layer rather than over level 0 alone. The harness
+/// does not classify the graph between those observations, so a non-empty
+/// result cannot be attributed to insertion, to a mutation, or to healing. It
+/// is recorded as diagnostic evidence for the divergence in design §6.5.1,
+/// tracked by issues #393 and #495, and is not asserted here. The normative
 /// requirement is enforced by the fixed bootstrap test and by
-/// `sequential_insertions_preserve_base_layer_invariants`; production
-/// enforcement remains tracked by issues #393 and #495.
+/// `sequential_insertions_preserve_base_layer_invariants`.
 fn record_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCaseError> {
     let unreachable = index
         .inspect_graph(unreachable_base_layer_nodes)
+        .map_err(|err| TestCaseError::fail(format!("graph inspection failed at {context}: {err}")))?
         .map_err(|err| {
-            TestCaseError::fail(format!("graph inspection failed after {context}: {err}"))
-        })?
-        .map_err(|err| {
-            TestCaseError::fail(format!("base-layer oracle failed after {context}: {err}"))
+            TestCaseError::fail(format!("base-layer oracle failed at {context}: {err}"))
         })?;
     if !unreachable.is_empty() {
-        debug!(
-            context,
-            ?unreachable,
-            "documented base-layer divergence after cross-layer test healing"
-        );
+        debug!(context, ?unreachable, "observed base-layer divergence");
     }
     Ok(())
 }
@@ -164,6 +163,10 @@ fn apply_mutation_steps(
             summary = %outcome.summary,
             "hnsw mutation step"
         );
+        record_base_layer_result(
+            ctx.index,
+            &format!("step {step} ({operation:?}) before healing"),
+        )?;
         #[cfg(test)]
         heal_graph(ctx.index);
         ctx.index.invariants().check_all().map_err(|err| {
@@ -179,7 +182,10 @@ fn apply_mutation_steps(
                 "invariants failed after step {step} ({operation:?}): {err}",
             ))
         })?;
-        record_base_layer_result(ctx.index, &format!("step {step} ({operation:?})"))?;
+        record_base_layer_result(
+            ctx.index,
+            &format!("step {step} ({operation:?}) after healing"),
+        )?;
         debug!(
             step,
             applied,
