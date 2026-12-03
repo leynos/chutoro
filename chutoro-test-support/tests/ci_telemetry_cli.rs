@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
+use rstest::rstest;
 use tempfile::TempDir;
 
 /// The binary under test.
@@ -249,8 +250,14 @@ fn github_output_receives_the_run_identity() {
     assert!(text.contains("health_ok=true"));
 }
 
-#[test]
-fn series_prints_the_lane_row() {
+#[rstest]
+#[case::inside_the_window("7d", "2026-12-03T13:00:00Z", 1)]
+#[case::outside_the_window("1d", "2027-01-01T00:00:00Z", 0)]
+fn series_selects_rows_inside_the_window(
+    #[case] window: &str,
+    #[case] now: &str,
+    #[case] expected_rows: usize,
+) {
     let fixture = Fixture::new().expect("fixture");
     fixture.add_record(RECORD).expect("record");
     assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
@@ -262,9 +269,9 @@ fn series_prints_the_lane_row() {
             "--dir",
             &series_text,
             "--window",
-            "7d",
+            window,
             "--now",
-            "2026-12-03T13:00:00Z",
+            now,
         ],
         &[],
     )
@@ -277,32 +284,11 @@ fn series_prints_the_lane_row() {
     );
     let text = stdout(&output);
     assert!(text.starts_with("workflow\tjob\tmatrix"));
-    assert!(text.contains("ci.yml\tbuild-test\tnone\t7\t1"));
-    assert!(text.contains("\t0.500\t"));
-}
-
-#[test]
-fn series_excludes_a_run_outside_the_window() {
-    let fixture = Fixture::new().expect("fixture");
-    fixture.add_record(RECORD).expect("record");
-    assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
-    let series = fixture.publish_series(7, 1).expect("series");
-    let series_text = series.to_string_lossy().into_owned();
-    let output = run_binary(
-        &[
-            "series",
-            "--dir",
-            &series_text,
-            "--window",
-            "1d",
-            "--now",
-            "2027-01-01T00:00:00Z",
-        ],
-        &[],
-    )
-    .expect("series");
-    assert_eq!(code(&output), 0);
-    assert_eq!(stdout(&output).lines().count(), 1);
+    assert_eq!(text.lines().count(), expected_rows + 1);
+    if expected_rows == 1 {
+        assert!(text.contains("ci.yml\tbuild-test\tnone\t7\t1"));
+        assert!(text.contains("\t0.500\t"));
+    }
 }
 
 #[test]

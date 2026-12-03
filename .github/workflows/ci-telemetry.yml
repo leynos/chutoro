@@ -63,6 +63,7 @@ jobs:
       ENFORCE_SINCE: '2026-12-10T00:00:00Z'
     outputs:
       collected: ${{ steps.collect.outputs.collected }}
+      failed: ${{ steps.collect.outputs.failed }}
       prune: ${{ steps.collect.outputs.prune }}
     steps:
       - name: Check out the default branch
@@ -143,6 +144,7 @@ jobs:
           : > "$out/missing.txt"
           : > "$out/reconciliation.txt"
           collected=0
+          failed=0
           while IFS=$'\t' read -r run_id selected_attempt; do
             [[ -n "$run_id" ]] || continue
             input="$RUNNER_TEMP/ci-telemetry-input/$run_id"
@@ -194,6 +196,7 @@ jobs:
                 echo "ci-telemetry: attempt $attempt of run $run_id could not be normalized" >&2
                 printf '%s\t%s\t%s\n' "$run_id" "$attempt" false \
                   >> "$out/reconciliation.txt"
+                failed=$((failed + 1))
                 continue
               fi
               if [[ "$enforce" == "true" ]]; then
@@ -214,6 +217,7 @@ jobs:
             done
           done < "$source_dir/run-targets"
           echo "collected=$collected" >> "$GITHUB_OUTPUT"
+          echo "failed=$failed" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             echo 'prune=false' >> "$GITHUB_OUTPUT"
           else
@@ -231,6 +235,7 @@ jobs:
     needs: collect
     if: >-
       ${{ needs.collect.outputs.collected != '0'
+      || needs.collect.outputs.failed != '0'
       || needs.collect.outputs.prune == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -259,6 +264,7 @@ jobs:
       - name: Publish to the telemetry branch
         env:
           PRUNE: ${{ needs.collect.outputs.prune }}
+          FAILED: ${{ needs.collect.outputs.failed }}
           COLLECTED: ${{ runner.temp }}/ci-telemetry-collected
           BIN: ${{ runner.temp }}/ci-telemetry-bin/ci_telemetry
         run: |
@@ -412,9 +418,14 @@ jobs:
             echo 'ci-telemetry: publishing failed after five attempts' >&2
             exit 1
           fi
-          if grep -q 'false$' "$COLLECTED/reconciliation.txt" ||
+          failed="${FAILED:-0}"
+          if [[ "$failed" -ne 0 ]] ||
+            grep -q 'false$' "$COLLECTED/reconciliation.txt" ||
             [[ -s "$COLLECTED/missing.txt" ]]; then
             echo 'ci-telemetry: an unhealthy run was collected' >&2
+            if [[ "$failed" -ne 0 ]]; then
+              echo "ci-telemetry: $failed attempt(s) could not be normalized" >&2
+            fi
             cat "$COLLECTED/missing.txt" >&2
             grep 'false$' "$COLLECTED/reconciliation.txt" >&2 || true
             exit 1

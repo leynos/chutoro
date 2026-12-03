@@ -118,7 +118,17 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "completed-with-record" in publish_scripts
     assert "180 days" in publish_scripts
     assert "ci-telemetry-binary" in COLLECTOR_PATH.read_text(encoding="utf-8")
+    # A normalize failure must fail the collector even when no attempt was
+    # collected; otherwise a skipped publish job hides it.
+    collect_outputs = job(COLLECTOR_NAME, "collect").get("outputs", {})
+    assert collect_outputs.get("failed") == "${{ steps.collect.outputs.failed }}"
+    assert "failed=$failed" in collect_scripts
+    assert "FAILED" in publish_scripts
     publish_condition = str(job(COLLECTOR_NAME, "publish").get("if", ""))
+    assert "failed" in publish_condition, (
+        "a collection failure must run the publish job that reports it, even "
+        "when no attempt was collected"
+    )
     assert "prune" in publish_condition, (
         "publishing must still run for a reconciliation with no new runs, so "
         "expired records are pruned"

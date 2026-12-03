@@ -133,6 +133,10 @@ struct Join<'a> {
 
 /// Normalize one run attempt.
 ///
+/// Jobs reported for a different attempt are ignored, so passing a jobs
+/// payload that spans attempts cannot pair a record with the wrong attempt's
+/// timing or identity.
+///
 /// # Errors
 ///
 /// Returns [`NormalizeError`] when the run payload or its event is invalid,
@@ -181,7 +185,7 @@ pub fn normalize(
     let workflow = inventory
         .workflow_by_name(&run.name)
         .ok_or(NormalizeError::UnknownWorkflow)?;
-    let instances = instances(workflow, jobs);
+    let instances = instances(workflow, run, jobs);
     let candidates = Candidates::collect(workflow, run, &instances, artefacts);
     let join = Join {
         workflow,
@@ -200,10 +204,12 @@ pub fn normalize(
     })
 }
 
-/// Match REST jobs to inventory lanes, sorted and deduplicated by identity.
-fn instances<'a>(workflow: &'a Workflow, jobs: &'a [Job]) -> Vec<Instance<'a>> {
+/// Match REST jobs from the run's attempt to inventory lanes, sorted and
+/// deduplicated by identity.
+fn instances<'a>(workflow: &'a Workflow, run: &Run, jobs: &'a [Job]) -> Vec<Instance<'a>> {
     let mut found: Vec<_> = jobs
         .iter()
+        .filter(|job| job.run_attempt == run.run_attempt)
         .filter_map(|job| match_lane(workflow, job))
         .collect();
     found.sort_by(|left, right| {

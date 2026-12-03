@@ -41,6 +41,13 @@ KANI_TELEMETRY_COMMANDS = frozenset(
     }
 )
 
+#: The disk checkpoints the Kani lane records. Each must carry the tolerance
+#: obligations `_is_telemetry_step` exempts it from.
+KANI_DISK_COMMANDS = (
+    "scripts/ci-telemetry.sh disk after-install",
+    "scripts/ci-telemetry.sh disk after-suite",
+)
+
 
 def _is_telemetry_step(step: dict[str, object]) -> bool:
     """Return whether a step only records or uploads lane telemetry.
@@ -132,6 +139,28 @@ def test_the_kani_job_closes_with_the_disk_reading(
         "no setup, install or verification step may be conditional; the disk "
         "reading closing the job and the telemetry steps are the only "
         f"exceptions. Found {conditional!r}"
+    )
+
+
+@pytest.mark.parametrize("command", KANI_DISK_COMMANDS)
+def test_a_telemetry_disk_checkpoint_is_tolerant(
+    workflow: dict[str, object], command: str
+) -> None:
+    """A disk checkpoint runs on `always()` and tolerates failure.
+
+    `_is_telemetry_step` exempts a disk step from the condition and tolerance
+    rules, so without this test a disk step could lose both obligations and
+    still pass the exclusion checks. A broken measurement must never decide
+    the proof gate, and headroom must still be recorded after a failed step.
+    """
+    matches = [step for step in _steps(workflow) if step.get("run") == command]
+    assert len(matches) == 1, f"expected one {command!r} step, got {matches!r}"
+    step = matches[0]
+    assert _normalised(step.get("if")) == "always()", (
+        f"{command!r} must record headroom even after an earlier failure"
+    )
+    assert step.get("continue-on-error") is True, (
+        f"{command!r} must never fail the Kani lane"
     )
 
 

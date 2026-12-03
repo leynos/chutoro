@@ -86,6 +86,7 @@ jobs:
       # The human reading above is kept byte-for-byte; this bounded reading
       # is what the published series compares across shapes.
       - name: Record telemetry disk headroom after the install
+        if: ${{ always() }}
         continue-on-error: true
         timeout-minutes: 2
         run: scripts/ci-telemetry.sh disk after-install
