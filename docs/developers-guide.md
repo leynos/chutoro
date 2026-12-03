@@ -6,10 +6,11 @@ keeps operational guidance in one place.
 
 ## Rust toolchain and build routing
 
-The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares
-Rust 1.89 as its minimum supported Rust version (MSRV). Every standard Cargo
-gate runs on that stable pin and reads `.cargo/config.toml`, which supplies the
-documentation-warning flags and, on Linux, the `mold` linker.
+The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares no
+minimum supported Rust version: its crates are unpublished (`publish = false`)
+and no job tests a floor. The AVX-512 kernels need Rust 1.89 or newer. Every
+standard Cargo gate runs on that stable pin and reads `.cargo/config.toml`,
+which supplies the documentation-warning flags and, on Linux, the `mold` linker.
 [The build standard](#the-build-standard) describes those recipes and the
 contract tests that hold them.
 
