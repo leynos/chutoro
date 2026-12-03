@@ -13,7 +13,7 @@ use chutoro_test_support::ci::benchmark_baseline::manifest::{
 };
 use chutoro_test_support::ci::benchmark_baseline::output_root;
 use chutoro_test_support::ci::benchmark_baseline::runner::{
-    PREFLIGHT_FILE, run_classify, run_stage,
+    PREFLIGHT_FILE, run_classify_with_env, run_stage,
 };
 use chutoro_test_support::ci::benchmark_baseline::{BaselineError, BaselineVerdict, Outcome};
 use mockable::{DefaultEnv, MockEnv};
@@ -240,15 +240,21 @@ pub fn stage_reference(
 
 /// Classify the staged comparison.
 pub fn classify(evidence: &Path, threshold: f64) -> Result<BaselineVerdict, BaselineError> {
-    run_classify(&ClassifyArgs {
-        preflight: evidence.join(PREFLIGHT_FILE),
-        bench: "baseline".to_owned(),
-        verdict: evidence.join("verdict.json"),
-        threshold,
-        no_reference: None,
-        failed_stage: None,
-        failure_reason: None,
-    })
+    // Keep the synthetic verdict out of any summary file the gate exported.
+    let mut env = MockEnv::new();
+    env.expect_string().returning(|_| None);
+    run_classify_with_env(
+        &ClassifyArgs {
+            preflight: evidence.join(PREFLIGHT_FILE),
+            bench: "baseline".to_owned(),
+            verdict: evidence.join("verdict.json"),
+            threshold,
+            no_reference: None,
+            failed_stage: None,
+            failure_reason: None,
+        },
+        &env,
+    )
 }
 
 /// Prepare a reference and a current measurement in separate target trees.

@@ -97,6 +97,9 @@ impl BaselineVerdict {
 /// original value.
 fn escape_cell(value: &str) -> String {
     value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
         .replace('|', "\\|")
         .replace("\r\n", " ")
         .replace(['\n', '\r'], " ")
@@ -133,4 +136,31 @@ pub fn class_counts(verdict: &BaselineVerdict) -> BTreeMap<&'static str, usize> 
     }
 
     counts
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for summary rendering.
+
+    use super::BaselineVerdict;
+    use crate::ci::benchmark_baseline::{CaseClass, CaseVerdict};
+
+    #[test]
+    fn identifier_text_is_escaped_for_markdown_and_html() {
+        let mut verdict = BaselineVerdict::started("hnsw", 0.05);
+        verdict.cases.push(CaseVerdict::classified(
+            "fixture/<alpha>|beta",
+            CaseClass::WithinNoise,
+            0.01,
+            0.02,
+        ));
+
+        let summary = verdict.to_markdown();
+
+        assert!(
+            summary.contains("fixture/&lt;alpha&gt;\\|beta"),
+            "{summary}"
+        );
+        assert!(!summary.contains("<alpha>"), "{summary}");
+    }
 }

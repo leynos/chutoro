@@ -142,10 +142,11 @@ impl BaselineError {
                 None,
                 Some("at least one shared benchmark id".to_owned()),
             ),
-            Self::Incompatible {
-                field, reference, ..
-            } => (None, None, Some(format!("{field}={reference}"))),
-            Self::OutputRoot { .. }
+            // An incompatibility's message names both values; the field is not
+            // an expectation that the reference value satisfies, since
+            // support and distinct-name checks reject the reference itself.
+            Self::Incompatible { .. }
+            | Self::OutputRoot { .. }
             | Self::ToolVersion { .. }
             | Self::NoReference { .. }
             | Self::Usage { .. }

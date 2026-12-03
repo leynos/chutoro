@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 /// the directory that owns one. This keeps `--workspace` usable for either a
 /// package directory or the workspace root.
 pub(super) fn lockfile_path(workspace: &Path) -> PathBuf {
-    let mut candidate = workspace.to_path_buf();
+    // A relative `--workspace .` would otherwise walk `./Cargo.lock` and an
+    // empty path, never reaching the workspace root above it.
+    let mut candidate = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     loop {
         let lockfile = candidate.join("Cargo.lock");
         if lockfile.is_file() {

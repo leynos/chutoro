@@ -222,7 +222,9 @@ jobs:
             2>&1 | tee "${evidence}/classify.log"
           status=${PIPESTATUS[0]}
           set -e
-          touch "${evidence}/classified"
+          if grep -q '"stage": "classify"' "${evidence}/verdict.json" 2>/dev/null; then
+            touch "${evidence}/classified"
+          fi
           if [ "${status}" -eq 4 ]; then
             echo "::warning::benchmark baseline outcome=no_reference reason=${{ steps.reference.outputs.reason }}; no comparison was possible"
             exit 0
@@ -338,7 +340,12 @@ jobs:
             2>&1 | tee "${evidence}/classify.log"
           status=${PIPESTATUS[0]}
           set -e
-          touch "${evidence}/classified"
+          # The marker is what stops the failure handler from overwriting a
+          # published verdict, so it appears only when the verdict names this
+          # stage; a classify that failed before writing one leaves no marker.
+          if grep -q '"stage": "classify"' "${evidence}/verdict.json" 2>/dev/null; then
+            touch "${evidence}/classified"
+          fi
           case "${status}" in
             0)
               echo "benchmark baseline outcome=pass"

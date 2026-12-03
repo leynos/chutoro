@@ -115,9 +115,10 @@ pub struct IntervalInput {
 }
 
 /// An interval that cannot be classified.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, thiserror::Error)]
 pub enum IntervalError {
     /// The bounds are inverted.
+    #[error("interval bounds are inverted ({lower_bound} > {upper_bound})")]
     Inverted {
         /// Lower bound as supplied.
         lower_bound: f64,
@@ -125,6 +126,7 @@ pub enum IntervalError {
         upper_bound: f64,
     },
     /// A bound or the threshold is not finite.
+    #[error("interval bound or threshold is not finite")]
     NonFinite {
         /// Lower bound as supplied.
         lower_bound: f64,
@@ -134,6 +136,7 @@ pub enum IntervalError {
         threshold: f64,
     },
     /// The threshold is not a positive fraction.
+    #[error("threshold {threshold} is not a finite positive fraction")]
     Threshold {
         /// Threshold as supplied.
         threshold: f64,
@@ -215,15 +218,17 @@ fn all_finite(values: [f64; 3]) -> bool {
 
 /// Reject an interval the policy cannot classify.
 fn validate_interval(input: IntervalInput) -> Result<(), IntervalError> {
+    // The threshold is a configured policy value, so a non-finite one is a
+    // configuration error, not malformed evidence; report it separately.
+    if !input.threshold.is_finite() || input.threshold <= 0.0 {
+        return Err(IntervalError::Threshold {
+            threshold: input.threshold,
+        });
+    }
     if !all_finite([input.lower_bound, input.upper_bound, input.threshold]) {
         return Err(IntervalError::NonFinite {
             lower_bound: input.lower_bound,
             upper_bound: input.upper_bound,
-            threshold: input.threshold,
-        });
-    }
-    if input.threshold <= 0.0 {
-        return Err(IntervalError::Threshold {
             threshold: input.threshold,
         });
     }
@@ -300,10 +305,17 @@ pub fn read_case_change(
     id: &str,
 ) -> Result<CaseChange, BaselineError> {
     let path = change_estimates_path(output_root, directory_name);
-    let bytes = std::fs::read(&path).map_err(|_source| BaselineError::MissingChange {
-        id: id.to_owned(),
-        path: path.clone(),
-        remedy: "compare with `--load-baseline` and `--baseline` so Criterion writes change estimates",
+    let bytes = std::fs::read(&path).map_err(|source| match source.kind() {
+        std::io::ErrorKind::NotFound => BaselineError::MissingChange {
+            id: id.to_owned(),
+            path: path.clone(),
+            remedy: "compare with `--load-baseline` and `--baseline` so Criterion writes change estimates",
+        },
+        _ => BaselineError::Read {
+            path: path.clone(),
+            source,
+            remedy: "check that the change estimates are readable",
+        },
     })?;
     let estimates: ChangeEstimates =
         serde_json::from_slice(&bytes).map_err(|source| BaselineError::MalformedChange {

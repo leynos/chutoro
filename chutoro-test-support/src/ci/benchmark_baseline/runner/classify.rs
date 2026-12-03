@@ -37,6 +37,22 @@ use super::super::{BaselineDiagnostic, BaselineError, Outcome};
 /// assert!(verdict.comparable_count > 0);
 /// ```
 pub fn run_classify(args: &ClassifyArgs) -> Result<BaselineVerdict, BaselineError> {
+    run_classify_with_env(args, &DefaultEnv)
+}
+
+/// Run `classify` against an injected environment.
+///
+/// A caller that must not touch the enclosing job's summary file passes an
+/// environment where `GITHUB_STEP_SUMMARY` is unset.
+///
+/// # Errors
+///
+/// Returns an error when the preflight report cannot be read or the verdict
+/// cannot be written.
+pub fn run_classify_with_env(
+    args: &ClassifyArgs,
+    env: &dyn Env,
+) -> Result<BaselineVerdict, BaselineError> {
     // A lane defect may have happened before staging wrote a preflight
     // report, so that path does not require one to exist.
     let mut verdict = match &args.failed_stage {
@@ -50,7 +66,7 @@ pub fn run_classify(args: &ClassifyArgs) -> Result<BaselineVerdict, BaselineErro
     };
     verdict.bench.clone_from(&args.bench);
     verdict.write(&args.verdict)?;
-    write_step_summary(&verdict, &DefaultEnv)?;
+    write_step_summary(&verdict, env)?;
 
     Ok(verdict)
 }
@@ -182,6 +198,9 @@ fn classify_preflight(args: &ClassifyArgs) -> Result<BaselineVerdict, BaselineEr
     verdict.cases.sort_by(|left, right| left.id.cmp(&right.id));
     verdict.outcome = outcome_for(&verdict, unreadable, incompatible);
     verdict.reason = reason_for(&verdict, unreadable, incompatible);
+    if unreadable > 0 || incompatible {
+        verdict.failed_stage = Some("classify".to_owned());
+    }
 
     Ok(verdict)
 }
