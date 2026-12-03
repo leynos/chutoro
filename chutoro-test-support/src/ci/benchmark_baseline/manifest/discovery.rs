@@ -8,15 +8,16 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use super::super::error::BaselineError;
+use super::save;
 use super::{BaselineCase, RequiredFiles};
 
 /// One identifier as recorded by Criterion in `benchmark.json`.
 #[derive(Debug, Deserialize)]
-struct CriterionBenchmarkId {
+pub(super) struct CriterionBenchmarkId {
     /// Full benchmark identifier.
-    full_id: String,
+    pub(super) full_id: String,
     /// Directory name Criterion assigned.
-    directory_name: String,
+    pub(super) directory_name: String,
 }
 
 /// Discovery state carried through the recursive walk.
@@ -104,7 +105,12 @@ fn visit(entry: &fs::DirEntry, discovery: &mut Discovery<'_>) -> Result<(), Base
     })?;
     if file_type.is_dir() {
         reject_partial_baseline(&path, discovery)?;
-        reject_missing_baseline(&path, discovery)?;
+        save::reject_missing_baseline(
+            &path,
+            discovery.baseline,
+            discovery.root,
+            discovery.freshness,
+        )?;
         walk(&path, discovery)?;
     } else if file_type.is_file() {
         consider_file(&path, discovery)?;
@@ -173,72 +179,6 @@ fn reject_partial_baseline(
         path: directory.join("benchmark.json"),
         remedy: "delete the partial baseline and rerun the save step",
     })
-}
-
-/// Reject a fresh measurement whose baseline directory was never created.
-///
-/// `Criterion` logs a failed copy from `new/` into the baseline directory
-/// without failing the benchmark process. When creating the baseline directory
-/// itself failed, discovery reaches no baseline directory, so the identifier
-/// would look merely `removed`; the pending `new/benchmark.json` is the only
-/// evidence of the attempted save. A pending record older than the freshness
-/// marker is historical and stays ignored.
-fn reject_missing_baseline(
-    directory: &Path,
-    discovery: &Discovery<'_>,
-) -> Result<(), BaselineError> {
-    let new_benchmark = directory.join("new").join("benchmark.json");
-    let bytes = match fs::read(&new_benchmark) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(source) => {
-            return Err(BaselineError::Read {
-                path: new_benchmark,
-                source,
-                remedy: "check that the Criterion output tree is readable",
-            });
-        }
-    };
-    if directory.join(discovery.baseline).exists() {
-        return Ok(());
-    }
-    if !is_fresh(&new_benchmark, discovery.freshness)? {
-        return Ok(());
-    }
-    let Ok(record) = serde_json::from_slice::<CriterionBenchmarkId>(&bytes) else {
-        return Ok(());
-    };
-    let Ok(relative_directory) = directory.strip_prefix(discovery.root) else {
-        return Ok(());
-    };
-    if Path::new(&record.directory_name) != relative_directory {
-        return Ok(());
-    }
-
-    Err(BaselineError::MissingRequiredFile {
-        id: record.full_id,
-        path: directory.join(discovery.baseline).join("benchmark.json"),
-        remedy: "delete the stale Criterion tree and rerun the save step",
-    })
-}
-
-/// Return `true` when `path` is at least as new as the freshness marker.
-///
-/// Without a marker every pending measurement is treated as current, because
-/// the caller has not declared a boundary between historical and fresh data.
-fn is_fresh(path: &Path, freshness: Option<(&Path, SystemTime)>) -> Result<bool, BaselineError> {
-    let Some((_, threshold)) = freshness else {
-        return Ok(true);
-    };
-    let modified = fs::metadata(path)
-        .and_then(|metadata| metadata.modified())
-        .map_err(|source| BaselineError::Read {
-            path: path.to_path_buf(),
-            source,
-            remedy: "check that the Criterion output tree is readable",
-        })?;
-
-    Ok(modified >= threshold)
 }
 
 /// Return the pending measurement that names this identifier, if any.
