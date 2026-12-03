@@ -194,14 +194,19 @@ jobs:
                 archive="$attempt_input/$artifact_name.zip"
                 target="$attempt_input/artifacts/$artifact_name"
                 rm -rf "$target"
-                if ! gh api "repos/$REPOSITORY/actions/artifacts/$artifact_id/zip" |
+                downloaded=0
+                if gh api "repos/$REPOSITORY/actions/artifacts/$artifact_id/zip" |
                   head -c "$((MAX_ARCHIVE_BYTES + 1))" > "$archive"; then
-                  echo "ci-telemetry: artefact $artifact_name could not be downloaded; skipping" >&2
+                  downloaded=1
+                fi
+                archive_size="$(stat -c %s "$archive" 2>/dev/null || printf '0')"
+                if (( archive_size > MAX_ARCHIVE_BYTES )); then
+                  echo "ci-telemetry: artefact $artifact_name exceeds the archive bound; skipping" >&2
                   rm -f "$archive"
                   continue
                 fi
-                if [[ "$(stat -c %s "$archive")" -gt "$MAX_ARCHIVE_BYTES" ]]; then
-                  echo "ci-telemetry: artefact $artifact_name exceeds the archive bound; skipping" >&2
+                if (( downloaded == 0 )); then
+                  echo "ci-telemetry: artefact $artifact_name could not be downloaded; skipping" >&2
                   rm -f "$archive"
                   continue
                 fi
