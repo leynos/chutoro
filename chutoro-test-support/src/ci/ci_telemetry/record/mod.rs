@@ -254,8 +254,26 @@ impl LaneRecord {
         validate_identifier("job", &self.job)?;
         validate_identifier("matrix_axis", &self.matrix_axis)?;
         validate_identifier("matrix_value", &self.matrix_value)?;
-        validate_matrix_pair(&self.matrix_axis, &self.matrix_value)
+        validate_matrix_pair(&self.matrix_axis, &self.matrix_value)?;
+        validate_event_arm(self)
     }
+}
+
+/// Validate that a fallback arm was assigned a GitHub-hosted runner.
+fn validate_event_arm(record: &LaneRecord) -> Result<(), RecordError> {
+    let fallback = matches!(
+        record.event_arm,
+        EventArm::ForkFallback | EventArm::DependabotFallback
+    );
+    if !fallback {
+        return Ok(());
+    }
+    if record.runner_environment == RunnerEnvironment::GitHubHosted {
+        return Ok(());
+    }
+    Err(RecordError::Inconsistent(
+        "a fallback arm must use GitHub hosting",
+    ))
 }
 
 /// Validate one identifier-shaped field.

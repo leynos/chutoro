@@ -66,7 +66,6 @@ pub struct Job {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct JobsPage {
     /// Jobs on this page.
-    #[serde(default)]
     pub jobs: Vec<Job>,
 }
 

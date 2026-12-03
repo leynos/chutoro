@@ -66,6 +66,12 @@ fn an_oversized_label_list_is_rejected() {
 }
 
 #[test]
+fn a_page_without_the_jobs_member_is_rejected() {
+    assert_eq!(parse_jobs_pages("{}"), Err(RestError::NotJson));
+    assert_eq!(parse_jobs_pages(r#"{"jobs":[]}"#), Ok(Vec::new()));
+}
+
+#[test]
 fn a_malformed_page_is_rejected() {
     assert_eq!(parse_jobs_pages("{"), Err(RestError::NotJson));
 }

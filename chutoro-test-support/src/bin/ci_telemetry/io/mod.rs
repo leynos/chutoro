@@ -43,6 +43,12 @@ pub const MAX_SERIES_FILES: usize = 16_384;
 /// Deepest directory walk under the series root.
 pub const MAX_SERIES_DEPTH: usize = 3;
 
+/// Largest number of directories the artefact walk visits.
+///
+/// This is separate from [`MAX_ARTEFACTS`]: container directories consume
+/// traversal budget without contributing a record.
+pub const MAX_ARTEFACT_DIRS: usize = 512;
+
 /// Read one regular file completely, rejecting one over `limit`.
 ///
 /// # Errors
@@ -59,7 +65,13 @@ pub fn read_text(path: &Path, limit: usize) -> Result<String, CliError> {
     if metadata.len() > read_limit {
         return Err(CliError::Input("the input file exceeds its bound"));
     }
-    let bytes = std::fs::read(path).map_err(|error| read_error(path, error))?;
+    // Read through a bounded handle: a file that grows after the metadata
+    // check must not defeat the bound by being read in full.
+    let file = std::fs::File::open(path).map_err(|error| read_error(path, error))?;
+    let mut bytes = Vec::new();
+    file.take(read_limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|error| read_error(path, error))?;
     if u64::try_from(bytes.len()).unwrap_or(u64::MAX) > read_limit {
         return Err(CliError::Input("the input file exceeds its bound"));
     }
@@ -119,15 +131,20 @@ pub fn read_artefacts(directory: &Path) -> Result<Vec<Artefact>, CliError> {
     let mut artefacts = Vec::new();
     for candidate in candidates {
         let record_path = candidate.join("record.kv");
-        if !is_regular_file(&record_path) {
+        if !is_regular_file(&record_path)? {
             continue;
         }
         let record = read_prefix(&record_path, MAX_RECORD_BYTES)?;
         let sccache_path = candidate.join("sccache.json");
-        let sccache = is_regular_file(&sccache_path)
-            .then(|| read_prefix(&sccache_path, MAX_SCCACHE_BYTES).ok())
-            .flatten();
+        let sccache = if is_regular_file(&sccache_path)? {
+            read_prefix(&sccache_path, MAX_SCCACHE_BYTES).ok()
+        } else {
+            None
+        };
         artefacts.push(Artefact { record, sccache });
+        if artefacts.len() > MAX_ARTEFACTS {
+            return Err(CliError::Input("the artefact set exceeds its bound"));
+        }
     }
     Ok(artefacts)
 }
@@ -247,8 +264,8 @@ fn collect_record_dirs(
         }
         let path = entry.path();
         candidates.push(path.clone());
-        if candidates.len() > MAX_ARTEFACTS {
-            return Err(CliError::Input("the artefact set exceeds its bound"));
+        if candidates.len() > MAX_ARTEFACT_DIRS {
+            return Err(CliError::Input("the artefact walk exceeds its bound"));
         }
         collect_record_dirs(&path, depth.saturating_add(1), candidates)?;
     }
@@ -256,8 +273,15 @@ fn collect_record_dirs(
 }
 
 /// Report whether `path` is a regular file, without following a symlink.
-fn is_regular_file(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
+///
+/// A missing path is `Ok(false)`; any other metadata failure is propagated so
+/// an inaccessible record cannot be silently omitted from the evidence.
+fn is_regular_file(path: &Path) -> Result<bool, CliError> {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.file_type().is_file()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(read_error(path, error)),
+    }
 }
 
 /// Validate observations from JSON Lines text.

@@ -59,7 +59,7 @@ jobs:
       ENFORCE_SINCE: '2026-12-10T00:00:00Z'
     outputs:
       collected: ${{ steps.collect.outputs.collected }}
-      reconcile: ${{ steps.collect.outputs.reconcile }}
+      prune: ${{ steps.collect.outputs.prune }}
     steps:
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -180,9 +180,9 @@ jobs:
           done < "$source_dir/run-targets"
           echo "collected=$collected" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
-            echo 'reconcile=false' >> "$GITHUB_OUTPUT"
+            echo 'prune=false' >> "$GITHUB_OUTPUT"
           else
-            echo 'reconcile=true' >> "$GITHUB_OUTPUT"
+            echo 'prune=true' >> "$GITHUB_OUTPUT"
           fi
       - name: Upload the collected series
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
@@ -216,7 +216,7 @@ jobs:
           path: ${{ runner.temp }}/ci-telemetry-collected
       - name: Publish to the telemetry branch
         env:
-          RECONCILE: ${{ needs.collect.outputs.reconcile }}
+          PRUNE: ${{ needs.collect.outputs.prune }}
           COLLECTED: ${{ runner.temp }}/ci-telemetry-collected
         run: |
           set -euo pipefail
@@ -225,13 +225,16 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           should_publish_record() {
-            local new_file="$1" existing="$2" new_count old_count
+            local new_file="$1" existing="$2" lost
             if [[ ! -f "$existing" ]]; then
               return 0
             fi
-            new_count="$(grep -c '"state":"completed-with-record"' "$new_file" || true)"
-            old_count="$(grep -c '"state":"completed-with-record"' "$existing" || true)"
-            (( new_count >= old_count ))
+            lost="$(comm -23 \
+              <(jq -r 'select(.state == "completed-with-record")
+                | "\(.workflow)|\(.job)|\(.matrix_value)"' "$existing" | sort -u) \
+              <(jq -r 'select(.state == "completed-with-record")
+                | "\(.workflow)|\(.job)|\(.matrix_value)"' "$new_file" | sort -u))"
+            [[ -z "$lost" ]]
           }
           publish_records() {
             local new_root="$1" work_root="$2"
@@ -281,6 +284,9 @@ jobs:
               git worktree add --detach "$worktree" "refs/remotes/origin/$branch" ||
                 return 1
             else
+              # A previous attempt may have created the bootstrap branch
+              # locally and failed before the remote accepted the push.
+              git branch -D "$branch" >/dev/null 2>&1 || true
               git worktree add --detach "$worktree" HEAD || return 1
               (
                 cd "$worktree" || exit 1
@@ -290,7 +296,7 @@ jobs:
             fi
             mkdir -p "$worktree/runs" "$worktree/health" || return 1
             publish_records "$COLLECTED" "$worktree" || return 1
-            if [[ "$RECONCILE" == "true" ]]; then
+            if [[ "$PRUNE" == "true" ]]; then
               prune_old_records "$worktree" || return 1
             fi
             # The published latest is the newest run attempt by identifier,
@@ -337,12 +343,10 @@ jobs:
             echo 'ci-telemetry: publishing failed after five attempts' >&2
             exit 1
           fi
-          if [[ "$RECONCILE" == "true" ]]; then
-            if grep -q 'false$' "$COLLECTED/reconciliation.txt" ||
-              [[ -s "$COLLECTED/missing.txt" ]]; then
-              echo 'ci-telemetry: reconciliation found an unhealthy run' >&2
-              cat "$COLLECTED/missing.txt" >&2
-              grep 'false$' "$COLLECTED/reconciliation.txt" >&2 || true
-              exit 1
-            fi
+          if grep -q 'false$' "$COLLECTED/reconciliation.txt" ||
+            [[ -s "$COLLECTED/missing.txt" ]]; then
+            echo 'ci-telemetry: an unhealthy run was collected' >&2
+            cat "$COLLECTED/missing.txt" >&2
+            grep 'false$' "$COLLECTED/reconciliation.txt" >&2 || true
+            exit 1
           fi

@@ -68,6 +68,31 @@ fn a_mismatched_arm_is_rejected() {
 }
 
 #[test]
+fn a_fallback_arm_must_use_github_hosting() {
+    let hosted = record(NO_CACHE)
+        .replace("event_arm=pull-request", "event_arm=fork-fallback")
+        .replace("runner_class=paid", "runner_class=hosted")
+        .replace(
+            "runner_environment=self-hosted",
+            "runner_environment=github-hosted",
+        );
+    assert!(LaneRecord::parse(&hosted).is_ok());
+
+    let paid = hosted
+        .replace("runner_class=hosted", "runner_class=paid")
+        .replace(
+            "runner_environment=github-hosted",
+            "runner_environment=self-hosted",
+        );
+    assert_eq!(
+        LaneRecord::parse(&paid),
+        Err(RecordError::Inconsistent(
+            "a fallback arm must use GitHub hosting"
+        ))
+    );
+}
+
+#[test]
 fn a_mismatched_runner_class_is_rejected() {
     let input = record(NO_CACHE).replace("runner_class=paid", "runner_class=hosted");
     assert_eq!(

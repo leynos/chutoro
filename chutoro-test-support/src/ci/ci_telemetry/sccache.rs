@@ -81,13 +81,16 @@ impl SccacheStats {
         let compile_requests = counter(stats.get("compile_requests"), "compile_requests")?;
         let cache_hits = counter(stats.get("cache_hits"), "cache_hits")?;
         let cache_misses = counter(stats.get("cache_misses"), "cache_misses")?;
+        let denominator = cache_hits
+            .checked_add(cache_misses)
+            .ok_or(SccacheError::InvalidCounter("cache_hits"))?;
         Ok(Self {
             compile_requests,
             cache_hits,
             cache_misses,
             size_bytes: optional_counter(document.get("cache_size"), "cache_size")?,
             max_size_bytes: optional_counter(document.get("max_cache_size"), "max_cache_size")?,
-            hit_rate: hit_rate(cache_hits, cache_misses),
+            hit_rate: hit_rate(cache_hits, denominator),
         })
     }
 }
@@ -136,8 +139,7 @@ fn optional_counter(
     clippy::float_arithmetic,
     reason = "the published field is a JSON ratio; compile counters are far below 2^53"
 )]
-fn hit_rate(hits: u64, misses: u64) -> Option<f64> {
-    let denominator = hits.checked_add(misses)?;
+fn hit_rate(hits: u64, denominator: u64) -> Option<f64> {
     if denominator == 0 {
         return None;
     }
@@ -184,6 +186,17 @@ mod tests {
             SccacheStats::parse(r#"{"stats":{"compile_requests":0}}"#).expect("payload must parse");
         assert_eq!(stats.cache_hits, 0);
         assert_eq!(stats.cache_misses, 0);
+    }
+
+    #[test]
+    fn an_overflowing_hit_and_miss_total_is_rejected() {
+        let payload = r#"{"stats":{"compile_requests":1,
+            "cache_hits":{"counts":{"Rust":18446744073709551615}},
+            "cache_misses":{"counts":{"Rust":1}}}}"#;
+        assert_eq!(
+            SccacheStats::parse(payload),
+            Err(SccacheError::InvalidCounter("cache_hits"))
+        );
     }
 
     #[test]

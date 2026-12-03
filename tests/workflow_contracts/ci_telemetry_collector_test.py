@@ -109,7 +109,8 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "HEAD:refs/heads/$branch" in publish_scripts
     assert "missing.txt" in publish_scripts
     assert "reconciliation.txt" in publish_scripts
-    assert "RECONCILE" in publish_scripts
+    assert "PRUNE" in publish_scripts
+    assert "comm -23" in publish_scripts
     assert "completed-with-record" in publish_scripts
     assert "180 days" in publish_scripts
 

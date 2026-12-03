@@ -501,8 +501,11 @@ Table: The four states the collector publishes for a lane instance.
 Cancellation maps to `skipped` rather than a missing record: a cancelled run
 deliberately abandons its evidence, and failing reconciliation for it would
 make an ordinary superseded pull-request push look like telemetry loss. A
-started lane that finished with a verdict must produce a valid record; the
-scheduled reconciliation fails when it did not.
+started lane that finished with a verdict must produce a valid record. Every
+collection enforces that rule: the completion event fails its own workflow run
+immediately, and the scheduled reconciliation fails when any run in its window
+did not report. A rerun of an older run is enforced through its completion
+event, so the original creation time does not hide it.
 
 #### The collector
 
@@ -575,9 +578,9 @@ hit rate rather than a misleading zero.
 - The `ci-telemetry` branch keeps 180 days of run attempts. Scheduled
   reconciliation prunes older attempt and health files during publication, and
   the series reader caps a checkout at 16,384 files as a safety bound. A
-  re-collection that finds fewer complete lanes than the published record keeps
-  the published record, so a transient or expired artefact download cannot
-  remove earlier evidence.
+  re-collection that would lose a valid lane keeps the published record, so a
+  transient or expired artefact download cannot remove earlier evidence; a
+  re-collection that adds evidence without losing a valid lane replaces it.
 - The lane record reports the runner environment the job observed. REST
   requested labels remain the authority for what the lane asked for, and both
   are published so a disagreement is visible.
