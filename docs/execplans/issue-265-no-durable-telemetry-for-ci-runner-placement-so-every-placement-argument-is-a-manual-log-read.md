@@ -158,6 +158,12 @@ The observable acceptance is:
   bound-only job-name validation for reusable workflows, option values that
   look like options, the usage line on usage errors, and per-file reset of the
   disk-reading state.
+- [x] (2026-12-03 22:30Z) CodeRabbit review round 14 and the rebase onto main:
+  the series query is bounded in aggregate bytes and observations, the walk by
+  visited entries, published string fields are escaped before TSV rendering, an
+  omitted job attempt is attributed to the requested attempt, and health
+  prefers the observation identity. The telemetry ADR was renumbered to 0013
+  because main took 0012 for the HNSW upper-layer isolation policy.
 - [ ] Delivery: run the full deterministic gates on the final head, complete
   the final CodeRabbit round, then merge at equilibrium.
 
@@ -206,6 +212,10 @@ The observable acceptance is:
   Evidence: the eleventh CodeRabbit review. Impact: the final gate evaluates
   the merged records and keeps normalization failures on the explicit failure
   count.
+- Observation: `main` adopted ADR 0012 for the HNSW upper-layer isolation
+  policy while this branch held ADR 0012 for telemetry. Evidence: the rebase
+  onto `19b58ef1` conflicted in `docs/contents.md`. Impact: the telemetry ADR
+  is now 0013, and the rebase resolution keeps both decisions.
 
 ## Decision log
 
@@ -278,6 +288,13 @@ The observable acceptance is:
   usage line after a usage error. Rationale: an unquoted shell variable that
   expands to nothing would otherwise hand a flag such as `--fail-on-missing`
   to the preceding option and silently disable enforcement.
+- D16. Decision: bound a series query in aggregate, not only per file: 64 MiB
+  of JSONL text, 131,072 retained observations, and 65,536 visited directory
+  entries. Rationale: per-file bounds alone would permit 128 GiB of input, and
+  a tree of empty directories would still cost unbounded traversal work.
+- D17. Decision: number the telemetry decision ADR 0013 after main adopted
+  0012 for the HNSW upper-layer isolation policy. Rationale: two live ADRs with
+  one number make every "ADR 0012" reference ambiguous.
 
 ## Outcomes & retrospective
 
