@@ -194,7 +194,7 @@ jobs:
                 --health "$out/health/$run_id-$attempt.json" \
                 | tee -a "$GITHUB_STEP_SUMMARY"; then
                 echo "ci-telemetry: attempt $attempt of run $run_id could not be normalized" >&2
-                printf '%s\t%s\t%s\n' "$run_id" "$attempt" false \
+                printf '%s\t%s\terror\n' "$run_id" "$attempt" \
                   >> "$out/reconciliation.txt"
                 failed=$((failed + 1))
                 continue
@@ -419,14 +419,28 @@ jobs:
             exit 1
           fi
           failed="${FAILED:-0}"
-          if [[ "$failed" -ne 0 ]] ||
-            grep -q 'false$' "$COLLECTED/reconciliation.txt" ||
-            [[ -s "$COLLECTED/missing.txt" ]]; then
-            echo 'ci-telemetry: an unhealthy run was collected' >&2
-            if [[ "$failed" -ne 0 ]]; then
-              echo "ci-telemetry: $failed attempt(s) could not be normalized" >&2
+          unhealthy=0
+          if [[ "$failed" -ne 0 ]]; then
+            echo "ci-telemetry: $failed attempt(s) could not be normalized" >&2
+            unhealthy=1
+          fi
+          # Judge a missing lane against the record just published, not the
+          # collection that observed it: a later collection can recover a lane
+          # the stored file already held, and the merged record is what the
+          # series will read.
+          while IFS=$'\t' read -r run attempt ok; do
+            [[ "$ok" == "false" ]] || continue
+            published="$worktree/runs/$run/$attempt.jsonl"
+            if [[ -f "$published" ]] &&
+              "$BIN" health --fail-on-missing --records "$published" >/dev/null; then
+              echo "ci-telemetry: merged records for run $run attempt $attempt are healthy" >&2
+              continue
             fi
-            cat "$COLLECTED/missing.txt" >&2
-            grep 'false$' "$COLLECTED/reconciliation.txt" >&2 || true
+            echo "ci-telemetry: run $run attempt $attempt is missing lane records" >&2
+            unhealthy=1
+          done < "$COLLECTED/reconciliation.txt"
+          if [[ "$unhealthy" -ne 0 ]]; then
+            echo 'ci-telemetry: an unhealthy run was collected' >&2
+            cat "$COLLECTED/missing.txt" >&2 || true
             exit 1
           fi

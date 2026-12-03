@@ -124,6 +124,10 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert collect_outputs.get("failed") == "${{ steps.collect.outputs.failed }}"
     assert "failed=$failed" in collect_scripts
     assert "FAILED" in publish_scripts
+    assert "health --fail-on-missing" in publish_scripts, (
+        "the final gate must judge the merged records, not the single "
+        "collection that observed them"
+    )
     publish_condition = str(job(COLLECTOR_NAME, "publish").get("if", ""))
     assert "failed" in publish_condition, (
         "a collection failure must run the publish job that reports it, even "

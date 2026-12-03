@@ -43,6 +43,19 @@ fn build_record(run_id: u64, attempt: u32) -> String {
     )
 }
 
+/// A valid sccache build-test record with the supplied run identity.
+fn sccache_record(run_id: u64, attempt: u32) -> String {
+    format!(
+        "schema_version=1\nworkflow=ci.yml\njob=build-test\n\
+         matrix_axis=none\nmatrix_value=none\nevent=pull_request\n\
+         event_arm=pull-request\nrunner_class=paid\nrunner_environment=self-hosted\n\
+         run_id={run_id}\nrun_attempt={attempt}\ncache_kind=sccache\n\
+         cache_restore=exact-hit\ncache_reset=success\nsccache_status=ok\n\
+         disk_start_total_bytes=100\ndisk_start_available_bytes=80\n\
+         disk_end_total_bytes=100\ndisk_end_available_bytes=40\n"
+    )
+}
+
 proptest! {
     /// Arbitrary record text is rejected or parsed, never a panic.
     #[test]
@@ -112,5 +125,26 @@ proptest! {
                     .all(|problem| problem.chars().count() <= MAX_PROBLEM_CHARS)
             );
         }
+    }
+
+    /// A recognised artefact exercises evidence validation without relying on
+    /// accidental identity generation: the lane identity is complete and the
+    /// inventory-valid, while the sccache payload is arbitrary.
+    #[test]
+    fn a_recognised_artefact_with_arbitrary_sccache_stays_bounded(
+        sccache in any::<String>(),
+    ) {
+        let inventory = Inventory::parse(LANES).expect("inventory must parse");
+        let run = Run::parse(RUN).expect("run must parse");
+        let jobs = parse_jobs_pages(JOBS).expect("jobs must parse");
+        let artefacts = [Artefact {
+            record: sccache_record(7, 1),
+            sccache: Some(sccache),
+        }];
+        let normalized = normalize(&inventory, &run, &jobs, &artefacts)
+            .expect("a fixed valid run must join");
+        let observation = normalized.observations.first().expect("build-test lane");
+        prop_assert_eq!(&observation.job, "build-test");
+        prop_assert!(observation.problems.len() <= MAX_PROBLEMS);
     }
 }
