@@ -6,8 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (design review applied; maintainer decisions recorded on
-2026-11-30; awaiting explicit approval to begin `EP-M1`)
+Status: APPROVED (design review applied; maintainer decisions recorded on
+2026-11-30; implementation approved on 2026-12-03)
 
 Branch: `11-2-2-clustering-session-labels`
 
@@ -276,7 +276,7 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
   change is the new convention that a test target using a `cpu`-gated export
   declares `required-features` (`D13`). Session code, ADR numbering and the
   11.x and 12.1 roadmap entries are unchanged.
-- [ ] Plan approved by the user for implementation.
+- [x] (2026-12-03) Plan approved by the user for implementation.
 - [ ] Before `EP-M1`: rebase the branch onto current `main` and re-run the
   focused session tests to confirm the baseline.
 - [ ] `EP-M1` Internal rewire: the session publishes through a private
