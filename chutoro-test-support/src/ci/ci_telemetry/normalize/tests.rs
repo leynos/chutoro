@@ -169,6 +169,20 @@ fn duplicate_records_are_invalid() {
 }
 
 #[test]
+fn a_skipped_unexpanded_matrix_job_is_out_of_scope() {
+    let jobs = vec![job("property-tests-pr", "skipped", &[], false)];
+    let normalized = normalize(
+        &inventory(),
+        &run("Property Tests", "schedule", 1),
+        &jobs,
+        &[],
+    )
+    .expect("join must succeed");
+    assert_eq!(first(&normalized).state, RecordState::Skipped);
+    assert!(normalized.health().ok);
+}
+
+#[test]
 fn a_skipped_job_needs_no_record() {
     let jobs = vec![job("build-test", "skipped", &["ubuntu-latest"], false)];
     let normalized = normalize(&inventory(), &run("CI", "pull_request", 1), &jobs, &[])

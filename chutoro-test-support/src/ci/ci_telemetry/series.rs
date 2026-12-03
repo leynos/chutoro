@@ -67,7 +67,16 @@ impl SeriesFilter {
             .as_ref()
             .is_none_or(|workflow| workflow == &observation.workflow);
         let job_ok = self.job.as_ref().is_none_or(|job| job == &observation.job);
-        Ok(created >= cutoff && workflow_ok && job_ok)
+        if created < cutoff {
+            return Ok(false);
+        }
+        if created > self.now_epoch {
+            return Ok(false);
+        }
+        if !workflow_ok {
+            return Ok(false);
+        }
+        Ok(job_ok)
     }
 }
 
@@ -106,15 +115,17 @@ pub fn select<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     selected.sort_by(|left, right| {
+        let left_created = parse_rfc3339_utc(&left.run_created_at).unwrap_or(i64::MIN);
+        let right_created = parse_rfc3339_utc(&right.run_created_at).unwrap_or(i64::MIN);
         (
-            &left.run_created_at,
+            left_created,
             left.run_id,
             &left.workflow,
             &left.job,
             &left.matrix_value,
         )
             .cmp(&(
-                &right.run_created_at,
+                right_created,
                 right.run_id,
                 &right.workflow,
                 &right.job,
@@ -229,6 +240,44 @@ mod tests {
         assert_eq!(
             selected.first().map(|observation| observation.job.as_str()),
             Some("kani")
+        );
+    }
+
+    #[test]
+    fn fractional_timestamps_sort_chronologically() {
+        let now = 1_796_301_296;
+        let whole = observation(1, "2026-12-03T12:00:00Z", "build-test");
+        let fractional = observation(2, "2026-12-03T12:00:00.250Z", "build-test");
+        let filter = SeriesFilter {
+            workflow: None,
+            job: None,
+            now_epoch: now + 1,
+            window_seconds: 86_400,
+        };
+        let observations = [fractional, whole];
+        let selected = select(&observations, &filter).expect("series must select");
+        assert_eq!(
+            selected.first().map(|observation| observation.run_id),
+            Some(1)
+        );
+        assert_eq!(
+            selected.last().map(|observation| observation.run_id),
+            Some(2)
+        );
+    }
+
+    #[test]
+    fn a_future_observation_is_excluded() {
+        let future = observation(1, "2026-12-03T12:00:00Z", "build-test");
+        let filter = SeriesFilter {
+            workflow: None,
+            job: None,
+            now_epoch: 1_796_000_000,
+            window_seconds: 86_400,
+        };
+        assert_eq!(
+            select(&[future], &filter).expect("series must select"),
+            Vec::<&crate::ci::ci_telemetry::observation::Observation>::new()
         );
     }
 

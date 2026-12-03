@@ -323,7 +323,10 @@ fn is_matrix_name(value: &str) -> bool {
     let Some(matrix) = rest.strip_suffix(')') else {
         return false;
     };
-    is_identifier(job) && is_identifier(matrix)
+    if !is_identifier(job) {
+        return false;
+    }
+    matrix.split(", ").all(is_identifier)
 }
 
 #[cfg(test)]
@@ -371,6 +374,13 @@ mod tests {
             jobs.first().map(|job| job.name.as_str()),
             Some("property-tests-pr (hnsw)")
         );
+    }
+
+    #[test]
+    fn a_multi_axis_matrix_job_name_is_accepted() {
+        let page = r#"{"jobs":[{"id":1,"name":"property-tests-weekly (hnsw, ci)","status":"completed","conclusion":"success","run_attempt":1}]}"#;
+        let jobs = parse_jobs_pages(page).expect("jobs must parse");
+        assert_eq!(jobs.len(), 1);
     }
 
     #[test]

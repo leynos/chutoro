@@ -20,11 +20,11 @@ fn a_file_over_its_bound_is_rejected() {
 }
 
 #[test]
-fn a_prefix_is_truncated_rather_than_rejected() {
+fn a_prefix_keeps_one_byte_beyond_the_bound() {
     let directory = tempdir().expect("temp dir");
     let path = directory.path().join("record.kv");
     fs::write(&path, "schema_version=1\n").expect("write");
-    assert_eq!(read_prefix(&path, 8).expect("prefix"), "schema_v");
+    assert_eq!(read_prefix(&path, 8).expect("prefix"), "schema_ve");
 }
 
 #[cfg(unix)]

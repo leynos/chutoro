@@ -63,11 +63,12 @@ pub fn read_text(path: &Path, limit: usize) -> Result<String, CliError> {
     String::from_utf8(bytes).map_err(|_| CliError::Input("the input file is not UTF-8"))
 }
 
-/// Read at most `limit` bytes of a regular file, lossily decoded.
+/// Read up to one byte beyond `limit`, lossily decoded.
 ///
-/// This exists for the lane record: an oversized record must still be
-/// attributable to its lane so the collector can report `record-invalid`
-/// instead of losing the failure.
+/// The extra byte is deliberate: an oversized record must still reach
+/// `LaneRecord::parse` so it is rejected as `TooLarge` and attributed to its
+/// lane, and an oversized sccache payload must reach its own parser so it is
+/// rejected rather than silently truncated into validity.
 ///
 /// # Errors
 ///
@@ -78,14 +79,15 @@ pub fn read_prefix(path: &Path, limit: usize) -> Result<String, CliError> {
     if !metadata.file_type().is_file() {
         return Err(CliError::Input("a telemetry file is not regular"));
     }
+    let bounded = limit.saturating_add(1);
     let read_limit =
-        u64::try_from(limit).map_err(|_| CliError::Input("the read bound is invalid"))?;
+        u64::try_from(bounded).map_err(|_| CliError::Input("the read bound is invalid"))?;
     let file = std::fs::File::open(path).map_err(|error| read_error(path, error))?;
     let mut buffer = Vec::new();
-    file.take(read_limit.saturating_add(1))
+    file.take(read_limit)
         .read_to_end(&mut buffer)
         .map_err(|error| read_error(path, error))?;
-    buffer.truncate(limit);
+    buffer.truncate(bounded);
     Ok(String::from_utf8_lossy(&buffer).into_owned())
 }
 
@@ -100,8 +102,10 @@ pub fn read_prefix(path: &Path, limit: usize) -> Result<String, CliError> {
 /// Returns [`CliError`] when a directory cannot be read, a record cannot be
 /// read, or the artefact count exceeds its bound.
 pub fn read_artefacts(directory: &Path) -> Result<Vec<Artefact>, CliError> {
-    let Ok(metadata) = std::fs::symlink_metadata(directory) else {
-        return Ok(Vec::new());
+    let metadata = match std::fs::symlink_metadata(directory) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(read_error(directory, error)),
     };
     if !metadata.file_type().is_dir() {
         return Err(CliError::Input("the artefact path is not a directory"));
@@ -280,7 +284,9 @@ fn observations_from_text(text: &str) -> Result<Vec<Observation>, CliError> {
 /// Collect `.jsonl` files under `directory`, bounded by depth and count.
 fn collect_jsonl(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<(), CliError> {
     if depth >= MAX_SERIES_DEPTH {
-        return Ok(());
+        return Err(CliError::Input(
+            "the series directory exceeds its depth bound",
+        ));
     }
     let entries = std::fs::read_dir(directory).map_err(|error| read_error(directory, error))?;
     for raw_entry in entries {

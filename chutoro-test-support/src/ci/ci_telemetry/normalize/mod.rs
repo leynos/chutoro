@@ -255,6 +255,14 @@ fn match_lane_entry<'a>(
             job,
             matrix_value: value.to_owned(),
         }),
+        // GitHub reports a matrix job that its `if` skipped before expanding
+        // the matrix, so its name carries no matrix value. A skipped lane
+        // needs no record, so it can be represented without one.
+        (true, None) if is_skipped(job) => Some(Instance {
+            lane,
+            job,
+            matrix_value: "none".to_owned(),
+        }),
         _ => None,
     }
 }

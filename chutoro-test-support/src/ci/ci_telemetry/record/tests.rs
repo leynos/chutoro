@@ -146,3 +146,12 @@ fn lenient_identity_recovers_an_attribution() {
 fn lenient_identity_needs_a_workflow_and_job() {
     assert!(lenient_identity("workflow=ci.yml\n").is_none());
 }
+
+#[test]
+fn lenient_identity_reads_a_bounded_prefix_of_an_oversized_record() {
+    let mut input = String::from("workflow=ci.yml\njob=build-test\n");
+    input.push_str(&"x".repeat(MAX_RECORD_BYTES));
+    let identity = lenient_identity(&input).expect("the prefix must attribute the record");
+    assert_eq!(identity.workflow, "ci.yml");
+    assert_eq!(identity.job, "build-test");
+}

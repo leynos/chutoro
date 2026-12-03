@@ -94,18 +94,42 @@ def test_collector_checks_out_only_the_default_branch() -> None:
 def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> None:
     """Publication is idempotent per attempt and reconciliation can fail."""
     workflow = load_workflow(COLLECTOR_NAME)
-    collect_scripts = "\n".join(
-        run_script(step) for step in steps(job(COLLECTOR_NAME, "collect"))
-    )
+    collect_steps = steps(job(COLLECTOR_NAME, "collect"))
+    collect_scripts = "\n".join(run_script(step) for step in collect_steps)
+    source_environment = "\n".join(str(step.get("env", {})) for step in collect_steps)
     publish_scripts = "\n".join(
         run_script(step) for step in steps(job(COLLECTOR_NAME, "publish"))
     )
+    assert "github.event.workflow_run.run_attempt" in source_environment
+    assert "/attempts/$attempt" in collect_scripts
+    assert "/attempts/$attempt/jobs" in collect_scripts
     assert "runs/$run_id/$attempt.jsonl" in collect_scripts
-    assert "health/latest.json" in collect_scripts
+    assert "health/latest.json" in publish_scripts
+    assert "-name '*-*.json'" in publish_scripts
     assert "HEAD:refs/heads/$branch" in publish_scripts
     assert "missing.txt" in publish_scripts
     assert "reconciliation.txt" in publish_scripts
     assert "RECONCILE" in publish_scripts
+
+
+def test_the_collector_installs_mold_before_building() -> None:
+    """The Linux rustflags link with mold, so the build needs the installer."""
+    definition = job(COLLECTOR_NAME, "collect")
+    installs = [
+        index
+        for index, step in enumerate(steps(definition))
+        if "scripts/install-mold.sh" in run_script(step)
+    ]
+    builds = [
+        index
+        for index, step in enumerate(steps(definition))
+        if "cargo build" in run_script(step)
+    ]
+    assert len(installs) == 1, f"expected one mold install, found {installs!r}"
+    assert len(builds) == 1, f"expected one collector build, found {builds!r}"
+    assert installs[0] < builds[0], (
+        "the collector build must run after the pinned mold installer"
+    )
 
 
 def test_the_collector_downloads_artifacts_without_executing_them() -> None:

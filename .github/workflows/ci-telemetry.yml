@@ -65,6 +65,12 @@ jobs:
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false
+      - name: Install mold
+        # .cargo/config.toml links with mold on Linux, so the collector build
+        # needs the pinned installer before it runs.
+        run: |
+          scripts/install-mold.sh
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the collector
         run: cargo build --locked -p chutoro-test-support --bin ci_telemetry
       - name: Select source runs
@@ -73,19 +79,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          SOURCE_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           INPUT_RUN: ${{ inputs.run_id }}
           WINDOW_HOURS: ${{ inputs.window_hours || '48' }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/ci-telemetry-source"
           mkdir -p "$out"
-          : > "$out/run-ids"
+          : > "$out/run-targets"
           if [[ -n "$SOURCE_RUN" ]]; then
             [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]] || { echo 'bad source run id' >&2; exit 1; }
-            printf '%s\n' "$SOURCE_RUN" > "$out/run-ids"
+            [[ "$SOURCE_ATTEMPT" =~ ^[0-9]+$ ]] || { echo 'bad source attempt' >&2; exit 1; }
+            printf '%s\t%s\n' "$SOURCE_RUN" "$SOURCE_ATTEMPT" > "$out/run-targets"
           elif [[ -n "$INPUT_RUN" ]]; then
             [[ "$INPUT_RUN" =~ ^[0-9]+$ ]] || { echo 'bad dispatch run id' >&2; exit 1; }
-            printf '%s\n' "$INPUT_RUN" > "$out/run-ids"
+            printf '%s\t\n' "$INPUT_RUN" > "$out/run-targets"
           else
             [[ "$WINDOW_HOURS" =~ ^[0-9]+$ ]] || { echo 'bad window' >&2; exit 1; }
             if ! (( WINDOW_HOURS >= 1 && WINDOW_HOURS <= 168 )); then
@@ -98,12 +106,15 @@ jobs:
             fi
             gh api --paginate \
               "repos/$REPOSITORY/actions/runs?status=completed&per_page=100&created=%3E%3D${since}" \
-              --jq '.workflow_runs[] | select(.name == "CI" or .name == "Benchmark Regressions" or .name == "Coverage (main)" or .name == "Kani PR" or .name == "Property Tests") | .id' \
-              > "$out/run-ids"
+              --jq '.workflow_runs[] | select(.name == "CI" or .name == "Benchmark Regressions" or .name == "Coverage (main)" or .name == "Kani PR" or .name == "Property Tests") | .id' |
+              while IFS= read -r run_id; do
+                [[ -n "$run_id" ]] || continue
+                printf '%s\t\n' "$run_id"
+              done > "$out/run-targets"
           fi
-          count="$(wc -l < "$out/run-ids" | tr -d ' ')"
+          count="$(wc -l < "$out/run-targets" | tr -d ' ')"
           echo "count=$count" >> "$GITHUB_OUTPUT"
-      - name: Collect each run
+      - name: Collect each run attempt
         id: collect
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,50 +128,55 @@ jobs:
           mkdir -p "$out/runs" "$out/health"
           : > "$out/missing.txt"
           : > "$out/reconciliation.txt"
-          latest_created=""
           collected=0
-          while IFS= read -r run_id; do
+          while IFS=$'\t' read -r run_id selected_attempt; do
             [[ -n "$run_id" ]] || continue
             input="$RUNNER_TEMP/ci-telemetry-input/$run_id"
-            mkdir -p "$input/artifacts"
-            gh api "repos/$REPOSITORY/actions/runs/$run_id" > "$input/run.json"
-            attempt="$(jq -r '.run_attempt' "$input/run.json")"
-            [[ "$attempt" =~ ^[0-9]+$ ]] || { echo "bad attempt for $run_id" >&2; exit 1; }
-            gh api --paginate \
-              "repos/$REPOSITORY/actions/runs/$run_id/jobs?per_page=100" \
-              > "$input/jobs.jsonl"
-            gh run download "$run_id" --repo "$REPOSITORY" \
-              --pattern 'ci-telemetry-*' --dir "$input/artifacts" >/dev/null 2>&1 || true
-
-            mkdir -p "$out/runs/$run_id"
-            "$bin" normalize \
-              --lanes tools/ci-telemetry/lanes.toml \
-              --run "$input/run.json" \
-              --jobs "$input/jobs.jsonl" \
-              --artifacts "$input/artifacts" \
-              --output "$out/runs/$run_id/$attempt.jsonl" \
-              --health "$out/health/$run_id-$attempt.json" \
-              | tee -a "$GITHUB_STEP_SUMMARY"
-            "$bin" missing --records "$out/runs/$run_id/$attempt.jsonl" \
-              >> "$out/missing.txt" || true
-            if "$bin" health --fail-on-missing \
-              --records "$out/runs/$run_id/$attempt.jsonl" >/dev/null; then
-              ok=true
+            mkdir -p "$input"
+            if [[ -n "$selected_attempt" ]]; then
+              attempts="$selected_attempt"
             else
-              ok=false
+              latest_attempt="$(gh api "repos/$REPOSITORY/actions/runs/$run_id" --jq '.run_attempt')"
+              [[ "$latest_attempt" =~ ^[0-9]+$ ]] || {
+                echo "bad attempt for $run_id" >&2
+                exit 1
+              }
+              attempts="$(seq 1 "$latest_attempt")"
             fi
-            printf '%s\t%s\t%s\n' "$run_id" "$attempt" "$ok" \
-              >> "$out/reconciliation.txt"
-            created="$(jq -r '.created_at' "$input/run.json")"
-            if [[ -z "$latest_created" || "$created" > "$latest_created" ]]; then
-              latest_created="$created"
-              cp "$out/health/$run_id-$attempt.json" "$out/health/latest.json"
-            fi
-            collected=$((collected + 1))
-          done < "$source_dir/run-ids"
-          if [[ ! -f "$out/health/latest.json" ]]; then
-            printf '{}\n' > "$out/health/latest.json"
-          fi
+            for attempt in $attempts; do
+              attempt_input="$input/attempt-$attempt"
+              mkdir -p "$attempt_input/artifacts"
+              gh api "repos/$REPOSITORY/actions/runs/$run_id/attempts/$attempt" \
+                > "$attempt_input/run.json"
+              gh api --paginate \
+                "repos/$REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" \
+                > "$attempt_input/jobs.jsonl"
+              gh run download "$run_id" --repo "$REPOSITORY" \
+                --pattern "ci-telemetry-*-$attempt" --dir "$attempt_input/artifacts" \
+                >/dev/null 2>&1 || true
+
+              mkdir -p "$out/runs/$run_id"
+              "$bin" normalize \
+                --lanes tools/ci-telemetry/lanes.toml \
+                --run "$attempt_input/run.json" \
+                --jobs "$attempt_input/jobs.jsonl" \
+                --artifacts "$attempt_input/artifacts" \
+                --output "$out/runs/$run_id/$attempt.jsonl" \
+                --health "$out/health/$run_id-$attempt.json" \
+                | tee -a "$GITHUB_STEP_SUMMARY"
+              "$bin" missing --records "$out/runs/$run_id/$attempt.jsonl" \
+                >> "$out/missing.txt" || true
+              if "$bin" health --fail-on-missing \
+                --records "$out/runs/$run_id/$attempt.jsonl" >/dev/null; then
+                ok=true
+              else
+                ok=false
+              fi
+              printf '%s\t%s\t%s\n' "$run_id" "$attempt" "$ok" \
+                >> "$out/reconciliation.txt"
+              collected=$((collected + 1))
+            done
+          done < "$source_dir/run-targets"
           echo "collected=$collected" >> "$GITHUB_OUTPUT"
           if [[ "$EVENT_NAME" == "workflow_run" ]]; then
             echo 'reconcile=false' >> "$GITHUB_OUTPUT"
@@ -208,22 +224,33 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           publish_once() {
-            git worktree prune
+            git worktree prune || return 1
             rm -rf "$worktree"
             if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-              git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
-              git worktree add --detach "$worktree" "refs/remotes/origin/$branch"
+              git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch" ||
+                return 1
+              git worktree add --detach "$worktree" "refs/remotes/origin/$branch" ||
+                return 1
             else
-              git worktree add --detach "$worktree" HEAD
+              git worktree add --detach "$worktree" HEAD || return 1
               (
-                cd "$worktree"
-                git checkout --orphan "$branch"
-                git rm -rf . >/dev/null
-              )
+                cd "$worktree" || exit 1
+                git checkout --orphan "$branch" || exit 1
+                git rm -rf . >/dev/null || exit 1
+              ) || return 1
             fi
-            mkdir -p "$worktree/runs" "$worktree/health"
-            cp -R "$COLLECTED/runs/." "$worktree/runs/"
-            cp -R "$COLLECTED/health/." "$worktree/health/"
+            mkdir -p "$worktree/runs" "$worktree/health" || return 1
+            cp -R "$COLLECTED/runs/." "$worktree/runs/" || return 1
+            cp -R "$COLLECTED/health/." "$worktree/health/" || return 1
+            # The published latest is the newest run attempt by identifier,
+            # not whichever summary happened to finish last.
+            latest_name="$(find "$worktree/health" -maxdepth 1 -type f \
+              -name '*-*.json' -printf '%f\n' |
+              sort -t- -k1,1n -k2,2n | tail -n 1)"
+            if [[ -n "$latest_name" ]]; then
+              cp "$worktree/health/$latest_name" "$worktree/health/latest.json" ||
+                return 1
+            fi
             if [[ ! -f "$worktree/README.md" ]]; then
               cat > "$worktree/README.md" <<'EOF'
           # CI telemetry
@@ -236,14 +263,14 @@ jobs:
           EOF
             fi
             (
-              cd "$worktree"
-              git add -A
+              cd "$worktree" || exit 1
+              git add -A || exit 1
               if git diff --cached --quiet; then
                 exit 0
               fi
-              git commit --quiet -m 'ci-telemetry: record runs'
-              git push --quiet origin "HEAD:refs/heads/$branch"
-            )
+              git commit --quiet -m 'ci-telemetry: record runs' || exit 1
+              git push --quiet origin "HEAD:refs/heads/$branch" || exit 1
+            ) || return 1
           }
           published=0
           for attempt in 1 2 3 4 5; do

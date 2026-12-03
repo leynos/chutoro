@@ -464,3 +464,12 @@ def test_the_lane_telemetry_runs_after_the_cache_report(
         f"its cache telemetry; found report={report_at}, stats={stats_at}, "
         f"finalize={finalize_at}"
     )
+    shutdown_at = step_index(
+        definition, lambda step: "--stop-server" in run_script(step)
+    )
+    if shutdown_at is not None:
+        assert stats_at < shutdown_at, (
+            f"{workflow_name}:{job_name} must capture its cache statistics "
+            "before the server is stopped; a capture after the stop sees "
+            "nothing"
+        )

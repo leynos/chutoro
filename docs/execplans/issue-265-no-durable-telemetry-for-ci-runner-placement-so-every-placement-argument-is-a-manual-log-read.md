@@ -141,8 +141,18 @@ The observable acceptance is:
 - [x] (2026-12-03 16:30Z) `EP-M3` static contracts, documentation, ADR, and
   the documentation gates. 49 telemetry contract tests pass; Markdown lint,
   spelling, Mermaid validation, and formatting pass.
-- [ ] Full deterministic gates (`make check-fmt`, `make lint`, `make test`,
-  and `make test-workflow-contracts` through the scrutineer) and delivery.
+- [x] (2026-12-03 18:00Z) Local deterministic gates: `check-fmt`, `lint`,
+  `typecheck`, `test-workflow-contracts`, `markdownlint`, and `nixie` pass.
+  Hosted `build-test` passes `make test`; a local `make test` was blocked
+  before any test ran by the nextest warm-up budget under compile contention.
+- [x] (2026-12-03 19:30Z) CodeRabbit review round 1: 15 findings, all
+  addressed or dispositioned. The valid fixes cover attempt-specific
+  collection, latest-health selection, explicit publish failure propagation, the
+  `mold` install, multi-axis job names, skipped unexpanded matrix jobs,
+  bounded-record rejection, series ordering and upper bound, sccache stats
+  shape, and stricter telemetry-only exemptions.
+- [ ] Delivery: push the repaired head, re-run the gates and CodeRabbit, then
+  merge at equilibrium.
 
 ## Surprises & discoveries
 
@@ -154,9 +164,9 @@ The observable acceptance is:
 - Observation: `kani_pr_test.py` asserts that no Kani step sets
   `continue-on-error` and that the only `always()` step is the closing disk
   reading. Evidence: `tests/workflow_contracts/kani_pr_test.py`. Impact: the
-  Kani contract needs a narrowly scoped telemetry exemption. It now matches the
-  telemetry script and its artefact upload only, and a new test pins the proof
-  step as intolerant.
+  Kani contract needs a narrowly scoped telemetry exemption. It now matches
+  only a step whose entire script is a permitted telemetry command, or the
+  artefact upload, and a new test pins the proof step as intolerant.
 - Observation: the workspace's `expect_used` lint applies to
   integration-test helper functions, not only `#[test]` bodies, despite
   `allow-expect-in-tests = true`. Evidence: the first `ci_telemetry_cli.rs`
@@ -168,6 +178,17 @@ The observable acceptance is:
   `ci_telemetry_test.py` exceeded 400 lines. Impact: the layout is now
   `schema/`, `record/`, `normalize/`, and three `ci_telemetry_*_test.py`
   modules with a shared support module.
+- Observation: GitHub reports an unexpanded matrix job under its bare name
+  when a job-level `if` skips it before matrix expansion, and it names an
+  expanded multi-axis job with a comma-separated value list. Evidence: the
+  CodeRabbit review of the first collector draft and the
+  `property-tests-weekly` job shape. Impact: the join accepts a skipped
+  unexpanded matrix lane as `skipped`, and the REST reader accepts
+  comma-separated matrix values.
+- Observation: the collector job compiles Rust, so it needs the pinned `mold`
+  installer that `.cargo/config.toml` assumes on Linux. Evidence: the
+  CodeRabbit review found the missing install. Impact: the collect job installs
+  `mold` and adds `~/.local/bin` to `PATH` before the build.
 
 ## Decision log
 
@@ -202,6 +223,21 @@ The observable acceptance is:
   the publish job copy it, instead of rebuilding the join under
   `contents: write`. Rationale: the write-capable job never parses an artefact,
   so a parser bug cannot reach the push path.
+- D9. Decision: carry the completed event's attempt and use the
+  attempt-specific run and jobs endpoints; reconciliation enumerates every
+  attempt of each run in the window. Rationale: a rerun can advance the latest
+  attempt before an earlier completion event is processed, and the per-attempt
+  file is the publication unit.
+- D10. Decision: choose the published `health/latest.json` from the merged
+  per-attempt files by run and attempt identifier, not from whichever run
+  finished last. Rationale: a run created earlier can finish later and would
+  otherwise replace a newer summary.
+- D11. Decision: record the Verus exception in the verification plan rather
+  than adding a proof for test-support JSON validation. Rationale: `L-ATTEMPT`
+  and `L-LABELS` are bounded data-validation properties in
+  `chutoro-test-support`, not production contractual business logic, and a
+  proof would have to model the transport boundary. The work request's
+  verification plan authorizes the table and property tests.
 
 ## Outcomes & retrospective
 
@@ -338,6 +374,19 @@ bounds, and identity, all of which finite tables and a property test cover more
 directly than a proof. Kani would add no reachable-state evidence beyond the
 property test and would need abstractions for strings and JSON.
 
+This is the explicitly authorized exception to the repository rule that
+introduced lemmas and contractual business logic need a Verus proof.
+`L-ATTEMPT` and `L-LABELS` are data-validation properties over a test-support
+JSON join, not production business logic: the crate is `chutoro-test-support`,
+the code has no arithmetic, unsafe block, or persistent state, and the
+repository's Verus scope is the production proof kernels under `verus/`. A
+Verus proof here would have to model JSON parsing and string classification,
+which is the transport boundary rather than the claimed property. The work
+request's verification plan therefore authorizes finite `rstest` tables and a
+`proptest` property as the discharge for these properties. If either rule is
+later promoted into production code, the obligation returns with it and must be
+reassessed.
+
 ### Suggested BDD features
 
 The repository uses `rstest` and Python contracts rather than a BDD runner, so
@@ -432,3 +481,9 @@ Evidence will be recorded here as gates run.
   exemption, the helper-result convention forced by `expect_used`, and the
   file-size-driven module split. Remaining work is the full gate run and
   delivery.
+- 2026-12-03: The first CodeRabbit round found 15 issues. Added
+  attempt-specific collection, newest-attempt health selection, explicit
+  publish failure propagation, the missing `mold` install, multi-axis and
+  skipped-matrix name handling, oversized-record rejection, series ordering and
+  upper bound, sccache object validation, the stricter Kani telemetry
+  predicate, and the Verus exception. Remaining work is the re-review and merge.

@@ -352,14 +352,12 @@ pub struct LenientIdentity {
 /// disappearing, while an unattributable file is ignored.
 #[must_use]
 pub fn lenient_identity(input: &str) -> Option<LenientIdentity> {
-    if input.len() > MAX_RECORD_BYTES {
-        return None;
-    }
+    let bounded = bounded_prefix(input);
     let mut workflow = None;
     let mut job = None;
     let mut matrix_axis = None;
     let mut matrix_value = None;
-    for line in input.lines().take(64) {
+    for line in bounded.lines().take(64) {
         let Some((key, value)) = line.split_once('=') else {
             continue;
         };
@@ -380,4 +378,16 @@ pub fn lenient_identity(input: &str) -> Option<LenientIdentity> {
         matrix_axis: matrix_axis.unwrap_or_else(|| "none".to_owned()),
         matrix_value: matrix_value.unwrap_or_else(|| "none".to_owned()),
     })
+}
+
+/// Return at most the first record bound, on a character boundary.
+fn bounded_prefix(input: &str) -> &str {
+    if input.len() <= MAX_RECORD_BYTES {
+        return input;
+    }
+    let mut end = MAX_RECORD_BYTES;
+    while !input.is_char_boundary(end) {
+        end -= 1;
+    }
+    input.get(..end).unwrap_or("")
 }

@@ -74,7 +74,10 @@ impl SccacheStats {
             return Err(SccacheError::TooLarge);
         }
         let document: Value = serde_json::from_str(input).map_err(|_| SccacheError::NotJson)?;
-        let stats = document.get("stats").ok_or(SccacheError::NoStats)?;
+        let stats = document
+            .get("stats")
+            .and_then(Value::as_object)
+            .ok_or(SccacheError::NoStats)?;
         let compile_requests = counter(stats.get("compile_requests"), "compile_requests")?;
         let cache_hits = counter(stats.get("cache_hits"), "cache_hits")?;
         let cache_misses = counter(stats.get("cache_misses"), "cache_misses")?;
@@ -186,6 +189,14 @@ mod tests {
     #[test]
     fn malformed_payloads_are_rejected() {
         assert_eq!(SccacheStats::parse("{}"), Err(SccacheError::NoStats));
+        assert_eq!(
+            SccacheStats::parse(r#"{"stats":null}"#),
+            Err(SccacheError::NoStats)
+        );
+        assert_eq!(
+            SccacheStats::parse(r#"{"stats":[]}"#),
+            Err(SccacheError::NoStats)
+        );
         assert_eq!(SccacheStats::parse("not json"), Err(SccacheError::NotJson));
         assert_eq!(
             SccacheStats::parse(r#"{"stats":{"compile_requests":-1}}"#),

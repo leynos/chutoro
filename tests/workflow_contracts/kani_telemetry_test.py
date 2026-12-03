@@ -30,16 +30,28 @@ def _normalised(condition: object) -> str | None:
     return condition.strip().removeprefix("${{").removesuffix("}}").strip()
 
 
+#: The complete scripts a Kani telemetry step may run. A step that also runs
+#: an install or a proof command is not telemetry-only and stays under the
+#: tolerance rule.
+KANI_TELEMETRY_COMMANDS = frozenset(
+    {
+        "scripts/ci-telemetry.sh disk after-install",
+        "scripts/ci-telemetry.sh disk after-suite",
+        "scripts/ci-telemetry.sh finalize",
+    }
+)
+
+
 def _is_telemetry_step(step: dict[str, object]) -> bool:
     """Return whether a step only records or uploads lane telemetry.
 
     Telemetry is required never to fail a lane, so its steps set
     `continue-on-error` and run on `always()`. That tolerance must not extend
-    to a proof step: this predicate matches the telemetry script and its
-    artefact upload, so `make kani` can never satisfy it.
+    to a proof step or to a mixed setup step: the script must be exactly one
+    permitted telemetry command, or the step must be the artefact upload.
     """
     run = step.get("run")
-    if isinstance(run, str) and "scripts/ci-telemetry.sh" in run:
+    if isinstance(run, str) and run.strip() in KANI_TELEMETRY_COMMANDS:
         return True
     return _is_telemetry_upload(step)
 
@@ -53,6 +65,12 @@ def _is_telemetry_upload(step: dict[str, object]) -> bool:
         return False
     name = step.get("name")
     return isinstance(name, str) and "telemetry" in name.lower()
+
+
+def test_a_mixed_setup_step_is_not_exempt() -> None:
+    """A step that runs anything beside telemetry stays under the rule."""
+    step = {"run": "make install\nscripts/ci-telemetry.sh finalize"}
+    assert not _is_telemetry_step(step)
 
 
 def test_the_kani_job_has_no_tolerance(workflow: dict[str, object]) -> None:
