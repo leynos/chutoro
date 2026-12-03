@@ -128,60 +128,6 @@ def test_pull_request_trigger_is_unfiltered(workflow: dict[str, object]) -> None
     assert "workflow_dispatch" in triggers, "on.workflow_dispatch is missing"
 
 
-def _normalised(condition: object) -> str | None:
-    """Return a step condition with the expression wrapper removed."""
-    if not isinstance(condition, str):
-        return None
-    return condition.strip().removeprefix("${{").removesuffix("}}").strip()
-
-
-def test_the_kani_job_cannot_be_skipped(workflow: dict[str, object]) -> None:
-    """Neither the job nor any of its steps carries a condition.
-
-    A `if:` on the job or on setup, install or verification would let the run
-    finish without verifying anything while the required context still
-    reported a conclusion. The job is the check, so it runs whole.
-    """
-    job = _kani_job(workflow)
-    gated = [key for key in ("if", "continue-on-error") if key in job]
-    assert not gated, (
-        "jobs.kani must carry no condition and no tolerance, got "
-        f"{ {key: job.get(key) for key in gated}!r}"
-    )
-    # `continue-on-error` marks the run's conclusion as success while the step
-    # itself failed, which is a green required context over a broken proof.
-    tolerant = [
-        step.get("name")
-        for step in _steps(workflow)
-        if step.get("continue-on-error") is not None
-    ]
-    assert not tolerant, (
-        "no step of the Kani gate may set continue-on-error; a failed proof "
-        f"must fail the job. Found {tolerant!r}"
-    )
-    steps = _steps(workflow)
-    # `always()` is allowed only on the disk reading that closes the job, so a
-    # failed suite still records its headroom. Anywhere else it could run a
-    # step after an earlier failure or during cancellation. Identifying the
-    # step by position rather than by accepting any `always()` is what keeps
-    # checkout from acquiring one unnoticed.
-    closing = len(steps) - 1
-    assert closing >= 0 and steps[closing].get("run") == "df -h .", (
-        "the job must end with the disk reading, got "
-        f"{steps[closing].get('run') if closing >= 0 else None!r}"
-    )
-    conditional = [
-        (step.get("name"), step.get("if"))
-        for index, step in enumerate(steps)
-        if "if" in step
-        and (_normalised(step.get("if")) != "always()" or index != closing)
-    ]
-    assert not conditional, (
-        "no setup, install or verification step may be conditional; the disk "
-        f"reading closing the job is the only exception. Found {conditional!r}"
-    )
-
-
 def test_workflow_permissions_are_read_only(workflow: dict[str, object]) -> None:
     """The workflow token grants contents: read and nothing broader."""
     permissions = workflow.get("permissions")

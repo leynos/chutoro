@@ -73,4 +73,13 @@ excluded_crates = [
     # ambient runner paths by design.
     "kani_suite",
     "benchmark_regression_gate",
+    # The telemetry collector binary reads workflow-provided input files and
+    # writes the collected JSON Lines output. Its pure validation lives in
+    # `chutoro_test_support::ci::ci_telemetry`; only this adapter touches the
+    # filesystem.
+    "ci_telemetry",
+    # Integration tests for the collector binary stage fixture runs in
+    # ambient temporary directories and spawn the binary against them.
+    "ci_telemetry_cli",
+    "ci_telemetry_property",
 ]

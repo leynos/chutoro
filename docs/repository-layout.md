@@ -81,8 +81,9 @@ _Table 3: Documentation and planning responsibilities._
 | `.config/nextest.toml` | `cargo-nextest` profiles and test-runner configuration.                |
 | `.github/`             | GitHub workflows, Dependabot configuration, and repository automation. |
 | `.codescene/`          | CodeScene code health rule configuration.                              |
-| `scripts/`             | Maintainer scripts for proof tooling and operational support.          |
+| `scripts/`             | Maintainer scripts for proof, telemetry, and operational support.      |
 | `tools/cargo-deny/`    | `cargo-deny` version and checksum pins for the supply-chain installer. |
+| `tools/ci-telemetry/`  | Paid-lane inventory for the runner-placement telemetry pipeline.       |
 | `tools/dev-fast/`      | Pinned nightly and explicit Cargo fragment for debug Make targets.     |
 | `tools/mold/`          | Linux `mold` version and checksum pins for the installer.              |
 | `tools/`               | Other tool-specific support files that do not belong to a Rust crate.  |
@@ -113,6 +114,25 @@ Generated tooling directories must not be edited by hand:
   `chutoro-compile-contracts/`. Trybuild fixtures live under `tests/trybuild/`,
   and isolated Cargo fixture manifests live under `tests/fixtures/` within that
   package.
+
+## CI telemetry
+
+The runner-placement series is layered so the schema and join stay pure and the
+filesystem and lane environment stay at the edges. See "Runner-placement
+telemetry" in `docs/developers-guide.md` and ADR 0013.
+
+Table: Paths that own one layer of the telemetry pipeline.
+
+| Path                                                  | Responsibility                                                                                  |
+| ----------------------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| `tools/ci-telemetry/lanes.toml`                       | The seven paid job definitions, their matrix axes, and the cache and disk evidence they promise |
+| `chutoro-test-support/src/ci/ci_telemetry/`           | Pure schema, inventory, record, REST, sccache, join, health, and series modules                 |
+| `chutoro-test-support/src/bin/ci_telemetry/`          | Filesystem and environment adapter for `normalize`, `health`, `missing`, and `series`           |
+| `chutoro-test-support/tests/ci_telemetry_cli.rs`      | Fixture-driven end-to-end tests for the collector binary                                        |
+| `chutoro-test-support/tests/ci_telemetry_property.rs` | Arbitrary-artefact property tests over the hostile-input boundary                               |
+| `scripts/ci-telemetry.sh`                             | Lane adapter that writes `record.kv` and the raw sccache payload under `$RUNNER_TEMP`           |
+| `.github/workflows/ci-telemetry.yml`                  | Default-branch collector that joins, publishes, and reconciles run attempts                     |
+| `tests/workflow_contracts/ci_telemetry_*_test.py`     | Static contracts for the inventory, lane steps, collector shape, and cache-key boundary         |
 
 ## Core session module
 

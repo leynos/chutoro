@@ -417,3 +417,59 @@ def test_counters_are_zeroed_then_reported(
         f"{workflow_name}:{job_name} must report which cache key its restore "
         "matched; without it a silent miss reads as a cold start"
     )
+
+
+#: The telemetry commands a compiler-cache lane must run.
+TELEMETRY_STATS = "scripts/ci-telemetry.sh sccache-stats"
+TELEMETRY_FINALIZE = "scripts/ci-telemetry.sh finalize"
+
+
+@pytest.mark.parametrize(
+    ("workflow_name", "job_name", "definition"),
+    wrapper_jobs(),
+    ids=wrapper_job_ids(),
+)
+def test_the_lane_telemetry_runs_after_the_cache_report(
+    workflow_name: str, job_name: str, definition: dict[str, typ.Any]
+) -> None:
+    """The durable record must describe the same counters the human report does.
+
+    The sccache server is stopped before the trunk lane saves its archive, and
+    a compile-cache report read after that stop would see nothing. The
+    telemetry capture therefore sits after the text report and before the
+    finalizer, which is where the counters still describe the whole build.
+    """
+    scripts = [run_script(step) for step in steps(definition)]
+    reports = [
+        index for index, script in enumerate(scripts) if "--show-stats" in script
+    ]
+    assert reports, (
+        f"{workflow_name}:{job_name} has no sccache statistics report to "
+        "capture"
+    )
+    report_at = reports[-1]
+    stats_at = step_index(definition, lambda step: TELEMETRY_STATS in run_script(step))
+    finalize_at = step_index(
+        definition, lambda step: TELEMETRY_FINALIZE in run_script(step)
+    )
+    assert stats_at is not None, (
+        f"{workflow_name}:{job_name} never captures its sccache statistics for "
+        "the durable series"
+    )
+    assert finalize_at is not None, (
+        f"{workflow_name}:{job_name} never finalizes a lane telemetry record"
+    )
+    assert report_at < stats_at < finalize_at, (
+        f"{workflow_name}:{job_name} must report, then capture, then finalize "
+        f"its cache telemetry; found report={report_at}, stats={stats_at}, "
+        f"finalize={finalize_at}"
+    )
+    shutdown_at = step_index(
+        definition, lambda step: "--stop-server" in run_script(step)
+    )
+    if shutdown_at is not None:
+        assert stats_at < shutdown_at, (
+            f"{workflow_name}:{job_name} must capture its cache statistics "
+            "before the server is stopped; a capture after the stop sees "
+            "nothing"
+        )
