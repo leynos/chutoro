@@ -288,6 +288,7 @@ pub(crate) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T
 }
 
 mod discovery;
+mod save;
 
 pub(crate) use discovery::discover_cases;
 
