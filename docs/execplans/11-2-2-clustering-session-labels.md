@@ -145,11 +145,14 @@ It does not authorize:
 
 ## Tolerances (exception triggers)
 
-Comparison base: `main` at `028c976`. Counting command, run from the repository
-root:
+Comparison base: the required base of the delivered PR, `main` at `afbc1a11`.
+The plan's original planning base was `028c976`; it remains in the
+reconnaissance records below as history, and the comparisons taken against it
+are historical measurements, not the delivery count. Counting command, run from
+the repository root:
 
 ```bash
-git diff --numstat 028c976 -- . ':(exclude)docs/execplans/*'
+git diff --numstat afbc1a11 -- . ':(exclude)docs/execplans/*'
 ```
 
 Classification is whole-file, except where noted:
@@ -221,7 +224,9 @@ causes are structural rather than added scope:
 
 The public interface is exactly the authorized set, and the two fixture splits
 and the local behavioural source are recorded as `D16` and `D17`. The user
-could not be reached for a tolerance decision in this session. The ExecPlan
+could not be reached for a tolerance decision in this session. The current
+delivery count uses the `afbc1a11` comparison base and command in `Tolerances`;
+the `028c976` reconnaissance and its measurements are historical. The ExecPlan
 completeness assessment repeated the requirement for a maintainer decision; the
 session's user-question channel could not deliver one (two attempts were
 aborted by the runtime), so the overage remains recorded as awaiting a
