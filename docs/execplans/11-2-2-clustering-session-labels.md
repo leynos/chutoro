@@ -223,20 +223,17 @@ causes are structural rather than added scope:
   behavioural and trybuild).
 
 The public interface is exactly the authorized set, and the two fixture splits
-and the local behavioural source are recorded as `D16` and `D17`. The user
-could not be reached for a tolerance decision in this session. The current
+and the local behavioural source are recorded as `D16` and `D17`. The current
 delivery count uses the `afbc1a11` comparison base and command in `Tolerances`;
-the `028c976` reconnaissance and its measurements are historical. The ExecPlan
-completeness assessment repeated the requirement for a maintainer decision. The
-session's user-question channel could not deliver one (three attempts were
-aborted by the runtime). Acting under the user's explicit 2026-12-03
-instruction to complete the approved plan and take the PR to equilibrium, the
-delivery records the overage as accepted for this PR. This is an agent decision
-under that instruction, not a statement attributed to the maintainer, and the
-decision reopens if the maintainer rejects it. The structural justification is
-the paragraph above: the public interface is exactly the authorized set, and
-the growth is the repository-mandated file splits, Rustdoc examples and test
-volume.
+the `028c976` reconnaissance and its measurements are historical.
+
+On 2026-12-03 the user explicitly authorized the agent to decide this overage
+for PR #482. Under that authorization the delivery **accepts the overage** for
+this PR: 38 non-ExecPlan files and +2,572 code lines, with documentation at
++355 and configuration at the approved `[[test]]` block. The structural
+justification is the paragraph above; the growth is the repository-mandated
+file splits, Rustdoc examples and test volume, not added interface or scope.
+The decision reopens if the user reverses the authorization (`D21`).
 
 ## Risks
 
@@ -383,6 +380,9 @@ volume.
   and `concurrent_readers_see_paired_monotone_snapshots` plus the model suite
   replace the deleted `snapshot_version` immutability checks. The plan's status
   is now COMPLETE, answering the Developer Documentation warning.
+- [x] (2026-12-03) Tolerance decision. On 2026-12-03 the user authorized the
+  agent to decide the overage for PR #482. The overage is accepted under that
+  authorization, recorded in `Tolerances` and `D21`.
 - [x] (2026-12-03) Rebase onto `main` at `afbc1a11`. `main` had independently
   added ADR-0012 (upper-layer isolation policy), colliding with this item's
   ADR-0012. The rebased history makes `main`'s record the first appearance, so
@@ -701,6 +701,14 @@ volume.
   has positive and negative unit tests; the recorded controls show each named
   mutant is rejected by `reader_tracks_publications`. Date/Author: 2026-12-03,
   assessment response.
+- D21. Decision: accept the tolerance overage. On 2026-12-03 the user
+  explicitly authorized the agent to decide the tolerance overage for PR #482.
+  The delivered size is 38 non-ExecPlan files and +2,572 net code lines against
+  the plan's 28-file and +1,300-line limits, with documentation at +355 and
+  configuration at the approved `[[test]]` block. Rationale: the public
+  interface is exactly the authorized set, every quality gate passes, and the
+  growth is structural—400-line-cap splits, mandatory Rustdoc examples and
+  required test volume. Date/Author: 2026-12-03, user authorization.
 
 ## Outcomes & retrospective
 
