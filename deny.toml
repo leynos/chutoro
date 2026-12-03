@@ -71,10 +71,10 @@ multiple-versions-include-dev = true
 # registry wildcard is denied. A path dependency cannot float that way: it is
 # this checkout. The exemption is narrower than "path dependencies are fine":
 # cargo-deny exempts path dev-dependencies in any crate and path dependencies
-# in a `publish = false` crate, but a publishable crate's ordinary path
-# dependency still needs a version, because publishing would otherwise record
-# no requirement. `chutoro-cli` is the publishable member and carries those
-# versions; its path dev-dependencies are exempt.
+# in a `publish = false` crate. Every workspace member is now unpublished, so
+# the workspace's path entries are covered; a publishable crate's ordinary path
+# dependency would still need a version, because publishing would otherwise
+# record no requirement.
 wildcards = "deny"
 allow-wildcard-paths = true
 
