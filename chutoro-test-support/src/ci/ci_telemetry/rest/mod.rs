@@ -275,12 +275,17 @@ fn validate_job_timestamps(job: &Job) -> Result<(), RestError> {
 pub fn parse_jobs_pages(input: &str) -> Result<Vec<Job>, RestError> {
     let stream = serde_json::Deserializer::from_str(input).into_iter::<JobsPage>();
     let mut jobs = Vec::new();
+    let mut pages = 0usize;
     for (index, parsed_page) in stream.enumerate() {
         if index >= MAX_PAGES {
             return Err(RestError::TooManyPages);
         }
         let page = parsed_page.map_err(|_| RestError::NotJson)?;
+        pages += 1;
         extend_jobs(&mut jobs, page.jobs)?;
+    }
+    if pages == 0 {
+        return Err(RestError::NotJson);
     }
     Ok(jobs)
 }

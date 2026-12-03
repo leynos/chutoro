@@ -72,6 +72,12 @@ fn a_page_without_the_jobs_member_is_rejected() {
 }
 
 #[test]
+fn input_with_no_page_is_rejected() {
+    assert_eq!(parse_jobs_pages(""), Err(RestError::NotJson));
+    assert_eq!(parse_jobs_pages("   \n"), Err(RestError::NotJson));
+}
+
+#[test]
 fn a_malformed_page_is_rejected() {
     assert_eq!(parse_jobs_pages("{"), Err(RestError::NotJson));
 }

@@ -468,7 +468,7 @@ Evidence will be recorded here as gates run.
 - `chutoro-test-support/src/ci/ci_telemetry/` owns the schema, inventory,
   parsers, normalizer, health, and series types. It is pure: no filesystem,
   environment, or process access.
-- `chutoro-test-support/src/bin/ci_telemetry.rs` is the adapter: it reads
+- `chutoro-test-support/src/bin/ci_telemetry/main.rs` is the adapter: it reads
   bounded files, reads `mockable::Env` for GitHub outputs, and prints stable
   JSON or TSV.
 - `scripts/ci-telemetry.sh` is the lane adapter: it reads CI environment

@@ -40,7 +40,11 @@ name: CI Telemetry
 permissions: {}
 
 concurrency:
-  group: ci-telemetry-${{ github.event.workflow_run.id || 'reconcile' }}
+  # The attempt belongs in the key: two fast reruns can otherwise replace a
+  # pending collector, and an old rerun is not inside the scheduled window.
+  group: >-
+    ci-telemetry-${{ github.event.workflow_run.id || 'reconcile' }}-${{
+    github.event.workflow_run.run_attempt || 'all' }}
   cancel-in-progress: false
 
 jobs:

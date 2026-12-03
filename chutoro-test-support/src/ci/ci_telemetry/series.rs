@@ -7,7 +7,7 @@
 use thiserror::Error;
 
 use super::observation::Observation;
-use super::time::{parse_rfc3339_utc, parse_rfc3339_utc_nanos};
+use super::time::parse_rfc3339_utc_nanos;
 
 /// The largest window the series command accepts, in seconds.
 const MAX_WINDOW_SECONDS: u64 = 90 * 24 * 60 * 60;
@@ -58,7 +58,7 @@ impl SeriesFilter {
     /// timestamp is not an RFC 3339 UTC timestamp.
     pub fn includes(&self, observation: &Observation) -> Result<bool, SeriesError> {
         let created =
-            parse_rfc3339_utc(&observation.run_created_at).ok_or(SeriesError::Timestamp)?;
+            parse_rfc3339_utc_nanos(&observation.run_created_at).ok_or(SeriesError::Timestamp)?;
         let cutoff = self
             .now_epoch
             .saturating_sub(i64::try_from(self.window_seconds).unwrap_or(i64::MAX));
@@ -67,10 +67,10 @@ impl SeriesFilter {
             .as_ref()
             .is_none_or(|workflow| workflow == &observation.workflow);
         let job_ok = self.job.as_ref().is_none_or(|job| job == &observation.job);
-        if created < cutoff {
+        if created < (cutoff, 0) {
             return Ok(false);
         }
-        if created > self.now_epoch {
+        if created > (self.now_epoch, 0) {
             return Ok(false);
         }
         if !workflow_ok {
@@ -268,6 +268,16 @@ mod tests {
         assert_eq!(
             selected_ids(&[future], &filter(None, 1_796_000_000, 86_400)),
             Vec::<u64>::new()
+        );
+    }
+
+    #[test]
+    fn a_fractional_observation_after_now_is_excluded() {
+        let future = observation(1, "2026-12-03T12:00:00.250Z", "build-test");
+        let edge = observation(2, "2026-12-03T12:00:00Z", "build-test");
+        assert_eq!(
+            selected_ids(&[future, edge], &filter(None, 1_796_299_200, 86_400)),
+            vec![2]
         );
     }
 
