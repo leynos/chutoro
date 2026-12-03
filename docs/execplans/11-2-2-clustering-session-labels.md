@@ -204,10 +204,12 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
 `-D warnings`, the 400-line cap and compile contracts add files late.
 
 Escalation record (2026-12-03): the delivered change exceeds two limits,
-measured against `20777aab`. It changes 37 non-ExecPlan files (limit 28) for
-+2,314 net code lines (limit +1,300), while documentation is +359 (limit +600)
-and configuration is exactly the one approved `[[test]]` block (+6). The causes
-are structural rather than added scope:
+measured against the required base `afbc1a11`. It changes 38 non-ExecPlan files
+(limit 28) for +2,572 net code lines (limit +1,300), including the six changed
+code lines in the executable example fence; documentation is +355 (limit +600)
+and configuration is exactly the one approved `[[test]]` block (+6). The
+earlier record against `20777aab` showed 37 files and +2,314 code lines. The
+causes are structural rather than added scope:
 
 - the 400-line cap splits the new code into `snapshot.rs`,
   `snapshot_reader.rs` and `snapshot_impl.rs`, and the test suites into the
@@ -729,12 +731,13 @@ that withholds clearance for the missing decision.
   that a trybuild `compile_fail` file emits only the first resolution failure,
   and that the shared host's compile queue makes the nextest setup-script
   budgets, not the test bodies, the binding constraint on a local `make test`.
-- Budget outcome: 37 non-ExecPlan files and +2,314 net code lines against
-  `20777aab`, over the plan's 28-file and +1,300-line limits. The interface
-  stayed within the authorized set; the growth is the file splits, required
-  Rustdoc examples and test volume recorded in the escalation record. Future
-  plans for similarly test-heavy items should budget code lines per required
-  example and per 400-line split.
+- Budget outcome: 38 non-ExecPlan files and +2,572 net code lines against
+  the required base `afbc1a11`, over the plan's 28-file and +1,300-line limits
+  (the earlier `20777aab` measurement was 37 files and +2,314 lines). The
+  interface stayed within the authorized set; the growth is the file splits,
+  required Rustdoc examples and test volume recorded in the escalation record.
+  Future plans for similarly test-heavy items should budget code lines per
+  required example and per 400-line split.
 
 ## Context and orientation
 
@@ -1184,6 +1187,19 @@ malformed input is impossible.
       disagreement, minimal history `[Refresh, NewReader, Load(0)]`;
     - publication on the failure path: "a failed refresh replaced the published
       snapshot", minimal history `[AppendNext(1), FailingRefresh]`.
+
+    The behavioural suite was also run against each mutant, as the EP-M2 steps
+    require:
+    - reader caching at creation: 6 of 10 scenarios fail, including
+      `cloned_readers_see_the_same_publication` and
+      `held_snapshot_survives_a_refresh`;
+    - `Clone` copying the cell: `cloned_readers_see_the_same_publication` fails
+      (9 of 10 pass);
+    - writer-local-only publication: 8 of 10 scenarios fail; only
+      `reader_created_before_any_refresh` and `refreshing_an_empty_session`
+      pass;
+    - failure-path publication: `failed_refresh_keeps_the_reader_snapshot`
+      fails (9 of 10 pass).
 
     Every mutant was reverted, and no regression file created by them remains.
   - `SnapshotReader` caching its snapshot at creation (a stale `Load`);
