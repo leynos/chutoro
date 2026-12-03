@@ -142,7 +142,7 @@ fn lockfile_comes_from_the_workspace_root_not_a_member() {
     let root = tempfile::TempDir::new().expect("temporary workspace");
     fs::write(
         root.path().join("Cargo.toml"),
-        "[workspace]\nmembers = [\"member\"]\n",
+        "[workspace] # shared settings\nmembers = [\"member\"]\n",
     )
     .expect("workspace manifest must be written");
     fs::write(root.path().join("Cargo.lock"), "workspace lock")

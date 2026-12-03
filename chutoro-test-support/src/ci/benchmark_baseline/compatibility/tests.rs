@@ -1,7 +1,7 @@
 //! Unit tests for benchmark baseline compatibility rules.
 
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rstest::rstest;
 
@@ -23,6 +23,19 @@ fn case_with_files(full_id: &str, estimates: bool, sample: bool) -> BaselineCase
             benchmark: true,
             estimates,
             sample,
+        },
+    }
+}
+
+fn case_at(full_id: &str, directory: &str) -> BaselineCase {
+    BaselineCase {
+        full_id: full_id.to_owned(),
+        directory_name: directory.to_owned(),
+        relative_directory: directory.into(),
+        required_files: RequiredFiles {
+            benchmark: true,
+            estimates: true,
+            sample: true,
         },
     }
 }
@@ -239,6 +252,47 @@ fn nested_identifiers_without_a_path_collision_are_comparable() {
 
     let compatibility = check(&reference(cases.clone()), &current(cases))
         .expect("nested identifiers without a collision are comparable");
+
+    assert_eq!(compatibility.comparable.len(), 2);
+}
+
+#[test]
+fn a_staging_destination_cannot_cover_another_reference_source() {
+    let reference_manifest = manifest(
+        "ci-reference",
+        vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
+    );
+    let current_manifest = manifest(
+        "ci-current",
+        vec![case_at("fixture/a", "x_2"), case_at("fixture/b", "x")],
+    );
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "a staging destination on another reference source must be refused",
+    );
+
+    assert_incompatible(&error);
+    assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
+    assert!(error.to_string().contains("reference source"), "{error}");
+}
+
+#[test]
+fn separate_output_roots_keep_swapped_directories_comparable() {
+    let mut reference_manifest = manifest(
+        "ci-reference",
+        vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
+    );
+    let mut current_manifest = manifest(
+        "ci-current",
+        vec![case_at("fixture/a", "x_2"), case_at("fixture/b", "x")],
+    );
+    reference_manifest.output_root = PathBuf::from("/reference/target/criterion");
+    current_manifest.output_root = PathBuf::from("/current/target/criterion");
+
+    let compatibility = check(&reference_manifest, &current_manifest)
+        .expect("separate roots cannot share a source path");
 
     assert_eq!(compatibility.comparable.len(), 2);
 }

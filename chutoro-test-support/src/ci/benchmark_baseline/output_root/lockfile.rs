@@ -38,8 +38,13 @@ fn ancestors(start: &Path) -> impl Iterator<Item = &Path> {
 
 /// Return `true` when the manifest declares a `[workspace]` table.
 fn declares_workspace(manifest: &Path) -> bool {
-    std::fs::read_to_string(manifest)
-        .is_ok_and(|text| text.lines().any(|line| line.trim() == "[workspace]"))
+    std::fs::read_to_string(manifest).is_ok_and(|text| {
+        text.lines().any(|line| {
+            // TOML allows an inline comment after a table header.
+            let code = line.split('#').next().unwrap_or_default().trim();
+            code == "[workspace]"
+        })
+    })
 }
 
 /// Return the version a Cargo lockfile records for `package`.

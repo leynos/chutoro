@@ -37,7 +37,7 @@ pub(super) fn reject_missing_baseline(
             });
         }
     };
-    if directory.join(baseline).exists() {
+    if is_baseline_directory(&directory.join(baseline))? {
         return Ok(());
     }
     if !is_fresh(&new_benchmark, freshness)? {
@@ -58,6 +58,22 @@ pub(super) fn reject_missing_baseline(
         path: directory.join(baseline).join("benchmark.json"),
         remedy: "delete the stale Criterion tree and rerun the save step",
     })
+}
+
+/// Return `true` when `path` is a traversable, non-symlink directory.
+///
+/// A baseline path that is a regular file or symlink is not a saved baseline.
+/// Criterion can leave one behind after logging a failed copy.
+fn is_baseline_directory(path: &Path) -> Result<bool, BaselineError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(metadata.file_type().is_dir()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(BaselineError::Read {
+            path: path.to_path_buf(),
+            source,
+            remedy: "check that the Criterion output tree is readable",
+        }),
+    }
 }
 
 /// Return `true` when `path` is at least as new as the freshness marker.
