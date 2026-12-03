@@ -195,7 +195,11 @@ def test_the_job_status_policy_maps_every_helper_outcome() -> None:
     assert "exit 1" in arms["1"], "a regression must fail the step"
     assert "::warning::" in arms["3"], "incompatible must warn"
     assert "::warning::" in arms["4"], "no_reference must warn"
-    assert "exit 2" in arms["*"], "a lane defect must fail the step"
+    # Resolve incomplete status through its explicit arm when one exists,
+    # otherwise through the wildcard, so an explicit `2)` arm that
+    # succeeded cannot hide behind a failing wildcard.
+    incomplete = arms.get("2", arms["*"])
+    assert "exit 2" in incomplete, "incomplete evidence must fail the step"
     # A warning-only arm may omit an exit or exit zero, but a non-zero exit
     # there would fail the job despite the policy.
     for label in ("0", "3", "4"):

@@ -135,6 +135,30 @@ fn a_relative_override_resolves_against_the_benchmark_package() {
     );
 }
 
+#[test]
+fn lockfile_comes_from_the_workspace_root_not_a_member() {
+    use std::fs;
+
+    let root = tempfile::TempDir::new().expect("temporary workspace");
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"member\"]\n",
+    )
+    .expect("workspace manifest must be written");
+    fs::write(root.path().join("Cargo.lock"), "workspace lock")
+        .expect("workspace lockfile must be written");
+    let member = root.path().join("member");
+    fs::create_dir_all(&member).expect("member directory must be created");
+    fs::write(member.join("Cargo.toml"), "[package]\nname = \"member\"\n")
+        .expect("member manifest must be written");
+    fs::write(member.join("Cargo.lock"), "obsolete member lock")
+        .expect("member lockfile must be written");
+
+    let found = super::lockfile::lockfile_path(&member);
+
+    assert_eq!(found, root.path().join("Cargo.lock"));
+}
+
 #[cfg(unix)]
 #[test]
 fn target_directory_metadata_runs_from_the_benchmark_package() {

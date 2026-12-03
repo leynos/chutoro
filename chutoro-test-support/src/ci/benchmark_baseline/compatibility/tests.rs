@@ -274,6 +274,41 @@ fn identical_baseline_names_are_incompatible() {
     assert_mentions(&error, &["baseline names"]);
 }
 
+#[rstest]
+#[case::dot_prefix("./ci-current")]
+#[case::separator("nested/ci-current")]
+#[case::parent("..")]
+fn baseline_names_must_be_plain_directory_components(#[case] name: &str) {
+    let reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    let mut current_manifest = current(vec![case("fixture/alpha", true)]);
+    current_manifest.baseline = name.to_owned();
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "an aliased baseline name must be refused",
+    );
+
+    assert_incompatible(&error);
+    assert_mentions(&error, &["baseline name"]);
+}
+
+#[test]
+fn a_baseline_alias_cannot_impersonate_the_current_baseline() {
+    let mut reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    reference_manifest.baseline = "./ci-current".to_owned();
+    let current_manifest = current(vec![case("fixture/alpha", true)]);
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "a relative alias of the current baseline must be refused",
+    );
+
+    assert_incompatible(&error);
+    assert_mentions(&error, &["baseline name"]);
+}
+
 #[test]
 fn empty_comparable_set_is_incomplete() {
     let error = check_cases_error(

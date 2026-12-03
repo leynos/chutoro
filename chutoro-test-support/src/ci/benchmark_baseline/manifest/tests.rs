@@ -182,6 +182,49 @@ fn an_unrelated_empty_baseline_directory_is_ignored() {
 }
 
 #[test]
+fn a_fresh_measurement_without_a_baseline_directory_is_incomplete() {
+    let directory = TempDir::new().expect("temporary directory");
+    let identifier = directory.path().join("fixture/beta");
+    fs::create_dir_all(identifier.join("new")).expect("new directory");
+    fs::write(
+        identifier.join("new/benchmark.json"),
+        "{\"full_id\":\"fixture/beta\",\"directory_name\":\"fixture/beta\"}",
+    )
+    .expect("pending benchmark.json must be written");
+    let marker = directory.path().join("verdict.json");
+    fs::write(&marker, "{}").expect("marker must be written");
+    set_modified(&marker, instant(1_000));
+    set_modified(&identifier.join("new/benchmark.json"), instant(2_000));
+
+    let error = discover_cases(directory.path(), "ci-reference", Some(&marker))
+        .expect_err("a fresh save without its baseline must fail");
+
+    assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
+    assert!(error.to_string().contains("fixture/beta"), "{error}");
+}
+
+#[test]
+fn a_stale_measurement_without_a_baseline_directory_is_historical() {
+    let directory = TempDir::new().expect("temporary directory");
+    let identifier = directory.path().join("fixture/beta");
+    fs::create_dir_all(identifier.join("new")).expect("new directory");
+    fs::write(
+        identifier.join("new/benchmark.json"),
+        "{\"full_id\":\"fixture/beta\",\"directory_name\":\"fixture/beta\"}",
+    )
+    .expect("pending benchmark.json must be written");
+    let marker = directory.path().join("verdict.json");
+    fs::write(&marker, "{}").expect("marker must be written");
+    set_modified(&marker, instant(2_000));
+    set_modified(&identifier.join("new/benchmark.json"), instant(1_000));
+
+    let cases = discover_cases(directory.path(), "ci-reference", Some(&marker))
+        .expect("historical pending data must be ignored");
+
+    assert_eq!(cases, []);
+}
+
+#[test]
 fn malformed_benchmark_json_names_the_path() {
     let directory = TempDir::new().expect("temporary directory");
     let baseline_directory = single_case(directory.path());

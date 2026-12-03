@@ -3392,7 +3392,8 @@ The output root itself is resolved in this order, matching Criterion 0.5.1:
 1. `CRITERION_HOME`, resolved against the benchmark process's working
    directory when relative.
 2. `CARGO_TARGET_DIR`, with `criterion` appended.
-3. The `target_directory` reported by `cargo metadata`.
+3. The `target_directory` reported by `cargo metadata`, run from the benchmark
+   package's directory, with `criterion` appended.
 4. `./target/criterion`.
 
 The helper implements this precedence in `output_root::resolve_output_root`,

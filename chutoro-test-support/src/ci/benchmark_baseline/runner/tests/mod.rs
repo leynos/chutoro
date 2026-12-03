@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use mockable::MockEnv;
+use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
 use super::{PREFLIGHT_FILE, run_classify_with_env, run_stage};
@@ -78,6 +79,7 @@ fn manifest(
 }
 
 /// A staged comparison fixture with one shared identifier.
+#[fixture]
 fn staged_fixture() -> (TempDir, TempDir, TempDir) {
     let reference = TempDir::new().expect("reference directory");
     let current = TempDir::new().expect("current directory");
@@ -147,9 +149,9 @@ fn classify(evidence: &TempDir) -> BaselineVerdict {
     .expect("classification must succeed")
 }
 
-#[test]
-fn unchanged_measurements_pass() {
-    let (reference, current, evidence) = staged_fixture();
+#[rstest]
+fn unchanged_measurements_pass(#[from(staged_fixture)] fixture: (TempDir, TempDir, TempDir)) {
+    let (reference, current, evidence) = fixture;
     let report = stage_fixture(
         &reference,
         &current,
@@ -174,9 +176,11 @@ fn unchanged_measurements_pass() {
     assert_eq!(verdict.current_revision.as_deref(), Some("bbb"));
 }
 
-#[test]
-fn regressed_measurements_fail_with_the_regressed_id() {
-    let (reference, current, evidence) = staged_fixture();
+#[rstest]
+fn regressed_measurements_fail_with_the_regressed_id(
+    #[from(staged_fixture)] fixture: (TempDir, TempDir, TempDir),
+) {
+    let (reference, current, evidence) = fixture;
     stage_fixture(
         &reference,
         &current,
@@ -196,9 +200,11 @@ fn regressed_measurements_fail_with_the_regressed_id() {
     assert!(reason.contains("fixture/alpha"), "{reason}");
 }
 
-#[test]
-fn current_only_identifier_is_reported_but_does_not_fail() {
-    let (reference, current, evidence) = staged_fixture();
+#[rstest]
+fn current_only_identifier_is_reported_but_does_not_fail(
+    #[from(staged_fixture)] fixture: (TempDir, TempDir, TempDir),
+) {
+    let (reference, current, evidence) = fixture;
     write_baseline(current.path(), "fixture/beta", "ci-current");
     stage_fixture(
         &reference,
@@ -220,9 +226,11 @@ fn current_only_identifier_is_reported_but_does_not_fail() {
     assert_eq!(verdict.unverified_ids(), vec!["fixture/beta"]);
 }
 
-#[test]
-fn reference_only_identifier_is_reported_as_removed() {
-    let (reference, current, evidence) = staged_fixture();
+#[rstest]
+fn reference_only_identifier_is_reported_as_removed(
+    #[from(staged_fixture)] fixture: (TempDir, TempDir, TempDir),
+) {
+    let (reference, current, evidence) = fixture;
     write_baseline(reference.path(), "fixture/beta", "ci-reference");
     stage_fixture(
         &reference,
@@ -250,9 +258,11 @@ fn reference_only_identifier_is_reported_as_removed() {
     assert_eq!(removed, vec!["fixture/beta"]);
 }
 
-#[test]
-fn missing_change_estimates_are_incomplete_not_a_pass() {
-    let (reference, current, evidence) = staged_fixture();
+#[rstest]
+fn missing_change_estimates_are_incomplete_not_a_pass(
+    #[from(staged_fixture)] fixture: (TempDir, TempDir, TempDir),
+) {
+    let (reference, current, evidence) = fixture;
     stage_fixture(
         &reference,
         &current,
@@ -347,9 +357,11 @@ fn no_reference_produces_a_warning_outcome_without_a_pass() {
     assert!(remedy.contains("fetch-depth"), "{remedy}");
 }
 
-#[test]
-fn verdict_is_written_with_the_threshold_and_stage() {
-    let (reference, current, evidence) = staged_fixture();
+#[rstest]
+fn verdict_is_written_with_the_threshold_and_stage(
+    #[from(staged_fixture)] fixture: (TempDir, TempDir, TempDir),
+) {
+    let (reference, current, evidence) = fixture;
     stage_fixture(
         &reference,
         &current,

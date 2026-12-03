@@ -123,7 +123,9 @@ Exit codes:
 
 /// Append the classification outcome and counts to `GITHUB_OUTPUT` when set.
 fn emit_github_output(verdict: &BaselineVerdict) -> Result<(), BaselineError> {
-    let Some(path) = DefaultEnv.string("GITHUB_OUTPUT") else {
+    // `path_buf` keeps a non-Unicode path; `string` would silently skip the
+    // step outputs the workflow consumes.
+    let Some(path) = DefaultEnv.path_buf("GITHUB_OUTPUT") else {
         return Ok(());
     };
     let mut file = std::fs::OpenOptions::new()
@@ -131,13 +133,13 @@ fn emit_github_output(verdict: &BaselineVerdict) -> Result<(), BaselineError> {
         .append(true)
         .open(&path)
         .map_err(|source| BaselineError::Write {
-            path: path.clone().into(),
+            path: path.clone(),
             source,
             remedy: "ensure GITHUB_OUTPUT names a writable file",
         })?;
 
     let write_failed = |source| BaselineError::Write {
-        path: path.clone().into(),
+        path: path.clone(),
         source,
         remedy: "ensure GITHUB_OUTPUT names a writable file",
     };
