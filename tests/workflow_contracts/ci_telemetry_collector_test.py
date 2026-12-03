@@ -104,6 +104,7 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "health/latest.json" in collect_scripts
     assert "HEAD:refs/heads/$branch" in publish_scripts
     assert "missing.txt" in publish_scripts
+    assert "reconciliation.txt" in publish_scripts
     assert "RECONCILE" in publish_scripts
 
 

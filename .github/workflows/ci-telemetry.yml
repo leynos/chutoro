@@ -257,8 +257,12 @@ jobs:
             echo 'ci-telemetry: publishing failed after five attempts' >&2
             exit 1
           fi
-          if [[ "$RECONCILE" == "true" && -s "$COLLECTED/missing.txt" ]]; then
-            echo 'ci-telemetry: reconciliation found started lanes without a valid record' >&2
-            cat "$COLLECTED/missing.txt" >&2
-            exit 1
+          if [[ "$RECONCILE" == "true" ]]; then
+            if grep -q 'false$' "$COLLECTED/reconciliation.txt" ||
+              [[ -s "$COLLECTED/missing.txt" ]]; then
+              echo 'ci-telemetry: reconciliation found an unhealthy run' >&2
+              cat "$COLLECTED/missing.txt" >&2
+              grep 'false$' "$COLLECTED/reconciliation.txt" >&2 || true
+              exit 1
+            fi
           fi

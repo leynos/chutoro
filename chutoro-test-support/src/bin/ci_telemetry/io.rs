@@ -107,19 +107,7 @@ pub fn read_artefacts(directory: &Path) -> Result<Vec<Artefact>, CliError> {
         return Err(CliError::Input("the artefact path is not a directory"));
     }
     let mut candidates = vec![directory.to_path_buf()];
-    let entries = std::fs::read_dir(directory).map_err(|error| read_error(directory, error))?;
-    for raw_entry in entries {
-        let entry = raw_entry.map_err(|error| read_error(directory, error))?;
-        let file_type = entry
-            .file_type()
-            .map_err(|error| read_error(directory, error))?;
-        if file_type.is_dir() {
-            candidates.push(entry.path());
-            if candidates.len() > MAX_ARTEFACTS {
-                return Err(CliError::Input("the artefact set exceeds its bound"));
-            }
-        }
-    }
+    collect_record_dirs(directory, 0, &mut candidates)?;
 
     let mut artefacts = Vec::new();
     for candidate in candidates {
@@ -223,6 +211,39 @@ pub fn append_github_output(env: &dyn Env, pairs: &[(&str, String)]) -> Result<(
             return Err(CliError::Input("a GitHub output value has a line break"));
         }
         writeln!(file, "{key}={value}").map_err(|error| write_error(output_path, error))?;
+    }
+    Ok(())
+}
+
+/// Collect candidate directories up to two levels below the root.
+///
+/// `actions/upload-artifact` puts the uploaded directory's contents at the
+/// artefact root, and `gh run download` then adds one directory per artefact,
+/// so a record sits one level down. Two levels tolerate a workflow that
+/// uploads the parent directory without opening the walk to arbitrary depth.
+fn collect_record_dirs(
+    directory: &Path,
+    depth: usize,
+    candidates: &mut Vec<PathBuf>,
+) -> Result<(), CliError> {
+    if depth >= 2 {
+        return Ok(());
+    }
+    let entries = std::fs::read_dir(directory).map_err(|error| read_error(directory, error))?;
+    for raw_entry in entries {
+        let entry = raw_entry.map_err(|error| read_error(directory, error))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|error| read_error(directory, error))?;
+        if !file_type.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        candidates.push(path.clone());
+        if candidates.len() > MAX_ARTEFACTS {
+            return Err(CliError::Input("the artefact set exceeds its bound"));
+        }
+        collect_record_dirs(&path, depth.saturating_add(1), candidates)?;
     }
     Ok(())
 }

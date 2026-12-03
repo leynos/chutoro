@@ -125,6 +125,23 @@ impl Args {
     pub fn flag(&self, name: &str) -> bool {
         self.options.contains_key(name)
     }
+
+    /// Reject any option the subcommand does not understand.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CliError::Usage`] when an unexpected option is present, so a
+    /// workflow typo cannot be silently ignored.
+    pub fn only(&self, allowed: &[&str]) -> Result<(), CliError> {
+        if self
+            .options
+            .keys()
+            .all(|key| allowed.contains(&key.as_str()))
+        {
+            return Ok(());
+        }
+        Err(CliError::Usage(USAGE))
+    }
 }
 
 /// Insert one option, rejecting a duplicate and an excessive count.
@@ -200,5 +217,12 @@ mod tests {
             parse(&["series", "--dir", &value]),
             Err(CliError::Usage(_))
         ));
+    }
+
+    #[test]
+    fn an_unexpected_option_is_rejected_by_the_command() {
+        let args = parse(&["missing", "--records", "a", "--other", "b"]).expect("must parse");
+        assert!(args.only(&["records"]).is_err());
+        assert!(args.only(&["records", "other"]).is_ok());
     }
 }

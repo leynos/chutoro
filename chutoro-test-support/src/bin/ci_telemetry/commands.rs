@@ -50,6 +50,7 @@ pub fn run(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
 
 /// Join one run's REST data with its lane artefacts.
 fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
+    args.only(&["lanes", "run", "jobs", "artifacts", "output", "health"])?;
     let inventory = Inventory::parse(&read_text(
         Path::new(args.require("lanes")?),
         MAX_INVENTORY_BYTES,
@@ -88,6 +89,7 @@ fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
 
 /// Summarize health from published observations.
 fn health_command(args: &Args) -> Result<u8, CliError> {
+    args.only(&["records", "output", "fail-on-missing"])?;
     let observations = read_observations(Path::new(args.require("records")?))?;
     let metadata = observations.first().map(|observation| {
         (
@@ -110,6 +112,7 @@ fn health_command(args: &Args) -> Result<u8, CliError> {
 
 /// List started lanes whose record is absent or invalid.
 fn missing_command(args: &Args) -> Result<u8, CliError> {
+    args.only(&["records"])?;
     let observations = read_observations(Path::new(args.require("records")?))?;
     let mut text = String::new();
     for observation in &observations {
@@ -135,6 +138,7 @@ fn missing_command(args: &Args) -> Result<u8, CliError> {
 
 /// Print the placement series for one window.
 fn series_command(args: &Args) -> Result<u8, CliError> {
+    args.only(&["dir", "window", "workflow", "job", "now"])?;
     let observations = read_series(Path::new(args.require("dir")?))?;
     let filter = SeriesFilter {
         workflow: args.option("workflow").map(str::to_owned),
