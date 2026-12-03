@@ -203,66 +203,52 @@ mod tests {
         )
     }
 
+    /// Build a filter with no workflow restriction.
+    fn filter(job: Option<&str>, now_epoch: i64, window_seconds: u64) -> SeriesFilter {
+        SeriesFilter {
+            workflow: None,
+            job: job.map(str::to_owned),
+            now_epoch,
+            window_seconds,
+        }
+    }
+
+    /// Return the selected run identifiers.
+    fn selected_ids(observations: &[Observation], filter: &SeriesFilter) -> Vec<u64> {
+        select(observations, filter)
+            .expect("series must select")
+            .into_iter()
+            .map(|observation| observation.run_id)
+            .collect()
+    }
+
     #[test]
     fn the_window_excludes_older_runs() {
-        let now = 1_796_301_296;
         let old = observation(1, "2026-11-01T00:00:00Z", "build-test");
         let recent = observation(2, "2026-12-03T00:00:00Z", "build-test");
-        let filter = SeriesFilter {
-            workflow: None,
-            job: None,
-            now_epoch: now,
-            window_seconds: 86_400,
-        };
-        let observations = [old, recent];
-        let selected = select(&observations, &filter).expect("series must select");
-        assert_eq!(selected.len(), 1);
         assert_eq!(
-            selected.first().map(|observation| observation.run_id),
-            Some(2)
+            selected_ids(&[old, recent], &filter(None, 1_796_301_296, 86_400)),
+            vec![2]
         );
     }
 
     #[test]
     fn the_job_filter_is_exact() {
-        let now = 1_796_301_296;
         let build = observation(1, "2026-12-03T00:00:00Z", "build-test");
         let kani = observation(2, "2026-12-03T00:00:00Z", "kani");
-        let filter = SeriesFilter {
-            workflow: None,
-            job: Some("kani".to_owned()),
-            now_epoch: now,
-            window_seconds: 86_400,
-        };
-        let observations = [build, kani];
-        let selected = select(&observations, &filter).expect("series must select");
-        assert_eq!(selected.len(), 1);
         assert_eq!(
-            selected.first().map(|observation| observation.job.as_str()),
-            Some("kani")
+            selected_ids(&[build, kani], &filter(Some("kani"), 1_796_301_296, 86_400)),
+            vec![2]
         );
     }
 
     #[test]
     fn fractional_timestamps_sort_chronologically() {
-        let now = 1_796_301_296;
         let whole = observation(1, "2026-12-03T12:00:00Z", "build-test");
         let fractional = observation(2, "2026-12-03T12:00:00.250Z", "build-test");
-        let filter = SeriesFilter {
-            workflow: None,
-            job: None,
-            now_epoch: now + 1,
-            window_seconds: 86_400,
-        };
-        let observations = [fractional, whole];
-        let selected = select(&observations, &filter).expect("series must select");
         assert_eq!(
-            selected.first().map(|observation| observation.run_id),
-            Some(1)
-        );
-        assert_eq!(
-            selected.last().map(|observation| observation.run_id),
-            Some(2)
+            selected_ids(&[fractional, whole], &filter(None, 1_796_301_297, 86_400)),
+            vec![1, 2]
         );
     }
 
@@ -270,36 +256,18 @@ mod tests {
     fn a_fractional_run_sorts_after_the_whole_second_even_with_a_lower_id() {
         let whole = observation(2, "2026-12-03T12:00:00Z", "build-test");
         let fractional = observation(1, "2026-12-03T12:00:00.250Z", "build-test");
-        let filter = SeriesFilter {
-            workflow: None,
-            job: None,
-            now_epoch: 1_796_301_296,
-            window_seconds: 86_400,
-        };
-        let observations = [fractional, whole];
-        let selected = select(&observations, &filter).expect("series must select");
         assert_eq!(
-            selected.first().map(|observation| observation.run_id),
-            Some(2)
-        );
-        assert_eq!(
-            selected.last().map(|observation| observation.run_id),
-            Some(1)
+            selected_ids(&[fractional, whole], &filter(None, 1_796_301_296, 86_400)),
+            vec![2, 1]
         );
     }
 
     #[test]
     fn a_future_observation_is_excluded() {
         let future = observation(1, "2026-12-03T12:00:00Z", "build-test");
-        let filter = SeriesFilter {
-            workflow: None,
-            job: None,
-            now_epoch: 1_796_000_000,
-            window_seconds: 86_400,
-        };
         assert_eq!(
-            select(&[future], &filter).expect("series must select"),
-            Vec::<&crate::ci::ci_telemetry::observation::Observation>::new()
+            selected_ids(&[future], &filter(None, 1_796_000_000, 86_400)),
+            Vec::<u64>::new()
         );
     }
 
