@@ -2222,10 +2222,16 @@ shared compile pool is saturated the wait for a compile slot can outlast any
 fixed allowance, which cancelled whole runs with no test executed when this ran
 as nextest setup scripts with `terminate-after`. The CI job ceiling and the 80 m
 `global-timeout` bound it instead, and a failing warm-up fails with its own
-error. `make test` depends on the target. A direct `cargo nextest run` of
-either group runs a setup script that delegates to the same target, unless
-`make test` already did (it sets `NESTED_BUILDS_PREPARED`), so no manual
-pre-warming is needed.
+error. `make test` depends on the target, which is split into
+`prepare-benches-build` and `prepare-compile-contracts` so a filtered run
+prepares only the group it starts. A direct or coverage `cargo nextest run` of
+either group runs a setup script that delegates to the matching target with
+`NESTED_WARMUP_INHERIT=1` (so the warm-up builds under exactly the caller's
+`RUSTFLAGS`), unless `make test` already did the work (it sets
+`NESTED_BUILDS_PREPARED`); no manual pre-warming is needed. A run that reaches
+nextest without `make test` still pays for the delegated warm-up inside the 80 m
+`global-timeout`: that is the remaining limit, and `make test` is not exposed
+to it.
 
 ### The cargo watchdog is the tier nobody expects
 
