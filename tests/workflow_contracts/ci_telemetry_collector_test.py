@@ -58,6 +58,9 @@ SHELL_KEYWORDS = frozenset(
     {"do", "done", "elif", "else", "fi", "for", "if", "then", "until", "while"}
 )
 
+#: Scripts the collector may run through an interpreter on purpose.
+TRUSTED_INTERPRETER_SCRIPTS = frozenset({"scripts/ci-telemetry-extract.py"})
+
 
 def _is_assignment(token: str) -> bool:
     """Return whether a token is a leading shell variable assignment."""
@@ -79,8 +82,15 @@ def _skip_prefix_tokens(tokens: list[str]) -> list[str]:
     return []
 
 
-def _command_words(line: str) -> list[str]:
-    """Return the first word of each simple command on one shell line.
+def _command_pair(tokens: list[str]) -> tuple[str, str]:
+    """Return the command word and its first argument."""
+    command = tokens[0].strip("'\"").removeprefix("./")
+    argument = tokens[1].strip("'\"") if len(tokens) > 1 else ""
+    return command, argument
+
+
+def _command_words(line: str) -> list[tuple[str, str]]:
+    """Return the first word and argument of each simple command on a line.
 
     The split treats command substitutions as their own command position, so
     an interpreter hidden inside ``$(...)`` is still seen. Words in an echo
@@ -93,7 +103,7 @@ def _command_words(line: str) -> list[str]:
             continue
         tokens = _skip_prefix_tokens(tokens)
         if tokens:
-            words.append(tokens[0].strip("'\"").removeprefix("./"))
+            words.append(_command_pair(tokens))
     return words
 
 
@@ -313,11 +323,24 @@ def test_the_collector_downloads_artifacts_without_executing_them() -> None:
         for definition in jobs(workflow).values()
         for step in steps(definition)
     )
-    assert "gh run download" in scripts, "the collector must download artefacts"
-    assert "--artifacts" in scripts, "the parser must receive the artefact path"
+    assert "gh api" in scripts, "the collector must download artefacts"
+    assert "ci-telemetry-extract.py" in scripts, (
+        "artefacts must be extracted within bounds"
+    )
+    assert "MAX_ARCHIVE_BYTES" in scripts, (
+        "the compressed archive download must be bounded"
+    )
+    assert "stat -c %s" in scripts, (
+        "the archive size must be checked before extraction"
+    )
+    assert "gh run download" not in scripts, (
+        "gh run download extracts without an expanded-size bound"
+    )
     for name, step_name, line in _script_lines(workflow):
-        for command in _command_words(line):
-            assert command not in INTERPRETER_COMMANDS, (
+        for command, argument in _command_words(line):
+            if command not in INTERPRETER_COMMANDS:
+                continue
+            assert argument in TRUSTED_INTERPRETER_SCRIPTS, (
                 f"collector job {name} step {step_name!r} may execute "
                 f"downloaded content with {command!r}: {line.strip()!r}"
             )

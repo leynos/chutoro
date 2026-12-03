@@ -21,6 +21,7 @@ from workflow_support import ROOT, run_script, steps, uses_reference
 
 INVENTORY_PATH = ROOT / "tools" / "ci-telemetry" / "lanes.toml"
 SCRIPT_PATH = ROOT / "scripts" / "ci-telemetry.sh"
+EXTRACT_PATH = ROOT / "scripts" / "ci-telemetry-extract.py"
 COLLECTOR_NAME = "ci-telemetry.yml"
 COLLECTOR_PATH = ROOT / ".github" / "workflows" / COLLECTOR_NAME
 MAKEFILE_PATH = ROOT / "Makefile"

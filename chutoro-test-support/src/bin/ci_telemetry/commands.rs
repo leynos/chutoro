@@ -68,6 +68,13 @@ fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
     let artifacts_path = args.require(OptionName::Artifacts)?;
     let output = args.require(OptionName::Output)?;
     let health_path = args.require(OptionName::Health)?;
+    if output == health_path {
+        // The health summary is written after the observations, so a shared
+        // path would silently replace the requested record file.
+        return Err(CliError::Usage(
+            "the --output and --health paths must differ",
+        ));
+    }
 
     let inventory = Inventory::parse(&read_text(Path::new(lanes), MAX_INVENTORY_BYTES)?)?;
     let run = Run::parse(&read_text(Path::new(run_path), MAX_RUN_BYTES)?)?;

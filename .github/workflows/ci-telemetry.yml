@@ -40,11 +40,12 @@ name: CI Telemetry
 permissions: {}
 
 concurrency:
-  # The attempt belongs in the key: two fast reruns can otherwise replace a
-  # pending collector, and an old rerun is not inside the scheduled window.
+  # The run and attempt belong in the key: a fast rerun can otherwise replace
+  # a pending collector. A dispatched run id must also be in the key, because
+  # cancel-in-progress does not stop a pending dispatch being replaced.
   group: >-
-    ci-telemetry-${{ github.event.workflow_run.id || 'reconcile' }}-${{
-    github.event.workflow_run.run_attempt || 'all' }}
+    ci-telemetry-${{ github.event.workflow_run.id || inputs.run_id ||
+    'reconcile' }}-${{ github.event.workflow_run.run_attempt || 'all' }}
   cancel-in-progress: false
 
 jobs:
@@ -135,6 +136,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ github.repository }}
           EVENT_NAME: ${{ github.event_name }}
+          # A compressed artefact is bounded too: an oversized archive is
+          # skipped before the extractor sees it, and the lane reports missing.
+          MAX_ARCHIVE_BYTES: '67108864'
         run: |
           set -euo pipefail
           bin="$GITHUB_WORKSPACE/target/debug/ci_telemetry"
@@ -180,9 +184,34 @@ jobs:
               gh api --paginate \
                 "repos/$REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" \
                 > "$attempt_input/jobs.jsonl"
-              gh run download "$run_id" --repo "$REPOSITORY" \
-                --pattern "ci-telemetry-*-$attempt" --dir "$attempt_input/artifacts" \
-                >/dev/null 2>&1 || true
+              : > "$attempt_input/artefacts.tsv"
+              gh api --paginate \
+                "repos/$REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" \
+                --jq ".artifacts[] | select(.name | endswith(\"-$attempt\")) \
+                  | \"\(.id)\t\(.name)\"" > "$attempt_input/artefacts.tsv"
+              while IFS=$'\t' read -r artifact_id artifact_name; do
+                [[ -n "$artifact_id" ]] || continue
+                archive="$attempt_input/$artifact_name.zip"
+                target="$attempt_input/artifacts/$artifact_name"
+                rm -rf "$target"
+                if ! gh api "repos/$REPOSITORY/actions/artifacts/$artifact_id/zip" |
+                  head -c "$((MAX_ARCHIVE_BYTES + 1))" > "$archive"; then
+                  echo "ci-telemetry: artefact $artifact_name could not be downloaded; skipping" >&2
+                  rm -f "$archive"
+                  continue
+                fi
+                if [[ "$(stat -c %s "$archive")" -gt "$MAX_ARCHIVE_BYTES" ]]; then
+                  echo "ci-telemetry: artefact $artifact_name exceeds the archive bound; skipping" >&2
+                  rm -f "$archive"
+                  continue
+                fi
+                if ! python3 scripts/ci-telemetry-extract.py "$archive" "$target"; then
+                  echo "ci-telemetry: artefact $artifact_name was rejected; skipping" >&2
+                  rm -rf "$target"
+                  continue
+                fi
+                rm -f "$archive"
+              done < "$attempt_input/artefacts.tsv"
 
               mkdir -p "$out/runs/$run_id"
               if ! "$bin" normalize \
