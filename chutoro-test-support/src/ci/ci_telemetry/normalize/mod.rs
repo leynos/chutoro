@@ -17,11 +17,14 @@ use super::observation::{LaneIdentity, Observation};
 use super::record::{LaneKey, LaneRecord, lenient_identity};
 use super::rest::{Job, RestError, Run};
 use super::schema::{Event, MAX_ARTEFACTS, MAX_PROBLEM_CHARS, MAX_PROBLEMS, RecordState};
-use super::time::parse_rfc3339_utc;
 
 mod evidence;
 
 use evidence::completed;
+
+mod rest_fields;
+
+use rest_fields::{fill_rest, is_skipped};
 
 /// One lane artefact, as the adapter read it.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -366,40 +369,6 @@ fn observe(join: &Join<'_>, instance: &Instance<'_>, candidates: &Candidates) ->
         );
     }
     observation
-}
-
-/// Copy the authoritative REST fields onto an observation.
-fn fill_rest(observation: &mut Observation, job: &Job) {
-    observation.job_id = job.id;
-    observation.requested_labels.clone_from(&job.labels);
-    observation.status.clone_from(&job.status);
-    job.conclusion
-        .as_deref()
-        .unwrap_or("none")
-        .clone_into(&mut observation.conclusion);
-    observation.started_at.clone_from(&job.started_at);
-    observation.completed_at.clone_from(&job.completed_at);
-    observation.queue_wait_seconds =
-        difference(job.created_at.as_deref(), job.started_at.as_deref());
-    observation.duration_seconds =
-        difference(job.started_at.as_deref(), job.completed_at.as_deref());
-}
-
-/// Return the whole seconds between two timestamps when the order is sane.
-fn difference(from: Option<&str>, to: Option<&str>) -> Option<u64> {
-    let start = parse_rfc3339_utc(from?)?;
-    let end = parse_rfc3339_utc(to?)?;
-    u64::try_from(end.checked_sub(start)?).ok()
-}
-
-/// Report whether GitHub did not start this job, or cancelled it outright.
-fn is_skipped(job: &Job) -> bool {
-    job.status != "completed"
-        || job.started_at.is_none()
-        || matches!(
-            job.conclusion.as_deref(),
-            Some("skipped" | "cancelled" | "action_required" | "stale")
-        )
 }
 
 /// Mark an observation invalid with bounded, fixed problem notes.
