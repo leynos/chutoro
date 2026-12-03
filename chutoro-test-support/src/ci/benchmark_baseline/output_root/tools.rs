@@ -1,6 +1,6 @@
 //! Record the tool versions that produced a baseline.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use mockable::Env;
@@ -77,9 +77,11 @@ fn run_tool_version(
     tool: &'static str,
     arguments: &[&str],
 ) -> Result<String, BaselineError> {
+    // `path_buf` keeps a non-Unicode executable path; `string` would silently
+    // record the version of the tool found on PATH instead.
     let executable = env
-        .string(tool.to_ascii_uppercase().as_str())
-        .unwrap_or_else(|| tool.to_owned());
+        .path_buf(tool.to_ascii_uppercase().as_str())
+        .unwrap_or_else(|| PathBuf::from(tool));
     let output = Command::new(executable)
         .args(arguments)
         .current_dir(workspace)

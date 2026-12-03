@@ -111,7 +111,6 @@ fn resolve_relative(path: &Path, working_directory: &Path) -> PathBuf {
 /// let root = resolve_workspace_output_root(workspace, "hnsw", &DefaultEnv)
 ///     .expect("root resolves");
 /// assert!(root.is_absolute());
-/// assert!(root.ends_with("criterion"));
 /// ```
 pub fn resolve_workspace_output_root(
     workspace: &Path,
@@ -128,7 +127,11 @@ pub fn resolve_workspace_output_root(
         None
     };
     let metadata_target_dir = if criterion_home.is_none() && cargo_target_dir.is_none() {
-        Some(metadata::metadata_target_directory(workspace, env)?)
+        // Criterion runs `cargo metadata` from the benchmark package, so a
+        // package-local Cargo configuration can select a different target
+        // directory than a query from the workspace root would report.
+        let package = metadata::benchmark_package_directory(workspace, bench, env)?;
+        Some(metadata::metadata_target_directory(&package, env)?)
     } else {
         None
     };

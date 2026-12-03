@@ -186,7 +186,11 @@ pub fn benchmark_package_from_metadata(metadata: &CargoMetadata, bench: &str) ->
 /// members' targets are needed, and full metadata resolution needs the crate
 /// cache and can block behind another build on a shared host.
 fn run_metadata(workspace: &Path, env: &dyn Env) -> Result<CargoMetadata, BaselineError> {
-    let cargo = env.string("CARGO").unwrap_or_else(|| "cargo".to_owned());
+    // `path_buf` keeps a non-Unicode executable path; `string` would silently
+    // fall back to the `cargo` on PATH and query a different toolchain.
+    let cargo = env
+        .path_buf("CARGO")
+        .unwrap_or_else(|| PathBuf::from("cargo"));
     let output = Command::new(cargo)
         .args(["metadata", "--format-version", "1", "--locked", "--no-deps"])
         .current_dir(workspace)

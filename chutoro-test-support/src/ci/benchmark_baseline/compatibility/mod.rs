@@ -8,13 +8,21 @@
 //! they cannot be compared, and hiding them would make a shrinking benchmark
 //! set look healthy.
 
+use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
+mod fields;
+
+use fields::{
+    check_baseline_names, check_reserved_baseline_names, check_schemas, check_target,
+    check_tool_versions,
+};
+
+use super::BaselineError;
+use super::error::DirectoryOverlap;
 use super::manifest::{BaselineCase, BaselineManifest};
 use super::preflight::ComparableCase;
-use super::{BaselineError, SUPPORTED_CRITERION_VERSION};
 
 /// Result of a successful compatibility check.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -116,6 +124,7 @@ pub fn check(
     }
 
     check_required_files(reference, current, &comparable)?;
+    check_directory_overlaps(current, &reference.baseline, &comparable)?;
 
     Ok(Compatibility {
         comparable,
@@ -124,167 +133,49 @@ pub fn check(
     })
 }
 
-/// Check that both manifests use the schema this helper understands.
-fn check_schemas(
-    reference: &BaselineManifest,
-    current: &BaselineManifest,
-) -> Result<(), BaselineError> {
-    for manifest in [reference, current] {
-        if manifest.schema_version != super::SCHEMA_VERSION {
-            return Err(BaselineError::Schema {
-                path: manifest.output_root.join("manifest.json"),
-                found: manifest.schema_version,
-                expected: super::SCHEMA_VERSION,
-                remedy: "regenerate both manifests with this helper version",
-            });
-        }
-    }
-
-    Ok(())
-}
-
-/// Check Criterion, Rust, target, arguments, and environment compatibility.
-fn check_tool_versions(
-    reference: &BaselineManifest,
-    current: &BaselineManifest,
-) -> Result<(), BaselineError> {
-    if reference.tool_versions.criterion != SUPPORTED_CRITERION_VERSION
-        || current.tool_versions.criterion != SUPPORTED_CRITERION_VERSION
-    {
-        return Err(BaselineError::Incompatible {
-            field: "criterion version support",
-            reference: reference.tool_versions.criterion.clone(),
-            current: current.tool_versions.criterion.clone(),
-            remedy: "validate the pinned Criterion layout before changing this helper",
-        });
-    }
-    require_equal(
-        "criterion version",
-        &reference.tool_versions.criterion,
-        &current.tool_versions.criterion,
-    )?;
-    require_equal(
-        "rustc -Vv",
-        &reference.tool_versions.rustc,
-        &current.tool_versions.rustc,
-    )?;
-
-    Ok(())
-}
-
-/// Check the benchmark target, arguments, environment, and baseline names.
-fn check_target(
-    reference: &BaselineManifest,
-    current: &BaselineManifest,
-) -> Result<(), BaselineError> {
-    require_equal("benchmark target", &reference.bench, &current.bench)?;
-    // Compare the token vectors, not their space-joined text: `["a b", "c"]`
-    // and `["a", "b", "c"]` join identically but give Criterion a different
-    // filter and different options.
-    if reference.bench_arguments != current.bench_arguments {
-        return Err(BaselineError::Incompatible {
-            field: "benchmark arguments",
-            reference: reference.bench_arguments.join(" "),
-            current: current.bench_arguments.join(" "),
-            remedy: "measure both revisions with the same tokenised arguments",
-        });
-    }
-    let (reference_environment, current_environment) =
-        differing_environment(&reference.environment, &current.environment);
-    if !reference_environment.is_empty() || !current_environment.is_empty() {
-        return Err(BaselineError::Incompatible {
-            field: "CHUTORO_BENCH_* environment",
-            reference: reference_environment,
-            current: current_environment,
-            remedy: "set the same benchmark environment values for both measurements",
-        });
-    }
-
-    Ok(())
-}
-
-/// Reject Criterion's reserved baseline subdirectory names.
+/// Reject identifier directories that staging or cleanup would touch.
 ///
-/// Criterion writes comparison output to `<identifier>/change` and the
-/// in-progress measurement to `<identifier>/new`. A baseline named either
-/// would be deleted or overwritten by the comparison itself.
-fn check_reserved_baseline_names(
-    reference: &BaselineManifest,
+/// Criterion nests identifier directories as `<group>/<function>/<value>`.
+/// One identifier's directory can therefore equal or sit beneath another
+/// identifier's staged reference baseline (`<directory>/<baseline>`) or its
+/// stale `change` directory, which staging overwrites or removes. Both would
+/// corrupt the tree before the comparison. Identifiers that are merely nested
+/// without occupying one of those paths remain comparable.
+fn check_directory_overlaps(
     current: &BaselineManifest,
+    reference_baseline: &str,
+    comparable: &[ComparableCase],
 ) -> Result<(), BaselineError> {
-    for manifest in [reference, current] {
-        if matches!(manifest.baseline.as_str(), "change" | "new") {
-            return Err(BaselineError::Incompatible {
-                field: "baseline name",
-                reference: reference.baseline.clone(),
-                current: current.baseline.clone(),
-                remedy: "choose a baseline name other than `change` or `new`",
+    for case in comparable {
+        let operations = [
+            ("staging", case.current_directory.join(reference_baseline)),
+            (
+                "stale-change removal",
+                case.current_directory.join("change"),
+            ),
+        ];
+        for other in &current.cases {
+            let overlap = operations.iter().find(|(_, path)| {
+                other.relative_directory == *path || other.relative_directory.starts_with(path)
             });
+            if let Some((kind, path)) = overlap {
+                return Err(BaselineError::OverlappingPaths(Box::new(
+                    DirectoryOverlap {
+                        id: other.full_id.clone(),
+                        directory: other.relative_directory.clone(),
+                        other_id: case.full_id.clone(),
+                        kind,
+                        path: path.clone(),
+                        remedy: "rename the benchmark group, function, or parameter so no \
+                                 identifier directory equals or sits beneath another \
+                                 identifier's baseline or change directory",
+                    },
+                )));
+            }
         }
     }
 
     Ok(())
-}
-
-/// Reject staged data that would overwrite the current measurement.
-fn check_baseline_names(
-    reference: &BaselineManifest,
-    current: &BaselineManifest,
-) -> Result<(), BaselineError> {
-    if reference.baseline == current.baseline {
-        return Err(BaselineError::Incompatible {
-            field: "baseline names",
-            reference: reference.baseline.clone(),
-            current: current.baseline.clone(),
-            remedy: "save the reference and current measurements under distinct baseline names",
-        });
-    }
-
-    Ok(())
-}
-
-/// Return an error when two values differ.
-fn require_equal(field: &'static str, reference: &str, current: &str) -> Result<(), BaselineError> {
-    if reference == current {
-        return Ok(());
-    }
-
-    Err(BaselineError::Incompatible {
-        field,
-        reference: reference.to_owned(),
-        current: current.to_owned(),
-        remedy: "measure both revisions with the same toolchain, target, and arguments",
-    })
-}
-
-/// Render only the environment keys whose values differ.
-fn differing_environment(
-    reference: &BTreeMap<String, String>,
-    current: &BTreeMap<String, String>,
-) -> (String, String) {
-    let mut keys: Vec<&String> = reference.keys().chain(current.keys()).collect();
-    keys.sort();
-    keys.dedup();
-
-    let mut reference_parts = Vec::new();
-    let mut current_parts = Vec::new();
-    for key in keys {
-        let reference_value = reference.get(key);
-        let current_value = current.get(key);
-        if reference_value == current_value {
-            continue;
-        }
-        reference_parts.push(format!(
-            "{key}={}",
-            reference_value.map_or("<unset>", String::as_str)
-        ));
-        current_parts.push(format!(
-            "{key}={}",
-            current_value.map_or("<unset>", String::as_str)
-        ));
-    }
-
-    (reference_parts.join("; "), current_parts.join("; "))
 }
 
 /// Build a map from identifier to case, rejecting duplicates.

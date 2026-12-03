@@ -26,9 +26,10 @@ impl BaselineError {
     #[must_use]
     pub const fn outcome(&self) -> Option<Outcome> {
         match self {
-            Self::Incompatible { .. } | Self::Schema { .. } | Self::ConfidenceLevel { .. } => {
-                Some(Outcome::Incompatible)
-            }
+            Self::Incompatible { .. }
+            | Self::Schema { .. }
+            | Self::OverlappingPaths(_)
+            | Self::ConfidenceLevel { .. } => Some(Outcome::Incompatible),
             Self::NoReference { .. } => Some(Outcome::NoReference),
             Self::Usage { .. } => None,
             Self::OutputRoot { .. }
@@ -109,7 +110,6 @@ impl BaselineError {
             | Self::Remove { path, .. }
             | Self::Parse { path, .. }
             | Self::Serialize { path, .. }
-            | Self::Schema { path, .. }
             | Self::StaleBaseline { path, .. } => (None, Some(path.clone()), None),
 
             Self::MetadataCommand { workspace, .. }
@@ -137,15 +137,21 @@ impl BaselineError {
             Self::InvertedInterval { id, .. } | Self::NonFiniteInterval { id, .. } => {
                 (Some(id.clone()), None, None)
             }
-            Self::EmptyComparable { bench, .. } => (
-                Some(bench.clone()),
+            Self::EmptyComparable { .. } => (
+                None,
                 None,
                 Some("at least one shared benchmark id".to_owned()),
+            ),
+            Self::OverlappingPaths(detail) => (
+                Some(detail.id.clone()),
+                Some(detail.path.clone()),
+                Some(detail.directory.display().to_string()),
             ),
             // An incompatibility's message names both values; the field is not
             // an expectation that the reference value satisfies, since
             // support and distinct-name checks reject the reference itself.
             Self::Incompatible { .. }
+            | Self::Schema { .. }
             | Self::OutputRoot { .. }
             | Self::ToolVersion { .. }
             | Self::NoReference { .. }
@@ -182,6 +188,7 @@ impl BaselineError {
             | Self::InvalidThreshold { remedy, .. }
             | Self::NoReference { remedy, .. }
             | Self::Usage { remedy, .. } => remedy,
+            Self::OverlappingPaths(detail) => detail.remedy,
         }
     }
 }

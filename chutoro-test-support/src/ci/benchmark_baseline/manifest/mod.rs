@@ -236,9 +236,19 @@ pub fn write_manifest(path: &Path, manifest: &BaselineManifest) -> Result<(), Ba
 ///
 /// # Errors
 ///
-/// Returns an error when the manifest cannot be read or parsed.
+/// Returns an error when the manifest cannot be read or parsed, or when it
+/// declares a schema version this helper does not understand.
 pub fn read_manifest(path: &Path) -> Result<BaselineManifest, BaselineError> {
-    read_json(path)
+    let manifest: BaselineManifest = read_json(path)?;
+    if manifest.schema_version != SCHEMA_VERSION {
+        return Err(BaselineError::Schema {
+            location: path.display().to_string(),
+            found: manifest.schema_version,
+            expected: SCHEMA_VERSION,
+            remedy: "regenerate the manifest with this helper version",
+        });
+    }
+    Ok(manifest)
 }
 
 /// Write any serializable value as pretty JSON.

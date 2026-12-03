@@ -124,7 +124,7 @@ fn a_relative_override_resolves_against_the_benchmark_package() {
             Err(std::env::VarError::NotPresent)
         }
     });
-    env.expect_string().returning(|_| None);
+    env.expect_path_buf().returning(|_| None);
 
     let root = resolve_workspace_output_root(workspace, "hnsw", &env)
         .expect("root must resolve against the real workspace");
@@ -133,6 +133,44 @@ fn a_relative_override_resolves_against_the_benchmark_package() {
         root,
         workspace.join("chutoro-benches").join("custom/criterion")
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn target_directory_metadata_runs_from_the_benchmark_package() {
+    use std::fs;
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::TempDir::new().expect("temporary workspace");
+    let member = root.path().join("member");
+    fs::create_dir_all(&member).expect("member directory must be created");
+    let cargo = root.path().join("cargo");
+    // The stub reports a target directory relative to its own working
+    // directory, so a query made from the workspace root would resolve to
+    // `<root>/target` instead of `<member>/target`.
+    fs::write(
+        &cargo,
+        "#!/bin/sh\n\
+         dir=$(pwd)\n\
+         printf '{\"target_directory\":\"%s/target\",\"packages\":\
+         [{\"manifest_path\":\"%s/member/Cargo.toml\",\
+         \"targets\":[{\"name\":\"load\",\"kind\":[\"bench\"]}]}]}\\n' \"$dir\" \"$dir\"\n",
+    )
+    .expect("stub cargo must be written");
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755))
+        .expect("stub cargo must be executable");
+
+    let mut env = MockEnv::new();
+    env.expect_raw()
+        .returning(|_| Err(std::env::VarError::NotPresent));
+    let cargo_path = cargo.clone();
+    env.expect_path_buf()
+        .returning(move |key| (key == "CARGO").then(|| cargo_path.clone()));
+
+    let resolved = resolve_workspace_output_root(root.path(), "load", &env)
+        .expect("the stub metadata must resolve");
+
+    assert_eq!(resolved, member.join("target").join("criterion"));
 }
 
 #[test]

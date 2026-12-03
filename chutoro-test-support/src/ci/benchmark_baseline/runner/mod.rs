@@ -118,9 +118,11 @@ pub fn run_stage(args: &StageArgs) -> Result<PreflightReport, BaselineError> {
         &mut report,
         &report_path,
     )?;
+    // Publish the readable reference summary before reading the current
+    // manifest, so a missing current manifest still leaves it in the report.
+    report.reference = Some(ManifestSummary::from_manifest(&reference));
     let current =
         read_stage_manifest(&args.current_manifest, "current", &mut report, &report_path)?;
-    report.reference = Some(ManifestSummary::from_manifest(&reference));
     report.current = Some(ManifestSummary::from_manifest(&current));
     check_requested_bench(&reference, &current, &args.bench)
         .map_err(|error| record_stage_failure(&mut report, &report_path, "compatibility", error))?;
