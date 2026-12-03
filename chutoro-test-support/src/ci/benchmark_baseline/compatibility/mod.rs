@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 mod fields;
 
@@ -124,7 +124,7 @@ pub fn check(
     }
 
     check_required_files(reference, current, &comparable)?;
-    check_directory_overlaps(current, &reference.baseline, &comparable)?;
+    check_directory_overlaps(reference, current, &comparable)?;
 
     Ok(Compatibility {
         comparable,
@@ -142,6 +142,16 @@ pub fn check(
 /// corrupt the tree before the comparison. Identifiers that are merely nested
 /// without occupying one of those paths remain comparable.
 fn check_directory_overlaps(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+    comparable: &[ComparableCase],
+) -> Result<(), BaselineError> {
+    check_current_directory_overlaps(current, &reference.baseline, comparable)?;
+    check_reference_source_overlaps(reference, current, comparable)
+}
+
+/// Reject write paths that would touch another identifier's directory.
+fn check_current_directory_overlaps(
     current: &BaselineManifest,
     reference_baseline: &str,
     comparable: &[ComparableCase],
@@ -176,6 +186,67 @@ fn check_directory_overlaps(
     }
 
     Ok(())
+}
+
+/// Reject a staging write that would replace another identifier's source.
+///
+/// When both manifests share an output root, or one root contains the other,
+/// a staging destination or `change` cleanup can equal or cover another
+/// comparable identifier's reference baseline. Staging would then copy the
+/// wrong measurements for the second identifier.
+fn check_reference_source_overlaps(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+    comparable: &[ComparableCase],
+) -> Result<(), BaselineError> {
+    for case in comparable {
+        let writes = [
+            (
+                "staging",
+                current
+                    .output_root
+                    .join(&case.current_directory)
+                    .join(&reference.baseline),
+            ),
+            (
+                "stale-change removal",
+                current
+                    .output_root
+                    .join(&case.current_directory)
+                    .join("change"),
+            ),
+        ];
+        for other in comparable {
+            if other.full_id == case.full_id {
+                continue;
+            }
+            let source = reference
+                .output_root
+                .join(&other.reference_directory)
+                .join(&reference.baseline);
+            if writes.iter().any(|(_, path)| paths_overlap(path, &source)) {
+                return Err(BaselineError::OverlappingPaths(Box::new(
+                    DirectoryOverlap {
+                        id: other.full_id.clone(),
+                        directory: other.reference_directory.clone(),
+                        other_id: case.full_id.clone(),
+                        kind: "reference source",
+                        path: other.reference_directory.join(&reference.baseline),
+                        remedy: "stage the two revisions into separate output roots, or \
+                                 rename the benchmark group, function, or parameter so \
+                                 the paths do not overlap",
+                    },
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
+/// Return `true` when one path is the other or contains it.
+fn paths_overlap(left: &Path, right: &Path) -> bool {
+    left == right || left.starts_with(right) || right.starts_with(left)
 }
 
 /// Build a map from identifier to case, rejecting duplicates.

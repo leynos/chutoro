@@ -4,6 +4,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
+use rstest::rstest;
 use tempfile::TempDir;
 
 use super::{BaselineManifest, ToolVersions, discover_cases, write_manifest};
@@ -201,13 +202,24 @@ fn pending_measurement(marker_seconds: u64, pending_seconds: u64) -> TempDir {
     directory
 }
 
-#[test]
-fn a_fresh_measurement_without_a_baseline_directory_is_incomplete() {
+#[rstest]
+#[case::absent_baseline(false)]
+#[case::baseline_is_a_file(true)]
+fn a_fresh_measurement_without_a_usable_baseline_directory_is_incomplete(
+    #[case] create_file: bool,
+) {
     let directory = pending_measurement(1_000, 2_000);
+    if create_file {
+        fs::write(
+            directory.path().join("fixture/beta/ci-reference"),
+            "blocked",
+        )
+        .expect("blocking file must be written");
+    }
     let marker = directory.path().join("verdict.json");
 
     let error = discover_cases(directory.path(), "ci-reference", Some(&marker))
-        .expect_err("a fresh save without its baseline must fail");
+        .expect_err("a fresh save without a baseline directory must fail");
 
     assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
     assert!(error.to_string().contains("fixture/beta"), "{error}");
