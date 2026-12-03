@@ -53,9 +53,12 @@ pub struct Job {
     /// Completion timestamp, which ends the duration.
     #[serde(default)]
     pub completed_at: Option<String>,
-    /// Attempt this job belongs to.
-    #[serde(default = "default_attempt")]
-    pub run_attempt: u32,
+    /// Attempt this job belongs to, when GitHub reported it.
+    ///
+    /// An omitted field is left unknown rather than defaulted to one: the
+    /// caller attributes the job to the attempt it requested.
+    #[serde(default)]
+    pub run_attempt: Option<u32>,
     /// Requested runner labels.
     #[serde(default)]
     pub labels: Vec<String>,
@@ -93,11 +96,6 @@ const MAX_PAGES: usize = 50;
 
 /// The largest number of jobs one page set may carry.
 const MAX_JOBS: usize = 2_000;
-
-/// The default attempt number when GitHub omits it.
-const fn default_attempt() -> u32 {
-    1
-}
 
 impl Run {
     /// Parse and validate one run payload.
@@ -187,11 +185,11 @@ fn validate_run_timestamp(run: &Run) -> Result<(), RestError> {
 }
 
 /// Validate the job's identifiers.
-const fn validate_job_identity(job: &Job) -> Result<(), RestError> {
+fn validate_job_identity(job: &Job) -> Result<(), RestError> {
     if job.id == 0 {
         return Err(RestError::InvalidJob("id"));
     }
-    if job.run_attempt == 0 {
+    if job.run_attempt == Some(0) {
         return Err(RestError::InvalidJob("run_attempt"));
     }
     Ok(())

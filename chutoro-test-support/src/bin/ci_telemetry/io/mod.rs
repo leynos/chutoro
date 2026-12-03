@@ -40,6 +40,22 @@ pub const MAX_OBSERVATION_LINES: usize = 4096;
 /// against an unexpectedly large checkout rather than the normal working size.
 pub const MAX_SERIES_FILES: usize = 16_384;
 
+/// Largest aggregate JSONL text read for one series query.
+///
+/// The per-file limit alone would permit 16,384 files of 8 MiB each. This
+/// aggregate bound stops a hostile checkout from exhausting memory even when
+/// every file is individually valid.
+pub const MAX_SERIES_BYTES: usize = 64 * 1024 * 1024;
+
+/// Largest number of observations retained for one series query.
+pub const MAX_SERIES_OBSERVATIONS: usize = 131_072;
+
+/// Largest number of directory entries the series walk visits.
+///
+/// Empty directories consume this budget even though they add no file, so a
+/// tree of empty directories cannot make the walk unbounded.
+pub const MAX_SERIES_ENTRIES: usize = 65_536;
+
 /// Deepest directory walk under the series root.
 pub const MAX_SERIES_DEPTH: usize = 3;
 
@@ -177,11 +193,28 @@ pub fn read_series(directory: &Path) -> Result<Vec<Observation>, CliError> {
         return Err(CliError::Input("the series directory does not exist"));
     }
     let mut files = Vec::new();
-    collect_jsonl(&series_root, 0, &mut files)?;
+    let mut visited = 0usize;
+    collect_jsonl(&series_root, 0, &mut visited, &mut files)?;
     files.sort();
     let mut observations = Vec::new();
+    let mut bytes_read = 0usize;
+    let mut observation_count = 0usize;
     for file in files {
-        observations.extend(read_observations(&file)?);
+        let text = read_text(&file, MAX_OBSERVATIONS_BYTES)?;
+        add_budget(
+            &mut bytes_read,
+            text.len(),
+            MAX_SERIES_BYTES,
+            "the series exceeds its aggregate byte bound",
+        )?;
+        let parsed = observations_from_text(&text)?;
+        add_budget(
+            &mut observation_count,
+            parsed.len(),
+            MAX_SERIES_OBSERVATIONS,
+            "the series exceeds its observation bound",
+        )?;
+        observations.extend(parsed);
     }
     Ok(observations)
 }
@@ -308,8 +341,18 @@ fn observations_from_text(text: &str) -> Result<Vec<Observation>, CliError> {
     Ok(observations)
 }
 
-/// Collect `.jsonl` files under `directory`, bounded by depth and count.
-fn collect_jsonl(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Result<(), CliError> {
+/// Collect `.jsonl` files under `directory`, bounded by depth, entries, and
+/// count.
+///
+/// The entry budget counts every directory entry, including hidden ones that
+/// the walk skips, so empty or hidden directories cannot make the traversal
+/// unbounded work.
+fn collect_jsonl(
+    directory: &Path,
+    depth: usize,
+    visited: &mut usize,
+    files: &mut Vec<PathBuf>,
+) -> Result<(), CliError> {
     if depth >= MAX_SERIES_DEPTH {
         return Err(CliError::Input(
             "the series directory exceeds its depth bound",
@@ -318,6 +361,10 @@ fn collect_jsonl(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Re
     let entries = std::fs::read_dir(directory).map_err(|error| read_error(directory, error))?;
     for raw_entry in entries {
         let entry = raw_entry.map_err(|error| read_error(directory, error))?;
+        *visited = visited.saturating_add(1);
+        if *visited > MAX_SERIES_ENTRIES {
+            return Err(CliError::Input("the series walk exceeds its entry bound"));
+        }
         let file_type = entry
             .file_type()
             .map_err(|error| read_error(directory, error))?;
@@ -326,10 +373,24 @@ fn collect_jsonl(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Re
             continue;
         }
         if file_type.is_dir() {
-            collect_jsonl(&path, depth.saturating_add(1), files)?;
+            collect_jsonl(&path, depth.saturating_add(1), visited, files)?;
         } else {
             push_jsonl(file_type.is_file(), path, files)?;
         }
+    }
+    Ok(())
+}
+
+/// Add one file's contribution to a series budget, rejecting an overrun.
+const fn add_budget(
+    total: &mut usize,
+    additional: usize,
+    limit: usize,
+    message: &'static str,
+) -> Result<(), CliError> {
+    *total = total.saturating_add(additional);
+    if *total > limit {
+        return Err(CliError::Input(message));
     }
     Ok(())
 }

@@ -119,7 +119,8 @@ struct Join<'a> {
 ///
 /// Jobs reported for a different attempt are ignored, so passing a jobs
 /// payload that spans attempts cannot pair a record with the wrong attempt's
-/// timing or identity.
+/// timing or identity. A job that omits its attempt is attributed to the
+/// attempt the caller requested, because the jobs endpoint is attempt-scoped.
 ///
 /// # Errors
 ///
@@ -199,7 +200,10 @@ pub fn normalize(
 fn instances<'a>(workflow: &'a Workflow, run: &Run, jobs: &'a [Job]) -> Vec<Instance<'a>> {
     let mut found: Vec<_> = jobs
         .iter()
-        .filter(|job| job.run_attempt == run.run_attempt)
+        .filter(|job| {
+            job.run_attempt
+                .is_none_or(|attempt| attempt == run.run_attempt)
+        })
         .filter_map(|job| match_lane(workflow, job))
         .collect();
     found.sort_by(|left, right| {

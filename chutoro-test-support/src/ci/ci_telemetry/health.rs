@@ -86,17 +86,18 @@ impl Health {
         run: Option<(&str, &str, u64, u32)>,
         observations: &[Observation],
     ) -> Self {
-        let (workflow, workflow_name, run_id, run_attempt) = run
-            .map(|(file, name, id, attempt)| (file.to_owned(), name.to_owned(), id, attempt))
+        let (workflow, workflow_name, run_id, run_attempt) = observations
+            .first()
+            .map(|observation| {
+                (
+                    observation.workflow.clone(),
+                    observation.workflow_name.clone(),
+                    observation.run_id,
+                    observation.run_attempt,
+                )
+            })
             .or_else(|| {
-                observations.first().map(|observation| {
-                    (
-                        observation.workflow.clone(),
-                        observation.workflow_name.clone(),
-                        observation.run_id,
-                        observation.run_attempt,
-                    )
-                })
+                run.map(|(file, name, id, attempt)| (file.to_owned(), name.to_owned(), id, attempt))
             })
             .unwrap_or_default();
         let lanes: Vec<_> = observations.iter().map(HealthLane::from).collect();
@@ -274,6 +275,17 @@ mod tests {
         );
         assert!(health.ok);
         assert_eq!(health.recorded, 1);
+    }
+
+    #[test]
+    fn health_prefers_the_observation_identity() {
+        let health = Health::from_observations(
+            Some(("other.yml", "Other", 1, 2)),
+            &[observation(RecordState::CompletedWithRecord)],
+        );
+        assert_eq!(health.run_id, 9);
+        assert_eq!(health.workflow, "ci.yml");
+        assert_eq!(health.run_attempt, 1);
     }
 
     #[test]

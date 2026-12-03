@@ -51,6 +51,14 @@ fn a_multi_axis_matrix_job_name_is_accepted() {
 }
 
 #[test]
+fn a_job_without_an_attempt_is_left_unknown() {
+    let page =
+        r#"{"jobs":[{"id":1,"name":"build-test","status":"completed","conclusion":"success"}]}"#;
+    let jobs = parse_jobs_pages(page).expect("jobs must parse");
+    assert_eq!(jobs.first().and_then(|job| job.run_attempt), None);
+}
+
+#[test]
 fn a_reusable_workflow_job_name_is_accepted() {
     let page = r#"{"jobs":[{"id":1,"name":"automerge / build","status":"completed","conclusion":"success","run_attempt":1}]}"#;
     let jobs = parse_jobs_pages(page).expect("an unmapped job must not reject the page");

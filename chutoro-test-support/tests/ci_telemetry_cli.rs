@@ -316,6 +316,45 @@ fn series_selects_rows_inside_the_window(
 }
 
 #[test]
+fn series_replaces_a_tab_in_a_published_field() {
+    let fixture = Fixture::new().expect("fixture");
+    fixture.add_record(RECORD).expect("record");
+    assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
+    let records = fixture.read("records.jsonl").expect("records");
+    let tampered = records.replace("\"job\":\"build-test\"", "\"job\":\"build-test\\tforged\"");
+    fixture
+        .write("series/runs/7/1.jsonl", &tampered)
+        .expect("series record");
+    let series = fixture.path("series");
+    let series_text = series.to_string_lossy().into_owned();
+    let output = run_binary(
+        &[
+            "series",
+            "--dir",
+            &series_text,
+            "--window",
+            "7d",
+            "--now",
+            "2026-12-03T13:00:00Z",
+        ],
+        &[],
+    )
+    .expect("series");
+    assert_eq!(code(&output), 0);
+    let text = stdout(&output);
+    let row = text.lines().nth(1).expect("one data row");
+    assert_eq!(
+        row.matches('\t').count(),
+        17,
+        "the row must keep the header's column count"
+    );
+    assert!(
+        row.contains("build-test forged"),
+        "a tab in a published field must not forge another column"
+    );
+}
+
+#[test]
 fn a_stale_attempt_is_invalid() {
     let fixture = Fixture::new().expect("fixture");
     fixture

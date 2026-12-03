@@ -62,6 +62,34 @@ fn hidden_directories_are_not_walked() {
 }
 
 #[test]
+fn the_series_walk_rejects_an_exhausted_entry_budget() {
+    let directory = tempdir().expect("temp dir");
+    fs::write(directory.path().join("run.jsonl"), "{}\n").expect("write");
+    let mut visited = MAX_SERIES_ENTRIES;
+    let mut files = Vec::new();
+    let error = collect_jsonl(directory.path(), 0, &mut visited, &mut files)
+        .expect_err("the entry budget must fail");
+    assert!(error.to_string().contains("entry bound"));
+}
+
+#[test]
+fn the_series_budgets_are_enforced() {
+    let mut bytes = MAX_SERIES_BYTES;
+    assert!(add_budget(&mut bytes, 1, MAX_SERIES_BYTES, "byte bound").is_err());
+
+    let mut observations = MAX_SERIES_OBSERVATIONS;
+    assert!(
+        add_budget(
+            &mut observations,
+            1,
+            MAX_SERIES_OBSERVATIONS,
+            "observation bound"
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn a_missing_artefact_directory_is_empty() {
     let directory = tempdir().expect("temp dir");
     let missing = directory.path().join("absent");

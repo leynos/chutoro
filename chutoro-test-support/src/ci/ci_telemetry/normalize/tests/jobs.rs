@@ -111,7 +111,7 @@ fn only_jobs_from_the_run_attempt_are_matched() {
     // A jobs payload spanning attempts must not pair a record with another
     // attempt's timing or identity.
     let mut stale = job("build-test", "success", &["self-hosted"], true).expect("job");
-    stale.run_attempt = 2;
+    stale.run_attempt = Some(2);
     let normalized = normalize(
         &inventory().expect("inventory"),
         &run("CI", "pull_request", 1).expect("run"),
@@ -123,7 +123,7 @@ fn only_jobs_from_the_run_attempt_are_matched() {
     assert!(!normalized.structural_ok);
 
     let mut current = job("build-test", "success", &["self-hosted"], true).expect("job");
-    current.run_attempt = 2;
+    current.run_attempt = Some(2);
     let matching = normalize(
         &inventory().expect("inventory"),
         &run("CI", "pull_request", 2).expect("run"),
@@ -133,6 +133,23 @@ fn only_jobs_from_the_run_attempt_are_matched() {
     .expect("join must succeed");
     assert_eq!(
         first(&matching).expect("one observation").state,
+        RecordState::CompletedWithoutRecord
+    );
+}
+
+#[test]
+fn a_job_without_an_attempt_is_attributed_to_the_run() {
+    let mut unlabelled = job("build-test", "success", &["self-hosted"], true).expect("job");
+    unlabelled.run_attempt = None;
+    let normalized = normalize(
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 2).expect("run"),
+        &[unlabelled],
+        &[],
+    )
+    .expect("join must succeed");
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
         RecordState::CompletedWithoutRecord
     );
 }

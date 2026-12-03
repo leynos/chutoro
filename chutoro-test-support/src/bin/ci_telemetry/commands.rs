@@ -186,9 +186,9 @@ fn series_text(observations: &[&Observation]) -> String {
         writeln!(
             text,
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            observation.workflow,
-            observation.job,
-            observation.matrix_value,
+            cell(&observation.workflow),
+            cell(&observation.job),
+            cell(&observation.matrix_value),
             observation.run_id,
             observation.run_attempt,
             observation.state.as_str(),
@@ -197,7 +197,7 @@ fn series_text(observations: &[&Observation]) -> String {
             observation.runner_class.map_or("-", |class| class.as_str()),
             option_text(observation.queue_wait_seconds),
             option_text(observation.duration_seconds),
-            observation.conclusion,
+            cell(&observation.conclusion),
             cache_evidence.map_or("-", |evidence| evidence.restore.as_str()),
             option_text(counters.map(|entry| entry.compile_requests)),
             option_text(counters.map(|entry| entry.cache_hits)),
@@ -210,6 +210,12 @@ fn series_text(observations: &[&Observation]) -> String {
         .unwrap_or(());
     }
     text
+}
+
+/// Render one TSV cell, replacing delimiters so a hostile published value
+/// cannot forge another column or row.
+fn cell(value: &str) -> String {
+    value.replace(['\t', '\n', '\r'], " ")
 }
 
 /// Render an optional whole number.
@@ -227,8 +233,10 @@ fn disk_text(observation: &Observation) -> String {
         .iter()
         .map(|(label, reading)| {
             format!(
-                "{label}:{}/{}",
-                reading.available_bytes, reading.total_bytes
+                "{}:{}/{}",
+                cell(label),
+                reading.available_bytes,
+                reading.total_bytes
             )
         })
         .collect::<Vec<_>>()

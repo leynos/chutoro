@@ -122,7 +122,7 @@ proptest! {
         if let Ok(jobs) = parse_jobs_pages(&payload) {
             for job in &jobs {
                 prop_assert!(job.id > 0);
-                prop_assert!(job.run_attempt > 0);
+                prop_assert!(job.run_attempt.is_none_or(|attempt| attempt > 0));
                 prop_assert!(job.name.chars().count() <= MAX_FIELD_CHARS);
                 prop_assert!(job.labels.len() <= MAX_LABELS);
                 prop_assert!(
