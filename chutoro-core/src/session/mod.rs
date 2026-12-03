@@ -25,11 +25,13 @@ pub use config::{SessionConfig, SessionRefreshPolicy};
 /// `append` and `refresh` require `&mut self`, giving the caller exclusive
 /// access while the session mutates the live index and its edge buffers.
 /// Read-only accessors remain available through shared references. `labels`
-/// uses `Arc<Vec<usize>>`, so a published snapshot can be shared without
-/// blocking the writer.
-/// Concurrent read-only access through a shared `RwLock` guard is verified by the
-/// `concurrent_readers_observe_consistent_point_count` and
-/// `snapshot_version_is_immutable_under_concurrent_readers` tests in `session/tests.rs`.
+/// returns an `Arc<Vec<usize>>` from the session's publication cell, so a
+/// published snapshot can be shared without blocking the writer, and a refresh
+/// swaps in a new `Arc` instead of mutating a published one.
+/// Concurrent read-only access through a shared `RwLock` guard is verified by
+/// the `concurrent_readers_observe_consistent_point_count` and
+/// `snapshot_version_is_immutable_under_concurrent_readers` tests in
+/// `session/tests/concurrency.rs`.
 ///
 /// ## `pending_edges` memory usage
 ///
@@ -105,13 +107,13 @@ pub struct ClusteringSession<D: DataSource + Send + Sync> {
     historical_edges: Vec<CandidateEdge>,
     /// Candidate edges harvested since the prior refresh.
     pending_edges: Vec<CandidateEdge>,
-    /// Immutable labels published by the most recent refresh.
-    labels: Arc<Vec<usize>>,
-    /// Monotonic version of the published clustering snapshot.
+    /// Single-writer publication cell for the label snapshot.
     ///
-    /// Advanced once per successful refresh, saturating at `u64::MAX`; see
-    /// `ClusteringSession::refresh` for that boundary.
-    snapshot_version: u64,
+    /// The publisher owns the writer-local copy every session accessor reads
+    /// and the shared cell reader handles observe. It is created once, here in
+    /// the constructor path, and never replaced; see
+    /// [`snapshot::SnapshotPublisher`] for the publication contract.
+    published: snapshot::SnapshotPublisher,
     /// Backing data source used by HNSW and clustering computations.
     source: Arc<D>,
     /// Input length at the most recent refresh snapshot.
@@ -164,9 +166,14 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     }
 
     /// Returns the most recent published snapshot version.
+    ///
+    /// Reading the version takes no lock: it reads the writer-local copy in
+    /// the session's publication cell. The version is part of the published
+    /// snapshot rather than a separate field, so it always belongs to the same
+    /// publication as [`Self::labels`].
     #[must_use]
-    pub const fn snapshot_version(&self) -> u64 {
-        self.snapshot_version
+    pub fn snapshot_version(&self) -> u64 {
+        self.published.latest().version()
     }
 
     /// Returns the label snapshot published by the most recent refresh.
@@ -211,7 +218,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// ```
     #[must_use]
     pub fn labels(&self) -> Arc<Vec<usize>> {
-        Arc::clone(&self.labels)
+        self.published.latest().labels()
     }
 
     /// Returns the recomputed core distance for `point`.
@@ -279,6 +286,7 @@ mod core_updates;
 mod refresh;
 mod refresh_impl;
 mod session_impl;
+mod snapshot;
 
 #[cfg(test)]
 mod tests;

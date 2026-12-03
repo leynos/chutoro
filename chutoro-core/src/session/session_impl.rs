@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use super::{ClusteringSession, SessionConfig};
+use super::{ClusteringSession, SessionConfig, snapshot::SnapshotPublisher};
 use crate::{ChutoroError, CpuHnsw, DataSource, DataSourceError, HnswError, Result};
 use tracing::{debug, instrument, warn};
 
@@ -124,8 +124,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             mst_backbone: Vec::new(),
             historical_edges: Vec::new(),
             pending_edges: Vec::new(),
-            labels: Arc::new(Vec::new()),
-            snapshot_version: 0,
+            published: SnapshotPublisher::new(),
             source,
             last_refresh_len: 0,
             #[cfg(feature = "metrics")]

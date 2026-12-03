@@ -8,8 +8,6 @@
 //! The split keeps [`super::session_impl`] below the repository's per-file
 //! size cap; the inherent `refresh` method is still available on the session.
 
-use std::sync::Arc;
-
 use super::{
     ClusteringSession,
     refresh::{RefreshInputs, RefreshOutcome, rebuild_mst_labels},
@@ -30,9 +28,9 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// shared Kruskal machinery; extracts labels; and retains the raw inputs
     /// selected into the new MST backbone.
     ///
-    /// Publication is all-or-nothing: a failed refresh leaves `labels`,
-    /// `snapshot_version`, `pending_edges`, and the MST backbone unchanged. A
-    /// retry after the cause is removed reprocesses the remaining dirty
+    /// Publication is all-or-nothing: a failed refresh leaves the published
+    /// snapshot, `pending_edges`, and the MST backbone unchanged. A retry
+    /// after the cause is removed reprocesses the remaining dirty
     /// core-distance cells and republishes. On success the session clears
     /// `pending_edges` and advances `snapshot_version` by one, except at the
     /// representational limit: the counter saturates at `u64::MAX`, so a
@@ -155,18 +153,19 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
 
     /// Publishes a completed refresh as one all-or-nothing commit block.
     ///
-    /// The version bump saturates. At `u64::MAX` a further successful refresh
-    /// therefore republishes the snapshot without advancing the counter, which
-    /// is the one case where the per-call increment contract does not hold.
-    /// Reaching it needs 2^64 refreshes, and the alternative — a new error
-    /// variant for an unreachable state — is forbidden by the plan's interface
-    /// tolerance, so the boundary is documented rather than rejected.
+    /// Every session output is published through this method; it is the only
+    /// path that advances the snapshot version. The version bump saturates. At
+    /// `u64::MAX` a further successful refresh therefore republishes the
+    /// snapshot without advancing the counter, which is the one case where the
+    /// per-call increment contract does not hold. Reaching it needs 2^64
+    /// refreshes, and the alternative — a new error variant for an unreachable
+    /// state — is forbidden by the plan's interface tolerance, so the boundary
+    /// is documented rather than rejected.
     fn publish_refresh(&mut self, node_count: usize, outcome: RefreshOutcome) {
-        self.labels = Arc::new(outcome.labels);
+        self.published.publish_next(outcome.labels);
         self.mst_backbone = outcome.mst_backbone;
         self.pending_edges.clear();
         self.last_refresh_len = node_count;
-        self.snapshot_version = self.snapshot_version.saturating_add(1);
     }
 
     /// Counts the candidate edges a refresh would merge.
