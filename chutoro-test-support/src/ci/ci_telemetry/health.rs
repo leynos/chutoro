@@ -78,8 +78,9 @@ pub struct Health {
 impl Health {
     /// Build health from normalized observations.
     ///
-    /// `run` supplies the identity when no observation exists; pass `None`
-    /// when reading published records and an empty file is the whole input.
+    /// `run` supplies the identity when there are no observations; otherwise
+    /// the first observation supplies it. Pass `None` when reading published
+    /// records and an empty file is the whole input.
     #[must_use]
     pub fn from_observations(
         run: Option<(&str, &str, u64, u32)>,
@@ -87,6 +88,16 @@ impl Health {
     ) -> Self {
         let (workflow, workflow_name, run_id, run_attempt) = run
             .map(|(file, name, id, attempt)| (file.to_owned(), name.to_owned(), id, attempt))
+            .or_else(|| {
+                observations.first().map(|observation| {
+                    (
+                        observation.workflow.clone(),
+                        observation.workflow_name.clone(),
+                        observation.run_id,
+                        observation.run_attempt,
+                    )
+                })
+            })
             .unwrap_or_default();
         let lanes: Vec<_> = observations.iter().map(HealthLane::from).collect();
         let recorded = count_state(&lanes, RecordState::CompletedWithRecord);
@@ -263,6 +274,22 @@ mod tests {
         );
         assert!(health.ok);
         assert_eq!(health.recorded, 1);
+    }
+
+    #[test]
+    fn health_derives_identity_from_the_first_observation() {
+        let health =
+            Health::from_observations(None, &[observation(RecordState::CompletedWithRecord)]);
+        assert_eq!(health.run_id, 9);
+        assert_eq!(health.run_attempt, 1);
+        assert_eq!(health.workflow, "ci.yml");
+    }
+
+    #[test]
+    fn health_uses_the_supplied_identity_without_observations() {
+        let health = Health::from_observations(Some(("ci.yml", "CI", 9, 1)), &[]);
+        assert_eq!(health.run_id, 9);
+        assert_eq!(health.workflow, "ci.yml");
     }
 
     #[test]

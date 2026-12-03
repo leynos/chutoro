@@ -122,20 +122,22 @@ impl Args {
     /// ```
     pub fn parse(arguments: impl Iterator<Item = OsString>) -> Result<Self, CliError> {
         let mut remaining = arguments;
-        let command = remaining
+        let command_text = remaining
             .next()
-            .and_then(|value| value.into_string().ok())
-            .and_then(|value| Command::parse(&value))
-            .ok_or(CliError::Usage(USAGE))?;
+            .ok_or(CliError::Usage("the command is missing"))?
+            .into_string()
+            .map_err(|_| CliError::Usage("the command is not UTF-8"))?;
+        let command = Command::parse(&command_text)
+            .ok_or(CliError::Usage("the command is not recognized"))?;
         let mut options = BTreeMap::new();
         while let Some(raw_option) = remaining.next() {
             let option = raw_option
                 .into_string()
-                .map_err(|_| CliError::Usage(USAGE))?;
+                .map_err(|_| CliError::Usage("an option is not UTF-8"))?;
             let name = option
                 .strip_prefix("--")
                 .and_then(OptionName::parse)
-                .ok_or(CliError::Usage(USAGE))?;
+                .ok_or(CliError::Usage("an option is not recognized"))?;
             if name == OptionName::FailOnMissing {
                 insert(&mut options, name, "true".to_owned())?;
                 continue;
@@ -143,7 +145,7 @@ impl Args {
             let value = remaining
                 .next()
                 .and_then(|value| value.into_string().ok())
-                .ok_or(CliError::Usage(USAGE))?;
+                .ok_or(CliError::Usage("an option value is missing"))?;
             validate_value(&value)?;
             insert(&mut options, name, value)?;
         }
@@ -162,7 +164,8 @@ impl Args {
     ///
     /// Returns [`CliError::Usage`] when the option is absent.
     pub fn require(&self, name: OptionName) -> Result<&str, CliError> {
-        self.option(name).ok_or(CliError::Usage(USAGE))
+        self.option(name)
+            .ok_or(CliError::Usage("a required option is missing"))
     }
 
     /// Report whether a flag is present.
@@ -181,20 +184,20 @@ impl Args {
         if self.options.keys().all(|key| allowed.contains(key)) {
             return Ok(());
         }
-        Err(CliError::Usage(USAGE))
+        Err(CliError::Usage("an option is not valid for this command"))
     }
 }
 
 /// Validate one option value.
 fn validate_value(value: &str) -> Result<(), CliError> {
     if value.is_empty() {
-        return Err(CliError::Usage(USAGE));
+        return Err(CliError::Usage("an option value is empty"));
     }
     if value.len() > MAX_OPTION_VALUE {
-        return Err(CliError::Usage(USAGE));
+        return Err(CliError::Usage("an option value is too long"));
     }
     if value.chars().any(char::is_control) {
-        return Err(CliError::Usage(USAGE));
+        return Err(CliError::Usage("an option value has a control character"));
     }
     Ok(())
 }
@@ -206,10 +209,10 @@ fn insert(
     value: String,
 ) -> Result<(), CliError> {
     if options.len() >= MAX_OPTIONS {
-        return Err(CliError::Usage(USAGE));
+        return Err(CliError::Usage("too many options"));
     }
     if options.contains_key(&name) {
-        return Err(CliError::Usage(USAGE));
+        return Err(CliError::Usage("an option is repeated"));
     }
     options.insert(name, value);
     Ok(())
@@ -238,6 +241,15 @@ mod tests {
         let args = parse(&["health", "--records", "records.jsonl", "--fail-on-missing"])
             .expect("must parse");
         assert!(args.flag(OptionName::FailOnMissing));
+    }
+
+    #[test]
+    fn a_missing_option_names_its_reason() {
+        let args = parse(&["normalize"]).expect("must parse");
+        let error = args
+            .require(OptionName::Lanes)
+            .expect_err("a missing option must fail");
+        assert!(error.to_string().contains("required option"));
     }
 
     #[test]

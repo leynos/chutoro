@@ -2,7 +2,8 @@
 //!
 //! A usage error exits 2 so a workflow miswire is distinguishable from a data
 //! problem. Every other failure exits 1. The messages never echo a value from
-//! an artefact: a hostile file must not be able to forge a diagnostic.
+//! an artefact, and paths are printed with debug escaping so a newline in an
+//! artefact name cannot forge a workflow command on the runner's stderr.
 
 use thiserror::Error;
 
@@ -15,10 +16,10 @@ use chutoro_test_support::ci::ci_telemetry::series::SeriesError;
 #[derive(Debug, Error)]
 pub enum CliError {
     /// The command line is wrong.
-    #[error("usage: {0}")]
+    #[error("usage error: {0}")]
     Usage(&'static str),
     /// An input file could not be read.
-    #[error("cannot read {path}: {source}")]
+    #[error("cannot read {path:?}: {source}")]
     Read {
         /// Path supplied on the command line.
         path: String,
@@ -27,7 +28,7 @@ pub enum CliError {
         source: std::io::Error,
     },
     /// An output file could not be written.
-    #[error("cannot write {path}: {source}")]
+    #[error("cannot write {path:?}: {source}")]
     Write {
         /// Path supplied on the command line.
         path: String,
@@ -86,5 +87,32 @@ pub fn write_error(path: &std::path::Path, source: std::io::Error) -> CliError {
     CliError::Write {
         path: path.display().to_string(),
         source,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Tests for the diagnostic boundary.
+
+    use super::*;
+
+    #[test]
+    fn a_path_with_a_newline_is_escaped() {
+        let error = CliError::Read {
+            path: "lane\n::error::forged".to_owned(),
+            source: std::io::Error::from(std::io::ErrorKind::NotFound),
+        };
+        let rendered = error.to_string();
+        assert!(!rendered.contains('\n'), "the path must not add a line");
+        assert!(rendered.contains("\\n"), "the newline must be visible");
+    }
+
+    #[test]
+    fn a_usage_error_names_its_reason() {
+        let error = CliError::Usage("a required option is missing");
+        assert_eq!(
+            error.to_string(),
+            "usage error: a required option is missing"
+        );
     }
 }

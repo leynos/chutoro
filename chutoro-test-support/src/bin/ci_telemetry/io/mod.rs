@@ -322,6 +322,9 @@ fn collect_jsonl(directory: &Path, depth: usize, files: &mut Vec<PathBuf>) -> Re
             .file_type()
             .map_err(|error| read_error(directory, error))?;
         let path = entry.path();
+        if entry.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         if file_type.is_dir() {
             collect_jsonl(&path, depth.saturating_add(1), files)?;
         } else {

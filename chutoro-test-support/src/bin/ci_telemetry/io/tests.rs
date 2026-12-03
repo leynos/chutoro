@@ -51,6 +51,17 @@ fn artefacts_are_read_from_subdirectories() {
 }
 
 #[test]
+fn hidden_directories_are_not_walked() {
+    let directory = tempdir().expect("temp dir");
+    fs::create_dir_all(directory.path().join(".git/objects/pack")).expect("git tree");
+    let series = read_series(directory.path()).expect("series");
+    assert_eq!(
+        series,
+        Vec::<chutoro_test_support::ci::ci_telemetry::observation::Observation>::new()
+    );
+}
+
+#[test]
 fn a_missing_artefact_directory_is_empty() {
     let directory = tempdir().expect("temp dir");
     let missing = directory.path().join("absent");

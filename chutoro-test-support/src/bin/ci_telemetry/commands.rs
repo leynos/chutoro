@@ -3,7 +3,9 @@
 //! Each command reads bounded inputs through [`crate::io`], calls the pure
 //! telemetry module, and writes stable output. Exit codes are the command's
 //! only verdict: zero for a successful query, one for a health failure the
-//! caller asked to enforce.
+//! caller asked to enforce. `missing` also exits one when it lists a lane;
+//! that code is shared with data errors, so a caller that must distinguish a
+//! list from a read failure uses `health --fail-on-missing` instead.
 
 use std::fmt::Write as _;
 use std::io::Write as _;
