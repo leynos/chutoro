@@ -3166,8 +3166,10 @@ The incremental clustering feature targets the following scope:
   - Incremental MST refresh: merge new candidate edges with existing MST edges
     and rerun Kruskal over the combined candidate set.
   - Periodic re-extraction of flat cluster labels from the updated MST.
-  - Micro-batched snapshot model: apply a batch of appends, refresh MST, and
-    publish an immutable label snapshot. Single writer, concurrent readers.
+  - Micro-batched snapshot model: apply a batch of appends, refresh the MST,
+    and publish an immutable `ClusteringSnapshot`. One writer mutates the
+    session; any number of threads read through cloneable `SnapshotReader`
+    handles.
   - Differential testing harness comparing incremental results against full
     batch `run()` using ARI/NMI rather than raw label identity (cluster IDs
     are not semantically stable across refreshes).
@@ -3259,11 +3261,9 @@ pub struct ClusteringSession<D: DataSource + Send + Sync> {
     /// awaiting merge into the MST.
     pending_edges: Vec<CandidateEdge>,
 
-    /// Most recent flat label snapshot, published after each refresh.
-    labels: Arc<Vec<usize>>,
-
-    /// Monotonically increasing snapshot version counter.
-    snapshot_version: u64,
+    /// Single-writer publication cell for the versioned label snapshot.
+    /// Readers observe it through cloneable `SnapshotReader` handles.
+    published: SnapshotPublisher,
 
     /// Reference to the data source backing the session.
     source: Arc<D>,
@@ -3275,7 +3275,8 @@ pub struct ClusteringSession<D: DataSource + Send + Sync> {
 
 _Figure 3: Sketch of `ClusteringSession` state. The session owns the live HNSW
 index, cached core distances, the current MST backbone (retained as raw
-candidate edges), pending delta edges, and the latest label snapshot._
+candidate edges), pending delta edges, and the private publisher that holds the
+latest `ClusteringSnapshot`._
 
 **Memory growth and edge retention.** Between refreshes, `pending_edges` grows
 by one entry per (layer, neighbour) pair the insertion plan discovered. A plan
@@ -3325,9 +3326,12 @@ The session lifecycle follows four phases:
    `parallel_kruskal`, extract labels via `extract_labels_from_mst`, retain the
    raw inputs of the accepted edges as the new backbone, and publish a new
    immutable label snapshot.
-4. **Reading.** Concurrent readers access the latest label snapshot via
-   `session.labels()`, which returns an `Arc<Vec<usize>>` that does not block
-   the writer.
+4. **Reading.** A caller obtains a `SnapshotReader` from
+   `session.snapshot_reader()` and gives clones to concurrent readers. Each
+   `reader.snapshot()` call returns the version and labels of one publication
+   as an immutable `ClusteringSnapshot`, without waiting for a refresh.
+   `session.labels()` remains available for the writer thread and keeps its
+   `Arc<Vec<usize>>` signature.
 
 #### 12.4. Edge harvesting for incremental insertion
 
@@ -3700,9 +3704,11 @@ append is reported as `CpuMstFailure` with code `INVALID_NODE_ID` before any
 reweight work runs, rather than panicking or mislabelling.
 
 **Early `labels()` accessor.** `refresh` publishes the snapshot that
-`ClusteringSession::labels()` returns. Roadmap item `11.2.2` formalizes that
-reader contract; the accessor already returns a reference-counted immutable
-snapshot, so publishing swaps an `Arc` rather than mutating a visible vector.
+`ClusteringSession::labels()` returns. Roadmap item `11.2.2` delivered the
+multi-reader contract: `ClusteringSnapshot` pairs the version with the labels,
+and `SnapshotReader` handles observe publications without borrowing the session.
+`labels()` keeps its signature and reads the writer-local copy of the same
+publication. See [ADR-0014](adrs/adr-0014-session-snapshot-publication.md).
 
 This strategy produces a high-quality approximate MST rather than a universally
 exact one. Kruskal's algorithm is exact over its input edge set, so the output
@@ -3735,10 +3741,28 @@ The `ClusteringSession` uses a single-writer, multiple-reader concurrency model:
   already serializes insertions, so the writer acquires this lock during
   appends. During refresh, the writer holds exclusive access to `mst_backbone`,
   `core_distances`, and `pending_edges`.
-- **Reader threads.** Readers access the latest label snapshot via
-  `Arc<Vec<usize>>`. Because the snapshot is immutable and reference-counted,
-  readers never block the writer and vice versa. A new snapshot is published
-  atomically by swapping the `Arc`.
+- **Reader threads.** `ClusteringSession::snapshot_reader()` returns a
+  cloneable, `Send + Sync + 'static` `SnapshotReader` that does not borrow the
+  session. A reader's `snapshot()` call returns one immutable
+  `ClusteringSnapshot` holding the version and labels of a single publication,
+  so no reader observes a torn pair, and clones can move to any number of
+  threads.
+  - **Publication cell.** The session owns one private `SnapshotPublisher`
+    whose only mutating method takes `&mut self`, so the compiler enforces a
+    single writer. Publication replaces one `Arc` inside a short write-lock
+    critical section and drops the replaced snapshot after releasing the
+    guard. A reader's critical section is one `Arc::clone`. The writer never
+    waits for a refresh, for reader code, or for a held snapshot, and can wait
+    only for a reader already inside its clone. Readers never wait for a
+    refresh, and can wait only for the writer's pointer replacement.
+  - **Why the lock is acceptable.** This refines "never blocks" to that exact
+    guarantee. A lock-free reader cell would need a dependency with its own
+    `unsafe` surface; ADR-0014 records the alternatives and the measurement
+    that would justify revisiting the choice.
+  - **Monotonicity sketch.** Publications form one sequence because only
+    `publish_next(&mut self)` writes the cell; each load reads one element of
+    that sequence; and versions never decrease because the increment
+    saturates. Readers therefore observe non-decreasing versions.
 - **Refresh scheduling.** The session supports two refresh policies:
   - **Count-triggered:** Refresh after every N appended points.
   - **Manual:** The caller explicitly invokes `refresh()`.
@@ -3850,6 +3874,10 @@ pub struct ClusteringSnapshot {
 _Figure 4: Sketch of `ClusteringSnapshot`. Each refresh publishes a new
 immutable snapshot carrying labels, optional probabilities, per-cluster summary
 statistics, and lineage metadata linking it to its predecessor._
+
+Roadmap item 11.2.2 introduced this type with its `version` and `labels`
+fields; roadmap item 12.1.1 extends the same type with the remaining fields
+below.
 
 The `probabilities` field is gated behind a non-default `probabilities` Cargo
 feature. When enabled, the hierarchy extraction pass (§6.2) records each

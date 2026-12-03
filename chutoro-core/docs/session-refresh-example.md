@@ -37,6 +37,7 @@ fn main() -> Result<(), ChutoroError> {
     let mut session = ChutoroBuilder::new()
         .with_min_cluster_size(2)
         .build_session(source)?;
+    let reader = session.snapshot_reader();
 
     session.append(&[0, 1, 2, 3])?;
     session.refresh()?;
@@ -44,6 +45,11 @@ fn main() -> Result<(), ChutoroError> {
     let labels = session.labels();
     assert_eq!(labels.len(), 4);
     assert_eq!(session.snapshot_version(), 1);
+
+    let snapshot = reader.snapshot();
+    assert_eq!(snapshot.version(), 1);
+    assert_eq!(snapshot.label_slice(), labels.as_slice());
+    assert!(std::sync::Arc::ptr_eq(&snapshot, &session.snapshot()));
     Ok(())
 }
 ```
