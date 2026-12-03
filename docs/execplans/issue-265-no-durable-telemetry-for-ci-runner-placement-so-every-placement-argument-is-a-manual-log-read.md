@@ -1,0 +1,391 @@
+# Publish durable runner-placement telemetry instead of reading CI logs by hand
+
+This ExecPlan (execution plan) is a living document. The sections `Constraints`,
+`Tolerances`, `Risks`, `Progress`, `Surprises & discoveries`, `Decision log`,
+`Outcomes & retrospective`, `Conformance basis`, and `Verification plan` must
+be kept up to date as work proceeds.
+
+Status: IN PROGRESS
+
+Branch:
+`issue-265-no-durable-telemetry-for-ci-runner-placement-so-every-placement-argument-is-a-manual-log-read`
+
+Issue: [chutoro#265](https://github.com/leynos/chutoro/issues/265). The
+originating observation is the Observability warning on
+[PR #263](https://github.com/leynos/chutoro/pull/263), whose placement argument
+is recorded in `docs/developers-guide.md`.
+
+## Purpose / big picture
+
+Runner placement in this repository is decided from measurement: which lanes
+run on a paid Ubicloud runner, at what shape, and whether the wall time bought
+is worth the per-minute rate. Every figure behind that argument was read by
+hand from a named run log. The figures decay as soon as the next change lands,
+and a future shape question, a queue-wait regression, or a compiler-cache key
+that quietly stops being read has to be rediscovered the same way.
+
+After this change, each of the seven paid job definitions emits a bounded
+machine-readable record from a step that runs even when the job fails. A
+collector workflow joins those records with GitHub's own job data and publishes
+one JSON Lines file per run attempt to an orphan `ci-telemetry` branch. A
+maintainer can then run `make ci-telemetry-series` and read a table of queue
+wait, duration, runner class, compiler-cache hit rate, and disk headroom rather
+than opening run logs.
+
+The observable acceptance is:
+
+- A pull request that touches `.github/workflows/ci.yml` runs `build-test` and
+  leaves an artefact named `ci-telemetry-build-test-<attempt>` containing a
+  `record.kv` whose fields are all in closed enumerations.
+- The `CI Telemetry` workflow completes on the resulting `workflow_run` and
+  publishes `runs/<run-id>/<attempt>.jsonl` plus `health/latest.json` on the
+  `ci-telemetry` branch.
+- `make test-workflow-contracts` fails if an inventory entry loses its
+  telemetry steps, if the collector gains a permission it does not need, or if
+  the collector checks out the event head.
+- `make ci-telemetry-series` prints one row per lane instance with queue wait
+  and duration taken from GitHub's REST job timestamps.
+
+## Constraints
+
+- Existing runner expressions, job timeouts, triggers, and text job summaries
+  must not change. The telemetry steps are additive.
+- `kani-pr.yml` must keep exactly two `df -h .` commands. Telemetry reads disk
+  with `df -P -B1 .` from the script instead.
+- Telemetry must never fail a lane. Every telemetry step carries
+  `continue-on-error: true` and a small timeout.
+- The lane record must never contain a compiler-cache key. The script may read
+  `cache-matched-key` and `cache-primary-key` only to classify the restore.
+- Downloaded artefacts are hostile data. The normalizer bounds file sizes,
+  line lengths, field counts, and enumerations, and rejects rather than panics.
+  No workflow step executes content from an artefact.
+- The collector checks out the default branch, never the event head.
+- Top-level collector permissions are empty. The collect job has
+  `actions: read` and `contents: read`; the publish job has `contents: write`.
+- Only a hosted runner may run the collector, so the new workflow does not
+  become a paid lane.
+- The existing Kani, action-pin, placement, concurrency, and CV-005 contracts
+  must keep passing. The Kani tolerance rule is narrowed explicitly to exempt
+  telemetry steps; no proof step may become tolerant.
+- Repository limits apply: modules carry `//!` comments, public items carry
+  Rustdoc, files stay under 400 lines, comments and documentation use
+  en-GB-oxendict spelling, and Clippy warnings are denied.
+- No dependency beyond `serde_json` (already in the lockfile) is authorised.
+  Timestamps are parsed by a small, tested, pure parser rather than a date
+  library.
+- Implementation is authorised by the work request that accompanies this plan;
+  the request includes the phased plan and the instruction to implement it.
+
+## Tolerances (exception triggers)
+
+- Files: stop and escalate if more than 45 non-ExecPlan files change.
+- Code: stop and escalate if the change exceeds 3,000 net lines of Rust, shell,
+  and Python test code.
+- Configuration: stop and escalate if the change exceeds 700 net lines of
+  workflow, TOML, manifest, and Makefile configuration.
+- Documentation: stop and escalate if the change exceeds 900 net lines of
+  documentation, excluding this ExecPlan.
+- Dependencies: stop and escalate if any dependency beyond `serde_json` is
+  needed.
+- Interface: stop and escalate if the lane record or normalized JSON schema
+  needs a breaking change after the first publication.
+- Iterations: stop and escalate if the same gate fails three times after
+  distinct fixes.
+- Time: stop and escalate if a single milestone exceeds four hours of active
+  work.
+- Ambiguity: stop and present options if two readings of the record states
+  would publish materially different series.
+
+## Risks
+
+- Risk: the Kani contract forbids `continue-on-error` on every step, and the
+  task requires telemetry tolerance. Severity: high. Likelihood: certain.
+  Mitigation: narrow the contract to exempt only steps that invoke
+  `scripts/ci-telemetry.sh` or upload the telemetry artefact, and assert that
+  the proof steps stay intolerant.
+- Risk: GitHub's REST `labels` for an Ubicloud job may not include
+  `self-hosted`, so the record-to-REST cross-check could invalidate every paid
+  record. Severity: high. Likelihood: low. Mitigation: cross-check only when
+  the labels array is non-empty and contains an unmistakable marker; document
+  the check and make it a unit-tested decision, not an inline condition.
+- Risk: `workflow_run` collectors cannot download artefacts from fork-originated
+  runs without the right token scope. Severity: medium. Likelihood: low.
+  Mitigation: the job requests `actions: read`, and the workflow is tested on
+  the first merged pull request; a missing artefact is reported as a missing
+  record rather than a crash.
+- Risk: a rerun reuses an artifact name from an earlier attempt, so the
+  collector could read stale evidence. Severity: medium. Likelihood: medium.
+  Mitigation: the record carries `run_attempt`, and the normalizer rejects an
+  attempt mismatch.
+- Risk: scheduled reconciliation reports every historical run before the
+  feature existed as missing. Severity: medium. Likelihood: certain.
+  Mitigation: an `ENFORCE_SINCE` bound in the workflow, set to the feature's
+  rollout date and documented as an administrative prerequisite.
+- Risk: silent telemetry loss looks like a healthy report because zero lanes
+  reported. Severity: high. Likelihood: medium. Mitigation: reconciliation
+  fails when a started lane has no valid record, and health reports the
+  expected/recorded counts.
+
+## Progress
+
+- [x] (2026-12-03 12:00Z) Reconnaissance: read the seven paid job definitions,
+  the existing sccache/Kani/placement contracts, and the documentation style.
+- [x] (2026-12-03 12:20Z) Lody session renamed and linked from issue #265.
+- [x] (2026-12-03 12:30Z) ExecPlan drafted.
+- [ ] `EP-M1` inventory, lane record schema, capture script, and lane wiring.
+- [ ] `EP-M2` normalizer, CLI, collector workflow, and series target.
+- [ ] `EP-M3` static contracts, documentation, ADR, and delivery closure.
+
+## Surprises & discoveries
+
+- Observation: the pinned `sccache` 0.17.0 emits `stats.cache_hits.counts` and
+  `stats.cache_misses.counts` as per-language maps, and `cache_size` may be
+  `null`. Evidence: `sccache --show-stats --stats-format json` on the
+  development host. Impact: the parser sums map values and treats `cache_size`
+  as optional.
+- Observation: `kani_pr_test.py` asserts that no Kani step sets
+  `continue-on-error` and that the only `always()` step is the closing disk
+  reading. Evidence: `tests/workflow_contracts/kani_pr_test.py`. Impact: the
+  Kani contract needs a narrowly scoped telemetry exemption.
+
+## Decision log
+
+- D1. Decision: publish one JSON Lines file per run attempt under
+  `runs/<run_id>/<attempt>.jsonl` on an orphan branch. Rationale: a run attempt
+  is the natural idempotency key; rewriting the same path with deterministic
+  content makes re-collection safe without merge logic, and JSON Lines appends
+  cheaply for readers.
+- D2. Decision: keep the collector split into a collect job and a publish job.
+  Rationale: only the publish job receives `contents: write`, so a compromised
+  parsing path cannot push arbitrary history.
+- D3. Decision: parse RFC 3339 timestamps with a small pure function rather
+  than adding a date crate. Rationale: GitHub REST emits one fixed UTC form; a
+  parser with tests keeps the dependency surface unchanged.
+- D4. Decision: classify the archive restore from the raw restore outcome,
+  `cache-hit`, `cache-matched-key`, and `cache-primary-key`, and never write
+  the key values. Rationale: the classification answers "was the cache read"
+  without leaking cache contents or keys into a long-lived branch.
+- D5. Decision: derive the event arm from the pull request's fork flag and
+  author, not from `github.actor`. Rationale: the placement contract already
+  treats the author as the stable identity; the actor changes when someone
+  pushes to the branch.
+
+## Outcomes & retrospective
+
+To be completed.
+
+## Context and orientation
+
+The seven paid job definitions are pinned in
+`tests/workflow_contracts/runner_placement_test.py` as `PAID_JOBS`:
+
+- `benchmark-regressions.yml:benchmark-policy`
+- `benchmark-regressions.yml:benchmark-smoke` (matrix `bench`)
+- `ci.yml:build-test`
+- `ci.yml:verus-proofs`
+- `coverage-main.yml:coverage-upload`
+- `kani-pr.yml:kani`
+- `property-tests.yml:property-tests-pr` (matrix `suite`)
+
+The existing text reports live in the `Record compiler-cache statistics` steps
+of `ci.yml` and `coverage-main.yml` and the two `df -h .` steps of
+`kani-pr.yml`. `scripts/install-sccache.sh` shows the shell style: strict mode,
+pinned versions, and comments that explain why. `chutoro-test-support` already
+hosts CI helper modules under `src/ci/` and binaries under `src/bin/`; the
+`benchmark_regression_gate` binary shows the `mockable::Env` injection pattern.
+
+The workflow contract suite runs with `make test-workflow-contracts`, which
+invokes CV-005 checks and then pytest with doctests. The Rust gates are
+`make check-fmt`, `make lint`, and `make test`. Markdown gates are
+`make markdownlint` and `make nixie`.
+
+Budget survey: the change adds one Rust module family, one binary, two test
+files, one shell script, one workflow, seven lane wiring edits, one Python
+contract module, and documentation. Comparable ExecPlans in this repository
+(`issue-255`, `2-3-2`) ran to 200-400 lines of plan and 1,000-2,000 net lines
+of code without repeated budget increases. The tolerances above are sized on
+that history and on the need to touch five workflow files.
+
+## Conformance basis
+
+No Terms of Reference or technical design governs this work. The authoritative
+inputs are issue #265, the coding plan supplied with the work request, and the
+existing contracts:
+
+- `REQ-INVENTORY`: the seven paid job definitions and their matrix axes are
+  recorded in one inventory.
+- `REQ-CAPTURE`: every paid lane emits a bounded record from an `always()`
+  step, and telemetry cannot fail the lane.
+- `REQ-JOIN`: the collector joins lane records with authoritative REST job
+  data and reports queue wait, duration, conclusion, and requested labels.
+- `REQ-DURABLE`: one idempotent JSON Lines file per run attempt is published
+  to `ci-telemetry`, with scheduled reconciliation.
+- `REQ-VISIBLE`: a started lane without a valid record is reported and fails
+  reconciliation.
+- `REQ-SECURE`: artefacts are hostile; the collector never executes them and
+  never checks out the event head.
+- `GAP-MANUAL`: placement arguments are read from logs by hand.
+
+Trace links:
+`REQ-INVENTORY -> EP-M1 -> ci_telemetry_test.py::test_inventory_matches_paid_jobs`;
+`REQ-CAPTURE -> EP-M1 -> ci_telemetry_test.py::test_each_paid_lane_emits_telemetry`;
+`REQ-JOIN -> EP-M2 -> ci_telemetry::normalize tests`;
+`REQ-DURABLE -> EP-M2 -> ci_telemetry_test.py::test_collector_workflow`;
+`REQ-VISIBLE -> EP-M2 -> health tests`;
+`REQ-SECURE -> EP-M3 -> collector contract`.
+
+## Verification plan
+
+### Abstract model
+
+A lane instance is `(workflow file, job, matrix value)`. Its authoritative
+timing and conclusion come from one REST job. Its event arm, runner class,
+cache evidence, and disk evidence come from at most one lane record whose
+identity fields match the instance and the run attempt. A record is valid only
+when every field is in its closed enumeration, every declared disk checkpoint
+is present, the event and arm agree, the runner class agrees with the REST
+labels when those labels identify a pool, and the attempt matches.
+
+### Invariants and lemmas
+
+- `INV-BOUNDED`: no parsed string exceeds its bound, no collection exceeds its
+  cap, and no parser panics on arbitrary input.
+- `INV-IDENTITY`: a record contributes evidence to an instance only when
+  workflow, job, matrix, run id, and run attempt all match.
+- `INV-ARM`: the event arm is a function of the event, the fork flag, and the
+  pull-request author, never the actor.
+- `INV-KEY`: no emitted artefact or published file contains a cache key value.
+- `INV-HEALTH`: a started lane with no valid record is not counted as healthy.
+- `L-ATTEMPT`: matching the attempt is what prevents a rerun from reusing an
+  earlier attempt's evidence.
+- `L-LABELS`: the REST label cross-check is sound only when the label array
+  identifies a pool; an empty label array carries no information.
+
+### Axioms (trusted, not verified here)
+
+- `AXIOM-REST`: GitHub REST emits RFC 3339 UTC timestamps and a `labels` array
+  describing the requested runner labels.
+- `AXIOM-SCCACHE`: the pinned sccache JSON shape exposes
+  `stats.compile_requests`, `stats.cache_hits.counts`, and
+  `stats.cache_misses.counts`.
+- `AXIOM-ACTIONS`: `actions/upload-artifact` produces one immutable artefact
+  per name and attempt, and `gh run download` extracts it without executing it.
+
+### Methods per obligation
+
+- `INV-BOUNDED`: property test over arbitrary UTF-8 strings and JSON, asserting
+  `LaneRecord::parse`, `SccacheStats::parse`, and the REST parsers return a
+  typed error or an in-bounds value. Artefact: `ci_telemetry_property.rs`.
+  Non-vacuity: generated strings include valid prefixes and over-long values.
+- `INV-IDENTITY` and `L-ATTEMPT`: `rstest` tables over matching, mismatched,
+  duplicate, and stale-attempt records. Artefact: `ci_telemetry` unit tests and
+  `ci_telemetry_cli.rs`.
+- `INV-ARM`: a table over event, fork, and author combinations, plus a negative
+  case proving the actor is not read. Artefact: shell-level record test in
+  `ci_telemetry_test.py` and the script's own `--self-test`? The script is
+  exercised from the Python contract with a controlled environment.
+- `INV-KEY`: a Python contract test runs `scripts/ci-telemetry.sh finalize`
+  with sentinel key values and asserts neither appears in `record.kv`.
+- `INV-HEALTH` and `L-LABELS`: `rstest` cases for completed, missing, invalid,
+  skipped, cancelled, and mislabelled lanes; CLI test asserts the exit status.
+- `AXIOM-REST` and `AXIOM-SCCACHE`: boundary tests over captured JSON shapes,
+  including `cache_size: null` and an empty hit map.
+
+### Formal verification decision
+
+No bounded-model-checking or deductive proof is warranted. The parsers and
+joins are bounded data transformations whose failure modes are enumeration,
+bounds, and identity, all of which finite tables and a property test cover more
+directly than a proof. Kani would add no reachable-state evidence beyond the
+property test and would need abstractions for strings and JSON.
+
+### Suggested BDD features
+
+The repository uses `rstest` and Python contracts rather than a BDD runner, so
+the acceptance scenarios are exercised as follows:
+
+```gherkin
+Feature: Durable runner-placement telemetry
+  Scenario: A failed lane still reports
+    Given a paid lane whose suite fails
+    When the lane finalizes
+    Then a record exists with the lane identity and the failure conclusion
+    And the collector publishes it for that attempt
+
+  Scenario: A lane stops reporting
+    Given a completed run whose started lane has no valid record
+    When reconciliation reads the run
+    Then health is not ok and reconciliation fails
+```
+
+## Plan of work
+
+### `EP-M1` Capture
+
+Add `tools/ci-telemetry/lanes.toml`, the pure
+`chutoro-test-support::ci::ci_telemetry` module and its closed schema,
+`scripts/ci-telemetry.sh`, and the telemetry steps in the seven lanes. Record
+the disk checkpoints for `build-test`, `coverage-upload`, and `kani`; record
+cache restore evidence for the two sccache lanes and the Verus archive lane.
+Keep every existing step, timeout, and runner expression unchanged.
+
+### `EP-M2` Join and publish
+
+Add the pure normalizer, health calculation, and series projection; the
+`ci_telemetry` binary with `normalize`, `missing`, `health`, and `series`; the
+`CI Telemetry` workflow; and `make ci-telemetry-series`.
+
+### `EP-M3` Contracts and documentation
+
+Add `tests/workflow_contracts/ci_telemetry_test.py`, extend the sccache
+ordering contract, narrow the Kani tolerance rule, document the field
+semantics, states, trust model, limits, and administrative prerequisites in
+`docs/developers-guide.md`, add ADR 0012, update `docs/repository-layout.md` and
+`docs/contents.md`, and run the full gate sequence.
+
+## Concrete steps
+
+Working directory: repository root.
+
+```plaintext
+Red:   make test-workflow-contracts -> ci_telemetry_test.py fails (module absent)
+Green: implement EP-M1..EP-M3, then make test-workflow-contracts -> passes
+Gates: make check-fmt && make lint && make test && make markdownlint && make nixie
+```
+
+## Validation and acceptance
+
+- `make test-workflow-contracts` passes, including the new contract module.
+- `cargo test -p chutoro-test-support ci_telemetry` passes.
+- `make check-fmt`, `make lint`, and `make test` pass.
+- `make markdownlint` and `make nixie` pass.
+- The first real run leaves a `record.kv` and the collector publishes a
+  `runs/<id>/<attempt>.jsonl` file; until then the fixture-driven CLI tests and
+  the shell invocation in the Python contract are the evidence.
+
+## Idempotence and recovery
+
+Re-running a lane overwrites `record.kv` through a temporary file and rename.
+Re-running the collector rewrites the same per-attempt JSON Lines file; the
+publish step commits only when the content differs. A failed push retries with
+a bounded loop that resets to the latest remote head before re-copying.
+
+## Artefacts and notes
+
+Evidence will be recorded here as gates run.
+
+## Interfaces and dependencies
+
+- `chutoro-test-support/src/ci/ci_telemetry/` owns the schema, inventory,
+  parsers, normalizer, health, and series types. It is pure: no filesystem,
+  environment, or process access.
+- `chutoro-test-support/src/bin/ci_telemetry.rs` is the adapter: it reads
+  bounded files, reads `mockable::Env` for GitHub outputs, and prints stable
+  JSON or TSV.
+- `scripts/ci-telemetry.sh` is the lane adapter: it reads CI environment
+  variables and writes only under `$RUNNER_TEMP/ci-telemetry/`.
+- Authorised dependency: `serde_json = "1.0.154"` for the library and binary.
+
+## Revision note
+
+- 2026-12-03: Initial draft created from the work request and reconnaissance.

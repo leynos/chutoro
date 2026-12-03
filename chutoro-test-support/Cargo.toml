@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 mockable = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
 thiserror = "2.0.17"
 toml = "1.1.4"
 tracing = { version = "0.1.41", features = ["attributes"] }

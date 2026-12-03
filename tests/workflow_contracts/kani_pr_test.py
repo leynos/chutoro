@@ -135,12 +135,38 @@ def _normalised(condition: object) -> str | None:
     return condition.strip().removeprefix("${{").removesuffix("}}").strip()
 
 
+def _is_telemetry_step(step: dict[str, object]) -> bool:
+    """Return whether a step only records or uploads lane telemetry.
+
+    Telemetry is required never to fail a lane, so its steps set
+    `continue-on-error` and run on `always()`. That tolerance must not extend
+    to a proof step: this predicate matches the telemetry script and its
+    artefact upload, so `make kani` can never satisfy it.
+    """
+    run = step.get("run")
+    if isinstance(run, str) and "scripts/ci-telemetry.sh" in run:
+        return True
+    uses = step.get("uses")
+    name = step.get("name")
+    return (
+        isinstance(uses, str)
+        and uses.startswith("actions/upload-artifact@")
+        and isinstance(name, str)
+        and "telemetry" in name.lower()
+    )
+
+
 def test_the_kani_job_cannot_be_skipped(workflow: dict[str, object]) -> None:
     """Neither the job nor any of its steps carries a condition.
 
     A `if:` on the job or on setup, install or verification would let the run
     finish without verifying anything while the required context still
     reported a conclusion. The job is the check, so it runs whole.
+
+    Telemetry steps are the one exemption: they must run on `always()` and
+    tolerate failure so a broken measurement never fails the lane. The
+    exemption is limited to steps that invoke the telemetry script or upload
+    its artefact, which a proof step never does.
     """
     job = _kani_job(workflow)
     gated = [key for key in ("if", "continue-on-error") if key in job]
@@ -153,18 +179,18 @@ def test_the_kani_job_cannot_be_skipped(workflow: dict[str, object]) -> None:
     tolerant = [
         step.get("name")
         for step in _steps(workflow)
-        if step.get("continue-on-error") is not None
+        if step.get("continue-on-error") is not None and not _is_telemetry_step(step)
     ]
     assert not tolerant, (
-        "no step of the Kani gate may set continue-on-error; a failed proof "
-        f"must fail the job. Found {tolerant!r}"
+        "no proof step of the Kani gate may set continue-on-error; a failed "
+        f"proof must fail the job. Found {tolerant!r}"
     )
     steps = _steps(workflow)
     # `always()` is allowed only on the disk reading that closes the job, so a
-    # failed suite still records its headroom. Anywhere else it could run a
-    # step after an earlier failure or during cancellation. Identifying the
-    # step by position rather than by accepting any `always()` is what keeps
-    # checkout from acquiring one unnoticed.
+    # failed suite still records its headroom, and on telemetry steps. Anywhere
+    # else it could run a step after an earlier failure or during cancellation.
+    # Identifying the step by position rather than by accepting any `always()`
+    # is what keeps checkout from acquiring one unnoticed.
     closing = len(steps) - 1
     assert closing >= 0 and steps[closing].get("run") == "df -h .", (
         "the job must end with the disk reading, got "
@@ -174,11 +200,33 @@ def test_the_kani_job_cannot_be_skipped(workflow: dict[str, object]) -> None:
         (step.get("name"), step.get("if"))
         for index, step in enumerate(steps)
         if "if" in step
+        and not _is_telemetry_step(step)
         and (_normalised(step.get("if")) != "always()" or index != closing)
     ]
     assert not conditional, (
         "no setup, install or verification step may be conditional; the disk "
-        f"reading closing the job is the only exception. Found {conditional!r}"
+        "reading closing the job and the telemetry steps are the only "
+        f"exceptions. Found {conditional!r}"
+    )
+
+
+def test_the_proof_step_stays_intolerant(workflow: dict[str, object]) -> None:
+    """The telemetry exemption must never cover the command that proves.
+
+    `_is_telemetry_step` is what widens the tolerance rule. This test pins
+    the one step it must never match, so a future rename that makes the proof
+    step look like telemetry fails here rather than silently weakening the
+    required gate.
+    """
+    proof = [step for step in _steps(workflow) if step.get("run") == "make kani"]
+    assert len(proof) == 1, f"expected one 'make kani' step, got {proof!r}"
+    step = proof[0]
+    assert "continue-on-error" not in step, (
+        "the Kani proof step must not tolerate failure"
+    )
+    assert "if" not in step, "the Kani proof step must run unconditionally"
+    assert not _is_telemetry_step(step), (
+        "the telemetry exemption must not match the proof step"
     )
 
 

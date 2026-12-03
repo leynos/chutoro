@@ -64,6 +64,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      # The build lane's shape is argued from disk headroom, so this writer
+      # records its own readings before the build and after the reclaim.
+      - name: Record telemetry disk baseline
+        continue-on-error: true
+        timeout-minutes: 2
+        run: scripts/ci-telemetry.sh disk start
       - name: Setup Rust
         uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
@@ -102,6 +108,7 @@ jobs:
       # Starts the server against SCCACHE_DIR and resets the counters, so
       # the statistics below describe this run alone.
       - name: Reset compiler-cache counters
+        id: sccache-reset
         run: sccache --zero-stats
       # The three steps below exist only to fill the cache. This job is the
       # sole writer of a key that ci.yml's build-test reads, and build-test
@@ -200,6 +207,13 @@ jobs:
             sccache --show-stats
             printf '```\n'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # The raw counters are captured while the server is still running: the
+      # reclaim below stops it before the cache save.
+      - name: Record telemetry cache statistics
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: scripts/ci-telemetry.sh sccache-stats
       # Whether the credential exists, without putting it in any step's
       # `env`. The expression is evaluated before the shell runs, so the
       # command writes a literal `true` or `false` and holds no conditional.
@@ -259,3 +273,40 @@ jobs:
           path: ${{ github.workspace }}/.sccache
           key: >-
             sccache-build-test-v1-${{ runner.os }}-${{ runner.arch }}-${{ runner.environment }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ steps.sccache-key.outputs.date }}
+      - name: Record telemetry disk headroom
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: scripts/ci-telemetry.sh disk end
+      - name: Finalize lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TELEMETRY_WORKFLOW: coverage-main.yml
+          TELEMETRY_JOB: coverage-upload
+          TELEMETRY_MATRIX_AXIS: none
+          TELEMETRY_MATRIX_VALUE: none
+          TELEMETRY_EVENT_NAME: ${{ github.event_name }}
+          TELEMETRY_PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          TELEMETRY_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          TELEMETRY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TELEMETRY_RUN_ID: ${{ github.run_id }}
+          TELEMETRY_RUN_ATTEMPT: ${{ github.run_attempt }}
+          TELEMETRY_CACHE_KIND: sccache
+          TELEMETRY_CACHE_RESTORE_OUTCOME: ${{ steps.sccache-restore.outcome }}
+          TELEMETRY_CACHE_HIT: ${{ steps.sccache-restore.outputs.cache-hit }}
+          TELEMETRY_CACHE_MATCHED_KEY: ${{ steps.sccache-restore.outputs.cache-matched-key }}
+          TELEMETRY_CACHE_PRIMARY_KEY: ${{ steps.sccache-restore.outputs.cache-primary-key }}
+          TELEMETRY_CACHE_RESET_OUTCOME: ${{ steps.sccache-reset.outcome }}
+        run: scripts/ci-telemetry.sh finalize
+      - name: Upload lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-telemetry-coverage-upload-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry
+          if-no-files-found: ignore
+          retention-days: 7

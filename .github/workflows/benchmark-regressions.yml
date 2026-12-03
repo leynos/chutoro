@@ -68,6 +68,33 @@ jobs:
         id: bench-matrix
         run: |
           echo 'bench_matrix=["hnsw","hnsw_ef_sweep","edge_harvest","mst","extraction"]' >> "$GITHUB_OUTPUT"
+      - name: Finalize lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TELEMETRY_WORKFLOW: benchmark-regressions.yml
+          TELEMETRY_JOB: benchmark-policy
+          TELEMETRY_MATRIX_AXIS: none
+          TELEMETRY_MATRIX_VALUE: none
+          TELEMETRY_EVENT_NAME: ${{ github.event_name }}
+          TELEMETRY_PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          TELEMETRY_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          TELEMETRY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TELEMETRY_RUN_ID: ${{ github.run_id }}
+          TELEMETRY_RUN_ATTEMPT: ${{ github.run_attempt }}
+          TELEMETRY_CACHE_KIND: none
+        run: scripts/ci-telemetry.sh finalize
+      - name: Upload lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-telemetry-benchmark-policy-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry
+          if-no-files-found: ignore
+          retention-days: 7
 
   benchmark-smoke:
     needs: benchmark-policy
@@ -125,6 +152,33 @@ jobs:
           path: |
             /tmp/bench-smoke-${{ matrix.bench }}.log
             ${{ matrix.bench == 'hnsw' && '/tmp/bench-smoke-hnsw-exact.log' || '' }}
+      - name: Finalize lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TELEMETRY_WORKFLOW: benchmark-regressions.yml
+          TELEMETRY_JOB: benchmark-smoke
+          TELEMETRY_MATRIX_AXIS: bench
+          TELEMETRY_MATRIX_VALUE: ${{ matrix.bench }}
+          TELEMETRY_EVENT_NAME: ${{ github.event_name }}
+          TELEMETRY_PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          TELEMETRY_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          TELEMETRY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TELEMETRY_RUN_ID: ${{ github.run_id }}
+          TELEMETRY_RUN_ATTEMPT: ${{ github.run_attempt }}
+          TELEMETRY_CACHE_KIND: none
+        run: scripts/ci-telemetry.sh finalize
+      - name: Upload lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-telemetry-benchmark-smoke-${{ matrix.bench }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry
+          if-no-files-found: ignore
+          retention-days: 7
 
   benchmark-baseline-compare:
     needs: benchmark-policy
