@@ -342,26 +342,16 @@ fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder
 }
 
 #[rstest]
-fn snapshot_debug_reports_version_and_label_count(session_builder: ChutoroBuilder) {
+fn debug_output_pins_the_published_version_and_label_count(session_builder: ChutoroBuilder) {
     let (mut session, _) =
         make_session(session_builder.with_min_cluster_size(2), 4).expect("the session must build");
     session.append(&[0, 1, 2, 3]).expect("append must succeed");
     session.refresh().expect("refresh must publish");
+    let reader = session.snapshot_reader();
 
-    let rendered = format!("{:?}", session.snapshot());
     assert_eq!(
-        rendered,
+        format!("{:?}", session.snapshot()),
         "ClusteringSnapshot { version: 1, label_count: 4 }"
     );
-}
-
-#[rstest]
-fn reader_debug_reports_the_current_version(session_builder: ChutoroBuilder) {
-    let (mut session, _) =
-        make_session(session_builder.with_min_cluster_size(2), 4).expect("the session must build");
-    session.append(&[0, 1, 2, 3]).expect("append must succeed");
-    session.refresh().expect("refresh must publish");
-
-    let rendered = format!("{:?}", session.snapshot_reader());
-    assert_eq!(rendered, "SnapshotReader { version: 1 }");
+    assert_eq!(format!("{reader:?}"), "SnapshotReader { version: 1 }");
 }
