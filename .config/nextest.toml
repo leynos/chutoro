@@ -20,16 +20,27 @@ command = "cargo fetch --locked"
 # which `make test` runs first. This script only covers a direct `cargo nextest
 # run`: it delegates to that target, with no `terminate-after`, unless `make
 # test` has already done the work (it sets `NESTED_BUILDS_PREPARED`).
-[scripts.setup.prepare-nested-builds]
-command = ["sh", "-c", "[ -n \"$NESTED_BUILDS_PREPARED\" ] || exec make prepare-nested-builds"]
+# Each group has its own script, so a filtered run prepares only what it starts. A run
+# that reaches nextest without `make test` (the coverage lanes) still pays for the
+# delegated warm-up inside nextest's `global-timeout`: that remaining limit is
+# the price of keeping direct runs working, and `make test` is not exposed to it.
+[scripts.setup.prepare-benches-build]
+command = ["sh", "-c", "[ -n \"$NESTED_BUILDS_PREPARED\" ] || exec make prepare-benches-build NESTED_WARMUP_INHERIT=1"]
+
+[scripts.setup.prepare-compile-contracts]
+command = ["sh", "-c", "[ -n \"$NESTED_BUILDS_PREPARED\" ] || exec make prepare-compile-contracts NESTED_WARMUP_INHERIT=1"]
 
 [[profile.default.scripts]]
 filter = "all()"
 setup = "fetch-locked"
 
 [[profile.default.scripts]]
-filter = "binary(benchmark_smoke) | package(chutoro-compile-contracts)"
-setup = "prepare-nested-builds"
+filter = "binary(benchmark_smoke)"
+setup = "prepare-benches-build"
+
+[[profile.default.scripts]]
+filter = "package(chutoro-compile-contracts)"
+setup = "prepare-compile-contracts"
 
 # The `ci` profile inherits these rules from `default`; nextest applies a
 # profile's scripts to every profile that inherits it, so none are repeated.

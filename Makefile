@@ -171,11 +171,24 @@ clean: ## Remove build artefacts
 # and serially, with all features (as `make test` does) and then with the
 # default features (so a direct run without `--all-features` finds its
 # feature-negative fixtures built). A failing warm-up fails with its own error.
-prepare-nested-builds: ## Warm the nested builds the benchmark smoke and compile-contract tests start
+# The build flags the warm-up uses. `make test` adds the gate's flags to any
+# inherited `RUSTFLAGS`; a setup script that delegates here for a direct or
+# coverage run passes `NESTED_WARMUP_INHERIT=1`, so the warm-up builds under
+# exactly the flags the caller's nextest run will use and the timed tests reuse
+# its artefacts.
+WARMUP_RUSTFLAGS = $(if $(NESTED_WARMUP_INHERIT),$${RUSTFLAGS-},$${RUSTFLAGS:+$$RUSTFLAGS }-D warnings $(STANDARD_RUSTFLAGS))
+
+.PHONY: prepare-benches-build prepare-compile-contracts
+prepare-benches-build: ## Warm the nested release build the benchmark smoke test starts
 	$(CARGO) fetch --locked --target "$${CARGO_BUILD_TARGET:-host-tuple}"
-	RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }-D warnings $(STANDARD_RUSTFLAGS)" $(CARGO) bench --offline --locked -p chutoro-benches --benches --no-run $(BUILD_JOBS)
-	RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }-D warnings $(STANDARD_RUSTFLAGS)" $(CARGO) test --offline --locked --all-features --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
-	RUSTFLAGS="$${RUSTFLAGS:+$$RUSTFLAGS }-D warnings $(STANDARD_RUSTFLAGS)" $(CARGO) test --offline --locked --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
+	RUSTFLAGS="$(WARMUP_RUSTFLAGS)" $(CARGO) bench --offline --locked -p chutoro-benches --benches --no-run $(BUILD_JOBS)
+
+prepare-compile-contracts: ## Warm the nested builds the compile-contract tests start
+	$(CARGO) fetch --locked --target "$${CARGO_BUILD_TARGET:-host-tuple}"
+	RUSTFLAGS="$(WARMUP_RUSTFLAGS)" $(CARGO) test --offline --locked --all-features --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
+	RUSTFLAGS="$(WARMUP_RUSTFLAGS)" $(CARGO) test --offline --locked --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
+
+prepare-nested-builds: prepare-benches-build prepare-compile-contracts ## Warm every nested build the tests start
 
 test: prepare-nested-builds ## Run tests with warnings treated as errors
 	$(CARGO) fetch --locked --target "$${CARGO_BUILD_TARGET:-host-tuple}"
