@@ -51,6 +51,15 @@ fn a_multi_axis_matrix_job_name_is_accepted() {
 }
 
 #[test]
+fn an_overlong_matrix_job_name_is_rejected() {
+    let matrix = vec!["a"; 100].join(", ");
+    let name = format!("property-tests-pr ({matrix})");
+    let page =
+        format!(r#"{{"jobs":[{{"id":1,"name":"{name}","status":"completed","run_attempt":1}}]}}"#);
+    assert_eq!(parse_jobs_pages(&page), Err(RestError::InvalidJob("name")));
+}
+
+#[test]
 fn an_oversized_label_list_is_rejected() {
     let labels = (0..17)
         .map(|n| format!("\"l{n}\""))

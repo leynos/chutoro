@@ -321,6 +321,9 @@ fn is_token(value: &str) -> bool {
 
 /// Report whether `value` is a job name with an expanded matrix value.
 fn is_matrix_name(value: &str) -> bool {
+    if value.chars().count() > MAX_FIELD_CHARS {
+        return false;
+    }
     let Some((job, rest)) = value.split_once(" (") else {
         return false;
     };

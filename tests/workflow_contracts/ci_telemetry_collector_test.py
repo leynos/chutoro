@@ -103,6 +103,7 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "github.event.workflow_run.run_attempt" in source_environment
     assert "/attempts/$attempt" in collect_scripts
     assert "/attempts/$attempt/jobs" in collect_scripts
+    assert "ENFORCE_SINCE" in collect_scripts
     assert "runs/$run_id/$attempt.jsonl" in collect_scripts
     assert "health/latest.json" in publish_scripts
     assert "-name '*-*.json'" in publish_scripts
@@ -110,9 +111,11 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "missing.txt" in publish_scripts
     assert "reconciliation.txt" in publish_scripts
     assert "PRUNE" in publish_scripts
-    assert "comm -23" in publish_scripts
+    assert "merge_records" in publish_scripts
+    assert "health --records" in publish_scripts
     assert "completed-with-record" in publish_scripts
     assert "180 days" in publish_scripts
+    assert "ci-telemetry-binary" in COLLECTOR_PATH.read_text(encoding="utf-8")
     publish_condition = str(job(COLLECTOR_NAME, "publish").get("if", ""))
     assert "prune" in publish_condition, (
         "publishing must still run for a reconciliation with no new runs, so "

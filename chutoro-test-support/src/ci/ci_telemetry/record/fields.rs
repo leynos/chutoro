@@ -161,7 +161,7 @@ pub(super) fn validate_cache(
     match kind {
         CacheKind::None => validate_no_cache(restore, reset, sccache),
         CacheKind::Archive => validate_archive_cache(restore, reset, sccache),
-        CacheKind::Sccache => validate_sccache_cache(restore, sccache),
+        CacheKind::Sccache => validate_sccache_cache(restore, reset, sccache),
     }
 }
 
@@ -214,12 +214,18 @@ fn validate_archive_cache(
 /// Validate a lane that restores an sccache compiler cache.
 fn validate_sccache_cache(
     restore: CacheRestore,
+    reset: CacheReset,
     sccache: SccacheStatus,
 ) -> Result<(), RecordError> {
     validate_restore_evidence(
         restore,
         "an sccache lane carries restore and sccache evidence",
     )?;
+    if reset != CacheReset::Success {
+        return Err(RecordError::Inconsistent(
+            "an sccache lane must reset its counters before reporting",
+        ));
+    }
     if sccache == SccacheStatus::NotApplicable {
         return Err(RecordError::Inconsistent(
             "an sccache lane carries restore and sccache evidence",

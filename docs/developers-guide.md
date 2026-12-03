@@ -505,7 +505,9 @@ started lane that finished with a verdict must produce a valid record. Every
 collection enforces that rule: the completion event fails its own workflow run
 immediately, and the scheduled reconciliation fails when any run in its window
 did not report. A rerun of an older run is enforced through its completion
-event, so the original creation time does not hide it.
+event, so the original creation time does not hide it. A run created before
+`ENFORCE_SINCE` is collected but not enforced, so the rollout gap cannot look
+like telemetry loss.
 
 #### The collector
 
@@ -578,9 +580,10 @@ hit rate rather than a misleading zero.
 - The `ci-telemetry` branch keeps 180 days of run attempts. Scheduled
   reconciliation prunes older attempt and health files during publication, and
   the series reader caps a checkout at 16,384 files as a safety bound. A
-  re-collection that would lose a valid lane keeps the published record, so a
-  transient or expired artefact download cannot remove earlier evidence; a
-  re-collection that adds evidence without losing a valid lane replaces it.
+  re-collection that would lose a valid lane merges the recovered lanes into
+  the published record and recomputes health from the merge, so a transient or
+  expired artefact download cannot remove earlier evidence; a re-collection
+  that contains all existing evidence replaces the record whole.
 - The lane record reports the runner environment the job observed. REST
   requested labels remain the authority for what the lane asked for, and both
   are published so a disagreement is visible.

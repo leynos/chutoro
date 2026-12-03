@@ -78,6 +78,15 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Build the collector
         run: cargo build --locked -p chutoro-test-support --bin ci_telemetry
+      - name: Upload the collector binary
+        # The publish job merges recovered records and recomputes health with
+        # the same binary rather than reimplementing the schema in shell.
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-telemetry-binary
+          path: target/debug/ci_telemetry
+          if-no-files-found: error
+          retention-days: 1
       - name: Select source runs
         id: source
         env:
@@ -169,13 +178,24 @@ jobs:
                 --output "$out/runs/$run_id/$attempt.jsonl" \
                 --health "$out/health/$run_id-$attempt.json" \
                 | tee -a "$GITHUB_STEP_SUMMARY"
-              "$bin" missing --records "$out/runs/$run_id/$attempt.jsonl" \
-                >> "$out/missing.txt" || true
-              if "$bin" health --fail-on-missing \
-                --records "$out/runs/$run_id/$attempt.jsonl" >/dev/null; then
-                ok=true
+              created="$(sed -n 's/.*"created_at":"\([^"]*\)".*/\1/p' \
+                "$attempt_input/run.json" | head -n 1)"
+              if [[ -n "$created" && "$created" < "$ENFORCE_SINCE" ]]; then
+                enforce=false
               else
-                ok=false
+                enforce=true
+              fi
+              if [[ "$enforce" == "true" ]]; then
+                "$bin" missing --records "$out/runs/$run_id/$attempt.jsonl" \
+                  >> "$out/missing.txt" || true
+                if "$bin" health --fail-on-missing \
+                  --records "$out/runs/$run_id/$attempt.jsonl" >/dev/null; then
+                  ok=true
+                else
+                  ok=false
+                fi
+              else
+                ok=true
               fi
               printf '%s\t%s\t%s\n' "$run_id" "$attempt" "$ok" \
                 >> "$out/reconciliation.txt"
@@ -220,48 +240,80 @@ jobs:
         with:
           name: ci-telemetry-collected
           path: ${{ runner.temp }}/ci-telemetry-collected
+      - name: Download the collector binary
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-telemetry-binary
+          path: ${{ runner.temp }}/ci-telemetry-bin
       - name: Publish to the telemetry branch
         env:
           PRUNE: ${{ needs.collect.outputs.prune }}
           COLLECTED: ${{ runner.temp }}/ci-telemetry-collected
+          BIN: ${{ runner.temp }}/ci-telemetry-bin/ci_telemetry
         run: |
           set -euo pipefail
+          chmod +x "$BIN"
           branch="ci-telemetry"
           worktree="$RUNNER_TEMP/ci-telemetry-branch"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          should_publish_record() {
+          valid_lanes() {
+            jq -r 'select(.state == "completed-with-record")
+              | "\(.workflow)|\(.job)|\(.matrix_axis)|\(.matrix_value)"' "$1" |
+              sort -u
+          }
+          record_is_superset() {
             local new_file="$1" existing="$2" lost
             if [[ ! -f "$existing" ]]; then
               return 0
             fi
-            lost="$(comm -23 \
-              <(jq -r 'select(.state == "completed-with-record")
-                | "\(.workflow)|\(.job)|\(.matrix_value)"' "$existing" | sort -u) \
-              <(jq -r 'select(.state == "completed-with-record")
-                | "\(.workflow)|\(.job)|\(.matrix_value)"' "$new_file" | sort -u))"
+            lost="$(comm -23 <(valid_lanes "$existing") <(valid_lanes "$new_file"))"
             [[ -z "$lost" ]]
+          }
+          merge_records() {
+            local existing="$1" new_file="$2" merged="$3"
+            jq -n -c --slurpfile old "$existing" --slurpfile new "$new_file" '
+              def lane: .workflow + "|" + .job + "|" + .matrix_axis + "|" + .matrix_value;
+              ($old | map({key: lane, value: .}) | from_entries) as $old_map
+              | ($new | map({key: lane, value: .}) | from_entries) as $new_map
+              | (($old_map | keys_unsorted) + ($new_map | keys_unsorted) | unique) as $keys
+              | $keys[] as $key
+              | if ($new_map[$key] != null
+                     and ($new_map[$key].state == "completed-with-record"
+                          or $old_map[$key] == null
+                          or $old_map[$key].state != "completed-with-record"))
+                then $new_map[$key]
+                else $old_map[$key]
+                end
+            ' > "$merged"
           }
           publish_records() {
             local new_root="$1" work_root="$2"
-            local new_file rel existing name run attempt
+            local new_file rel existing name run attempt health merged
             for new_file in "$new_root"/runs/*/*.jsonl; do
               [[ -e "$new_file" ]] || continue
               rel="${new_file#"$new_root"/}"
               existing="$work_root/$rel"
-              if ! should_publish_record "$new_file" "$existing"; then
-                echo "ci-telemetry: keeping the more complete record at $rel" >&2
+              name="$(basename "$rel")"
+              attempt="${name%.jsonl}"
+              run="$(basename "$(dirname "$rel")")"
+              health="$work_root/health/$run-$attempt.json"
+              if [[ -f "$existing" ]] &&
+                ! record_is_superset "$new_file" "$existing"; then
+                merged="$existing.merged"
+                merge_records "$existing" "$new_file" "$merged" || return 1
+                mv "$merged" "$existing" || return 1
+                mkdir -p "$work_root/health" || return 1
+                "$BIN" health --records "$existing" --output "$health" >/dev/null ||
+                  return 1
+                echo "ci-telemetry: merged recovered lanes into $rel" >&2
                 continue
               fi
               mkdir -p "$(dirname "$work_root/$rel")" || return 1
               cp "$new_file" "$work_root/$rel" || return 1
-              name="$(basename "$rel")"
-              attempt="${name%.jsonl}"
-              run="$(basename "$(dirname "$rel")")"
               if [[ -f "$new_root/health/$run-$attempt.json" ]]; then
                 mkdir -p "$work_root/health" || return 1
-                cp "$new_root/health/$run-$attempt.json" \
-                  "$work_root/health/$run-$attempt.json" || return 1
+                cp "$new_root/health/$run-$attempt.json" "$health" || return 1
               fi
             done
           }

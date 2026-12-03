@@ -115,6 +115,18 @@ fn a_lane_without_a_cache_cannot_report_one() {
 }
 
 #[test]
+fn an_sccache_record_must_reset_its_counters() {
+    let cache = "cache_kind=sccache\ncache_restore=prefix-hit\n\
+                 cache_reset=skipped\nsccache_status=ok";
+    assert_eq!(
+        LaneRecord::parse(&record(cache)),
+        Err(RecordError::Inconsistent(
+            "an sccache lane must reset its counters before reporting"
+        ))
+    );
+}
+
+#[test]
 fn an_sccache_record_parses() {
     let cache = "cache_kind=sccache\ncache_restore=prefix-hit\n\
                      cache_reset=success\nsccache_status=ok";

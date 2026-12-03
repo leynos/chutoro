@@ -119,7 +119,7 @@ def test_each_paid_lane_finalizes_and_uploads_telemetry(
         f"{workflow_file}:{job_name} telemetry must not fail the lane"
     )
     timeout = finalizer.get("timeout-minutes")
-    assert isinstance(timeout, int) and 0 < timeout <= 5, (
+    assert isinstance(timeout, int) and 0 < timeout <= 2, (
         f"{workflow_file}:{job_name} telemetry timeout must be small, got "
         f"{timeout!r}"
     )
