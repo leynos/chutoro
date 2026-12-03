@@ -131,7 +131,7 @@ impl Health {
         write!(
             out,
             "Run {}/{} attempt {}: {} of {} lane instances recorded, {} missing, {} invalid, {} skipped.\n\n",
-            self.workflow_name,
+            markdown_cell(&self.workflow_name),
             self.run_id,
             self.run_attempt,
             self.recorded,
@@ -149,10 +149,10 @@ impl Health {
             writeln!(
                 out,
                 "| `{}` | `{}` | `{}` | `{}` | {} | {} | {} | {} | {} |",
-                lane.job,
-                lane.matrix_value,
+                markdown_cell(&lane.job),
+                markdown_cell(&lane.matrix_value),
                 lane.state.as_str(),
-                lane.conclusion,
+                markdown_cell(&lane.conclusion),
                 option_text(lane.queue_wait_seconds),
                 option_text(lane.duration_seconds),
                 lane.cache_restore.map_or("-", CacheRestore::as_str),
@@ -208,13 +208,29 @@ fn option_text(value: Option<u64>) -> String {
     value.map_or_else(|| "-".to_owned(), |number| number.to_string())
 }
 
+/// Escape one Markdown table cell, so a published value cannot add a column
+/// or a row.
+fn markdown_cell(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '\\' => escaped.push_str("\\\\"),
+            '|' => escaped.push_str("\\|"),
+            '`' => escaped.push('\''),
+            '\n' | '\r' | '\t' => escaped.push(' '),
+            other => escaped.push(other),
+        }
+    }
+    escaped
+}
+
 /// Render the disk checkpoints as one table cell.
 fn disk_text(disk: &BTreeMap<String, u64>) -> String {
     if disk.is_empty() {
         return "-".to_owned();
     }
     disk.iter()
-        .map(|(label, available)| format!("{label}:{available}"))
+        .map(|(label, available)| format!("{}:{available}", markdown_cell(label)))
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -225,6 +241,7 @@ mod tests {
 
     use super::*;
     use crate::ci::ci_telemetry::observation::LaneIdentity;
+    use crate::ci::ci_telemetry::record::DiskReading;
     use crate::ci::ci_telemetry::rest::Run;
 
     fn run() -> Run {
@@ -309,6 +326,24 @@ mod tests {
         let health = Health::from_observations(Some(("ci.yml", "CI", 9, 1)), &[]);
         assert!(!health.ok);
         assert_eq!(health.expected, 0);
+    }
+
+    #[test]
+    fn the_markdown_escapes_table_delimiters() {
+        let mut hostile = observation(RecordState::CompletedWithRecord);
+        hostile.matrix_value = "linux|extra".to_owned();
+        hostile.conclusion = "success\n| forged".to_owned();
+        hostile.disk.insert(
+            "lab|el".to_owned(),
+            DiskReading {
+                total_bytes: 10,
+                available_bytes: 7,
+            },
+        );
+        let markdown = Health::from_observations(None, &[hostile]).markdown();
+        assert!(markdown.contains("linux\\|extra"));
+        assert!(markdown.contains("success \\| forged"));
+        assert!(markdown.contains("lab\\|el:7"));
     }
 
     #[test]

@@ -65,6 +65,17 @@ fn hidden_directories_are_not_walked() {
 }
 
 #[test]
+fn the_artefact_walk_rejects_an_exhausted_entry_budget() {
+    let directory = tempdir().expect("temp dir");
+    fs::write(directory.path().join("stray.txt"), "x").expect("write");
+    let mut visited = MAX_ARTEFACT_ENTRIES;
+    let mut candidates = Vec::new();
+    let error = collect_record_dirs(directory.path(), 0, &mut visited, &mut candidates)
+        .expect_err("the entry budget must fail");
+    assert!(error.to_string().contains("entry bound"));
+}
+
+#[test]
 fn the_series_walk_rejects_an_exhausted_entry_budget() {
     let directory = tempdir().expect("temp dir");
     fs::write(directory.path().join("run.jsonl"), "{}\n").expect("write");

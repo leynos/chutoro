@@ -5,7 +5,7 @@
 //! unknown name before it reaches a filesystem call.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 
 use crate::error::CliError;
 
@@ -207,6 +207,53 @@ fn validate_value(value: &str) -> Result<(), CliError> {
     Ok(())
 }
 
+/// Report whether the arguments ask for the usage line in a position where
+/// the grammar allows it.
+///
+/// A standalone `--help` or `-h`, or one where an option name would appear,
+/// is a request. The same text in an option-value position belongs to that
+/// option, so `--output -h` names an output file rather than showing help.
+#[must_use]
+pub fn is_help_request(arguments: &[OsString]) -> bool {
+    let mut remaining = arguments.iter();
+    match remaining.next() {
+        None => false,
+        Some(first) if is_help_token(first) => true,
+        Some(_) => help_after_command(remaining),
+    }
+}
+
+/// Walk the tokens after the command, recognising help only where an option
+/// name may appear.
+fn help_after_command<'a>(mut remaining: impl Iterator<Item = &'a OsString>) -> bool {
+    while let Some(token) = remaining.next() {
+        if is_help_token(token) {
+            return true;
+        }
+        // The next token is this option's value, even when it looks like help.
+        if takes_value(token) && remaining.next().is_none() {
+            return false;
+        }
+    }
+    false
+}
+
+/// Report whether one token is an option that consumes the next token.
+fn takes_value(token: &OsStr) -> bool {
+    token
+        .to_str()
+        .and_then(|text| text.strip_prefix("--"))
+        .and_then(OptionName::parse)
+        .is_some_and(|name| name != OptionName::FailOnMissing)
+}
+
+/// Report whether one argument is a help flag.
+fn is_help_token(value: &OsStr) -> bool {
+    value
+        .to_str()
+        .is_some_and(|text| text == "--help" || text == "-h")
+}
+
 /// Insert one option, rejecting a duplicate and an excessive count.
 fn insert(
     options: &mut BTreeMap<OptionName, String>,
@@ -284,6 +331,37 @@ mod tests {
             parse(&["series", "--dir"]),
             Err(CliError::Usage(_))
         ));
+    }
+
+    #[test]
+    fn help_is_only_a_request_in_an_option_position() {
+        let arguments = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
+        assert!(is_help_request(&arguments(&["--help"])));
+        assert!(is_help_request(&arguments(&["normalize", "--help"])));
+        assert!(!is_help_request(&arguments(&[
+            "health",
+            "--records",
+            "records.jsonl",
+            "--output",
+            "-h",
+            "--fail-on-missing",
+        ])));
+        assert!(!is_help_request(&arguments(&["health", "--records", "-h"])));
+    }
+
+    #[test]
+    fn a_help_like_value_belongs_to_its_option() {
+        let args = parse(&[
+            "health",
+            "--records",
+            "records.jsonl",
+            "--output",
+            "-h",
+            "--fail-on-missing",
+        ])
+        .expect("must parse");
+        assert_eq!(args.option(OptionName::Output), Some("-h"));
+        assert!(args.flag(OptionName::FailOnMissing));
     }
 
     #[test]

@@ -37,12 +37,7 @@ fn main() -> ExitCode {
 /// Parse the invocation and dispatch it.
 fn run() -> Result<u8, error::CliError> {
     let arguments: Vec<OsString> = std::env::args_os().skip(1).collect();
-    let wants_help = arguments.iter().any(|argument| {
-        argument
-            .to_str()
-            .is_some_and(|value| value == "--help" || value == "-h")
-    });
-    if wants_help {
+    if args::is_help_request(&arguments) {
         let mut stdout = std::io::stdout().lock();
         writeln!(stdout, "{}", args::USAGE).unwrap_or(());
         return Ok(0);

@@ -43,6 +43,12 @@ pub const MAX_OBSERVATION_LINES: usize = 4096;
 /// traversal budget without contributing a record.
 pub const MAX_ARTEFACT_DIRS: usize = 512;
 
+/// Largest number of directory entries the artefact walk visits.
+///
+/// Unrelated files consume this budget too, so a directory holding many
+/// non-telemetry files cannot make the walk unbounded.
+pub const MAX_ARTEFACT_ENTRIES: usize = 4096;
+
 /// Read one regular file completely, rejecting one over `limit`.
 ///
 /// # Errors
@@ -120,7 +126,8 @@ pub fn read_artefacts(directory: &Path) -> Result<Vec<Artefact>, CliError> {
         return Err(CliError::Input("the artefact path is not a directory"));
     }
     let mut candidates = vec![directory.to_path_buf()];
-    collect_record_dirs(directory, 0, &mut candidates)?;
+    let mut visited = 0usize;
+    collect_record_dirs(directory, 0, &mut visited, &mut candidates)?;
 
     let mut artefacts = Vec::new();
     for candidate in candidates {
@@ -213,9 +220,11 @@ pub fn append_github_output(env: &dyn Env, pairs: &[(&str, String)]) -> Result<(
 /// artefact root, and `gh run download` then adds one directory per artefact,
 /// so a record sits one level down. Two levels tolerate a workflow that
 /// uploads the parent directory without opening the walk to arbitrary depth.
+/// A shared entry budget counts every entry, including files the walk ignores.
 fn collect_record_dirs(
     directory: &Path,
     depth: usize,
+    visited: &mut usize,
     candidates: &mut Vec<PathBuf>,
 ) -> Result<(), CliError> {
     if depth >= 2 {
@@ -224,6 +233,10 @@ fn collect_record_dirs(
     let entries = std::fs::read_dir(directory).map_err(|error| read_error(directory, error))?;
     for raw_entry in entries {
         let entry = raw_entry.map_err(|error| read_error(directory, error))?;
+        *visited = visited.saturating_add(1);
+        if *visited > MAX_ARTEFACT_ENTRIES {
+            return Err(CliError::Input("the artefact walk exceeds its entry bound"));
+        }
         let file_type = entry
             .file_type()
             .map_err(|error| read_error(directory, error))?;
@@ -235,7 +248,7 @@ fn collect_record_dirs(
         if candidates.len() > MAX_ARTEFACT_DIRS {
             return Err(CliError::Input("the artefact walk exceeds its bound"));
         }
-        collect_record_dirs(&path, depth.saturating_add(1), candidates)?;
+        collect_record_dirs(&path, depth.saturating_add(1), visited, candidates)?;
     }
     Ok(())
 }
