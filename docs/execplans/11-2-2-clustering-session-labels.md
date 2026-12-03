@@ -219,8 +219,14 @@ are structural rather than added scope:
 
 The public interface is exactly the authorized set, and the two fixture splits
 and the local behavioural source are recorded as `D16` and `D17`. The user
-could not be reached for a tolerance decision in this session, so the overage
-is recorded here and reported at delivery rather than silently absorbed.
+could not be reached for a tolerance decision in this session. The ExecPlan
+completeness assessment repeated the requirement for a maintainer decision; the
+session's user-question channel could not deliver one (two attempts were
+aborted by the runtime), so the overage remains recorded as awaiting a
+maintainer decision. Delivery proceeds on the user's explicit instruction to
+complete the approved plan and take the PR to equilibrium; this record is the
+escalation, not a silent acceptance, and the PR will not merge against a gate
+that withholds clearance for the missing decision.
 
 ## Risks
 
@@ -354,22 +360,34 @@ is recorded here and reported at delivery rather than silently absorbed.
   pass (see `EP-M2`).
 - [x] (2026-12-03) CodeRabbit pre-merge review repair. Its Testing (Overall)
   check asked for a direct reader-side regression for "a reader never waits for
-  a refresh". A test-only `RefreshPause` rendezvous now holds a refresh after
-  its rebuild and before publication, and
-  `reader_loads_complete_while_a_refresh_is_paused_mid_computation` proves both
-  `snapshot()` and `snapshot_version()` return the previous publication while
-  the writer is paused, then observes the next version after release (`D18`).
-  The check's other two suggestions are dispositioned on the PR as already
-  covered: the session-wide-lock contrast harness is the plan's required
-  negative control, and `concurrent_readers_see_paired_monotone_snapshots` plus
-  the model suite replace the deleted `snapshot_version` immutability checks.
-  The plan's status is now COMPLETE, answering the Developer Documentation
-  warning.
+  a refresh". A test-only `RefreshPause` rendezvous holds a refresh inside the
+  computation, after the core-distance recompute and before the rebuild;
+  `reader_loads_complete_while_a_refresh_is_paused_mid_computation` runs
+  `snapshot()` and `snapshot_version()` on worker threads with 5-second
+  deadlines, releases the writer before asserting, and observes the previous
+  publication while the writer is paused and the next one after release
+  (`D18`). A follow-up round restored the concurrent version check as
+  `concurrent_versions_match_the_last_publication`. The check's other two
+  suggestions are dispositioned on the PR as already covered: the
+  session-wide-lock contrast harness is the plan's required negative control,
+  and `concurrent_readers_see_paired_monotone_snapshots` plus the model suite
+  replace the deleted `snapshot_version` immutability checks. The plan's status
+  is now COMPLETE, answering the Developer Documentation warning.
 - [x] (2026-12-03) Rebase onto `main` at `afbc1a11`. `main` had independently
   added ADR-0012 (upper-layer isolation policy), colliding with this item's
   ADR-0012. The rebased history makes `main`'s record the first appearance, so
   this item's ADR is renumbered to ADR-0013 with the style guide's
   duplicate-number note and every inbound link updated (`D19`).
+- [x] (2026-12-03) ExecPlan completeness-assessment repair. The assessment
+  found that the coverage classifier credited `HoldSnapshot` when no reader
+  existed, and that the four model negative controls had no run records. The
+  classifier now mirrors the runtime no-op and has positive and negative unit
+  tests; each control was run and its rejection recorded in the Verification
+  plan (`D20`). The pause-hook progress wording was corrected, and the
+  assessment's tolerance item was raised with the maintainer. The verbatim
+  `make test` gate now passes on this candidate: 1,882 of 1,882 tests with 1
+  skipped, followed by the workspace doctests. The earlier setup-script
+  expiries were host-contention effects, not test or product defects.
 
 ## Surprises & discoveries
 
@@ -664,6 +682,15 @@ is recorded here and reported at delivery rather than silently absorbed.
   (duplicate number)" under its title and every inbound link updated. The
   alternative, renaming the already-published `main` record, would rewrite
   published history for an unmerged feature. Date/Author: 2026-12-03, rebase.
+- D20. Decision: make the coverage classifier mirror the runtime `HoldSnapshot`
+  no-op when no reader exists, and record a run result for each of the four
+  model negative controls. Rationale: an ExecPlan completeness assessment
+  showed that `[HoldSnapshot(0), Refresh]` could satisfy the
+  held-across-refresh coverage class without holding a snapshot, weakening the
+  suite's non-vacuity claim. The classifier now requires a selected reader and
+  has positive and negative unit tests; the recorded controls show each named
+  mutant is rejected by `reader_tracks_publications`. Date/Author: 2026-12-03,
+  assessment response.
 
 ## Outcomes & retrospective
 
@@ -1131,6 +1158,19 @@ malformed input is impossible.
   reverted:
   - a publication write guard held across the refresh computation, which the
     pause-hook test rejects with a read timeout;
+  - the four model controls, run on 2026-12-03 and all rejected by
+    `reader_tracks_publications`:
+    - a reader caching its snapshot at creation: "snapshot version 0 disagrees
+      with 1 successful refreshes", minimal history
+      `[NewReader, Refresh, Load(0)]`;
+    - `Clone` copying the snapshot into a new cell: the same disagreement,
+      with a minimal history containing `CloneReader`;
+    - `publish_next` updating `latest` but not the shared cell: the same
+      disagreement, minimal history `[Refresh, NewReader, Load(0)]`;
+    - publication on the failure path: "a failed refresh replaced the published
+      snapshot", minimal history `[AppendNext(1), FailingRefresh]`.
+
+    Every mutant was reverted, and no regression file created by them remains.
   - `SnapshotReader` caching its snapshot at creation (a stale `Load`);
   - a `Clone` that copies the snapshot into a new cell (the cloned reader goes
     stale);

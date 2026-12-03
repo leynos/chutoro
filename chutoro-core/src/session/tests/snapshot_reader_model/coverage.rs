@@ -51,7 +51,7 @@ impl ClassifierState {
             }),
             Op::CloneReader(index) => self.clone_reader(*index),
             Op::Load(index) => self.load(*index),
-            Op::HoldSnapshot(_) => self.held_since_refresh = true,
+            Op::HoldSnapshot(index) => self.hold(*index),
             Op::AppendNext(_) | Op::FailingRefresh | Op::SessionRead => {}
         }
     }
@@ -61,6 +61,16 @@ impl ClassifierState {
         self.refreshes = self.refreshes.saturating_add(1);
         if self.held_since_refresh {
             self.coverage.snapshot_held_across_refresh = true;
+        }
+    }
+
+    /// Records a retained snapshot when the selected reader exists.
+    ///
+    /// The runtime hold is a no-op when no reader has been created, so the
+    /// classifier must not credit a held-across-refresh class in that case.
+    fn hold(&mut self, index: usize) {
+        if self.select(index).is_some() {
+            self.held_since_refresh = true;
         }
     }
 
@@ -110,4 +120,36 @@ pub(super) fn classify(ops: &[Op]) -> Coverage {
         state.observe(op);
     }
     state.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for classifier branches that depend on reader existence.
+
+    use super::super::Op;
+    use super::classify;
+
+    #[test]
+    fn hold_without_a_reader_does_not_cover_held_across_refresh() {
+        let coverage = classify(&[Op::HoldSnapshot(0), Op::Refresh]);
+        assert!(!coverage.snapshot_held_across_refresh);
+    }
+
+    #[test]
+    fn hold_with_a_reader_covers_held_across_refresh() {
+        let coverage = classify(&[Op::NewReader, Op::HoldSnapshot(0), Op::Refresh]);
+        assert!(coverage.snapshot_held_across_refresh);
+    }
+
+    #[test]
+    fn clone_without_a_reader_creates_no_slot() {
+        let coverage = classify(&[Op::CloneReader(0), Op::Refresh, Op::Load(0)]);
+        assert!(!coverage.cloned_reader_observes_later_refresh);
+    }
+
+    #[test]
+    fn cloned_reader_loaded_after_a_refresh_is_covered() {
+        let coverage = classify(&[Op::NewReader, Op::CloneReader(0), Op::Refresh, Op::Load(1)]);
+        assert!(coverage.cloned_reader_observes_later_refresh);
+    }
 }
