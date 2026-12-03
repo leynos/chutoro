@@ -10,6 +10,8 @@ use std::sync::Arc;
 use crate::{CandidateEdge, CpuHnsw, DataSource, DataSourceError, MetricDescriptor};
 
 pub use config::{SessionConfig, SessionRefreshPolicy};
+pub use snapshot::ClusteringSnapshot;
+pub use snapshot_reader::SnapshotReader;
 
 /// A live clustering session for append-oriented incremental clustering.
 ///
@@ -22,16 +24,24 @@ pub use config::{SessionConfig, SessionRefreshPolicy};
 ///
 /// ## Concurrency model
 ///
-/// `append` and `refresh` require `&mut self`, giving the caller exclusive
-/// access while the session mutates the live index and its edge buffers.
-/// Read-only accessors remain available through shared references. `labels`
-/// returns an `Arc<Vec<usize>>` from the session's publication cell, so a
-/// published snapshot can be shared without blocking the writer, and a refresh
-/// swaps in a new `Arc` instead of mutating a published one.
-/// Concurrent read-only access through a shared `RwLock` guard is verified by
-/// the `concurrent_readers_observe_consistent_point_count` and
-/// `snapshot_version_is_immutable_under_concurrent_readers` tests in
-/// `session/tests/concurrency.rs`.
+/// `append` and `refresh` require `&mut self`, so exactly one writer mutates
+/// the live index and edge buffers. [`Self::snapshot_reader`] returns a
+/// cloneable [`SnapshotReader`] that does not borrow the session: clones can
+/// move to any number of threads while the writer keeps appending and
+/// refreshing.
+///
+/// A reader's [`SnapshotReader::snapshot`] call returns the version and labels
+/// of one publication as a single [`ClusteringSnapshot`], so a reader cannot
+/// observe a torn pair. Publication replaces one `Arc` inside a short write
+/// critical section, and each reader load clones one `Arc` inside a short read
+/// critical section; neither side waits for a refresh or for the other side's
+/// work. A snapshot a reader still holds stays unchanged and never delays the
+/// writer. [`Self::labels`] and [`Self::snapshot_version`] read the writer's
+/// own copy and take no lock.
+///
+/// The progress tests in `session/tests/snapshot_reader.rs` verify that a
+/// writer publishes while another thread holds a snapshot, and that the
+/// session-wide `RwLock` pattern this contract replaces does block the writer.
 ///
 /// ## `pending_edges` memory usage
 ///
@@ -287,6 +297,8 @@ mod refresh;
 mod refresh_impl;
 mod session_impl;
 mod snapshot;
+mod snapshot_impl;
+mod snapshot_reader;
 
 #[cfg(test)]
 mod tests;

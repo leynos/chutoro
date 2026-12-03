@@ -1,11 +1,11 @@
 //! Immutable clustering snapshots and their single-writer publication cell.
 //!
 //! A refresh computes a new label vector and publishes it as one immutable,
-//! versioned value. Readers must be able to obtain the most recently published
-//! value without waiting for a refresh, and the writer must never wait for
-//! reader code or for a snapshot a reader still holds.
+//! versioned value. Readers obtain the most recently published value through
+//! [`super::SnapshotReader`] without waiting for a refresh, and the writer
+//! never waits for reader code or for a snapshot a reader still holds.
 //!
-//! This module supplies the pieces of that contract that exist today:
+//! This module supplies:
 //!
 //! - [`ClusteringSnapshot`], the immutable value a refresh publishes;
 //! - [`SnapshotPublisher`], the session-owned writer that replaces the
@@ -25,17 +25,23 @@ use std::{
     sync::{Arc, PoisonError, RwLock},
 };
 
+use super::snapshot_reader::SnapshotReader;
+
 /// An immutable, versioned record of one published clustering state.
 ///
-/// The version advances once per successful refresh, and the labels cover the
-/// points `[0, labels.len())` that had been appended when the refresh
-/// published. All fields are private: roadmap item 12.1.1 extends this type
-/// (design §13.1) without breaking callers.
+/// The version advances once per successful refresh. The labels cover the
+/// points `[0, label count)` that had been appended when the refresh
+/// published: after [`crate::ClusteringSession::append`] without a following
+/// refresh, the snapshot is shorter than
+/// [`crate::ClusteringSession::point_count`], so index labels by the snapshot
+/// length rather than by the point count.
 ///
-/// `Eq` is deliberately not derived, so a later floating-point field can be
-/// added; `PartialEq` remains useful for tests.
+/// All fields are private. Roadmap item 12.1.1 extends this type (design
+/// §13.1) without breaking callers. `Eq` is deliberately not derived, so a
+/// later floating-point field can be added; `PartialEq` remains useful for
+/// tests.
 #[derive(Clone, PartialEq)]
-pub(crate) struct ClusteringSnapshot {
+pub struct ClusteringSnapshot {
     /// Monotonic version assigned by the publisher, starting at zero.
     version: u64,
     /// Flat cluster labels, one per point appended before the publication.
@@ -45,7 +51,7 @@ pub(crate) struct ClusteringSnapshot {
 impl ClusteringSnapshot {
     /// Constructs the value a publication records.
     ///
-    /// Only the publisher and crate tests construct snapshots; readers can
+    /// Only the publisher and crate tests construct snapshots; callers can
     /// only obtain one that was already published.
     pub(super) fn new(version: u64, labels: Vec<usize>) -> Self {
         Self {
@@ -55,15 +61,132 @@ impl ClusteringSnapshot {
     }
 
     /// Returns the publication version, starting at zero for a fresh session.
+    ///
+    /// The version belongs to the same publication as [`Self::labels`] (design
+    /// §13.1); roadmap item 12.1.1 may add a dedicated version newtype.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use std::sync::Arc;
+    /// # use chutoro_core::{
+    /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
+    /// #     MetricDescriptor,
+    /// # };
+    /// # struct Dummy(Vec<f32>);
+    /// # impl DataSource for Dummy {
+    /// #     fn len(&self) -> usize { self.0.len() }
+    /// #     fn name(&self) -> &str { "dummy" }
+    /// #     fn distance(&self, i: usize, j: usize) -> Result<f32, DataSourceError> {
+    /// #         let a = self.0.get(i).ok_or(DataSourceError::OutOfBounds { index: i })?;
+    /// #         let b = self.0.get(j).ok_or(DataSourceError::OutOfBounds { index: j })?;
+    /// #         Ok((a - b).abs())
+    /// #     }
+    /// #     fn metric_descriptor(&self) -> MetricDescriptor { MetricDescriptor::new("abs") }
+    /// # }
+    /// # fn main() -> Result<(), ChutoroError> {
+    /// let source = Arc::new(Dummy(vec![0.0, 1.0, 2.0, 3.0]));
+    /// let mut session = ChutoroBuilder::new()
+    ///     .with_min_cluster_size(2)
+    ///     .build_session(source)?;
+    ///
+    /// let empty = session.snapshot();
+    /// assert_eq!(empty.version(), 0);
+    ///
+    /// session.append(&[0, 1, 2, 3])?;
+    /// session.refresh()?;
+    /// assert_eq!(session.snapshot().version(), 1);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
-    pub(crate) const fn version(&self) -> u64 {
+    pub const fn version(&self) -> u64 {
         self.version
     }
 
     /// Returns the label vector this publication recorded.
+    ///
+    /// The returned `Arc` is the same allocation the session and every reader
+    /// observe for this publication, so holding it keeps that exact label
+    /// vector alive. Its length is the snapshot's point coverage, not
+    /// necessarily the session's current point count.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use std::sync::Arc;
+    /// # use chutoro_core::{
+    /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
+    /// #     MetricDescriptor,
+    /// # };
+    /// # struct Dummy(Vec<f32>);
+    /// # impl DataSource for Dummy {
+    /// #     fn len(&self) -> usize { self.0.len() }
+    /// #     fn name(&self) -> &str { "dummy" }
+    /// #     fn distance(&self, i: usize, j: usize) -> Result<f32, DataSourceError> {
+    /// #         let a = self.0.get(i).ok_or(DataSourceError::OutOfBounds { index: i })?;
+    /// #         let b = self.0.get(j).ok_or(DataSourceError::OutOfBounds { index: j })?;
+    /// #         Ok((a - b).abs())
+    /// #     }
+    /// #     fn metric_descriptor(&self) -> MetricDescriptor { MetricDescriptor::new("abs") }
+    /// # }
+    /// # fn main() -> Result<(), ChutoroError> {
+    /// let source = Arc::new(Dummy(vec![0.0, 1.0, 2.0, 3.0]));
+    /// let mut session = ChutoroBuilder::new()
+    ///     .with_min_cluster_size(2)
+    ///     .build_session(source)?;
+    /// session.append(&[0, 1, 2, 3])?;
+    /// session.refresh()?;
+    ///
+    /// let labels = session.snapshot().labels();
+    /// assert_eq!(labels.len(), 4);
+    /// # Ok(())
+    /// # }
+    /// ```
     #[must_use]
-    pub(crate) fn labels(&self) -> Arc<Vec<usize>> {
+    pub fn labels(&self) -> Arc<Vec<usize>> {
         Arc::clone(&self.labels)
+    }
+
+    /// Returns the recorded labels as a borrowed slice.
+    ///
+    /// Use this when the caller only reads labels; it avoids an `Arc` clone.
+    ///
+    /// # Examples
+    ///
+    /// ```rust,no_run
+    /// # use std::sync::Arc;
+    /// # use chutoro_core::{
+    /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
+    /// #     MetricDescriptor,
+    /// # };
+    /// # struct Dummy(Vec<f32>);
+    /// # impl DataSource for Dummy {
+    /// #     fn len(&self) -> usize { self.0.len() }
+    /// #     fn name(&self) -> &str { "dummy" }
+    /// #     fn distance(&self, i: usize, j: usize) -> Result<f32, DataSourceError> {
+    /// #         let a = self.0.get(i).ok_or(DataSourceError::OutOfBounds { index: i })?;
+    /// #         let b = self.0.get(j).ok_or(DataSourceError::OutOfBounds { index: j })?;
+    /// #         Ok((a - b).abs())
+    /// #     }
+    /// #     fn metric_descriptor(&self) -> MetricDescriptor { MetricDescriptor::new("abs") }
+    /// # }
+    /// # fn main() -> Result<(), ChutoroError> {
+    /// let source = Arc::new(Dummy(vec![0.0, 1.0, 2.0, 3.0]));
+    /// let mut session = ChutoroBuilder::new()
+    ///     .with_min_cluster_size(2)
+    ///     .build_session(source)?;
+    /// session.append(&[0, 1, 2, 3])?;
+    /// session.refresh()?;
+    ///
+    /// let snapshot = session.snapshot();
+    /// assert_eq!(snapshot.label_slice().len(), 4);
+    /// # Ok(())
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn label_slice(&self) -> &[usize] {
+        self.labels.as_slice()
     }
 }
 
@@ -124,6 +247,14 @@ impl SnapshotPublisher {
     #[must_use]
     pub(super) const fn latest(&self) -> &Arc<ClusteringSnapshot> {
         &self.latest
+    }
+
+    /// Creates a reader handle over this publisher's shared cell.
+    #[must_use]
+    pub(super) fn reader(&self) -> SnapshotReader {
+        SnapshotReader {
+            shared: Arc::clone(&self.shared),
+        }
     }
 
     /// Publishes `labels` as the next snapshot version.

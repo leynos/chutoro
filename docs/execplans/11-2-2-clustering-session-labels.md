@@ -299,8 +299,27 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
   run with only the setup-script budgets raised in a private config file,
   passed 1,851 of 1,851 tests (1 skipped), and `make test-doc` ran the
   workspace doctests separately.
-- [ ] `EP-M2` Public reader surface: `ClusteringSnapshot`, `SnapshotReader`,
-  accessors, unit, model, concurrency, behavioural and compile-contract tests.
+- [x] (2026-12-03) `EP-M2` Public reader surface. `ClusteringSnapshot` is
+  public with `version`, `labels` and `label_slice`; `SnapshotReader` lives in
+  `session/snapshot_reader.rs`; the session accessors and their threaded
+  example live in `session/snapshot_impl.rs`. Red evidence was `error[E0432]`
+  for the unresolved re-exports plus `error[E0599]` for the missing
+  `snapshot_reader` and `snapshot` methods. Green evidence: the 14 focused
+  unit, progress, `Debug`, failure-path and model tests pass, the 10
+  `session_snapshot_bdd` scenarios pass, all 93 session tests pass, the
+  concurrency test passes 50 of 50 stress iterations, and both compile-contract
+  tests pass with the new pass and compile-fail fixtures.
+  - Test files were split to honour the 400-line cap: the model's pure
+    classifier lives in `session/tests/snapshot_reader_model/coverage.rs`, and
+    the behavioural suite's steps and source live in
+    `tests/session_snapshot_bdd/{steps,source}.rs`.
+  - Gate evidence (2026-12-03): `make check-fmt`, `make lint-clippy` and
+    `make lint-whitaker` passed. The full nextest selection passed 1,866 of
+    1,866 tests (1 skipped), and the workspace doctests passed. The first
+    doctest run failed on the threaded `snapshot_reader` example because
+    `mpsc::Receiver` is not `Sync`; moving the receiver into the spawned
+    closure fixed it. A verbatim `make test` remains constrained by the same
+    saturated-compile-queue setup-script budget recorded under `EP-M1`.
 - [ ] `EP-M3` Published example, documentation, ADR-0012, roadmap closure.
 
 ## Surprises & discoveries
@@ -365,6 +384,25 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
   or panics. Impact: the delivered stress test uses per-reader acknowledgement
   channels with deadlines instead (`D15`); the deterministic observed-version
   set and the drop-guard requirement are preserved.
+- Observation: including the shared `FailableSource` fixture in the new
+  behavioural binary leaves `FailureMode::NonFinite`,
+  `FailureMode::PairDataSource`, `FailableSource::new` and
+  `FailableSource::recover` unconstructed there, and `-D warnings` turns the
+  resulting `dead_code` into a build error. Impact: the suite defines a small
+  local `SnapshotSource` in `tests/session_snapshot_bdd/source.rs`, following
+  the append suite's local-source precedent (`D16`).
+- Observation: one trybuild `compile_fail` file cannot pin both the private
+  publisher and the private snapshot fields. An unresolved import suppresses
+  type checking, so only `E0432` is emitted. Impact: the privacy contract is
+  two fixtures, one per error (`D17`).
+- Observation: `std::sync::mpsc::Receiver` is `Send` but not `Sync`, so the
+  `thread::scope` example that borrows one fails the spawned closure's `Send`
+  bound. Impact: the published `snapshot_reader` example moves the receiver
+  (and the reader) into the spawned closure.
+- Observation: Clippy's `self_named_module_files` requires
+  `snapshot_reader_model/mod.rs` once that test module owns a child module.
+  Impact: the model suite is a directory module, and the coverage split keeps
+  both files under 400 lines.
 - Observation: the shared host's compile-admission queue reached roughly 300
   waiting compiler requests during the EP-M1 gates, held at a capacity of 4 by
   other agents' concurrent builds. Impact: the `warm-compile-contracts-default`
@@ -529,6 +567,23 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
   sets it explicitly before joining readers. The rest of the plan's risk
   mitigation is unchanged: small thread counts, collected results asserted on
   the main thread, and no retries. Date/Author: 2026-12-03, implementation.
+- D16. Decision: the behavioural suite defines a minimal local
+  `SnapshotSource` in `tests/session_snapshot_bdd/source.rs` instead of
+  including the shared `FailableSource` fixture, and its steps live in
+  `tests/session_snapshot_bdd/steps.rs`. Rationale: a one-scenario binary that
+  includes the shared fixture leaves two failure-mode variants and two methods
+  unconstructed, and `-D warnings` makes that `dead_code` a build error; the
+  append suite already defines its own local source. The step split keeps every
+  test file under the 400-line cap. Rejected: `#[allow(dead_code)]` (the
+  workspace denies blanket allows) and artificial fixture tests that construct
+  unused variants only to silence the lint. Date/Author: 2026-12-03,
+  implementation.
+- D17. Decision: the publisher-privacy contract and the snapshot-field-privacy
+  contract are two trybuild `compile_fail` fixtures. Rationale: in one file an
+  unresolved `SnapshotPublisher` import suppresses type checking, so the
+  private-field error is never emitted and the stderr file pins only part of
+  the contract. Two fixtures pin `E0432` and `E0451` independently.
+  Date/Author: 2026-12-03, implementation.
 
 ## Outcomes & retrospective
 

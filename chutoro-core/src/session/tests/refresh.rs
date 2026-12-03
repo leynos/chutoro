@@ -258,6 +258,7 @@ fn refresh_saturates_snapshot_version_at_the_representational_limit(
     let (mut session, _) =
         make_session(session_builder.with_min_cluster_size(2), 4).expect("session must build");
     session.append(&[0, 1, 2, 3]).expect("append must succeed");
+    let reader = session.snapshot_reader();
     session
         .published
         .seed_for_test(ClusteringSnapshot::new(u64::MAX, Vec::new()));
@@ -268,5 +269,8 @@ fn refresh_saturates_snapshot_version_at_the_representational_limit(
 
     assert_eq!(session.snapshot_version(), u64::MAX);
     assert_eq!(session.labels().len(), 4);
+    let snapshot = reader.snapshot();
+    assert_eq!(snapshot.version(), u64::MAX);
+    assert_eq!(snapshot.label_slice().len(), 4);
     assert_eq!(session.pending_edges, Vec::new());
 }
