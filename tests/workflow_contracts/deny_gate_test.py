@@ -222,6 +222,13 @@ def test_every_policy_exception_names_its_reason() -> None:
     assert "libbz2-rs-sys" in bzip2_comment
     assert "bzip2-1.0.6" in bzip2_comment
 
+    # The exception is active so the allowance is in force when the crate
+    # arrives; a comment alone would not license anything.
+    exceptions = _policy()["licenses"]["exceptions"]
+    assert exceptions == [{"crate": "libbz2-rs-sys", "allow": ["bzip2-1.0.6"]}], (
+        exceptions
+    )
+
 
 def test_ci_job_is_independent_blocking_and_read_only() -> None:
     """A supply-chain failure must block the pull request on its own lane."""
@@ -263,6 +270,11 @@ def test_ci_job_installs_the_pinned_tool_before_using_it() -> None:
 
     version_at = _step_index(
         job_steps, lambda step: "cargo deny --version" in run_script(step)
+    )
+    checkout = job_steps[0]
+    assert checkout.get("with", {}).get("persist-credentials") is False, (
+        "the checkout must not leave the job token in the Git configuration "
+        "for later steps"
     )
     version_run = run_script(job_steps[version_at])
     assert "tools/cargo-deny/VERSION" in version_run, (

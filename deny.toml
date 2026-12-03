@@ -20,6 +20,10 @@ all-features = true
 # every such advisory fail the gate would block unrelated pull requests on
 # upstream maintenance decisions this repository cannot make.
 unmaintained = "workspace"
+# `unsound` keeps cargo-deny's `workspace` default for the same reason: it
+# reports when a direct dependency is affected, while a transitive-only
+# advisory stays visible in `cargo tree` without blocking work this project
+# cannot fix. Vulnerability advisories are unaffected and always fail.
 # A yanked version is a withdrawal by its publisher, not a warning to weigh:
 # the resolved graph is no longer what the registry intends anyone to build.
 yanked = "deny"
@@ -49,13 +53,15 @@ allow = [
 # A licence used by exactly one dependency is recorded here, beside its crate
 # name, rather than by widening the global list above.
 #
-# Roadmap 10.1.2 adds `libbz2-rs-sys`, which ships under the non-SPDX
-# `bzip2-1.0.6` text. Uncomment this block then, so the allowance names the one
-# crate that needs it instead of licensing every future crate that declares
-# the same text.
-# [[licenses.exceptions]]
-# crate = "libbz2-rs-sys"
-# allow = ["bzip2-1.0.6"]
+# Roadmap 10.1.2 adds `libbz2-rs-sys`, which ships under the SPDX
+# `bzip2-1.0.6` licence. The entry is active ahead of the dependency: an
+# exception that matches nothing is only a warning, so the gate stays green
+# now and the allowance is already in place when the crate arrives. Scoping it
+# to the crate keeps the licence out of the global list, where it would license
+# every future crate that declares the same text.
+[[licenses.exceptions]]
+crate = "libbz2-rs-sys"
+allow = ["bzip2-1.0.6"]
 
 [bans]
 # `warn` on duplicates: the graph has three `getrandom` and three `hashbrown`

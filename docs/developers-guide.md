@@ -2700,8 +2700,9 @@ or feature-starved crate, not to ship.
   same pull request that introduces the crate, with a reason in the review. A
   licence that only one crate needs belongs in `[[licenses.exceptions]]` beside
   that crate name, not in the global `allow` list. The `libbz2-rs-sys` entry is
-  commented out until roadmap 10.1.2 adds the crate; uncomment it with the
-  dependency.
+  active ahead of roadmap 10.1.2: an exception that matches nothing is only a
+  warning, so the allowance is already recorded and takes effect when the
+  dependency arrives.
 - **Bans.** Duplicate versions warn, because the workspace does not control
   the transitive `getrandom`, `hashbrown` and similar generations. One
   duplicate is an error: two `digest` generations split the hash traits in two,
