@@ -119,7 +119,7 @@ Generated tooling directories must not be edited by hand:
 
 The runner-placement series is layered so the schema and join stay pure and the
 filesystem and lane environment stay at the edges. See "Runner-placement
-telemetry" in `docs/developers-guide.md` and ADR 0012.
+telemetry" in `docs/developers-guide.md` and ADR 0013.
 
 Table: Paths that own one layer of the telemetry pipeline.
 

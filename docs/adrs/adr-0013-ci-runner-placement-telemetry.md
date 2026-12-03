@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0012: Durable CI runner-placement telemetry
+# Architectural decision record (ADR) 0013: Durable CI runner-placement telemetry
 
 ## Status
 

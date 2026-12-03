@@ -82,8 +82,8 @@ open each document.
   policy](adrs/adr-0012-upper-layer-isolation.md): accepted guidance for
   base-layer reachability, permitted upper-layer isolation after eviction, and
   the search-quality trade-off.
-- [ADR 0012: durable CI runner-placement
-  telemetry](adrs/adr-0012-ci-runner-placement-telemetry.md): accepted guidance
+- [ADR 0013: durable CI runner-placement
+  telemetry](adrs/adr-0013-ci-runner-placement-telemetry.md): accepted guidance
   for bounded lane records, the default-branch collector, and per-attempt
   publication to the `ci-telemetry` branch.
 

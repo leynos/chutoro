@@ -470,7 +470,7 @@ Add the pure normalizer, health calculation, and series projection; the
 Add `tests/workflow_contracts/ci_telemetry_test.py`, extend the sccache
 ordering contract, narrow the Kani tolerance rule, document the field
 semantics, states, trust model, limits, and administrative prerequisites in
-`docs/developers-guide.md`, add ADR 0012, update `docs/repository-layout.md` and
+`docs/developers-guide.md`, add ADR 0013, update `docs/repository-layout.md` and
 `docs/contents.md`, and run the full gate sequence.
 
 ## Concrete steps

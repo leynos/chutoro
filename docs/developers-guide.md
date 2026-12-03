@@ -441,7 +441,7 @@ Placement decisions in this repository are argued from measurement, but until
 issue #265 every figure came from a named run log read by hand. The telemetry
 series is the durable replacement: each paid lane emits a bounded record, a
 collector joins it with GitHub's authoritative job data, and one JSON Lines
-file per run attempt is published to an orphan branch. ADR 0012 records the
+file per run attempt is published to an orphan branch. ADR 0013 records the
 decision and its alternatives.
 
 #### What a lane records
