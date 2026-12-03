@@ -151,8 +151,15 @@ The observable acceptance is:
   `mold` install, multi-axis job names, skipped unexpanded matrix jobs,
   bounded-record rejection, series ordering and upper bound, sccache stats
   shape, and stricter telemetry-only exemptions.
-- [ ] Delivery: push the repaired head, re-run the gates and CodeRabbit, then
-  merge at equilibrium.
+- [x] (2026-12-03 21:00Z) CodeRabbit review rounds 2-13: every finding was
+  addressed or dispositioned. The substantive fixes cover attempt-matched
+  collection and job filtering, merged-record health evaluation, an explicit
+  normalization-failure count, refusing a run attempt that has not completed,
+  bound-only job-name validation for reusable workflows, option values that
+  look like options, the usage line on usage errors, and per-file reset of the
+  disk-reading state.
+- [ ] Delivery: run the full deterministic gates on the final head, complete
+  the final CodeRabbit round, then merge at equilibrium.
 
 ## Surprises & discoveries
 
@@ -189,6 +196,16 @@ The observable acceptance is:
   installer that `.cargo/config.toml` assumes on Linux. Evidence: the
   CodeRabbit review found the missing install. Impact: the collect job installs
   `mold` and adds `~/.local/bin` to `PATH` before the build.
+- Observation: a called reusable workflow reports its job as
+  `caller / callee`, which the identifier-only job-name validator rejected for
+  the whole payload. Evidence: the twelfth CodeRabbit review. Impact: job names
+  are bounded rather than grammar-checked, and lane matching decides which
+  names matter.
+- Observation: the collector originally judged missing lanes from the single
+  collection, while publication merges a recovered lane from the stored branch.
+  Evidence: the eleventh CodeRabbit review. Impact: the final gate evaluates
+  the merged records and keeps normalization failures on the explicit failure
+  count.
 
 ## Decision log
 
@@ -243,6 +260,24 @@ The observable acceptance is:
   `chutoro-test-support`, not production contractual business logic, and a
   proof would have to model the transport boundary. The work request's
   verification plan authorizes the table and property tests.
+- D12. Decision: judge the final health gate against the merged records
+  published for each run attempt, not against the collection that observed
+  them. Rationale: a later collection can recover a lane the stored file
+  already held, and the merged record is what the series will read; a
+  normalization failure stays an explicit failure through the `failed` count
+  and an `error` row, and a pre-rollout attempt keeps its `true` row.
+- D13. Decision: refuse to normalize a run attempt whose status is not
+  `completed`. Rationale: a queued or running job is not a lane GitHub
+  declined to start, and only a completed run has final job states.
+- D14. Decision: bound a job name by length and control characters rather than
+  by an identifier grammar. Rationale: GitHub reports any workflow `name:` and
+  prefixes a called reusable workflow with `caller / callee`; an unmapped job
+  must not reject the whole jobs payload, while the bound still protects the
+  parser.
+- D15. Decision: reject an option value that begins with `--` and print the
+  usage line after a usage error. Rationale: an unquoted shell variable that
+  expands to nothing would otherwise hand a flag such as `--fail-on-missing`
+  to the preceding option and silently disable enforcement.
 
 ## Outcomes & retrospective
 
@@ -356,7 +391,8 @@ labels when those labels identify a pool, and the attempt matches.
 - `INV-BOUNDED`: property test over arbitrary UTF-8 strings and JSON, asserting
   `LaneRecord::parse`, `SccacheStats::parse`, and the REST parsers return a
   typed error or an in-bounds value. Artefact: `ci_telemetry_property.rs`.
-  Non-vacuity: generated strings include valid prefixes and over-long values.
+  Non-vacuity: generated strings include valid prefixes; structured run and
+  jobs cases parse a valid payload and reject an over-long name.
 - `INV-IDENTITY` and `L-ATTEMPT`: `rstest` tables over matching, mismatched,
   duplicate, and stale-attempt records. Artefact: `ci_telemetry` unit tests and
   `ci_telemetry_cli.rs`.
