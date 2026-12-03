@@ -100,6 +100,7 @@ jobs:
                 hnsw::tests::property::tests::hnsw_search_matches_brute_force_proptest \
                 hnsw::tests::property::tests::hnsw_mutations_preserve_invariants_proptest \
                 hnsw::tests::property::tests::hnsw_idempotency_preserved_proptest \
+                hnsw::tests::property::base_reachability_property::sequential_insertions_preserve_base_layer_invariants \
                 2>&1 | tee /tmp/property-${{ matrix.suite }}.log
               ;;
             edge_harvest)

@@ -4,6 +4,14 @@
 //! mutations, and revalidates every structural invariant after each step. The
 //! operations are derived from [`MutationPlan`] so the shrinking process can
 //! replay the failing sequence deterministically.
+//!
+//! Each step also observes the test-only base-layer oracle before and after
+//! its cross-layer healing and records both results at debug level. The
+//! harness does not classify the graph between those observations, so it
+//! cannot attribute a remaining split to insertion, mutation, or healing; the
+//! observation is diagnostic evidence for the divergence tracked by issues
+//! #393 and #495, not a connectivity assertion. See
+//! `docs/property-testing-design.md` §2.2.
 
 use proptest::{
     prop_assume,
@@ -19,6 +27,7 @@ use super::{
     support::DenseVectorSource,
     types::{HnswFixture, HnswParamsSeed, MutationOperationSeed, MutationPlan},
 };
+use crate::hnsw::tests::base_layer_reachability::unreachable_base_layer_nodes;
 use crate::{CpuHnsw, DataSource, HnswError, HnswParams};
 use mutation_pools::MutationPools;
 
@@ -90,6 +99,8 @@ fn bootstrap_and_validate(
         })?;
     }
 
+    record_base_layer_result(ctx.index, "bootstrap before healing")?;
+
     #[cfg(test)]
     heal_graph(ctx.index);
 
@@ -99,7 +110,36 @@ fn bootstrap_and_validate(
             "invariants failed after bootstrap (len={len}): {err}"
         ))
     })?;
+    record_base_layer_result(ctx.index, "bootstrap after healing")?;
     debug!(len, "invariants passed after bootstrap");
+    Ok(())
+}
+
+/// Records the normative base-layer result on the current graph.
+///
+/// Callers observe this before and after `heal_for_test`, which repairs
+/// reachability over every layer rather than over level 0 alone. The harness
+/// does not classify the graph between those observations, so a non-empty
+/// result cannot be attributed to insertion, to a mutation, or to healing. It
+/// is recorded as diagnostic evidence for the divergence in design §6.5.1,
+/// tracked by issues #393 and #495, and is not asserted here. The normative
+/// requirement is enforced by the fixed bootstrap test and by
+/// `sequential_insertions_preserve_base_layer_invariants`.
+fn record_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCaseError> {
+    let unreachable = index
+        .inspect_graph(unreachable_base_layer_nodes)
+        .map_err(|err| TestCaseError::fail(format!("graph inspection failed at {context}: {err}")))?
+        .map_err(|err| {
+            TestCaseError::fail(format!("base-layer oracle failed at {context}: {err}"))
+        })?;
+    // Log every observation, including an empty set, so the before/after
+    // stages documented in property-testing design §2.2 are comparable.
+    debug!(
+        context,
+        ?unreachable,
+        is_empty = unreachable.is_empty(),
+        "observed base-layer state"
+    );
     Ok(())
 }
 
@@ -128,6 +168,10 @@ fn apply_mutation_steps(
             summary = %outcome.summary,
             "hnsw mutation step"
         );
+        record_base_layer_result(
+            ctx.index,
+            &format!("step {step} ({operation:?}) before healing"),
+        )?;
         #[cfg(test)]
         heal_graph(ctx.index);
         ctx.index.invariants().check_all().map_err(|err| {
@@ -143,6 +187,10 @@ fn apply_mutation_steps(
                 "invariants failed after step {step} ({operation:?}): {err}",
             ))
         })?;
+        record_base_layer_result(
+            ctx.index,
+            &format!("step {step} ({operation:?}) after healing"),
+        )?;
         debug!(
             step,
             applied,
