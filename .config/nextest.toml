@@ -174,11 +174,12 @@ threads-required = 8
 slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "5s" }
 
 [[profile.default.overrides]]
-# The benchmark baseline end-to-end test builds an isolated Criterion fixture
-# and runs it four times, each a nested `cargo bench`. The isolated fixture has
-# its own target directory, so every run pays a cold build unless the fixture
-# was built before; share the nested-Cargo slot and give it the same allowance
-# as the benchmark smoke test for the same reason.
+# The benchmark baseline end-to-end test runs an isolated Criterion fixture
+# four times, each a nested `cargo bench`. `make prepare-criterion-fixture`
+# (part of `make prepare-nested-builds`, and therefore `make test`) pays for
+# the fixture build with no wall-clock cap before the suite starts. This
+# override still gives the runs the nested-Cargo slot and a bounded allowance
+# for queueing and execution.
 filter = "binary(benchmark_baseline_end_to_end)"
 test-group = "nested-cargo"
 threads-required = 8

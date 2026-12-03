@@ -2227,15 +2227,20 @@ inside a kill timer of any kind. `make prepare-nested-builds` runs
 `cargo bench --no-run` for the benchmark crate, then the compile-contract tests
 once and serially with all features (as `make test` does), then the same suite
 with default features (so a direct run without `--all-features` finds its
-feature-negative fixtures built). It has no wall-clock cap: on a host whose
-shared compile pool is saturated the wait for a compile slot can outlast any
-fixed allowance, which cancelled whole runs with no test executed when this ran
-as nextest setup scripts with `terminate-after`. The CI job ceiling and the 80 m
-`global-timeout` bound it instead, and a failing warm-up fails with its own
-error. `make test` depends on the target, which is split into
-`prepare-benches-build` and `prepare-compile-contracts` so a filtered run
-prepares only the group it starts. A direct or coverage `cargo nextest run` of
-either group runs a setup script that delegates to the matching target with
+feature-negative fixtures built), and builds the isolated Criterion fixture
+used by the benchmark baseline end-to-end test. It has no wall-clock cap: on a
+host whose shared compile pool is saturated the wait for a compile slot can
+outlast any fixed allowance, which cancelled whole runs with no test executed
+when this ran as nextest setup scripts with `terminate-after`. The CI job
+ceiling and the 80 m `global-timeout` bound it instead, and a failing warm-up
+fails with its own error. `make test` depends on the target, which is split into
+`prepare-benches-build`, `prepare-compile-contracts`, and
+`prepare-criterion-fixture` so a filtered run prepares only the group it
+starts. The fixture target reproduces the end-to-end test's own target
+directory and `-D warnings` rustflags exactly, including unsetting
+`CARGO_ENCODED_RUSTFLAGS`, so the test reuses the build instead of compiling
+inside its timed body. A direct or coverage `cargo nextest run` of either group
+runs a setup script that delegates to the matching target with
 `NESTED_WARMUP_INHERIT=1` (so the warm-up builds under exactly the caller's
 `RUSTFLAGS`), unless `make test` already did the work (it sets
 `NESTED_BUILDS_PREPARED`); no manual pre-warming is needed. A run that reaches
