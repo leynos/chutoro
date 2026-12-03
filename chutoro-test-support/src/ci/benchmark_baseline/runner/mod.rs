@@ -138,6 +138,15 @@ pub fn run_stage(args: &StageArgs) -> Result<PreflightReport, BaselineError> {
             ));
         }
     };
+    // Publish what compatibility established before transferring, so a
+    // transfer or filter failure still records the comparable, new, and
+    // removed identifiers in the report. `outcome` stays incomplete until
+    // the transfer and filter succeed.
+    report.comparable.clone_from(&compatibility.comparable);
+    report
+        .new_unverified
+        .clone_from(&compatibility.new_unverified);
+    report.removed.clone_from(&compatibility.removed);
 
     let outcome = match stage(&StageRequest {
         reference_root: &reference.output_root,

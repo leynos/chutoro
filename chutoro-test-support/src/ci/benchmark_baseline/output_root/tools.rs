@@ -6,7 +6,7 @@ use std::process::Command;
 use mockable::Env;
 
 use super::super::BaselineError;
-use super::lockfile::{lockfile_package_version, lockfile_path};
+use super::lockfile::{lockfile_package_versions, lockfile_path};
 use super::metadata::captured_stderr;
 
 /// Return the resolved Criterion version recorded by the workspace lockfile.
@@ -22,14 +22,36 @@ fn criterion_version(workspace: &Path) -> Result<String, BaselineError> {
         source,
         remedy: "run `cargo generate-lockfile` in the workspace before recording a baseline",
     })?;
-    lockfile_package_version(&text, "criterion").ok_or_else(|| BaselineError::ToolVersion {
-        tool: "criterion",
-        message: format!(
-            "no criterion package is resolved in {}",
-            lock_path.display()
-        ),
-        remedy: "add criterion to the benchmark crate and run `cargo update -p criterion`",
-    })
+    criterion_version_from_text(&text, &lock_path)
+}
+
+/// Extract the Criterion version from lockfile text.
+///
+/// More than one distinct version makes the benchmark's version ambiguous, so
+/// recording either one silently could let compatibility compare against the
+/// wrong Criterion release.
+fn criterion_version_from_text(text: &str, lock_path: &Path) -> Result<String, BaselineError> {
+    let versions = lockfile_package_versions(text, "criterion");
+    match versions.as_slice() {
+        [version] => Ok(version.clone()),
+        [] => Err(BaselineError::ToolVersion {
+            tool: "criterion",
+            message: format!(
+                "no criterion package is resolved in {}",
+                lock_path.display()
+            ),
+            remedy: "add criterion to the benchmark crate and run `cargo update -p criterion`",
+        }),
+        _ => Err(BaselineError::ToolVersion {
+            tool: "criterion",
+            message: format!(
+                "multiple criterion versions are resolved in {}: {}",
+                lock_path.display(),
+                versions.join(", ")
+            ),
+            remedy: "align the workspace on one criterion version so the recorded provenance is unambiguous",
+        }),
+    }
 }
 
 /// Tool versions recorded in every inventory manifest.
@@ -106,4 +128,51 @@ fn run_tool_version(
             message: error.to_string(),
             remedy: "record the baseline on a host whose tool output is UTF-8",
         })
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for Criterion version recording.
+
+    use std::path::Path;
+
+    use super::criterion_version_from_text;
+    use crate::ci::benchmark_baseline::BaselineError;
+
+    /// A lockfile resolving two Criterion versions.
+    const TWO_VERSIONS: &str = r#"
+[[package]]
+name = "criterion"
+version = "0.5.1"
+
+[[package]]
+name = "criterion"
+version = "0.6.0"
+"#;
+
+    /// A lockfile resolving one Criterion version.
+    const ONE_VERSION: &str = r#"
+[[package]]
+name = "criterion"
+version = "0.5.1"
+"#;
+
+    #[test]
+    fn ambiguous_criterion_versions_are_rejected() {
+        let error = criterion_version_from_text(TWO_VERSIONS, Path::new("/work/Cargo.lock"))
+            .expect_err("an ambiguous lockfile must fail");
+
+        assert!(matches!(error, BaselineError::ToolVersion { .. }));
+        let message = error.to_string();
+        assert!(message.contains("0.5.1"), "{message}");
+        assert!(message.contains("0.6.0"), "{message}");
+    }
+
+    #[test]
+    fn one_criterion_version_is_recorded() {
+        let version = criterion_version_from_text(ONE_VERSION, Path::new("/work/Cargo.lock"))
+            .expect("an unambiguous lockfile must record its version");
+
+        assert_eq!(version, "0.5.1");
+    }
 }

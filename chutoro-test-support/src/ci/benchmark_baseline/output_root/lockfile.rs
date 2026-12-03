@@ -38,16 +38,63 @@ fn ancestors(start: &Path) -> impl Iterator<Item = &Path> {
 
 /// Return `true` when the manifest declares a `[workspace]` table.
 fn declares_workspace(manifest: &Path) -> bool {
-    std::fs::read_to_string(manifest).is_ok_and(|text| {
-        text.lines().any(|line| {
-            // TOML allows an inline comment after a table header.
-            let code = line.split('#').next().unwrap_or_default().trim();
-            code == "[workspace]"
-        })
-    })
+    std::fs::read_to_string(manifest)
+        .ok()
+        .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
+        .is_some_and(|table| table.contains_key("workspace"))
+}
+
+/// Return every distinct version a Cargo lockfile records for `package`.
+///
+/// A lockfile can hold more than one semver-incompatible version of the same
+/// package. Callers that must name the version actually used by a build have
+/// to treat a result with more than one entry as ambiguous.
+///
+/// # Examples
+///
+/// ```
+/// use chutoro_test_support::ci::benchmark_baseline::output_root::lockfile_package_versions;
+///
+/// let lockfile = r#"
+/// [[package]]
+/// name = "criterion"
+/// version = "0.5.1"
+///
+/// [[package]]
+/// name = "criterion"
+/// version = "0.5.1"
+/// "#;
+/// assert_eq!(lockfile_package_versions(lockfile, "criterion"), ["0.5.1"]);
+/// assert_eq!(lockfile_package_versions(lockfile, "tempfile"), [] as [String; 0]);
+/// ```
+#[must_use]
+pub fn lockfile_package_versions(lockfile: &str, package: &str) -> Vec<String> {
+    let Ok(value) = toml::from_str::<toml::Value>(lockfile) else {
+        return Vec::new();
+    };
+    let Some(packages) = value.get("package").and_then(toml::Value::as_array) else {
+        return Vec::new();
+    };
+    let mut versions: Vec<String> = Vec::new();
+    for entry in packages {
+        if entry.get("name").and_then(toml::Value::as_str) != Some(package) {
+            continue;
+        }
+        let Some(version) = entry.get("version").and_then(toml::Value::as_str) else {
+            continue;
+        };
+        if !versions.iter().any(|existing| existing == version) {
+            versions.push(version.to_owned());
+        }
+    }
+    versions
 }
 
 /// Return the version a Cargo lockfile records for `package`.
+///
+/// This is the first distinct version, for callers that only inspect a
+/// package expected to resolve once. [`lockfile_package_versions`] exposes
+/// every version so ambiguous lockfiles can be rejected.
 ///
 /// # Examples
 ///
@@ -64,19 +111,7 @@ fn declares_workspace(manifest: &Path) -> bool {
 /// ```
 #[must_use]
 pub fn lockfile_package_version(lockfile: &str, package: &str) -> Option<String> {
-    let name_line = format!("name = \"{package}\"");
-    let mut lines = lockfile.lines();
-    while let Some(line) = lines.next() {
-        if line.trim() != name_line {
-            continue;
-        }
-        let version_line = lines.next()?;
-        return version_line
-            .trim()
-            .strip_prefix("version = \"")
-            .and_then(|rest| rest.strip_suffix('"'))
-            .map(str::to_owned);
-    }
-
-    None
+    lockfile_package_versions(lockfile, package)
+        .into_iter()
+        .next()
 }

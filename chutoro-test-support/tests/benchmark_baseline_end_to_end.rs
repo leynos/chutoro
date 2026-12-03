@@ -184,6 +184,10 @@ fn staging_rejects_a_reference_tree_with_a_deleted_baseline() {
     let report = PreflightReport::read(&evidence.join(PREFLIGHT_FILE))
         .expect("a preflight report must be written on failure");
     assert_eq!(report.outcome, Outcome::Incomplete);
+    assert!(
+        !report.comparable.is_empty(),
+        "compatibility findings must survive the transfer failure"
+    );
     let reason = report.reason.unwrap_or_default();
     assert!(reason.contains(&victim.full_id), "{reason}");
 }
