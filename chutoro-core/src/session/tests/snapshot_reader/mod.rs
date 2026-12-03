@@ -1,16 +1,16 @@
-//! Progress and concurrency tests for the published snapshot reader.
+//! Concurrency tests for the published snapshot reader.
 //!
-//! The suite proves three observable claims of the reader contract:
+//! The parent module proves two observable claims of the reader contract:
 //!
 //! - many readers observe paired, monotone snapshots while the writer
-//!   publishes, and every reader sees every publication;
-//! - a writer publishes while another thread holds a snapshot; and
-//! - the harness detects blocking, demonstrated by the session-wide `RwLock`
-//!   pattern this contract replaces.
+//!   publishes, and every reader sees every publication; and
+//! - the compact `Debug` renderings pin the published version and label count.
+//!
+//! The writer-progress, pause-hook and blocking-contrast tests live in
+//! [`progress`].
 
 use std::{
     sync::{
-        Arc, RwLock,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
@@ -23,6 +23,8 @@ use rstest::rstest;
 use super::common::{make_session, session_builder};
 use crate::test_utils::NumericTestSource;
 use crate::{ChutoroBuilder, ClusteringSession, ClusteringSnapshot, SnapshotReader};
+
+mod progress;
 
 /// Number of reader threads in the concurrent-publication test.
 const READERS: usize = 4;
@@ -229,116 +231,6 @@ fn concurrent_readers_see_paired_monotone_snapshots(session_builder: ChutoroBuil
             "reader {index} did not see every publication"
         );
     }
-}
-
-#[rstest]
-fn writer_publishes_while_a_reader_holds_a_snapshot(session_builder: ChutoroBuilder) {
-    let (mut session, _) =
-        make_session(session_builder.with_min_cluster_size(2), 4).expect("the session must build");
-    session
-        .append(&[0, 1])
-        .expect("the first append must succeed");
-    session.refresh().expect("the first refresh must publish");
-    let reader = session.snapshot_reader();
-    let retained = reader.clone();
-
-    let (holding_tx, holding_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-    let reader_thread = std::thread::spawn(move || {
-        let snapshot = retained.snapshot();
-        holding_tx
-            .send(())
-            .expect("the main thread must observe the held snapshot");
-        if release_rx.recv_timeout(HOLD_DEADLINE).is_err() {
-            // The main thread gave up or timed out; the snapshot is still a
-            // valid result to return.
-        }
-        snapshot
-    });
-    holding_rx
-        .recv_timeout(PUBLISH_DEADLINE)
-        .expect("the reader must take a snapshot");
-
-    let (done_tx, done_rx) = mpsc::channel();
-    let writer = std::thread::spawn(move || {
-        let result = session.append(&[2, 3]).and_then(|()| session.refresh());
-        let version = session.snapshot_version();
-        let label_count = session.labels().len();
-        done_tx
-            .send(result.map(|()| (version, label_count)))
-            .expect("the main thread must await the writer");
-    });
-
-    let published = done_rx.recv_timeout(PUBLISH_DEADLINE);
-    if let Ok(Ok((version, label_count))) = published {
-        assert_eq!(version, 2);
-        assert_eq!(label_count, 4);
-    } else {
-        panic!("the writer must publish while a reader holds a snapshot: {published:?}");
-    }
-
-    release_tx
-        .send(())
-        .expect("the reader thread must be waiting");
-    let held = reader_thread
-        .join()
-        .expect("the reader thread must not panic");
-    assert_eq!(held.version(), 1);
-    assert_eq!(held.label_slice().len(), 2);
-    writer.join().expect("the writer thread must not panic");
-    assert_eq!(reader.snapshot().version(), 2);
-}
-
-#[rstest]
-fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder: ChutoroBuilder) {
-    let (session, _) =
-        make_session(session_builder.with_min_cluster_size(2), 4).expect("the session must build");
-    let shared = Arc::new(RwLock::new(session));
-    let (holding_tx, holding_rx) = mpsc::channel();
-    let (release_tx, release_rx) = mpsc::channel();
-
-    let reader_session = Arc::clone(&shared);
-    let reader_thread = std::thread::spawn(move || {
-        let guard = reader_session
-            .read()
-            .expect("the session read lock must not be poisoned");
-        holding_tx
-            .send(())
-            .expect("the main thread must observe the held guard");
-        if release_rx.recv_timeout(HOLD_DEADLINE).is_err() {
-            // The main thread gave up; drop the guard so the writer proceeds.
-        }
-        drop(guard);
-    });
-    holding_rx
-        .recv_timeout(PUBLISH_DEADLINE)
-        .expect("the reader must hold the session read guard");
-
-    let (done_tx, done_rx) = mpsc::channel();
-    let writer_session = Arc::clone(&shared);
-    let writer = std::thread::spawn(move || {
-        let mut guard = writer_session
-            .write()
-            .expect("the session write lock must not be poisoned");
-        let result = guard.append(&[0, 1]).and_then(|()| guard.refresh());
-        done_tx
-            .send(result)
-            .expect("the main thread must await the writer");
-    });
-
-    let blocked = done_rx.recv_timeout(CONTRAST_TIMEOUT);
-    release_tx
-        .send(())
-        .expect("the reader thread must be waiting");
-    writer.join().expect("the writer thread must not panic");
-    reader_thread
-        .join()
-        .expect("the reader thread must not panic");
-
-    assert!(
-        matches!(blocked, Err(mpsc::RecvTimeoutError::Timeout)),
-        "a held session read guard must block the writer; observed {blocked:?}"
-    );
 }
 
 #[rstest]

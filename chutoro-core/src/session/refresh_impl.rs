@@ -110,6 +110,10 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
                         distinct_label_count(&outcome.labels),
                     );
                 }
+                #[cfg(test)]
+                if let Some(pause) = self.refresh_pause.take() {
+                    pause.wait();
+                }
                 self.publish_refresh(node_count, outcome);
                 debug!(
                     node_count,
@@ -174,6 +178,62 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             .len()
             .saturating_add(self.historical_edges.len())
             .saturating_add(self.pending_edges.len())
+    }
+}
+
+/// A test-only rendezvous that pauses a refresh before publication.
+///
+/// The writer reports that it has reached the pause point and then blocks
+/// until the test releases it. The pause sits after the rebuild and before
+/// [`ClusteringSession::publish_refresh`], so nothing is locked while it
+/// waits; the reader-side non-blocking regression probes exactly that
+/// interval.
+#[cfg(test)]
+#[derive(Debug)]
+pub(super) struct RefreshPause {
+    /// Signals the test that the refresh reached the pause point.
+    reached: std::sync::mpsc::Sender<()>,
+    /// Releases the paused refresh; a mutex because `Receiver` is not `Sync`.
+    release: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+#[cfg(test)]
+impl RefreshPause {
+    /// Creates a pause and the test-side handles that observe and release it.
+    pub(super) fn new() -> (
+        Self,
+        std::sync::mpsc::Receiver<()>,
+        std::sync::mpsc::Sender<()>,
+    ) {
+        let (reached_tx, reached_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let pause = Self {
+            reached: reached_tx,
+            release: std::sync::Mutex::new(release_rx),
+        };
+        (pause, reached_rx, release_tx)
+    }
+
+    /// Reports the pause point and blocks until the test releases it.
+    fn wait(&self) {
+        // A send failure means the test gave up; stop pausing rather than
+        // hanging the writer.
+        if self.reached.send(()).is_err() {
+            return;
+        }
+        let release = self
+            .release
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _released = release.recv();
+    }
+}
+
+#[cfg(test)]
+impl<D: DataSource + Send + Sync> ClusteringSession<D> {
+    /// Installs a one-shot pause immediately before the next publication.
+    pub(super) fn set_refresh_pause_for_test(&mut self, pause: RefreshPause) {
+        self.refresh_pause = Some(pause);
     }
 }
 

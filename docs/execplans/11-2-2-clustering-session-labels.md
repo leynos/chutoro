@@ -6,8 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: APPROVED (design review applied; maintainer decisions recorded on
-2026-11-30; implementation approved on 2026-12-03)
+Status: COMPLETE (2026-12-03). `EP-M1`, `EP-M2` and `EP-M3` are delivered, and
+ADR-0012 is accepted.
 
 Branch: `11-2-2-clustering-session-labels`
 
@@ -352,6 +352,19 @@ is recorded here and reported at delivery rather than silently absorbed.
   spelling) and `make nixie` pass; the published-example, append and snapshot
   behavioural suites pass; the full nextest selection and workspace doctests
   pass (see `EP-M2`).
+- [x] (2026-12-03) CodeRabbit pre-merge review repair. Its Testing (Overall)
+  check asked for a direct reader-side regression for "a reader never waits for
+  a refresh". A test-only `RefreshPause` rendezvous now holds a refresh after
+  its rebuild and before publication, and
+  `reader_loads_while_a_refresh_is_paused_before_publication` proves both
+  `snapshot()` and `snapshot_version()` return the previous publication while
+  the writer is paused, then observes the next version after release (`D18`).
+  The check's other two suggestions are dispositioned on the PR as already
+  covered: the session-wide-lock contrast harness is the plan's required
+  negative control, and `concurrent_readers_see_paired_monotone_snapshots` plus
+  the model suite replace the deleted `snapshot_version` immutability checks.
+  The plan's status is now COMPLETE, answering the Developer Documentation
+  warning.
 - [x] (2026-12-03) Rebase onto `main` at `afbc1a11`. `main` had independently
   added ADR-0012 (upper-layer isolation policy), colliding with this item's
   ADR-0012. The rebased history makes `main`'s record the first appearance, so
@@ -620,6 +633,18 @@ is recorded here and reported at delivery rather than silently absorbed.
   private-field error is never emitted and the stderr file pins only part of
   the contract. Two fixtures pin `E0432` and `E0451` independently.
   Date/Author: 2026-12-03, implementation.
+- D18. Decision: add a `#[cfg(test)]`-only `RefreshPause` rendezvous to the
+  refresh path and use it in
+  `reader_loads_while_a_refresh_is_paused_before_publication`. Rationale:
+  CodeRabbit's pre-merge Testing (Overall) check correctly observed that the
+  progress test cannot fail while the public API never hands out a guard. The
+  hook holds the writer after its rebuild and before publication, so the
+  reader-side claim becomes directly falsifiable: both reader calls must
+  complete against the previous publication, and the next version must become
+  visible after release. The hook is test-only, one-shot, and holds no lock.
+  Rejected: a public pause API (outside the approved interface) and relying on
+  the structural argument alone against the repository's pre-merge policy.
+  Date/Author: 2026-12-03, review response.
 - D19. Decision: renumber this item's ADR from 0012 to 0013 after `main` added
   ADR-0012 (upper-layer isolation policy) at `afbc1a11`. Rationale: the rebased
   history places `main`'s ADR first, so the documentation style guide's
@@ -896,7 +921,9 @@ Trace links:
 
 ```plaintext
 RM-11.2.2 -> DES-12.6-NONBLOCK -> REQ-NONBLOCK -> D1 -> EP-M2
-  -> session::tests::snapshot_reader::writer_publishes_while_a_reader_holds_a_snapshot
+  -> session::tests::snapshot_reader::progress::writer_publishes_while_a_reader_holds_a_snapshot
+RM-11.2.2 -> DES-12.6-NONBLOCK -> REQ-NONBLOCK -> D18 -> EP-M2
+  -> session::tests::snapshot_reader::progress::reader_loads_while_a_refresh_is_paused_before_publication
 RM-11.2.2 -> DES-12.6-SWAP -> REQ-LATEST -> EP-M2
   -> session::tests::snapshot_reader_model::reader_tracks_publications
 DES-12.2-SWMR -> REQ-PAIR -> D2, D5 -> EP-M2
@@ -1155,8 +1182,17 @@ malformed input is impossible.
   `Arc<ClusteringSnapshot>` is stored and loaded as one pointer, and the reader
   exposes no separate field reads.
 - Obligation: `INV-NONBLOCK`.
-  Method: a named progress test, plus a contrast test that runs the same
-  harness. Harness:
+  Method: a pause-hook test for the reader side, a named progress test, plus a
+  contrast test that runs the same harness.
+
+  Pause-hook test (added in the review response, `D18`): a test-only
+  `RefreshPause` holds the writer after the rebuild and before publication.
+  While it is paused, `snapshot()` and `snapshot_version()` must return the
+  previous publication within the deadline; after release the next version is
+  visible. This is the direct guard for "a reader never waits for a refresh"
+  that the earlier progress test could not provide.
+
+  Harness:
   - A reader thread takes a snapshot, signals "holding", and parks until it is
     told to release, or until its release channel disconnects.
   - The writer runs on a detached `std::thread::spawn`, appends and refreshes,
@@ -1174,10 +1210,13 @@ malformed input is impossible.
   detect blocking. Artefacts:
   `writer_publishes_while_a_reader_holds_a_snapshot` and
   `shared_session_lock_blocks_the_writer_while_a_reader_holds_it` in
-  `session/tests/snapshot_reader.rs`. These replace the two `RwLock` tests in
-  `session/tests/concurrency.rs`, which is removed. Honest scope: the progress
-  test is a regression guard. It cannot fail while the public API never hands
-  out a guard. The substantive argument for `INV-NONBLOCK` is structural:
+  `session/tests/snapshot_reader.rs`, together with
+  `reader_loads_while_a_refresh_is_paused_before_publication`. These replace
+  the two `RwLock` tests in `session/tests/concurrency.rs`, which is removed.
+  Honest scope: the progress test is a regression guard that cannot fail while
+  the public API never hands out a guard; the pause-hook test is the direct,
+  falsifiable reader-side guard. The substantive argument for `INV-NONBLOCK` is
+  also structural:
   - the writer's critical section is `std::mem::replace` of one `Arc`;
   - each reader's critical section is one `Arc::clone`;
   - the old snapshot is dropped after the guard is released;
