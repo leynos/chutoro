@@ -110,10 +110,6 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
                         distinct_label_count(&outcome.labels),
                     );
                 }
-                #[cfg(test)]
-                if let Some(pause) = self.refresh_pause.take() {
-                    pause.wait();
-                }
                 self.publish_refresh(node_count, outcome);
                 debug!(
                     node_count,
@@ -140,6 +136,10 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// Recomputes core distances, then rebuilds labels and the raw backbone.
     fn recompute_and_rebuild(&mut self) -> Result<(usize, RefreshOutcome)> {
         self.recompute_core_distances()?;
+        #[cfg(test)]
+        if let Some(pause) = self.refresh_pause.take() {
+            pause.wait();
+        }
         let node_count = self.point_count();
         let outcome = rebuild_mst_labels(
             self.source.name(),
@@ -184,10 +184,11 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
 /// A test-only rendezvous that pauses a refresh before publication.
 ///
 /// The writer reports that it has reached the pause point and then blocks
-/// until the test releases it. The pause sits after the rebuild and before
-/// [`ClusteringSession::publish_refresh`], so nothing is locked while it
-/// waits; the reader-side non-blocking regression probes exactly that
-/// interval.
+/// until the test releases it. The pause sits inside the refresh computation,
+/// after the core-distance recompute and before the rebuild, so nothing is
+/// locked while it waits. The reader-side non-blocking regression probes that
+/// interval: a regression that held a publication lock across the computation
+/// would block its readers until the deadline.
 #[cfg(test)]
 #[derive(Debug)]
 pub(super) struct RefreshPause {
@@ -231,7 +232,7 @@ impl RefreshPause {
 
 #[cfg(test)]
 impl<D: DataSource + Send + Sync> ClusteringSession<D> {
-    /// Installs a one-shot pause immediately before the next publication.
+    /// Installs a one-shot pause inside the next refresh computation.
     pub(super) fn set_refresh_pause_for_test(&mut self, pause: RefreshPause) {
         self.refresh_pause = Some(pause);
     }

@@ -9,7 +9,7 @@ use std::sync::{Arc, RwLock, mpsc};
 use rstest::rstest;
 
 use super::super::common::{make_session, session_builder};
-use super::{CONTRAST_TIMEOUT, HOLD_DEADLINE, PUBLISH_DEADLINE};
+use super::{CONTRAST_TIMEOUT, HOLD_DEADLINE, PUBLISH_DEADLINE, READ_DEADLINE};
 use crate::ChutoroBuilder;
 use crate::session::refresh_impl::RefreshPause;
 
@@ -72,7 +72,9 @@ fn writer_publishes_while_a_reader_holds_a_snapshot(session_builder: ChutoroBuil
 }
 
 #[rstest]
-fn reader_loads_while_a_refresh_is_paused_before_publication(session_builder: ChutoroBuilder) {
+fn reader_loads_complete_while_a_refresh_is_paused_mid_computation(
+    session_builder: ChutoroBuilder,
+) {
     let (mut session, _) =
         make_session(session_builder.with_min_cluster_size(2), 4).expect("the session must build");
     session
@@ -93,22 +95,51 @@ fn reader_loads_while_a_refresh_is_paused_before_publication(session_builder: Ch
     });
 
     let reached = paused_rx.recv_timeout(PUBLISH_DEADLINE);
+
+    // Each read runs on its own worker thread with a deadline. A regression
+    // that held a publication lock across the computation therefore blocks a
+    // read only until the deadline instead of hanging the whole test.
+    let (snapshot_tx, snapshot_rx) = mpsc::channel();
+    let snapshot_reader = reader.clone();
+    let snapshot_thread = std::thread::spawn(move || {
+        let snapshot = snapshot_reader.snapshot();
+        snapshot_tx
+            .send((snapshot.version(), snapshot.label_slice().len()))
+            .expect("the main thread must await the snapshot read");
+    });
+    let (version_tx, version_rx) = mpsc::channel();
+    let version_reader = reader.clone();
+    let version_thread = std::thread::spawn(move || {
+        version_tx
+            .send(version_reader.snapshot_version())
+            .expect("the main thread must await the version read");
+    });
+
+    let snapshot_observed = snapshot_rx.recv_timeout(READ_DEADLINE);
+    let version_observed = version_rx.recv_timeout(READ_DEADLINE);
+
+    // Release and join before asserting, so a failed read cannot strand the
+    // paused writer or the reader threads.
+    let released = release_tx.send(());
+    let completed = done_rx.recv_timeout(PUBLISH_DEADLINE);
+    snapshot_thread
+        .join()
+        .expect("the snapshot reader must not panic");
+    version_thread
+        .join()
+        .expect("the version reader must not panic");
+    writer.join().expect("the writer thread must not panic");
+
     assert!(
         reached.is_ok(),
-        "the refresh must reach the pause point: {reached:?}"
+        "the refresh must reach its mid-computation pause: {reached:?}"
     );
-
-    // The writer is mid-refresh and holds no publication lock, so both reads
-    // complete against the previous publication.
-    let observed = reader.snapshot();
-    assert_eq!(observed.version(), 1);
-    assert_eq!(observed.label_slice().len(), 2);
-    assert_eq!(reader.snapshot_version(), 1);
-
-    release_tx
-        .send(())
-        .expect("the refresh must still be paused");
-    let completed = done_rx.recv_timeout(PUBLISH_DEADLINE);
+    assert!(
+        released.is_ok(),
+        "the paused refresh must still be waiting for release"
+    );
+    assert_eq!(snapshot_observed, Ok((1, 2)));
+    assert_eq!(version_observed, Ok(1));
     assert!(
         matches!(completed, Ok(Ok(()))),
         "the paused refresh must finish: {completed:?}"
@@ -116,7 +147,55 @@ fn reader_loads_while_a_refresh_is_paused_before_publication(session_builder: Ch
     let published = reader.snapshot();
     assert_eq!(published.version(), 2);
     assert_eq!(published.label_slice().len(), 4);
-    writer.join().expect("the writer thread must not panic");
+}
+
+#[rstest]
+fn concurrent_versions_match_the_last_publication(session_builder: ChutoroBuilder) {
+    let (mut session, _) =
+        make_session(session_builder.with_min_cluster_size(2), 4).expect("the session must build");
+    session
+        .append(&[0, 1])
+        .expect("the first append must succeed");
+    session.refresh().expect("the first refresh must publish");
+    session
+        .append(&[2, 3])
+        .expect("appending without refreshing must succeed");
+    let reader = session.snapshot_reader();
+    let expected = session.snapshot_version();
+    assert_eq!(expected, 1);
+
+    let (tx, rx) = mpsc::channel();
+    std::thread::scope(|scope| {
+        for _ in 0..8 {
+            let reader_handle = reader.clone();
+            let sender = tx.clone();
+            scope.spawn(move || {
+                sender
+                    .send((
+                        reader_handle.snapshot_version(),
+                        reader_handle.snapshot().version(),
+                    ))
+                    .expect("the main thread must collect every observation");
+            });
+        }
+        let session_ref = &session;
+        let sender = tx.clone();
+        scope.spawn(move || {
+            sender
+                .send((
+                    session_ref.snapshot_version(),
+                    session_ref.snapshot().version(),
+                ))
+                .expect("the main thread must collect the session observation");
+        });
+    });
+    drop(tx);
+
+    let observations: Vec<(u64, u64)> = rx.iter().collect();
+    assert_eq!(observations.len(), 9);
+    for observed in observations {
+        assert_eq!(observed, (expected, expected));
+    }
 }
 
 #[rstest]

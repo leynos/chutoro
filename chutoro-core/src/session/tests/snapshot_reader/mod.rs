@@ -36,6 +36,11 @@ const POINTS_PER_CYCLE: usize = 2;
 const SPIN_DEADLINE: Duration = Duration::from_secs(10);
 /// Deadline for a writer to publish while a reader holds a snapshot.
 const PUBLISH_DEADLINE: Duration = Duration::from_secs(30);
+/// Deadline for one reader load during a paused refresh.
+///
+/// Kept well below nextest's 60-second slow-timeout so a blocked load is
+/// reported as a failed assertion, not as a killed test.
+pub(super) const READ_DEADLINE: Duration = Duration::from_secs(5);
 /// Deadline for a reader thread to hold its snapshot before release.
 const HOLD_DEADLINE: Duration = Duration::from_secs(30);
 /// Timeout that proves a held session read guard blocks the writer.

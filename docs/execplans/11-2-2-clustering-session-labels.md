@@ -7,7 +7,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 proceeds.
 
 Status: COMPLETE (2026-12-03). `EP-M1`, `EP-M2` and `EP-M3` are delivered, and
-ADR-0012 is accepted.
+ADR-0013 is accepted.
 
 Branch: `11-2-2-clustering-session-labels`
 
@@ -356,7 +356,7 @@ is recorded here and reported at delivery rather than silently absorbed.
   check asked for a direct reader-side regression for "a reader never waits for
   a refresh". A test-only `RefreshPause` rendezvous now holds a refresh after
   its rebuild and before publication, and
-  `reader_loads_while_a_refresh_is_paused_before_publication` proves both
+  `reader_loads_complete_while_a_refresh_is_paused_mid_computation` proves both
   `snapshot()` and `snapshot_version()` return the previous publication while
   the writer is paused, then observes the next version after release (`D18`).
   The check's other two suggestions are dispositioned on the PR as already
@@ -636,13 +636,24 @@ is recorded here and reported at delivery rather than silently absorbed.
   Date/Author: 2026-12-03, implementation.
 - D18. Decision: add a `#[cfg(test)]`-only `RefreshPause` rendezvous to the
   refresh path and use it in
-  `reader_loads_while_a_refresh_is_paused_before_publication`. Rationale:
+  `reader_loads_complete_while_a_refresh_is_paused_mid_computation`. Rationale:
   CodeRabbit's pre-merge Testing (Overall) check correctly observed that the
   progress test cannot fail while the public API never hands out a guard. The
-  hook holds the writer after its rebuild and before publication, so the
-  reader-side claim becomes directly falsifiable: both reader calls must
-  complete against the previous publication, and the next version must become
-  visible after release. The hook is test-only, one-shot, and holds no lock.
+  hook holds the writer inside the computation, after the core-distance
+  recompute and before the rebuild, and each reader call runs on its own worker
+  thread with a bounded deadline. The reader-side claim is therefore directly
+  falsifiable: both calls must complete against the previous publication, and
+  the next version must become visible after release. A follow-up round also
+  replaced the deleted concurrent version check with
+  `concurrent_versions_match_the_last_publication`, covering
+  `SnapshotReader::snapshot_version()` and the session accessor after an append
+  without a refresh.
+  - Negative control for the pause hook (2026-12-03): a temporary test-only
+    write guard on the publication cell, held across the computation and
+    released before publication, made the pause test fail cleanly in 10
+    seconds with `left: Err(Timeout), right: Ok((1, 2))`; the mutant was then
+    removed and no test-only accessor remains. The hook is test-only,
+    one-shot, and holds no lock.
   Rejected: a public pause API (outside the approved interface) and relying on
   the structural argument alone against the repository's pre-merge policy.
   Date/Author: 2026-12-03, review response.
@@ -927,7 +938,7 @@ Trace links:
 RM-11.2.2 -> DES-12.6-NONBLOCK -> REQ-NONBLOCK -> D1 -> EP-M2
   -> session::tests::snapshot_reader::progress::writer_publishes_while_a_reader_holds_a_snapshot
 RM-11.2.2 -> DES-12.6-NONBLOCK -> REQ-NONBLOCK -> D18 -> EP-M2
-  -> session::tests::snapshot_reader::progress::reader_loads_while_a_refresh_is_paused_before_publication
+  -> session::tests::snapshot_reader::progress::reader_loads_complete_while_a_refresh_is_paused_mid_computation
 RM-11.2.2 -> DES-12.6-SWAP -> REQ-LATEST -> EP-M2
   -> session::tests::snapshot_reader_model::reader_tracks_publications
 DES-12.2-SWMR -> REQ-PAIR -> D2, D5 -> EP-M2
@@ -1122,6 +1133,8 @@ malformed input is impossible.
 
   Negative controls that must be rejected, each run once by hand and then
   reverted:
+  - a publication write guard held across the refresh computation, which the
+    pause-hook test rejects with a read timeout;
   - `SnapshotReader` caching its snapshot at creation (a stale `Load`);
   - a `Clone` that copies the snapshot into a new cell (the cloned reader goes
     stale);
@@ -1190,11 +1203,15 @@ malformed input is impossible.
   contrast test that runs the same harness.
 
   Pause-hook test (added in the review response, `D18`): a test-only
-  `RefreshPause` holds the writer after the rebuild and before publication.
-  While it is paused, `snapshot()` and `snapshot_version()` must return the
-  previous publication within the deadline; after release the next version is
-  visible. This is the direct guard for "a reader never waits for a refresh"
-  that the earlier progress test could not provide.
+  `RefreshPause` holds the writer inside the refresh computation, after the
+  core-distance recompute and before the rebuild. Each read runs on its own
+  worker thread with a bounded deadline, so a regression that held a
+  publication lock across the computation fails the deadline rather than
+  hanging the test. While the writer is paused, `snapshot()` must return the
+  previous version and label count and `snapshot_version()` the previous
+  version; after release the next publication is visible. This is the direct
+  guard for "a reader never waits for a refresh" that the earlier progress test
+  could not provide.
 
   Harness:
   - A reader thread takes a snapshot, signals "holding", and parks until it is
@@ -1215,12 +1232,12 @@ malformed input is impossible.
   `writer_publishes_while_a_reader_holds_a_snapshot` and
   `shared_session_lock_blocks_the_writer_while_a_reader_holds_it` in
   `session/tests/snapshot_reader.rs`, together with
-  `reader_loads_while_a_refresh_is_paused_before_publication`. These replace
-  the two `RwLock` tests in `session/tests/concurrency.rs`, which is removed.
-  Honest scope: the progress test is a regression guard that cannot fail while
-  the public API never hands out a guard; the pause-hook test is the direct,
-  falsifiable reader-side guard. The substantive argument for `INV-NONBLOCK` is
-  also structural:
+  `reader_loads_complete_while_a_refresh_is_paused_mid_computation`. These
+  replace the two `RwLock` tests in `session/tests/concurrency.rs`, which is
+  removed. Honest scope: the progress test is a regression guard that cannot
+  fail while the public API never hands out a guard; the pause-hook test is the
+  direct, falsifiable reader-side guard. The substantive argument for
+  `INV-NONBLOCK` is also structural:
   - the writer's critical section is `std::mem::replace` of one `Arc`;
   - each reader's critical section is one `Arc::clone`;
   - the old snapshot is dropped after the guard is released;
