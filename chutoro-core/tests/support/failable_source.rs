@@ -28,14 +28,25 @@ pub struct FailableSource {
 }
 
 impl FailableSource {
-    /// Constructs a working source configured for a particular failure mode.
+    /// Constructs a working source over `values` for a particular failure mode.
+    ///
+    /// The model-based snapshot suite needs a source long enough for several
+    /// append and refresh cycles, and the behavioural suite needs one that
+    /// matches its scenario points. An empty vector yields a source with no
+    /// points.
     #[must_use]
-    pub fn new(mode: FailureMode) -> Self {
+    pub const fn with_values(values: Vec<f32>, mode: FailureMode) -> Self {
         Self {
-            values: vec![0.0, 1.0, 2.0],
+            values,
             should_fail: AtomicBool::new(false),
             mode,
         }
+    }
+
+    /// Constructs a working three-point source configured for a failure mode.
+    #[must_use]
+    pub fn new(mode: FailureMode) -> Self {
+        Self::with_values(vec![0.0, 1.0, 2.0], mode)
     }
 
     /// Enables the configured distance-query failure.
