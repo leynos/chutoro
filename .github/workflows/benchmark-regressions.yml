@@ -188,16 +188,20 @@ jobs:
           evidence="${RUNNER_TEMP}/bench-evidence/${{ matrix.bench }}"
           echo "resolve-reference" > "${evidence}/current-stage"
           if git rev-parse --verify HEAD^ >/dev/null 2>&1; then
-            echo "has_reference=true" >> "$GITHUB_OUTPUT"
-            echo "commit=$(git rev-parse HEAD^)" >> "$GITHUB_OUTPUT"
-            echo "reason=" >> "$GITHUB_OUTPUT"
+            {
+              echo "has_reference=true"
+              echo "commit=$(git rev-parse HEAD^)"
+              echo "reason="
+            } >> "$GITHUB_OUTPUT"
           else
-            echo "has_reference=false" >> "$GITHUB_OUTPUT"
-            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
-              echo "reason=shallow" >> "$GITHUB_OUTPUT"
-            else
-              echo "reason=root-commit" >> "$GITHUB_OUTPUT"
-            fi
+            {
+              echo "has_reference=false"
+              if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+                echo "reason=shallow"
+              else
+                echo "reason=root-commit"
+              fi
+            } >> "$GITHUB_OUTPUT"
           fi
       - name: Warn when no reference commit exists
         if: ${{ steps.reference.outputs.has_reference != 'true' }}
