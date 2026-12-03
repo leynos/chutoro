@@ -3766,20 +3766,39 @@ A from the original list and puts the new node at the tail of A's final list
 before commit. The plan stages at most L existing update owners at that level,
 where L is the connection limit. With A as one owner, at most L - 1 other
 updates can add distinct reverse links to A. Commit appends each reverse link
-and removes the furthest (front) entry when full, so evicting the new node from
-the tail would need L insertions. Commit ordering therefore keeps A
-reciprocated, and `heal_connectivity_gaps` skips its candidate fallback. If the
-original candidate slice is empty, that helper falls back to the entry node
-instead. The new node's layer is empty on that first link. A non-isolated
-cleanup may queue the entry as a sentinel; the entry-node check skips it. If
-the base-layer queue retries the target, both directed edges are already
-present, so the duplicate insertions do not evict neighbours.
+and removes the front entry when full, so evicting the new node from the tail
+would need L insertions. Commit ordering therefore keeps A reciprocated, and
+`heal_connectivity_gaps` skips its candidate fallback. If the original
+candidate slice is empty, that helper falls back to the entry node instead. The
+new node's layer is empty on that first link. A non-isolated cleanup may queue
+the entry as a sentinel; the entry-node check skips it. If the base-layer queue
+retries the target, both directed edges are already present, so the duplicate
+insertions do not evict neighbours.
 
 `ConnectivityHealer` intentionally cleans only an origin-side eviction and
 ignores an eviction from the reciprocal insertion. This relies on the planner's
 owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
+
+### Base-layer reachability oracle
+
+`chutoro-core/src/hnsw/tests/base_layer_reachability.rs` provides the test-only
+oracle for the normative base-layer requirement in
+[design §6.5.1](chutoro-design.md#651-layer-specific-connectivity-policy) and
+[ADR 0012](adrs/adr-0012-upper-layer-isolation.md).
+`unreachable_base_layer_nodes` traverses level-0 edges only and returns the
+populated nodes that are unreachable from the entry point in ascending
+identifier order. It reports `BaseLayerOracleError` when a populated graph has
+no entry point, when the entry is outside the graph's slots or names an
+unpopulated slot, or when a followed level-0 edge targets an invalid node.
+
+Tests that check the normative base-layer requirement must use this oracle, not
+`HnswInvariantChecker::reachability`. The public checker traverses every layer,
+so an upper-layer edge can bridge two base-layer components and let a split
+pass. The oracle is test-only; production enforcement of base-layer
+reachability remains tracked by issue #393 (checker and oracle work) and by
+issue #495 (production enforcement).
 
 ## Benchmark dataset recipes
 

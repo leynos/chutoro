@@ -4,6 +4,11 @@
 //! mutations, and revalidates every structural invariant after each step. The
 //! operations are derived from [`MutationPlan`] so the shrinking process can
 //! replay the failing sequence deterministically.
+//!
+//! Each step also runs the test-only base-layer oracle. Because this harness
+//! heals across every layer, a non-empty result is recorded as the documented
+//! bridged-split divergence rather than asserted; see
+//! `docs/property-testing-design.md` §2.2 and issues #393 and #495.
 
 use proptest::{
     prop_assume,
@@ -19,6 +24,7 @@ use super::{
     support::DenseVectorSource,
     types::{HnswFixture, HnswParamsSeed, MutationOperationSeed, MutationPlan},
 };
+use crate::hnsw::tests::base_layer_reachability::unreachable_base_layer_nodes;
 use crate::{CpuHnsw, DataSource, HnswError, HnswParams};
 use mutation_pools::MutationPools;
 
@@ -99,7 +105,37 @@ fn bootstrap_and_validate(
             "invariants failed after bootstrap (len={len}): {err}"
         ))
     })?;
+    record_base_layer_result(ctx.index, "bootstrap")?;
     debug!(len, "invariants passed after bootstrap");
+    Ok(())
+}
+
+/// Records the normative base-layer result on the current graph.
+///
+/// This harness calls `heal_for_test`, which repairs reachability over every
+/// layer rather than over level 0 alone. A non-empty oracle result is therefore
+/// the documented bridged-split divergence in design §6.5.1, not a regression
+/// introduced by the mutation step: the public `check_all()` call that precedes
+/// this helper has already established cross-layer reachability. The normative
+/// requirement is enforced by the fixed bootstrap test and by
+/// `sequential_insertions_preserve_base_layer_invariants`; production
+/// enforcement remains tracked by issues #393 and #495.
+fn record_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCaseError> {
+    let unreachable = index
+        .inspect_graph(unreachable_base_layer_nodes)
+        .map_err(|err| {
+            TestCaseError::fail(format!("graph inspection failed after {context}: {err}"))
+        })?
+        .map_err(|err| {
+            TestCaseError::fail(format!("base-layer oracle failed after {context}: {err}"))
+        })?;
+    if !unreachable.is_empty() {
+        debug!(
+            context,
+            ?unreachable,
+            "documented base-layer divergence after cross-layer test healing"
+        );
+    }
     Ok(())
 }
 
@@ -143,6 +179,7 @@ fn apply_mutation_steps(
                 "invariants failed after step {step} ({operation:?}): {err}",
             ))
         })?;
+        record_base_layer_result(ctx.index, &format!("step {step} ({operation:?})"))?;
         debug!(
             step,
             applied,

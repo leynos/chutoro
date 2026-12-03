@@ -270,6 +270,26 @@ difference is stated rather than implied.
     [ADR 0012](adrs/adr-0012-upper-layer-isolation.md) for the policy and its
     search-quality trade-off.
 
+The sequential-insertion property
+`sequential_insertions_preserve_base_layer_invariants` generates small uniform
+fixtures and asserts, after every public insert, that the base-layer oracle
+reports no unreachable node, that every populated node beyond the first has a
+non-empty level-0 list, and that level-0 edges are reciprocal. It deliberately
+does not assert anything about upper-layer lists. The generator stays inside a
+well-connected regime (up to 20 points, at most four dimensions, fan-out of at
+least 8, and construction width of at least twice the fan-out), so its scope is
+sequential public insertion in that regime, not every admissible HNSW
+configuration. The fixed-fixture bootstrap and isolation tests remain in place
+alongside it.
+
+The stateful mutation harness also runs the oracle after its cross-layer test
+healing and records any non-empty result at debug level. It does not assert the
+normative requirement there: `heal_for_test` repairs reachability over every
+layer, so a remaining base-layer split is the documented bridged-split
+divergence rather than a defect in the mutation step. That divergence is
+tracked by issues #393 and #495; enforcement lives in the sequential-insertion
+property and the fixed bootstrap test.
+
 ### 2.3. Property-based tests for HNSW
 
 With the input strategies and invariant checkers in place, the following

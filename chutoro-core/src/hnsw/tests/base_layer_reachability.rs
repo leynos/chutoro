@@ -199,6 +199,60 @@ mod tests {
         assert_eq!(unreachable, Vec::<usize>::new());
     }
 
+    /// Pins the documented bridged split: base components `0-1` and `2-3`
+    /// joined only by an upper-layer edge `0-2`. The public cross-layer check
+    /// passes, while the oracle reports the second component.
+    #[test]
+    fn oracle_reports_a_bridged_base_layer_split_that_the_public_check_accepts() {
+        let params = HnswParams::new(2, 4).expect("params must be valid");
+        let index = CpuHnsw::with_capacity(params, 4).expect("capacity must be valid");
+        index
+            .write_graph(|graph| {
+                graph.insert_first(NodeContext {
+                    node: 0,
+                    level: 1,
+                    sequence: 0,
+                })?;
+                graph.attach_node(NodeContext {
+                    node: 1,
+                    level: 0,
+                    sequence: 1,
+                })?;
+                graph.attach_node(NodeContext {
+                    node: 2,
+                    level: 1,
+                    sequence: 2,
+                })?;
+                graph.attach_node(NodeContext {
+                    node: 3,
+                    level: 0,
+                    sequence: 3,
+                })?;
+                add_edge_if_missing(graph, 0, 1, 0);
+                add_edge_if_missing(graph, 1, 0, 0);
+                add_edge_if_missing(graph, 2, 3, 0);
+                add_edge_if_missing(graph, 3, 2, 0);
+                add_edge_if_missing(graph, 0, 2, 1);
+                add_edge_if_missing(graph, 2, 0, 1);
+                Ok(())
+            })
+            .expect("test graph must be writable");
+
+        index
+            .invariants()
+            .reachability()
+            .expect("the cross-layer bridge must satisfy the public checker");
+        let unreachable = index
+            .inspect_graph(unreachable_base_layer_nodes)
+            .expect("graph inspection must succeed")
+            .expect("oracle must evaluate a valid graph");
+        assert_eq!(
+            unreachable,
+            vec![2, 3],
+            "the second base component is unreachable through level-0 edges",
+        );
+    }
+
     #[test]
     fn oracle_reports_a_node_reachable_only_through_an_upper_layer() {
         let params = HnswParams::new(2, 4).expect("params must be valid");
