@@ -15,7 +15,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from ci_telemetry_support import RECORD_LINE, run_finalize
+from ci_telemetry_support import RECORD_LINE, SCRIPT_PATH, run_finalize
 
 
 class ArmCase(typ.NamedTuple):
@@ -25,6 +25,12 @@ class ArmCase(typ.NamedTuple):
     author: str
     actor: str
     expected: str
+
+
+def test_the_lane_script_is_executable() -> None:
+    """The lane steps invoke the script directly, so Git must mark it so."""
+    mode = SCRIPT_PATH.stat().st_mode
+    assert mode & 0o111, "scripts/ci-telemetry.sh must be executable in Git"
 
 
 def test_the_lane_record_never_contains_a_cache_key(tmp_path: Path) -> None:
