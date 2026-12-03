@@ -83,6 +83,8 @@ pub fn shared_target() -> TestResult<&'static Path> {
             .args(["--bench", "baseline"])
             .env("CARGO_TARGET_DIR", &target)
             .env("RUSTFLAGS", FIXTURE_RUSTFLAGS)
+            // Cargo gives the encoded variable precedence over `RUSTFLAGS`.
+            .env_remove("CARGO_ENCODED_RUSTFLAGS")
             .env_remove("CRITERION_HOME")
             .output()
             .map_err(|error| error.to_string())?;
@@ -115,6 +117,8 @@ pub fn run_fixture(criterion_home: &Path, slowdown: u64, arguments: &[&str]) -> 
         .args(arguments)
         .env("CARGO_TARGET_DIR", shared_target()?)
         .env("RUSTFLAGS", FIXTURE_RUSTFLAGS)
+        // Cargo gives the encoded variable precedence over `RUSTFLAGS`.
+        .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env("CRITERION_HOME", criterion_home)
         .env("CHUTORO_FIXTURE_SLOWDOWN", slowdown.to_string())
         .output()?;

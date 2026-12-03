@@ -127,6 +127,19 @@ pub(super) fn check_baseline_names(
     reference: &BaselineManifest,
     current: &BaselineManifest,
 ) -> Result<(), BaselineError> {
+    // Two spellings such as `./ci-current` and `ci-current` name the same
+    // directory, so distinct strings are not sufficient. A baseline name is
+    // one plain directory component.
+    for manifest in [reference, current] {
+        if !is_plain_directory_name(&manifest.baseline) {
+            return Err(BaselineError::Incompatible {
+                field: "baseline name",
+                reference: reference.baseline.clone(),
+                current: current.baseline.clone(),
+                remedy: "use a single plain baseline name without separators, `.`, or `..`",
+            });
+        }
+    }
     if reference.baseline == current.baseline {
         return Err(BaselineError::Incompatible {
             field: "baseline names",
@@ -137,6 +150,11 @@ pub(super) fn check_baseline_names(
     }
 
     Ok(())
+}
+
+/// Return `true` when `name` is a single plain path component.
+fn is_plain_directory_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
 }
 
 /// Return an error when two values differ.

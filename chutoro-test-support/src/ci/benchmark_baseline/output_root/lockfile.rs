@@ -4,23 +4,46 @@ use std::path::{Path, PathBuf};
 
 /// Find the lockfile that governs `workspace`.
 ///
-/// A workspace member has no lockfile of its own, so the search walks up to
-/// the directory that owns one. This keeps `--workspace` usable for either a
+/// Cargo resolves a member's dependencies from the workspace root's lockfile.
+/// A member directory can carry an obsolete standalone `Cargo.lock`, so the
+/// search first walks up to the nearest manifest that declares `[workspace]`
+/// and uses that root's lockfile. This keeps `--workspace` usable for either a
 /// package directory or the workspace root.
 pub(super) fn lockfile_path(workspace: &Path) -> PathBuf {
     // A relative `--workspace .` would otherwise walk `./Cargo.lock` and an
     // empty path, never reaching the workspace root above it.
-    let mut candidate = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    let mut candidate = start.as_path();
     loop {
-        let lockfile = candidate.join("Cargo.lock");
+        let manifest = candidate.join("Cargo.toml");
+        if manifest.is_file() && declares_workspace(&manifest) {
+            return candidate.join("Cargo.lock");
+        }
+        let Some(parent) = candidate.parent() else {
+            break;
+        };
+        candidate = parent;
+    }
+
+    // A tree that is not a Cargo workspace has no workspace root to find, so
+    // fall back to the nearest lockfile.
+    let mut nearest = start.as_path();
+    loop {
+        let lockfile = nearest.join("Cargo.lock");
         if lockfile.is_file() {
             return lockfile;
         }
-        let Some(parent) = candidate.parent() else {
+        let Some(parent) = nearest.parent() else {
             return workspace.join("Cargo.lock");
         };
-        candidate = parent.to_path_buf();
+        nearest = parent;
     }
+}
+
+/// Return `true` when the manifest declares a `[workspace]` table.
+fn declares_workspace(manifest: &Path) -> bool {
+    std::fs::read_to_string(manifest)
+        .is_ok_and(|text| text.lines().any(|line| line.trim() == "[workspace]"))
 }
 
 /// Return the version a Cargo lockfile records for `package`.

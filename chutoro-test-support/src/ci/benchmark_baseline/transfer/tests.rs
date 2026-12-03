@@ -3,6 +3,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
 use super::{StageFault, StageRequest, build_filter, stage, stage_with_fault};
@@ -28,10 +29,26 @@ fn comparable(full_id: &str, reference_directory: &str, current_directory: &str)
     }
 }
 
-#[test]
-fn staging_preserves_nested_hierarchy_and_copies_required_files() {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
+/// Paired reference and current output roots.
+#[fixture]
+fn roots() -> (TempDir, TempDir) {
+    (
+        TempDir::new().expect("reference directory"),
+        TempDir::new().expect("current directory"),
+    )
+}
+
+/// The shared `fixture/alpha` identifier on both sides.
+#[fixture]
+fn alpha_case() -> ComparableCase {
+    comparable("fixture/alpha", "fixture/alpha", "fixture/alpha")
+}
+
+#[rstest]
+fn staging_preserves_nested_hierarchy_and_copies_required_files(
+    #[from(roots)] roots: (TempDir, TempDir),
+) {
+    let (reference, current) = roots;
     write_baseline(
         reference.path(),
         "fixture/alpha/with_slash",
@@ -67,17 +84,15 @@ fn staging_preserves_nested_hierarchy_and_copies_required_files() {
     );
 }
 
-#[test]
-fn staging_replaces_an_existing_destination() {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
+#[rstest]
+fn staging_replaces_an_existing_destination(
+    #[from(roots)] roots: (TempDir, TempDir),
+    #[from(alpha_case)] alpha_case: ComparableCase,
+) {
+    let (reference, current) = roots;
     write_baseline(reference.path(), "fixture/alpha", "ci-reference", "new");
     write_baseline(current.path(), "fixture/alpha", "ci-reference", "stale");
-    let cases = [comparable(
-        "fixture/alpha",
-        "fixture/alpha",
-        "fixture/alpha",
-    )];
+    let cases = [alpha_case];
 
     stage(&StageRequest {
         reference_root: reference.path(),
@@ -94,21 +109,19 @@ fn staging_replaces_an_existing_destination() {
     );
 }
 
-#[test]
-fn injected_copy_failure_preserves_the_destination_byte_for_byte() {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
+#[rstest]
+fn injected_copy_failure_preserves_the_destination_byte_for_byte(
+    #[from(roots)] roots: (TempDir, TempDir),
+    #[from(alpha_case)] alpha_case: ComparableCase,
+) {
+    let (reference, current) = roots;
     write_baseline(reference.path(), "fixture/alpha", "ci-reference", "new");
     let destination = write_baseline(current.path(), "fixture/alpha", "ci-reference", "previous");
     let before: Vec<Vec<u8>> = ["benchmark.json", "estimates.json", "sample.json"]
         .iter()
         .map(|file| fs::read(destination.join(file)).expect("previous file must be readable"))
         .collect();
-    let cases = [comparable(
-        "fixture/alpha",
-        "fixture/alpha",
-        "fixture/alpha",
-    )];
+    let cases = [alpha_case];
 
     let error = stage_with_fault(
         &StageRequest {
@@ -129,19 +142,17 @@ fn injected_copy_failure_preserves_the_destination_byte_for_byte() {
     assert_eq!(before, after);
 }
 
-#[test]
-fn missing_source_file_preserves_the_destination() {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
+#[rstest]
+fn missing_source_file_preserves_the_destination(
+    #[from(roots)] roots: (TempDir, TempDir),
+    #[from(alpha_case)] alpha_case: ComparableCase,
+) {
+    let (reference, current) = roots;
     let source = write_baseline(reference.path(), "fixture/alpha", "ci-reference", "new");
     fs::remove_file(source.join("sample.json")).expect("sample must be removed");
     let destination = write_baseline(current.path(), "fixture/alpha", "ci-reference", "previous");
     let before = fs::read(destination.join("sample.json")).expect("destination must be readable");
-    let cases = [comparable(
-        "fixture/alpha",
-        "fixture/alpha",
-        "fixture/alpha",
-    )];
+    let cases = [alpha_case];
 
     let error = stage(&StageRequest {
         reference_root: reference.path(),
@@ -157,17 +168,15 @@ fn missing_source_file_preserves_the_destination() {
     assert_eq!(before, after);
 }
 
-#[test]
-fn empty_source_file_is_rejected() {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
+#[rstest]
+fn empty_source_file_is_rejected(
+    #[from(roots)] roots: (TempDir, TempDir),
+    #[from(alpha_case)] alpha_case: ComparableCase,
+) {
+    let (reference, current) = roots;
     let source = write_baseline(reference.path(), "fixture/alpha", "ci-reference", "new");
     fs::write(source.join("estimates.json"), "").expect("empty file must be written");
-    let cases = [comparable(
-        "fixture/alpha",
-        "fixture/alpha",
-        "fixture/alpha",
-    )];
+    let cases = [alpha_case];
 
     let error = stage(&StageRequest {
         reference_root: reference.path(),
@@ -180,12 +189,14 @@ fn empty_source_file_is_rejected() {
     assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
 }
 
-#[test]
-fn stale_change_directory_is_removed_before_comparison() {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
+#[rstest]
+fn stale_change_directory_is_removed_before_comparison(
+    #[from(roots)] roots: (TempDir, TempDir),
+    #[from(alpha_case)] alpha_case: ComparableCase,
+) {
+    let (reference, current) = roots;
     write_baseline(reference.path(), "fixture/alpha", "ci-reference", "new");
-    let case = comparable("fixture/alpha", "fixture/alpha", "fixture/alpha");
+    let case = alpha_case;
     let change = current.path().join("fixture/alpha/change");
     fs::create_dir_all(&change).expect("stale change directory must be created");
     fs::write(change.join("estimates.json"), "{}").expect("stale estimates must be written");
