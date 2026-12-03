@@ -124,6 +124,13 @@ pub struct ClusteringSession<D: DataSource + Send + Sync> {
     /// the constructor path, and never replaced; see
     /// [`snapshot::SnapshotPublisher`] for the publication contract.
     published: snapshot::SnapshotPublisher,
+    /// Test-only pause that fires immediately before the next publication.
+    ///
+    /// The reader-side non-blocking regression installs it so a refresh can be
+    /// held after its rebuild and before [`refresh_impl`] publishes, proving a
+    /// reader load completes while the writer is mid-refresh.
+    #[cfg(test)]
+    refresh_pause: Option<refresh_impl::RefreshPause>,
     /// Backing data source used by HNSW and clustering computations.
     source: Arc<D>,
     /// Input length at the most recent refresh snapshot.

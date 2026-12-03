@@ -125,6 +125,8 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             historical_edges: Vec::new(),
             pending_edges: Vec::new(),
             published: SnapshotPublisher::new(),
+            #[cfg(test)]
+            refresh_pause: None,
             source,
             last_refresh_len: 0,
             #[cfg(feature = "metrics")]
