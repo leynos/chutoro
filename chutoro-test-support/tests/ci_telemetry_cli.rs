@@ -49,6 +49,11 @@ const SCCACHE: &str = r#"{"stats":{"compile_requests":10,
 fn run_binary(arguments: &[&str], environment: &[(&str, &str)]) -> io::Result<Output> {
     Command::new(BIN)
         .args(arguments)
+        // The test runner exports GITHUB_OUTPUT for its own workflow step. A
+        // child must not inherit it: a normalize test would append to the
+        // real step output file, and concurrent tests would corrupt it. The
+        // one test that needs the file passes it through `environment`.
+        .env_remove("GITHUB_OUTPUT")
         .envs(environment.iter().copied())
         .output()
 }
