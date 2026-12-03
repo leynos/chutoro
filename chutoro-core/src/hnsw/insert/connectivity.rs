@@ -98,6 +98,15 @@ impl<'graph> ConnectivityHealer<'graph> {
 
     /// Ensures a node has base connectivity by linking it to the entry node.
     ///
+    /// Healing is deliberately limited to level 0. Upper-layer isolation is a
+    /// permitted state after eviction: an upper-isolated node cannot guide
+    /// greedy descent, but it stays structurally reachable through level-0
+    /// edges when the base layer is connected, so bounded best-first search
+    /// can still visit it. A bounded `ef` may stop before it does, which is
+    /// the possible recall reduction a larger `ef` can offset. The policy,
+    /// its layer rationale and the trade-off are recorded in
+    /// `docs/chutoro-design.md` §6.5.1 and ADR 0012.
+    ///
     /// Uses an iterative work queue to process any nodes that become isolated
     /// due to evictions, avoiding deep recursion that could cause stack overflow.
     pub(super) fn ensure_base_connectivity(&mut self, node: usize, max_connections: usize) {
@@ -356,6 +365,7 @@ impl<'graph> ConnectivityHealer<'graph> {
         None
     }
 }
+
 #[cfg(test)]
 #[path = "connectivity/tests.rs"]
 mod tests;
