@@ -2222,21 +2222,26 @@ slots and 1,800 seconds. Tests in `chutoro-core/tests/nextest_config.rs` pin
 the compile-contract and benchmark smoke allowances to the authoritative
 overrides in `.config/nextest.toml`.
 
-Those two groups no longer pay for their nested builds inside a timed test. The
-`default` profile (which `ci` inherits) runs setup scripts first: `warm-benches`
-(`cargo bench --no-run` for the benchmark crate) and `warm-compile-contracts`
-(the compile-contract tests, run once and serially, with all features as
-`make test` does), then `warm-compile-contracts-default` (the same suite with
-default features, so a direct run without `--all-features` finds its
-feature-negative fixtures built). Each runs only when a test it serves is
-selected and has its own allowance of 1,800 s, 1,800 s and 600 s. On a host
-whose shared compile pool is saturated, the wait for a compile slot is
-therefore spent in a setup script, where a timeout names the script, and not in
-a test that then reads as a defect. The three allowances sum to 4,200 s, which
-the 80 m `global-timeout` (4,800 s) stays above even with the 235 s a warm full
-run takes. Run a single nested test by hand with
-`cargo nextest run -E 'binary(benchmark_smoke)'` and the scripts run first, so
-no manual pre-warming is needed.
+Those two groups no longer pay for their nested builds inside a timed test, or
+inside a kill timer of any kind. `make prepare-nested-builds` runs
+`cargo bench --no-run` for the benchmark crate, then the compile-contract tests
+once and serially with all features (as `make test` does), then the same suite
+with default features (so a direct run without `--all-features` finds its
+feature-negative fixtures built). It has no wall-clock cap: on a host whose
+shared compile pool is saturated the wait for a compile slot can outlast any
+fixed allowance, which cancelled whole runs with no test executed when this ran
+as nextest setup scripts with `terminate-after`. The CI job ceiling and the 80 m
+`global-timeout` bound it instead, and a failing warm-up fails with its own
+error. `make test` depends on the target, which is split into
+`prepare-benches-build` and `prepare-compile-contracts` so a filtered run
+prepares only the group it starts. A direct or coverage `cargo nextest run` of
+either group runs a setup script that delegates to the matching target with
+`NESTED_WARMUP_INHERIT=1` (so the warm-up builds under exactly the caller's
+`RUSTFLAGS`), unless `make test` already did the work (it sets
+`NESTED_BUILDS_PREPARED`); no manual pre-warming is needed. A run that reaches
+nextest without `make test` still pays for the delegated warm-up inside the 80 m
+`global-timeout`: that is the remaining limit, and `make test` is not exposed
+to it.
 
 ### The cargo watchdog is the tier nobody expects
 

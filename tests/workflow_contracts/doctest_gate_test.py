@@ -80,7 +80,7 @@ def test_test_doc_is_declared_phony() -> None:
 #: The `make test` command that runs the suite. The optional prefix is the
 #: warning-denying environment assignment the recipe puts before the command.
 _NEXTEST_COMMAND = re.compile(
-    r'^(?:RUSTFLAGS="[^"]*"\s+)?\$\(CARGO\) nextest run\b'
+    r'^(?:NESTED_BUILDS_PREPARED=1\s+)?(?:RUSTFLAGS="[^"]*"\s+)?\$\(CARGO\) nextest run\b'
 )
 
 
@@ -262,8 +262,9 @@ def _cargo_wrapper(root: Path) -> Path:
     the `CARGO` value the recipe expands before `test`. The shim inserts it
     after the subcommand instead.
 
-    `fetch` and `nextest` are stubbed out rather than delegated: the fixture
-    workspace has no dependencies to fetch and no nextest suite, and the
+    `fetch`, `nextest` and `bench` are stubbed out rather than delegated, and so
+    is a run of the compile-contract package: the fixture workspace has no
+    dependencies to fetch, no nextest suite and none of those packages, and the
     question here is only whether a failing doctest reaches the caller.
     """
     cargo = shutil.which("cargo")
@@ -276,8 +277,9 @@ def _cargo_wrapper(root: Path) -> Path:
         'command=$1\n'
         "shift\n"
         "case \"$command\" in\n"
-        "  fetch|nextest) exit 0 ;;\n"
+        "  fetch|nextest|bench) exit 0 ;;\n"
         "esac\n"
+        'case " $* " in *chutoro-compile-contracts*) exit 0 ;; esac\n'
         f'exec {shlex.quote(cargo)} "$command" --manifest-path "$manifest" "$@"\n',
         encoding="utf-8",
     )
