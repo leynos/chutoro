@@ -55,9 +55,9 @@ pub struct Classification {
 
 /// Classify a mean change interval under a two-sided threshold.
 ///
-/// A lower bound strictly above `threshold` is a regression; an upper bound
-/// strictly below `-threshold` is an improvement; anything else is within
-/// noise.
+/// A lower bound strictly above the input's threshold is a regression; an
+/// upper bound strictly below its negation is an improvement; anything else
+/// is within noise.
 ///
 /// # Errors
 ///
@@ -67,28 +67,51 @@ pub struct Classification {
 /// # Examples
 ///
 /// ```
-/// use chutoro_test_support::ci::benchmark_baseline::classification::classify_interval;
+/// use chutoro_test_support::ci::benchmark_baseline::classification::{
+///     IntervalInput, classify_interval,
+/// };
 /// use chutoro_test_support::ci::benchmark_baseline::CaseClass;
 ///
-/// let regressed = classify_interval(0.12, 0.30, 0.05).expect("ordered interval");
+/// let input = IntervalInput {
+///     lower_bound: 0.12,
+///     upper_bound: 0.30,
+///     threshold: 0.05,
+/// };
+/// let regressed = classify_interval(input).expect("ordered interval");
 /// assert_eq!(regressed.class, CaseClass::Regressed);
 ///
-/// let noise = classify_interval(-0.01, 0.20, 0.05).expect("ordered interval");
+/// let noise = classify_interval(IntervalInput {
+///     lower_bound: -0.01,
+///     upper_bound: 0.20,
+///     threshold: 0.05,
+/// })
+/// .expect("ordered interval");
 /// assert_eq!(noise.class, CaseClass::WithinNoise);
 /// ```
-pub fn classify_interval(
-    lower_bound: f64,
-    upper_bound: f64,
-    threshold: f64,
-) -> Result<Classification, IntervalError> {
-    validate_interval(lower_bound, upper_bound, threshold)?;
-    let class = classify_valid(lower_bound, upper_bound, threshold);
+pub fn classify_interval(input: IntervalInput) -> Result<Classification, IntervalError> {
+    validate_interval(input)?;
+    let class = classify_valid(input);
 
     Ok(Classification {
         class,
-        lower_bound,
-        upper_bound,
+        lower_bound: input.lower_bound,
+        upper_bound: input.upper_bound,
     })
+}
+
+/// The fractional mean-change interval and threshold the policy judges.
+///
+/// Grouping the three fractions in one named value keeps the policy's
+/// arguments a single domain object rather than positional primitives that a
+/// caller can transpose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntervalInput {
+    /// Lower bound of the mean change interval.
+    pub lower_bound: f64,
+    /// Upper bound of the mean change interval.
+    pub upper_bound: f64,
+    /// Fraction above which a lower bound is a regression.
+    pub threshold: f64,
 }
 
 /// An interval that cannot be classified.
@@ -158,28 +181,29 @@ impl CaseChange {
     pub fn classify(&self, id: &str, threshold: f64) -> Result<Classification, BaselineError> {
         let interval = self.estimates.mean.confidence_interval;
         require_confidence_level(id, interval.confidence_level)?;
-        classify_interval(interval.lower_bound, interval.upper_bound, threshold).map_err(|error| {
-            match error {
-                IntervalError::Inverted {
-                    lower_bound,
-                    upper_bound,
-                } => BaselineError::InvertedInterval {
-                    id: id.to_owned(),
-                    lower: lower_bound,
-                    upper: upper_bound,
-                    remedy: "delete the malformed change estimates and rerun the comparison",
-                },
-                IntervalError::NonFinite { .. } => BaselineError::NonFiniteInterval {
-                    id: id.to_owned(),
-                    remedy: "delete the malformed change estimates and rerun the comparison",
-                },
-                IntervalError::Threshold { threshold: invalid } => {
-                    BaselineError::InvalidThreshold {
-                        threshold: invalid,
-                        remedy: "pass a finite positive --threshold fraction",
-                    }
-                }
-            }
+        classify_interval(IntervalInput {
+            lower_bound: interval.lower_bound,
+            upper_bound: interval.upper_bound,
+            threshold,
+        })
+        .map_err(|error| match error {
+            IntervalError::Inverted {
+                lower_bound,
+                upper_bound,
+            } => BaselineError::InvertedInterval {
+                id: id.to_owned(),
+                lower: lower_bound,
+                upper: upper_bound,
+                remedy: "delete the malformed change estimates and rerun the comparison",
+            },
+            IntervalError::NonFinite { .. } => BaselineError::NonFiniteInterval {
+                id: id.to_owned(),
+                remedy: "delete the malformed change estimates and rerun the comparison",
+            },
+            IntervalError::Threshold { threshold: invalid } => BaselineError::InvalidThreshold {
+                threshold: invalid,
+                remedy: "pass a finite positive --threshold fraction",
+            },
         })
     }
 }
@@ -190,25 +214,23 @@ fn all_finite(values: [f64; 3]) -> bool {
 }
 
 /// Reject an interval the policy cannot classify.
-fn validate_interval(
-    lower_bound: f64,
-    upper_bound: f64,
-    threshold: f64,
-) -> Result<(), IntervalError> {
-    if !all_finite([lower_bound, upper_bound, threshold]) {
+fn validate_interval(input: IntervalInput) -> Result<(), IntervalError> {
+    if !all_finite([input.lower_bound, input.upper_bound, input.threshold]) {
         return Err(IntervalError::NonFinite {
-            lower_bound,
-            upper_bound,
-            threshold,
+            lower_bound: input.lower_bound,
+            upper_bound: input.upper_bound,
+            threshold: input.threshold,
         });
     }
-    if threshold <= 0.0 {
-        return Err(IntervalError::Threshold { threshold });
+    if input.threshold <= 0.0 {
+        return Err(IntervalError::Threshold {
+            threshold: input.threshold,
+        });
     }
-    if lower_bound > upper_bound {
+    if input.lower_bound > input.upper_bound {
         return Err(IntervalError::Inverted {
-            lower_bound,
-            upper_bound,
+            lower_bound: input.lower_bound,
+            upper_bound: input.upper_bound,
         });
     }
 
@@ -220,11 +242,11 @@ fn validate_interval(
     clippy::float_arithmetic,
     reason = "the policy is defined over Criterion's floating-point change interval"
 )]
-fn classify_valid(lower_bound: f64, upper_bound: f64, threshold: f64) -> CaseClass {
-    let negative_threshold = -threshold;
-    if lower_bound > threshold {
+fn classify_valid(input: IntervalInput) -> CaseClass {
+    let negative_threshold = -input.threshold;
+    if input.lower_bound > input.threshold {
         CaseClass::Regressed
-    } else if upper_bound < negative_threshold {
+    } else if input.upper_bound < negative_threshold {
         CaseClass::Improved
     } else {
         CaseClass::WithinNoise

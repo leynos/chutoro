@@ -214,7 +214,7 @@ fn compiler_starting_tests_share_the_nested_cargo_group() {
         "filter = \"binary(dense_testing_feature) | binary(portable_simd_gating) | ",
         "binary(result_api_surface) | binary(session_api_surface) | ",
         "binary(error_code_api_surface) | binary(mst_feature_gate) | ",
-        "binary(benchmark_smoke)\"\n",
+        "binary(benchmark_smoke) | binary(benchmark_baseline_end_to_end)\"\n",
         "test-group = \"nested-cargo\""
     )));
 }
@@ -391,3 +391,4 @@ fn property_tests_runners_satisfy_the_ci_thread_count(
 // second integration-test crate of its own.
 #[path = "nextest_config/dense_parity_overrides.rs"]
 mod dense_parity_overrides;
+// weave: run 'weave explain chutoro-core/tests/nextest_config.rs' for per-hunk detail, 'weave check' to verify your resolution

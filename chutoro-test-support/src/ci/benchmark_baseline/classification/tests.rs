@@ -6,8 +6,8 @@ use rstest::rstest;
 use tempfile::TempDir;
 
 use super::{
-    CaseChange, ChangeEstimates, ConfidenceInterval, Estimate, change_estimates_path,
-    classify_interval, read_case_change,
+    CaseChange, ChangeEstimates, ConfidenceInterval, Estimate, IntervalInput,
+    change_estimates_path, classify_interval, read_case_change,
 };
 use crate::ci::benchmark_baseline::{BaselineError, CaseClass, REQUIRED_CONFIDENCE_LEVEL};
 
@@ -45,37 +45,60 @@ struct IntervalCase {
 #[case::crossing_zero(IntervalCase { lower: -0.20, upper: 0.20, class: CaseClass::WithinNoise })]
 #[case::equal_bounds(IntervalCase { lower: 0.20, upper: 0.20, class: CaseClass::Regressed })]
 fn finite_intervals_are_classified_at_their_boundaries(#[case] case: IntervalCase) {
-    let classification =
-        classify_interval(case.lower, case.upper, 0.05).expect("ordered finite interval");
+    let classification = classify_interval(IntervalInput {
+        lower_bound: case.lower,
+        upper_bound: case.upper,
+        threshold: 0.05,
+    })
+    .expect("ordered finite interval");
 
     assert_eq!(classification.class, case.class);
 }
 
 #[test]
 fn a_non_finite_bound_is_rejected() {
-    let error = classify_interval(f64::NAN, 0.30, 0.05).expect_err("NaN must not classify");
+    let error = classify_interval(IntervalInput {
+        lower_bound: f64::NAN,
+        upper_bound: 0.30,
+        threshold: 0.05,
+    })
+    .expect_err("NaN must not classify");
 
     assert!(matches!(error, super::IntervalError::NonFinite { .. }));
 }
 
 #[test]
 fn a_non_finite_threshold_is_rejected() {
-    let error =
-        classify_interval(0.10, 0.30, f64::INFINITY).expect_err("infinite threshold must fail");
+    let error = classify_interval(IntervalInput {
+        lower_bound: 0.10,
+        upper_bound: 0.30,
+        threshold: f64::INFINITY,
+    })
+    .expect_err("infinite threshold must fail");
 
     assert!(matches!(error, super::IntervalError::NonFinite { .. }));
 }
 
 #[test]
 fn a_non_positive_threshold_is_rejected() {
-    let error = classify_interval(0.10, 0.30, 0.0).expect_err("a zero threshold must fail");
+    let error = classify_interval(IntervalInput {
+        lower_bound: 0.10,
+        upper_bound: 0.30,
+        threshold: 0.0,
+    })
+    .expect_err("a zero threshold must fail");
 
     assert!(matches!(error, super::IntervalError::Threshold { .. }));
 }
 
 #[test]
 fn inverted_interval_is_rejected() {
-    let error = classify_interval(0.30, 0.10, 0.05).expect_err("inverted interval must fail");
+    let error = classify_interval(IntervalInput {
+        lower_bound: 0.30,
+        upper_bound: 0.10,
+        threshold: 0.05,
+    })
+    .expect_err("inverted interval must fail");
 
     assert_eq!(
         error,
