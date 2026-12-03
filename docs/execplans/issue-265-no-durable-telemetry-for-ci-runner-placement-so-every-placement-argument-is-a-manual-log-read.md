@@ -277,8 +277,8 @@ The observable acceptance is:
   normalization failure stays an explicit failure through the `failed` count
   and an `error` row, and a pre-rollout attempt keeps its `true` row.
 - D13. Decision: refuse to normalize a run attempt whose status is not
-  `completed`. Rationale: a queued or running job is not a lane GitHub
-  declined to start, and only a completed run has final job states.
+  `completed`. Rationale: a queued or running job is not a lane GitHub declined
+  to start, and only a completed run has final job states.
 - D14. Decision: bound a job name by length and control characters rather than
   by an identifier grammar. Rationale: GitHub reports any workflow `name:` and
   prefixes a called reusable workflow with `caller / callee`; an unmapped job
@@ -286,8 +286,8 @@ The observable acceptance is:
   parser.
 - D15. Decision: reject an option value that begins with `--` and print the
   usage line after a usage error. Rationale: an unquoted shell variable that
-  expands to nothing would otherwise hand a flag such as `--fail-on-missing`
-  to the preceding option and silently disable enforcement.
+  expands to nothing would otherwise hand a flag such as `--fail-on-missing` to
+  the preceding option and silently disable enforcement.
 - D16. Decision: bound a series query in aggregate, not only per file: 64 MiB
   of JSONL text, 131,072 retained observations, and 65,536 visited directory
   entries. Rationale: per-file bounds alone would permit 128 GiB of input, and
