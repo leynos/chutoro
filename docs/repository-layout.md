@@ -140,3 +140,10 @@ Session code is split by responsibility under `chutoro-core/src/session/`:
   driver readable and each search independently reviewable.
 - `clock.rs` is compiled only with the `metrics` feature and owns the
   monotonic-clock support used for deterministic latency tests.
+- `snapshot.rs` owns `ClusteringSnapshot`, the version arithmetic, and the
+  private `SnapshotPublisher` that replaces the published value under a
+  single-writer cell.
+- `snapshot_reader.rs` owns the public `SnapshotReader` handle that readers
+  clone into worker threads.
+- `snapshot_impl.rs` owns the session's `snapshot` and `snapshot_reader`
+  accessors and their threaded example.
