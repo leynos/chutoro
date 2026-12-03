@@ -10,9 +10,11 @@
 //!
 //! The Cargo sources are read as text. The recipes are read from what
 //! `make -n` prints, on a Linux host, for the development targets and for
-//! `release`, which keeps the flags on purpose. One command is exempt: the
-//! Whitaker lint run, which applies its own lint set to documentation. The
-//! exemption is itself pinned, so it cannot outlive the command it excuses.
+//! `release`, which keeps the flags on purpose. Two commands are exempt: the
+//! Whitaker lint run, which applies its own lint set to documentation, and the
+//! isolated Criterion fixture warm-up, whose generated harness cannot carry the
+//! repository's documentation denials. Each exemption is itself pinned, so it
+//! cannot outlive the command it excuses.
 //! Fixtures come first, so no rule passes by detecting nothing.
 
 use std::process::Command;
@@ -26,17 +28,21 @@ const TARGETS: [&str; 5] = ["test", "lint", "typecheck", "build", "release"];
 /// The command whose assignment is excused from the documentation flags.
 const EXEMPT_COMMAND: &str = "whitaker";
 
+/// The manifest that marks the isolated Criterion fixture warm-up.
+const FIXTURE_MARKER: &str = "criterion_baseline_fixture/Cargo.toml";
+
 const CONFIG: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../.cargo/config.toml"
 ));
 
-/// A `RUSTFLAGS` assignment read from a recipe: its flags, and the command it
-/// precedes.
+/// A `RUSTFLAGS` assignment read from a recipe: its flags, the command it
+/// precedes, and the joined recipe line that carries it.
 #[derive(Debug, PartialEq, Eq)]
 struct Assignment {
     flags: Vec<String>,
     command: String,
+    line: String,
 }
 
 /// Returns the flags a `rustflags = [...]` line lists, or `None` when the line
@@ -101,7 +107,10 @@ fn config_problems(config: &str) -> Vec<String> {
 ///   -> Assignment { flags: ["-D", "warnings"], command: "cargo" }
 /// ```
 fn assignments_in(output: &str) -> Vec<Assignment> {
-    output
+    // A recipe continued with a trailing backslash is one logical line, so the
+    // command that follows the assignment is read with it.
+    let joined = output.replace("\\\n", " ");
+    joined
         .lines()
         .filter_map(|line| {
             let rest = line.split_once("RUSTFLAGS=\"")?.1;
@@ -112,7 +121,11 @@ fn assignments_in(output: &str) -> Vec<Assignment> {
                 .map(str::to_owned)
                 .collect();
             let command = after.split_whitespace().next()?.to_owned();
-            Some(Assignment { flags, command })
+            Some(Assignment {
+                flags,
+                command,
+                line: line.trim().to_owned(),
+            })
         })
         .collect()
 }
@@ -128,7 +141,7 @@ fn assignment_problems(target: &str, assignments: &[Assignment]) -> Vec<String> 
     }
     for assignment in assignments
         .iter()
-        .filter(|assignment| !assignment.command.ends_with(EXEMPT_COMMAND))
+        .filter(|assignment| !is_exempt(assignment))
     {
         problems.extend(
             DOCUMENTATION_FLAGS
@@ -143,6 +156,11 @@ fn assignment_problems(target: &str, assignments: &[Assignment]) -> Vec<String> 
         );
     }
     problems
+}
+
+/// Returns whether an assignment is outside the documentation standard.
+fn is_exempt(assignment: &Assignment) -> bool {
+    assignment.command.ends_with(EXEMPT_COMMAND) || assignment.line.contains(FIXTURE_MARKER)
 }
 
 /// Returns what `make -n` prints for a target on a Linux host.
@@ -258,6 +276,8 @@ fn an_assignment_is_read_with_the_inherited_value_set_aside() {
                 .map(str::to_owned)
                 .to_vec(),
             command: "cargo".to_owned(),
+            line: "RUSTFLAGS=\"${RUSTFLAGS:+$RUSTFLAGS }-D warnings -Dmissing_docs\" cargo test"
+                .to_owned(),
         }]
     );
 }
@@ -294,6 +314,22 @@ fn every_recipe_that_assigns_rustflags_restates_the_documentation_flags() -> Res
         none_of(&assignment_problems(target, &assignments))?;
     }
     Ok(())
+}
+
+#[test]
+fn the_fixture_exemption_is_held_by_a_command_that_still_exists() -> Result<(), String> {
+    let exempt = assignments_in(&make_output("test")?)
+        .iter()
+        .filter(|assignment| assignment.line.contains(FIXTURE_MARKER))
+        .count();
+    if exempt == 1 {
+        Ok(())
+    } else {
+        Err(format!(
+            "`make test` should warm the isolated Criterion fixture once, found {exempt}; \
+             remove the exemption if the warm-up is gone"
+        ))
+    }
 }
 
 #[test]
