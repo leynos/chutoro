@@ -201,9 +201,9 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
-    concurrency:
-      group: ci-telemetry-publish
-      cancel-in-progress: false
+    # Publication relies on the refetch-and-retry loop rather than a job
+    # concurrency group: a newer arrival cancels a pending job even when
+    # cancel-in-progress is false, which could drop an older rerun.
     steps:
       - name: Check out the default branch
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

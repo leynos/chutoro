@@ -192,14 +192,11 @@ def test_each_declared_disk_checkpoint_is_taken_once(
     checkpoints = lane(workflow_file, job_name).get("disk_checkpoints", [])
     commands = [run_script(step) for step in steps(job(workflow_file, job_name))]
     for checkpoint in checkpoints:
-        matches = [
-            command
-            for command in commands
-            if f"scripts/ci-telemetry.sh disk {checkpoint}" in command
-        ]
-        assert len(matches) == 1, (
+        occurrence = f"scripts/ci-telemetry.sh disk {checkpoint}"
+        count = sum(command.count(occurrence) for command in commands)
+        assert count == 1, (
             f"{workflow_file}:{job_name} must take disk checkpoint "
-            f"{checkpoint!r} exactly once; found {len(matches)}"
+            f"{checkpoint!r} exactly once; found {count}"
         )
 
 
