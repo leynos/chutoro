@@ -531,8 +531,9 @@ Publication is idempotent per attempt: `runs/<run_id>/<attempt>.jsonl`,
 orphan `ci-telemetry` branch, and a file is committed only when its content
 changed. A push that loses a race is retried five times, resetting to the
 latest remote head before re-copying the deterministic files. Reconciliation
-reads a bounded window shorter than the seven-day artefact retention and fails
-after publishing when a started lane has no valid record.
+reads a bounded window shorter than the seven-day artefact retention, merges
+any recovered lanes into the published per-attempt file, and fails after
+publishing when a started lane still has no valid record.
 
 #### Reading the series
 
@@ -579,11 +580,12 @@ hit rate rather than a misleading zero.
   label list carries no information and is not treated as a mismatch.
 - The `ci-telemetry` branch keeps 180 days of run attempts. Scheduled
   reconciliation prunes older attempt and health files during publication, and
-  the series reader caps a checkout at 16,384 files as a safety bound. A
-  re-collection that would lose a valid lane merges the recovered lanes into
-  the published record and recomputes health from the merge, so a transient or
-  expired artefact download cannot remove earlier evidence; a re-collection
-  that contains all existing evidence replaces the record whole.
+  the series reader bounds one query at 16,384 files, 64 MiB of JSONL, 131,072
+  observations, and 65,536 visited entries. A re-collection that would lose a
+  valid lane merges the recovered lanes into the published record and
+  recomputes health from the merge, so a transient or expired artefact download
+  cannot remove earlier evidence; a re-collection that contains all existing
+  evidence replaces the record whole.
 - The lane record reports the runner environment the job observed. REST
   requested labels remain the authority for what the lane asked for, and both
   are published so a disagreement is visible.

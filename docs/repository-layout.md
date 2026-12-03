@@ -132,7 +132,7 @@ Table: Paths that own one layer of the telemetry pipeline.
 | `chutoro-test-support/tests/ci_telemetry_property.rs` | Arbitrary-artefact property tests over the hostile-input boundary                               |
 | `scripts/ci-telemetry.sh`                             | Lane adapter that writes `record.kv` and the raw sccache payload under `$RUNNER_TEMP`           |
 | `.github/workflows/ci-telemetry.yml`                  | Default-branch collector that joins, publishes, and reconciles run attempts                     |
-| `tests/workflow_contracts/ci_telemetry_test.py`       | Static contract for the inventory, lane steps, collector shape, and cache-key boundary          |
+| `tests/workflow_contracts/ci_telemetry_*_test.py`     | Static contracts for the inventory, lane steps, collector shape, and cache-key boundary         |
 
 ## Core session module
 

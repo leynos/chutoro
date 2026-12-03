@@ -164,8 +164,16 @@ The observable acceptance is:
   omitted job attempt is attributed to the requested attempt, and health
   prefers the observation identity. The telemetry ADR was renumbered to 0013
   because main took 0012 for the HNSW upper-layer isolation policy.
-- [ ] Delivery: run the full deterministic gates on the final head, complete
-  the final CodeRabbit round, then merge at equilibrium.
+- [x] (2026-12-03 23:30Z) CodeRabbit review round 15: the artefact walk now
+  counts every visited entry, the health summary escapes Markdown table
+  delimiters, and help is recognized only in an option position so
+  `--output -h` names a file. Full deterministic gates passed on `5640a780`:
+  `check-fmt`, `lint`, `typecheck`, `test` (1,991 nextest tests and the
+  doctests), `test-workflow-contracts` (1,549 passed, 2 skipped),
+  `markdownlint`, and `nixie`. Hosted CI, including `build-test`, passed on the
+  same head.
+- [ ] Delivery: validate the final documentation-only commit with the Markdown
+  gates, complete the formal review, and merge at equilibrium.
 
 ## Surprises & discoveries
 
@@ -216,6 +224,15 @@ The observable acceptance is:
   policy while this branch held ADR 0012 for telemetry. Evidence: the rebase
   onto `19b58ef1` conflicted in `docs/contents.md`. Impact: the telemetry ADR
   is now 0013, and the rebase resolution keeps both decisions.
+- Observation: the hosted telemetry steps all failed with exit 126 while
+  reporting green, because Git stored `scripts/ci-telemetry.sh` as mode 100644
+  and every telemetry step tolerates failure. Evidence: the hosted `build-test`
+  log on `0b0c0d44`. Impact: the script is executable in Git and a contract
+  test pins the mode; the shell tests had invoked it through `bash` and could
+  not see it.
+- Observation: `io` crossed the 400-line Whitaker limit when the series budgets
+  were added. Evidence: hosted `lint` on `0b0c0d44`. Impact: the series reader,
+  its traversal, and its aggregate bounds now live in `io::series`.
 
 ## Decision log
 
