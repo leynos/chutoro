@@ -315,13 +315,15 @@ The observable acceptance is:
 
 ## Outcomes & retrospective
 
-Implementation is complete and awaiting the full deterministic gate run and
-delivery. The paid lanes emit bounded records, the collector joins them with
-REST data and publishes per attempt, the scheduled reconciliation reports
-missing or invalid records, and the series command prints the placement table.
-The main lesson so far is that the repository's 400-line rule and `expect_used`
-policy drive the module split as much as the domain does; the split makes the
-trust boundary easier to audit.
+The full deterministic gates and hosted CI pass on `8045df9d`; the remaining
+step is review and merge. The paid lanes emit bounded records, the collector
+joins them with REST data and publishes per attempt, the scheduled
+reconciliation reports missing or invalid records, and the series command
+prints the placement table. The main lessons are that the repository's 400-line
+rule and `expect_used` policy drive the module split as much as the domain
+does, that a telemetry step tolerated with `continue-on-error` can hide a
+non-executable script, and that a rebase can collide with another ADR number
+taken on main.
 
 ## Context and orientation
 
@@ -376,12 +378,12 @@ existing contracts:
 - `GAP-MANUAL`: placement arguments are read from logs by hand.
 
 Trace links:
-`REQ-INVENTORY -> EP-M1 -> ci_telemetry_test.py::test_inventory_matches_paid_jobs`;
-`REQ-CAPTURE -> EP-M1 -> ci_telemetry_test.py::test_each_paid_lane_emits_telemetry`;
+`REQ-INVENTORY -> EP-M1 -> ci_telemetry_test.py::test_the_inventory_matches_the_paid_job_allowlist`;
+`REQ-CAPTURE -> EP-M1 -> ci_telemetry_test.py::test_each_paid_lane_finalizes_and_uploads_telemetry`;
 `REQ-JOIN -> EP-M2 -> ci_telemetry::normalize tests`;
-`REQ-DURABLE -> EP-M2 -> ci_telemetry_test.py::test_collector_workflow`;
+`REQ-DURABLE -> EP-M2 -> ci_telemetry_collector_test.py::test_collector_publishes_one_file_per_attempt_and_gates_reconciliation`;
 `REQ-VISIBLE -> EP-M2 -> health tests`;
-`REQ-SECURE -> EP-M3 -> collector contract`.
+`REQ-SECURE -> EP-M3 -> ci_telemetry_collector_test.py::test_the_collector_downloads_artifacts_without_executing_them`.
 
 ## Verification plan
 
@@ -523,16 +525,21 @@ Gates: make check-fmt && make lint && make test && make markdownlint && make nix
 - `cargo test -p chutoro-test-support ci_telemetry` passes.
 - `make check-fmt`, `make lint`, and `make test` pass.
 - `make markdownlint` and `make nixie` pass.
-- The first real run leaves a `record.kv` and the collector publishes a
-  `runs/<id>/<attempt>.jsonl` file; until then the fixture-driven CLI tests and
-  the shell invocation in the Python contract are the evidence.
+- Real hosted runs leave the expected `record.kv` artefacts: CI run
+  47126500905 produced valid `build-test` and `verus-proofs` records, and
+  Benchmark Regressions run 47126501086 produced all six lane records. The
+  fixture-driven CLI tests and the shell invocation cover the join; the
+  default-branch collector publishes its first `runs/<id>/<attempt>.jsonl`
+  after merge.
 
 ## Idempotence and recovery
 
 Re-running a lane overwrites `record.kv` through a temporary file and rename.
 Re-running the collector rewrites the same per-attempt JSON Lines file; the
-publish step commits only when the content differs. A failed push retries with
-a bounded loop that resets to the latest remote head before re-copying.
+publish step commits only when the content differs. A re-collection that loses
+a lane already published merges the recovered lanes into the per-attempt file
+and recomputes health from the merge. A failed push retries with a bounded loop
+that resets to the latest remote head before re-copying.
 
 ## Artefacts and notes
 
@@ -563,3 +570,8 @@ Evidence will be recorded here as gates run.
   skipped-matrix name handling, oversized-record rejection, series ordering and
   upper bound, sccache object validation, the stricter Kani telemetry
   predicate, and the Verus exception. Remaining work is the re-review and merge.
+- 2026-12-03: CodeRabbit rounds 2-16, the rebase onto `19b58ef1`, and hosted
+  CI repaired the join, the collector gate, the CLI boundary, and the series
+  bounds. The telemetry ADR is now 0013 because main adopted 0012 for the HNSW
+  upper-layer isolation policy. The final head passes the full deterministic
+  gates and hosted CI, and real hosted run artefacts normalized end to end.
