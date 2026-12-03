@@ -46,6 +46,8 @@ REQUIRED_LICENCES = frozenset(
         "Zlib",
     }
 )
+from deny_gate_support import run_make_deny, write_stub
+
 PINNED_CHECKOUT = re.compile(r"^actions/checkout@[0-9a-f]{40}$")
 PINNED_SETUP_RUST = re.compile(
     r"^leynos/shared-actions/\.github/actions/setup-rust@[0-9a-f]{40}$"
@@ -300,7 +302,7 @@ def _run_version_step(
     """Run the version-check script against a stub ``cargo`` reporting `reported`."""
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    _write_stub(
+    write_stub(
         bin_dir / "cargo",
         f"""#!/usr/bin/env bash
 set -euo pipefail
@@ -344,33 +346,6 @@ def test_version_step_rejects_a_binary_that_is_not_the_pin(
         assert "expected cargo-deny" in completed.stderr
 
 
-#: Records each cargo-deny invocation, one argument per line, then exits with
-#: the status the test asks for.
-CARGO_DENY_STUB = r"""#!/usr/bin/env bash
-set -euo pipefail
-printf '%s\n' "$@" >> "$STUB_LOG"
-exit "${STUB_STATUS:-0}"
-"""
-
-#: Stands in for `cargo`, dropping the `deny` subcommand name and handing the
-#: rest to the recording cargo-deny, as cargo itself would.
-CARGO_STUB = r"""#!/usr/bin/env bash
-set -euo pipefail
-[[ "${1:-}" == deny ]] || {
-  printf 'unexpected cargo invocation: %s\n' "$*" >&2
-  exit 64
-}
-shift
-exec "$STUB_CARGO_DENY" "$@"
-"""
-
-
-def _write_stub(path: Path, body: str) -> None:
-    """Write an executable script at `path`."""
-    path.write_text(body, encoding="utf-8")
-    path.chmod(0o755)
-
-
 @pytest.mark.parametrize("status", (0, 7))
 def test_make_deny_propagates_the_gate_status(tmp_path: Path, status: int) -> None:
     """Success stays success, and a failure is reported rather than masked.
@@ -379,32 +354,9 @@ def test_make_deny_propagates_the_gate_status(tmp_path: Path, status: int) -> No
     status in its diagnostic, so `Error 7` is the evidence that the gate's
     failure reached make instead of being swallowed by the recipe.
     """
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    _write_stub(bin_dir / "cargo", CARGO_STUB)
-    _write_stub(bin_dir / "cargo-deny", CARGO_DENY_STUB)
-    log = tmp_path / "invocations"
-    env = {
-        key: value
-        for key, value in os.environ.items()
-        if key not in {"MAKEFLAGS", "MFLAGS", "CARGO"}
-    }
-    env |= {
-        "STUB_CARGO_DENY": str(bin_dir / "cargo-deny"),
-        "STUB_LOG": str(log),
-        "STUB_STATUS": str(status),
-    }
+    invocation = run_make_deny(tmp_path, status)
 
-    completed = subprocess.run(
-        ["make", "--no-print-directory", f"CARGO={bin_dir / 'cargo'}", "deny"],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
-
-    assert log.read_text(encoding="utf-8").splitlines() == [
+    assert invocation.argv == [
         "--locked",
         "--config",
         "deny.toml",
@@ -414,7 +366,9 @@ def test_make_deny_propagates_the_gate_status(tmp_path: Path, status: int) -> No
         "licenses",
     ]
     if status == 0:
-        assert completed.returncode == 0, completed.stderr
+        assert invocation.completed.returncode == 0, invocation.completed.stderr
     else:
-        assert completed.returncode != 0
-        assert f"Error {status}" in completed.stderr, completed.stderr
+        assert invocation.completed.returncode != 0
+        assert f"Error {status}" in invocation.completed.stderr, (
+            invocation.completed.stderr
+        )
