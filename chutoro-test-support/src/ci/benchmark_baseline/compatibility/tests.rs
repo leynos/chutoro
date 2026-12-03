@@ -264,15 +264,21 @@ fn missing_reference_estimates_are_incomplete_and_name_the_path() {
 
 #[test]
 fn duplicate_identifiers_are_incomplete_and_name_both_paths() {
+    let mut second = case("fixture/alpha", true);
+    second.directory_name = "fixture/alpha_2".to_owned();
+    second.relative_directory = "fixture/alpha_2".into();
     let error = check_cases_error(
-        vec![case("fixture/alpha", true), case("fixture/alpha", true)],
+        vec![case("fixture/alpha", true), second],
         vec![case("fixture/alpha", true)],
         "duplicate identifiers cannot be compared",
     );
 
     assert_incomplete(&error);
     assert!(matches!(error, BaselineError::DuplicateId { .. }));
-    assert_mentions(&error, &["benchmark.json"]);
+    assert_mentions(
+        &error,
+        &["fixture/alpha/ci-reference", "fixture/alpha_2/ci-reference"],
+    );
 }
 
 #[test]

@@ -68,13 +68,25 @@ fn a_non_finite_bound_is_rejected() {
 }
 
 #[test]
-fn a_non_finite_threshold_is_rejected() {
+fn a_non_finite_threshold_is_a_configuration_error() {
     let error = classify_interval(IntervalInput {
         lower_bound: 0.10,
         upper_bound: 0.30,
         threshold: f64::INFINITY,
     })
     .expect_err("infinite threshold must fail");
+
+    assert!(matches!(error, super::IntervalError::Threshold { .. }));
+}
+
+#[test]
+fn a_non_finite_bound_is_evidence_failure() {
+    let error = classify_interval(IntervalInput {
+        lower_bound: f64::NAN,
+        upper_bound: 0.30,
+        threshold: 0.05,
+    })
+    .expect_err("NaN bound must fail");
 
     assert!(matches!(error, super::IntervalError::NonFinite { .. }));
 }
@@ -153,9 +165,15 @@ fn missing_change_estimates_name_the_path() {
     let error = read_case_change(root, "fixture/alpha", "fixture/alpha")
         .expect_err("missing estimates must fail");
 
-    assert!(matches!(error, BaselineError::MissingChange { .. }));
-    let message = error.to_string();
-    assert!(message.contains("change/estimates.json"), "{message}");
+    let BaselineError::MissingChange { path, .. } = &error else {
+        panic!("expected a missing-change diagnostic, got {error}");
+    };
+    let expected = root
+        .join("fixture")
+        .join("alpha")
+        .join("change")
+        .join("estimates.json");
+    assert_eq!(path, &expected);
 }
 
 #[test]

@@ -6,7 +6,6 @@
 //! regression policy. Each stage maps to a documented exit code so the
 //! workflow can tell a performance regression from a lane defect.
 
-use std::ffi::OsString;
 use std::io::Write;
 use std::process::ExitCode;
 
@@ -21,9 +20,7 @@ use mockable::{DefaultEnv, Env};
 
 fn main() -> ExitCode {
     init_tracing();
-    let arguments = collect_arguments();
-
-    match run(&arguments) {
+    match collect_arguments().and_then(|arguments| run(&arguments)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
             let code = error.exit_code();
@@ -34,11 +31,17 @@ fn main() -> ExitCode {
 }
 
 /// Collect the process arguments after the program name.
-fn collect_arguments() -> Vec<String> {
+fn collect_arguments() -> Result<Vec<String>, BaselineError> {
     std::env::args_os()
         .skip(1)
-        .map(OsString::into_string)
-        .map(Result::unwrap_or_default)
+        .map(|argument| {
+            argument
+                .into_string()
+                .map_err(|_invalid| BaselineError::Usage {
+                    message: "an argument is not valid Unicode".to_owned(),
+                    remedy: "pass UTF-8 arguments; the manifest records them verbatim",
+                })
+        })
         .collect()
 }
 

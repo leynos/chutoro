@@ -32,7 +32,7 @@ pub const PREFLIGHT_FILE: &str = "preflight.json";
 
 mod classify;
 
-pub use classify::run_classify;
+pub use classify::{run_classify, run_classify_with_env};
 
 /// Run `inventory` and write the manifest.
 ///

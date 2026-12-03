@@ -225,7 +225,11 @@ def test_evidence_upload_covers_every_stage_log() -> None:
     assert options.get("if-no-files-found") == "error"
     assert int(options.get("retention-days", 0)) > 0, "retention must be explicit"
     path = options.get("path", "")
-    assert "bench-evidence" in path, path
+    # The upload must cover the evidence directory, not one file from it.
+    assert path.rstrip("/").endswith(
+        "/bench-evidence/${{ matrix.bench }}"
+    ), path
+    assert "*" not in path and not path.endswith((".json", ".log")), path
 
 
 def test_failed_stage_is_recorded_in_the_verdict() -> None:
