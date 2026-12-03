@@ -192,13 +192,15 @@ def test_the_job_status_policy_maps_every_helper_outcome() -> None:
         assert label in arms, f"the classifier has no arm for exit {label}"
 
     assert "outcome=pass" in arms["0"], arms["0"]
-    assert "exit" not in arms["0"], "a pass must not exit non-zero"
     assert "exit 1" in arms["1"], "a regression must fail the step"
     assert "::warning::" in arms["3"], "incompatible must warn"
-    assert "exit" not in arms["3"] or "exit 0" in arms["3"], arms["3"]
     assert "::warning::" in arms["4"], "no_reference must warn"
-    assert "exit" not in arms["4"] or "exit 0" in arms["4"], arms["4"]
     assert "exit 2" in arms["*"], "a lane defect must fail the step"
+    # A warning-only arm may omit an exit or exit zero, but a non-zero exit
+    # there would fail the job despite the policy.
+    for label in ("0", "3", "4"):
+        exits = re.findall(r"\bexit\s+(\d+)", arms[label])
+        assert all(code == "0" for code in exits), (label, arms[label])
 
 
 def test_a_lane_defect_says_it_is_not_a_regression() -> None:

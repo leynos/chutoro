@@ -3,8 +3,9 @@
 //! Criterion 0.5.1 consults `CRITERION_HOME`, then `CARGO_TARGET_DIR`, then the
 //! `target_directory` reported by `cargo metadata`, then `./target/criterion`.
 //! A relative value is taken relative to the benchmark process's working
-//! directory, which for `cargo bench` is the workspace root. Resolving this
-//! root from the environment alone would miss a configured target directory;
+//! directory, which for `cargo bench` is the directory of the package that
+//! defines the benchmark target, not the workspace root. Resolving this root
+//! from the environment alone would miss a configured target directory;
 //! resolving it from `cargo metadata` alone would miss `CRITERION_HOME`.
 
 use std::path::{Path, PathBuf};
@@ -84,31 +85,33 @@ fn resolve_relative(path: &Path, working_directory: &Path) -> PathBuf {
     }
 }
 
-/// Resolve the output root for a workspace, consulting metadata only if needed.
+/// Resolve the output root Criterion uses for `bench`, consulting metadata
+/// only if needed.
+///
+/// The returned root is absolute. A relative `CRITERION_HOME` or
+/// `CARGO_TARGET_DIR` is resolved against the benchmark package's directory,
+/// because that is the working directory Cargo gives the benchmark binary.
 ///
 /// # Errors
 ///
-/// Returns an error when `cargo metadata` fails or a tool version cannot be read.
+/// Returns an error when `cargo metadata` fails, `bench` is not a benchmark
+/// target in the workspace, or a path cannot be made absolute.
 ///
 /// # Examples
 ///
 /// ```
-/// use chutoro_test_support::ci::benchmark_baseline::output_root::{
-///     OutputRootInputs, resolve_output_root,
-/// };
-///
-/// // The pure resolver is the unit under test; the metadata wrapper below
-/// // supplies the same `target_directory` that Cargo reports.
-/// let inputs = OutputRootInputs {
-///     criterion_home: None,
-///     cargo_target_dir: None,
-///     metadata_target_dir: None,
-///     working_directory: std::path::Path::new("."),
-/// };
-/// assert!(resolve_output_root(&inputs).ends_with("target/criterion"));
+/// # use mockable::DefaultEnv;
+/// # use chutoro_test_support::ci::benchmark_baseline::output_root::resolve_workspace_output_root;
+/// # let crate_directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+/// # let workspace = crate_directory.parent().expect("crate is in the workspace");
+/// let root = resolve_workspace_output_root(workspace, "hnsw", &DefaultEnv)
+///     .expect("root resolves");
+/// assert!(root.is_absolute());
+/// assert!(root.ends_with("criterion"));
 /// ```
 pub fn resolve_workspace_output_root(
     workspace: &Path,
+    bench: &str,
     env: &dyn Env,
 ) -> Result<PathBuf, BaselineError> {
     let criterion_home = path_override(env, CRITERION_HOME_ENV)?;
@@ -125,13 +128,35 @@ pub fn resolve_workspace_output_root(
     } else {
         None
     };
+    // Only a relative override depends on the benchmark process's working
+    // directory; every other source already yields an absolute root.
+    let has_relative_override = criterion_home.as_deref().is_some_and(Path::is_relative)
+        || cargo_target_dir.as_deref().is_some_and(Path::is_relative);
+    let working_directory = if has_relative_override {
+        benchmark_package_directory(workspace, bench, env)?
+    } else {
+        absolute_path(workspace, "workspace")?
+    };
 
-    Ok(resolve_output_root(&OutputRootInputs {
+    let root = resolve_output_root(&OutputRootInputs {
         criterion_home: criterion_home.as_deref(),
         cargo_target_dir: cargo_target_dir.as_deref(),
         metadata_target_dir: metadata_target_dir.as_deref(),
-        working_directory: workspace,
-    }))
+        working_directory: &working_directory,
+    });
+    absolute_path(&root, "criterion output root")
+}
+
+/// Make a path absolute so a recorded root does not depend on the caller's
+/// working directory.
+fn absolute_path(path: &Path, subject: &str) -> Result<PathBuf, BaselineError> {
+    std::path::absolute(path).map_err(|source| BaselineError::OutputRoot {
+        reason: format!(
+            "cannot make the {subject} path {} absolute: {source}",
+            path.display()
+        ),
+        remedy: "pass an existing workspace directory to the helper",
+    })
 }
 
 /// Read a path-valued environment override without discarding non-Unicode.
@@ -156,6 +181,43 @@ fn path_override(env: &dyn Env, key: &'static str) -> Result<Option<PathBuf>, Ba
 pub struct CargoMetadata {
     /// Directory Cargo writes build artefacts into.
     target_directory: PathBuf,
+    /// Workspace member packages and their targets.
+    #[serde(default)]
+    packages: Vec<MetadataPackage>,
+}
+
+/// One workspace member package as reported by `cargo metadata`.
+#[derive(Debug, Deserialize)]
+struct MetadataPackage {
+    /// Absolute path of the package's `Cargo.toml`.
+    manifest_path: PathBuf,
+    /// Targets declared by the package.
+    #[serde(default)]
+    targets: Vec<MetadataTarget>,
+}
+
+impl MetadataPackage {
+    /// Return the package directory when it declares a benchmark target.
+    fn has_bench_target(&self, bench: &str) -> bool {
+        self.targets
+            .iter()
+            .any(|target| target.name == bench && target.kind.iter().any(|kind| kind == "bench"))
+    }
+
+    /// Return the package directory that contains the manifest.
+    fn directory(&self) -> Option<&Path> {
+        self.manifest_path.parent()
+    }
+}
+
+/// One build target as reported by `cargo metadata`.
+#[derive(Debug, Deserialize)]
+struct MetadataTarget {
+    /// Target name, as accepted by `cargo bench --bench`.
+    name: String,
+    /// Target kinds such as `lib`, `bin`, or `bench`.
+    #[serde(default)]
+    kind: Vec<String>,
 }
 
 impl CargoMetadata {
@@ -223,6 +285,64 @@ pub fn metadata_target_directory(
     Ok(metadata.target_directory)
 }
 
+/// Return the directory of the package that declares `bench`.
+///
+/// Cargo runs a benchmark binary with its package's directory as the working
+/// directory, so this is the base for Criterion's relative overrides.
+fn benchmark_package_directory(
+    workspace: &Path,
+    bench: &str,
+    env: &dyn Env,
+) -> Result<PathBuf, BaselineError> {
+    let metadata = run_metadata(workspace, env)?;
+    let directory = benchmark_package_from_metadata(&metadata, bench).ok_or_else(|| {
+        BaselineError::OutputRoot {
+            reason: format!(
+                "no workspace package declares a benchmark target named `{bench}` in {}",
+                workspace.display()
+            ),
+            remedy: "pass the --bench name of a benchmark target declared in the workspace",
+        }
+    })?;
+    absolute_path(&directory, "benchmark package")
+}
+
+/// Return the package directory for `bench` from parsed metadata.
+///
+/// # Examples
+///
+/// ```
+/// use chutoro_test_support::ci::benchmark_baseline::output_root::{
+///     benchmark_package_from_metadata, parse_metadata,
+/// };
+///
+/// let metadata = parse_metadata(
+///     br#"{
+///         "target_directory": "/work/target",
+///         "packages": [{
+///             "manifest_path": "/work/benches/Cargo.toml",
+///             "targets": [{"name": "load", "kind": ["bench"]}]
+///         }]
+///     }"#,
+///     std::path::Path::new("/work"),
+/// )
+/// .expect("valid metadata");
+/// let directory = benchmark_package_from_metadata(&metadata, "load");
+/// assert_eq!(
+///     directory,
+///     Some(std::path::PathBuf::from("/work/benches"))
+/// );
+/// ```
+#[must_use]
+pub fn benchmark_package_from_metadata(metadata: &CargoMetadata, bench: &str) -> Option<PathBuf> {
+    metadata
+        .packages
+        .iter()
+        .find(|package| package.has_bench_target(bench))
+        .and_then(MetadataPackage::directory)
+        .map(Path::to_path_buf)
+}
+
 /// Return the resolved Criterion version recorded by the workspace lockfile.
 ///
 /// The version is read from `Cargo.lock` rather than from `cargo metadata`.
@@ -286,9 +406,9 @@ pub fn record_tool_versions(
 
 /// Run `cargo metadata` in the workspace and parse its output.
 ///
-/// `--no-deps` is deliberate: only `target_directory` is needed, and full
-/// metadata resolution needs the crate cache and can block behind another
-/// build on a shared host.
+/// `--no-deps` is deliberate: only `target_directory` and the workspace
+/// members' targets are needed, and full metadata resolution needs the crate
+/// cache and can block behind another build on a shared host.
 fn run_metadata(workspace: &Path, env: &dyn Env) -> Result<CargoMetadata, BaselineError> {
     let cargo = env.string("CARGO").unwrap_or_else(|| "cargo".to_owned());
     let output = Command::new(cargo)

@@ -4,9 +4,10 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use mockable::MockEnv;
 use tempfile::TempDir;
 
-use super::{PREFLIGHT_FILE, run_classify, run_stage};
+use super::{PREFLIGHT_FILE, run_classify_with_env, run_stage};
 use crate::ci::benchmark_baseline::args::ClassifyArgs;
 use crate::ci::benchmark_baseline::manifest::{
     BaselineCase, BaselineManifest, RequiredFiles, ToolVersions, write_manifest,
@@ -127,15 +128,20 @@ fn stage_fixture(
 
 /// Classify a staged fixture with a default threshold.
 fn classify(evidence: &TempDir) -> BaselineVerdict {
-    run_classify(&ClassifyArgs {
-        preflight: evidence.path().join(PREFLIGHT_FILE),
-        bench: "hnsw".to_owned(),
-        verdict: evidence.path().join("verdict.json"),
-        threshold: 0.05,
-        no_reference: None,
-        failed_stage: None,
-        failure_reason: None,
-    })
+    let mut env = MockEnv::new();
+    env.expect_string().returning(|_| None);
+    run_classify_with_env(
+        &ClassifyArgs {
+            preflight: evidence.path().join(PREFLIGHT_FILE),
+            bench: "hnsw".to_owned(),
+            verdict: evidence.path().join("verdict.json"),
+            threshold: 0.05,
+            no_reference: None,
+            failed_stage: None,
+            failure_reason: None,
+        },
+        &env,
+    )
     .expect("classification must succeed")
 }
 
@@ -312,15 +318,20 @@ fn incompatible_manifests_fail_staging_with_a_preflight_report() {
 #[test]
 fn no_reference_produces_a_warning_outcome_without_a_pass() {
     let evidence = TempDir::new().expect("evidence directory");
-    let verdict = run_classify(&ClassifyArgs {
-        preflight: evidence.path().join("unused-preflight.json"),
-        bench: "hnsw".to_owned(),
-        verdict: evidence.path().join("verdict.json"),
-        threshold: 0.05,
-        no_reference: Some(crate::ci::benchmark_baseline::args::NoReferenceReason::Shallow),
-        failed_stage: None,
-        failure_reason: None,
-    })
+    let mut env = MockEnv::new();
+    env.expect_string().returning(|_| None);
+    let verdict = run_classify_with_env(
+        &ClassifyArgs {
+            preflight: evidence.path().join("unused-preflight.json"),
+            bench: "hnsw".to_owned(),
+            verdict: evidence.path().join("verdict.json"),
+            threshold: 0.05,
+            no_reference: Some(crate::ci::benchmark_baseline::args::NoReferenceReason::Shallow),
+            failed_stage: None,
+            failure_reason: None,
+        },
+        &env,
+    )
     .expect("a missing reference is an outcome, not a failure");
 
     assert_eq!(verdict.outcome, Outcome::NoReference);

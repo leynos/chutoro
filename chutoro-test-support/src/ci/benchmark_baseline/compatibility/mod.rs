@@ -83,6 +83,7 @@ pub fn check(
     check_tool_versions(reference, current)?;
     check_target(reference, current)?;
     check_baseline_names(reference, current)?;
+    check_reserved_baseline_names(reference, current)?;
 
     let mut reference_cases = case_map(reference)?;
     let current_cases = case_map(current)?;
@@ -197,6 +198,29 @@ fn check_target(
             current: current_environment,
             remedy: "set the same benchmark environment values for both measurements",
         });
+    }
+
+    Ok(())
+}
+
+/// Reject Criterion's reserved baseline subdirectory names.
+///
+/// Criterion writes comparison output to `<identifier>/change` and the
+/// in-progress measurement to `<identifier>/new`. A baseline named either
+/// would be deleted or overwritten by the comparison itself.
+fn check_reserved_baseline_names(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+) -> Result<(), BaselineError> {
+    for manifest in [reference, current] {
+        if matches!(manifest.baseline.as_str(), "change" | "new") {
+            return Err(BaselineError::Incompatible {
+                field: "baseline name",
+                reference: reference.baseline.clone(),
+                current: current.baseline.clone(),
+                remedy: "choose a baseline name other than `change` or `new`",
+            });
+        }
     }
 
     Ok(())

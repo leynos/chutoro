@@ -131,15 +131,21 @@ fn reject_partial_baseline(
     // Use non-following metadata: `visit` skips a symlink, so a symlinked
     // `benchmark.json` would otherwise be accepted here and never recorded,
     // silently turning the identifier into a `removed` case.
-    let metadata = fs::symlink_metadata(directory.join("benchmark.json"));
-    if metadata
-        .as_ref()
-        .is_ok_and(|value| value.file_type().is_file())
-    {
-        return Ok(());
-    }
-    if metadata.is_err_and(|error| error.kind() != std::io::ErrorKind::NotFound) {
-        return Ok(());
+    match fs::symlink_metadata(directory.join("benchmark.json")) {
+        Ok(metadata) if metadata.file_type().is_file() => return Ok(()),
+        // A directory or symlink named `benchmark.json` is not metadata, so
+        // fall through to the partial-baseline check below.
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        // A permission or I/O failure must not be read as "no metadata yet":
+        // that would silently demote the identifier to a `removed` case.
+        Err(source) => {
+            return Err(BaselineError::Read {
+                path: directory.join("benchmark.json"),
+                source,
+                remedy: "check that the baseline directory is readable",
+            });
+        }
     }
     let has_measurement =
         directory.join("sample.json").is_file() || directory.join("estimates.json").is_file();
