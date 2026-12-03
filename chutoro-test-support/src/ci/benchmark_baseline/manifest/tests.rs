@@ -151,6 +151,37 @@ fn duplicate_identifiers_fail_discovery() {
 }
 
 #[test]
+fn an_empty_baseline_with_a_pending_measurement_is_incomplete() {
+    let directory = TempDir::new().expect("temporary directory");
+    single_case(directory.path());
+    let identifier = directory.path().join("fixture/beta");
+    fs::create_dir_all(identifier.join("ci-reference")).expect("baseline directory");
+    fs::create_dir_all(identifier.join("new")).expect("new directory");
+    fs::write(
+        identifier.join("new/benchmark.json"),
+        "{\"full_id\":\"fixture/beta\",\"directory_name\":\"fixture/beta\"}",
+    )
+    .expect("pending benchmark.json must be written");
+
+    let error = discover_error(directory.path(), None, "a failed first copy must fail");
+
+    assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
+    assert!(error.to_string().contains("fixture/beta"), "{error}");
+}
+
+#[test]
+fn an_unrelated_empty_baseline_directory_is_ignored() {
+    let directory = TempDir::new().expect("temporary directory");
+    fs::create_dir_all(directory.path().join("fixture/beta/ci-reference"))
+        .expect("empty baseline directory");
+
+    let cases = discover_cases(directory.path(), "ci-reference", None)
+        .expect("an unrelated empty directory is not evidence of a save");
+
+    assert_eq!(cases, []);
+}
+
+#[test]
 fn malformed_benchmark_json_names_the_path() {
     let directory = TempDir::new().expect("temporary directory");
     let baseline_directory = single_case(directory.path());

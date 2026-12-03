@@ -149,12 +149,22 @@ fn reject_partial_baseline(
     }
     let has_measurement =
         directory.join("sample.json").is_file() || directory.join("estimates.json").is_file();
-    if !has_measurement {
+    // Criterion creates the baseline directory before copying the first file,
+    // so a failed first copy leaves an empty directory. The pending
+    // measurement in `new/` identifies the attempt; without it an unrelated
+    // empty directory that merely shares the baseline name stays ignored.
+    let evidence = attempted_save(directory, discovery)?;
+    if !has_measurement && evidence.is_none() {
         return Ok(());
     }
-    let identifier = directory.parent().and_then(Path::file_name).map_or_else(
-        || "<unknown>".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
+    let identifier = evidence.map_or_else(
+        || {
+            directory.parent().and_then(Path::file_name).map_or_else(
+                || "<unknown>".to_owned(),
+                |name| name.to_string_lossy().into_owned(),
+            )
+        },
+        |record| record.full_id,
     );
 
     Err(BaselineError::MissingRequiredFile {
@@ -162,6 +172,43 @@ fn reject_partial_baseline(
         path: directory.join("benchmark.json"),
         remedy: "delete the partial baseline and rerun the save step",
     })
+}
+
+/// Return the pending measurement that names this identifier, if any.
+///
+/// Criterion writes `<identifier>/new/benchmark.json` before it copies the
+/// saved baseline. A matching record proves the baseline directory belongs to
+/// a save that did not finish, even when the directory is empty.
+fn attempted_save(
+    directory: &Path,
+    discovery: &Discovery<'_>,
+) -> Result<Option<CriterionBenchmarkId>, BaselineError> {
+    let Some(identifier_directory) = directory.parent() else {
+        return Ok(None);
+    };
+    let new_benchmark = identifier_directory.join("new").join("benchmark.json");
+    let bytes = match fs::read(&new_benchmark) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(source) => {
+            return Err(BaselineError::Read {
+                path: new_benchmark,
+                source,
+                remedy: "check that the Criterion output tree is readable",
+            });
+        }
+    };
+    let Ok(record) = serde_json::from_slice::<CriterionBenchmarkId>(&bytes) else {
+        return Ok(None);
+    };
+    let Ok(relative_directory) = identifier_directory.strip_prefix(discovery.root) else {
+        return Ok(None);
+    };
+    if Path::new(&record.directory_name) == relative_directory {
+        Ok(Some(record))
+    } else {
+        Ok(None)
+    }
 }
 
 /// Return the identifier directory when `path` is a baseline `benchmark.json`.

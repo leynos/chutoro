@@ -5,6 +5,7 @@
 //! maintainer should apply. `BaselineDiagnostic` is the serializable form used
 //! in preflight reports and verdicts, and lives in `diagnostic`.
 
+use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
@@ -14,6 +15,41 @@ pub mod diagnostic;
 mod outcome;
 
 pub use diagnostic::BaselineDiagnostic;
+
+/// One identifier directory that staging or cleanup would overwrite or remove.
+///
+/// The detail is boxed inside [`BaselineError::OverlappingPaths`] so the
+/// error enum stays small enough for the `result_large_err` lint.
+#[derive(Debug)]
+pub struct DirectoryOverlap {
+    /// Identifier whose directory is at risk.
+    pub id: String,
+    /// Its directory, relative to the output root.
+    pub directory: PathBuf,
+    /// Identifier whose staging or cleanup path overlaps.
+    pub other_id: String,
+    /// Operation that would touch the path.
+    pub kind: &'static str,
+    /// The overlapping path, relative to the output root.
+    pub path: PathBuf,
+    /// Remedy for the maintainer.
+    pub remedy: &'static str,
+}
+
+impl fmt::Display for DirectoryOverlap {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "benchmark directory {} for {} collides with the {} path {} for {}; {}",
+            self.directory.display(),
+            self.id,
+            self.kind,
+            self.path.display(),
+            self.other_id,
+            self.remedy,
+        )
+    }
+}
 
 /// Failure raised while discovering, staging, or classifying baselines.
 #[derive(Debug, Error)]
@@ -105,10 +141,10 @@ pub enum BaselineError {
         remedy: &'static str,
     },
     /// A manifest declared a schema this helper does not understand.
-    #[error("unsupported manifest schema {found} in {path} (expected {expected}); {remedy}")]
+    #[error("unsupported manifest schema {found} in {location} (expected {expected}); {remedy}")]
     Schema {
-        /// Path of the manifest.
-        path: PathBuf,
+        /// Manifest path when known, or which side of the comparison failed.
+        location: String,
         /// Schema version found.
         found: u32,
         /// Schema version expected.
@@ -116,6 +152,9 @@ pub enum BaselineError {
         /// Remedy for the maintainer.
         remedy: &'static str,
     },
+    /// A benchmark directory would be overwritten or removed by staging.
+    #[error("{0}")]
+    OverlappingPaths(Box<DirectoryOverlap>),
     /// The same benchmark identifier appeared more than once.
     #[error("benchmark id {id} appears twice ({first} and {second}); {remedy}")]
     DuplicateId {

@@ -190,6 +190,52 @@ fn incompatible_fields_are_incompatible(#[case] mutate: Mutator, #[case] fragmen
 }
 
 #[test]
+fn argument_diagnostics_preserve_token_boundaries() {
+    let mut reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    reference_manifest.bench_arguments = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
+    let mut current_manifest = current(vec![case("fixture/alpha", true)]);
+    current_manifest.bench_arguments = vec!["a b".to_owned(), "c".to_owned()];
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "different argument vectors must be refused",
+    );
+
+    let message = error.to_string();
+    assert!(message.contains("[\"a\", \"b\", \"c\"]"), "{message}");
+    assert!(message.contains("[\"a b\", \"c\"]"), "{message}");
+}
+
+#[rstest]
+#[case::change_cleanup("fixture/change")]
+#[case::staging_reference("fixture/ci-reference")]
+#[case::beneath_cleanup("fixture/change/deep")]
+fn identifier_directories_that_overlap_staging_paths_are_rejected(#[case] nested_id: &str) {
+    let cases = vec![case("fixture", true), case(nested_id, true)];
+
+    let error = check_pair_error(
+        &reference(cases.clone()),
+        &current(cases),
+        "an identifier directory on a staging path must be refused",
+    );
+
+    assert_incompatible(&error);
+    assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
+    assert!(error.to_string().contains(nested_id), "{error}");
+}
+
+#[test]
+fn nested_identifiers_without_a_path_collision_are_comparable() {
+    let cases = vec![case("fixture", true), case("fixture/alpha", true)];
+
+    let compatibility = check(&reference(cases.clone()), &current(cases))
+        .expect("nested identifiers without a collision are comparable");
+
+    assert_eq!(compatibility.comparable.len(), 2);
+}
+
+#[test]
 fn differing_environment_values_name_the_key() {
     let reference_manifest = reference(vec![case("fixture/alpha", true)]);
     let mut current_manifest = current(vec![case("fixture/alpha", true)]);

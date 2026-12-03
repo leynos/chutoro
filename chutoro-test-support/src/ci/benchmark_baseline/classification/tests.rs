@@ -55,14 +55,21 @@ fn finite_intervals_are_classified_at_their_boundaries(#[case] case: IntervalCas
     assert_eq!(classification.class, case.class);
 }
 
-#[test]
-fn a_non_finite_bound_is_rejected() {
+#[rstest]
+#[case::nan_lower(true)]
+#[case::nan_upper(false)]
+fn a_non_finite_bound_is_rejected(#[case] nan_lower: bool) {
+    let (lower_bound, upper_bound) = if nan_lower {
+        (f64::NAN, 0.30)
+    } else {
+        (0.10, f64::NAN)
+    };
     let error = classify_interval(IntervalInput {
-        lower_bound: f64::NAN,
-        upper_bound: 0.30,
+        lower_bound,
+        upper_bound,
         threshold: 0.05,
     })
-    .expect_err("NaN must not classify");
+    .expect_err("a NaN bound must not classify");
 
     assert!(matches!(error, super::IntervalError::NonFinite { .. }));
 }
@@ -77,18 +84,6 @@ fn a_non_finite_threshold_is_a_configuration_error() {
     .expect_err("infinite threshold must fail");
 
     assert!(matches!(error, super::IntervalError::Threshold { .. }));
-}
-
-#[test]
-fn a_non_finite_bound_is_evidence_failure() {
-    let error = classify_interval(IntervalInput {
-        lower_bound: f64::NAN,
-        upper_bound: 0.30,
-        threshold: 0.05,
-    })
-    .expect_err("NaN bound must fail");
-
-    assert!(matches!(error, super::IntervalError::NonFinite { .. }));
 }
 
 #[test]

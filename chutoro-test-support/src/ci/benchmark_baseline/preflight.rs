@@ -200,7 +200,7 @@ impl PreflightReport {
         let report: Self = read_json(path)?;
         if report.schema_version != SCHEMA_VERSION {
             return Err(BaselineError::Schema {
-                path: path.to_path_buf(),
+                location: path.display().to_string(),
                 found: report.schema_version,
                 expected: SCHEMA_VERSION,
                 remedy: "rerun staging with this helper version",
