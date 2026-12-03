@@ -1059,6 +1059,46 @@ With the `metrics` feature, sessions record the metrics in Table 11.
 
 _Table 11: Session metrics._
 
+#### Read snapshots from other threads
+
+`snapshot_reader()` returns a `SnapshotReader`: a cloneable handle that does
+not borrow the session. Give clones to worker threads while the writer keeps
+calling `append` and `refresh`:
+
+```rust,ignore
+let reader = session.snapshot_reader();
+let worker = reader.clone();
+let handle = std::thread::spawn(move || {
+    let snapshot = worker.snapshot();
+    (snapshot.version(), snapshot.label_slice().len())
+});
+// The writer never waits for the worker.
+session.append(&[4, 5])?;
+session.refresh()?;
+let observed = handle.join().expect("the worker must finish");
+```
+
+Call `snapshot()` once when version and labels are both needed: it returns the
+pair as one consistent `ClusteringSnapshot`, while separate
+`snapshot_version()` and `snapshot()` calls can observe different publications.
+`SnapshotReader::snapshot_version()` is a cheap "has anything changed?" check.
+
+A returned `Arc<ClusteringSnapshot>` is immutable and keeps that exact
+publication alive. Holding it never delays the writer, and later refreshes
+cannot change it.
+
+Labels cover `[0, snapshot.label_slice().len())`, the point count when the
+snapshot was published. After `append` without `refresh`, `point_count()` is
+larger, so index labels by the snapshot length, not by `point_count()`. Core
+distances are not part of the snapshot; read them from the session with
+`core_distance()`.
+
+Publication is all-or-nothing, so after a failed `refresh` every reader still
+returns the previous snapshot. A reader that outlives its session keeps
+returning the final published snapshot. Because a retained snapshot keeps its
+label vector alive, a leaked reader retains about 8 bytes per label on 64-bit
+targets until it is dropped.
+
 ### Work with the HNSW index directly
 
 `CpuHnsw` is the approximate nearest-neighbour index that `run` builds

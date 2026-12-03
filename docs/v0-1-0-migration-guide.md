@@ -293,6 +293,12 @@ These changes are additive and need no migration:
 - `ClusteringSession::refresh` publishes cluster labels for the items
   appended so far, and `ClusteringSession::labels` returns them as an
   `Arc<Vec<usize>>`. Existing session code needs no change.
+- `ClusteringSession::snapshot_reader` returns a cloneable `SnapshotReader`
+  that reads the latest publication without borrowing the session, and
+  `ClusteringSession::snapshot` returns the current `ClusteringSnapshot`.
+  `labels` keeps its signature. `snapshot_version` is no longer a `const fn`;
+  nothing in the repository called it in a constant context. See
+  [Read snapshots from other threads](users-guide.md#read-snapshots-from-other-threads).
 - `core_distance_from_neighbours` exposes the rule that `run` and sessions use
   to pick a core distance from a sorted neighbour list.
 - `CandidateEdge::canonicalize` is the Oxford spelling of `canonicalise`, which

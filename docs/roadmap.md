@@ -978,10 +978,14 @@ ______________________________________________________________________
     label vector whose length equals the total number of points
     (initial + appended). `snapshot_version` increments by exactly one
     per refresh call.
-- [ ] 11.2.2. Implement `ClusteringSession::labels` returning the
+- [x] 11.2.2. Implement `ClusteringSession::labels` returning the
   latest `Arc<Vec<usize>>` label snapshot without blocking the writer. Requires
   11.2.1 (`refresh` publishes the label snapshot). (See
   `docs/chutoro-design.md` §12.6)
+  - The reader contract: `SnapshotReader` handles synchronize with the writer
+    only around a single `Arc` clone and never wait for a refresh; a
+    `ClusteringSnapshot` pairs the version with the labels. See
+    [ADR-0014](adrs/adr-0014-session-snapshot-publication.md).
 - [ ] 11.2.3. Add count-triggered refresh policy: configure
   `SessionConfig` with an optional `refresh_every_n` threshold so that `append`
   automatically triggers `refresh` after every N accumulated points. Requires
@@ -1083,10 +1087,10 @@ ______________________________________________________________________
   `hnsw_ef_sweep` benchmark profile. Incremental refresh wall-time for a 1%
   append (relative to existing data) must be ≤ 0.7× the wall-time of a full
   batch run on the same final dataset. Requires 11.2.1, 11.3.1.
-- [ ] 11.4.4. Add snapshot consistency tests: verify that
-  `session.labels()` returned to concurrent readers during a refresh always
-  returns a complete, internally consistent snapshot (correct length, valid
-  label range) and never exposes partially updated state. Requires 11.2.2.
+- [ ] 11.4.4. Add snapshot consistency tests: verify that snapshots observed
+  through `session.snapshot_reader()` by concurrent readers during a refresh
+  always return a complete, internally consistent publication (correct length,
+  matching version) and never expose partially updated state. Requires 11.2.2.
 - [ ] 11.4.5. Add a stateful property suite over `append`, `refresh`,
   `refresh_full`, and `labels()`; verify `snapshot_version` monotonicity,
   `pending_edges` clearing, `refresh_every_n` behaviour, label/live-point
@@ -1125,10 +1129,10 @@ ______________________________________________________________________
 
 ### 12.1. `ClusteringSnapshot` and probability metadata
 
-- [ ] 12.1.1. Define `ClusteringSnapshot` struct carrying labels,
+- [ ] 12.1.1. Extend the `ClusteringSnapshot` introduced by 11.2.2 with
   optional per-point outlier/membership probabilities, per-cluster
-  `ClusterStats`, snapshot version, and `SnapshotLineage` linking it to its
-  predecessor. Gate the probabilities field behind a non-default
+  `ClusterStats`, a `SnapshotVersion` newtype, and `SnapshotLineage` linking it
+  to its predecessor. Gate the probabilities field behind a non-default
   `probabilities` Cargo feature. (See `docs/chutoro-design.md` §13.1)
   - Requires 11.2.1 and 11.2.2, and the noise-representation ADR tracked in
     [#462](https://github.com/leynos/chutoro/issues/462). Align with the

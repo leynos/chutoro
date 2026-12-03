@@ -90,7 +90,7 @@ open each document.
   proposed whole-file re-hash after an interruption, no hash state across
   processes, the durable restart counter, and the rejection of chunk and
   midstate staging digests.
-- [ADR 012: upper-layer isolation
+- [ADR 0012: upper-layer isolation
   policy](adrs/adr-0012-upper-layer-isolation.md): accepted guidance for
   base-layer reachability, permitted upper-layer isolation after eviction, and
   the search-quality trade-off.
@@ -98,6 +98,10 @@ open each document.
   dependency](adrs/adr-0013-codescene-coverage-gate-boundary.md): accepted
   guidance for keeping coverage publication on the trunk workflow and treating
   hosted coverage gates as owner-managed reporting.
+- [ADR 0014: session snapshot
+  publication](adrs/adr-0014-session-snapshot-publication.md): accepted
+  single-writer `RwLock<Arc<ClusteringSnapshot>>` publication, the refined
+  "without blocking" guarantee, and the cases against lock-free reader cells.
 - [ADR 015: layered CLI configuration through
   OrthoConfig](adrs/adr-0015-cli-configuration-layering.md): accepted guidance
   for the application-only dependency, configurable settings, discovery and
@@ -143,6 +147,10 @@ open each document.
   - [11-2-1 Implement clustering session
     refresh](execplans/11-2-1-implement-clustering-session-refresh.md):
     implement `ClusteringSession::refresh` and the published label snapshot.
+  - [11-2-2 Clustering session
+    labels](execplans/11-2-2-clustering-session-labels.md): publish versioned
+    `ClusteringSnapshot` values to detached readers without blocking the
+    writer.
   - [2-1-1 Benchmark suite](execplans/2-1-1-benchmark-suite.md)
   - [2-1-2 Extend synthetic source generators](
     execplans/2-1-2-extend-synthetic-source-generators.md)

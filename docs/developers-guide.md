@@ -1169,12 +1169,29 @@ pub fn config(&self) -> &SessionConfig;
 pub fn append(&mut self, indices: &[usize]) -> Result<()>;
 pub fn refresh(&mut self) -> Result<()>;
 pub fn labels(&self) -> std::sync::Arc<Vec<usize>>;
+pub fn snapshot(&self) -> std::sync::Arc<ClusteringSnapshot>;
+pub fn snapshot_reader(&self) -> SnapshotReader;
 pub fn recompute_core_distances(&mut self) -> Result<()>;
 pub fn recompute_core_distances_full(&mut self) -> Result<()>;
 pub fn core_distance(&self, point: usize) -> Option<f32>;
 pub fn point_count(&self) -> usize;
 pub fn snapshot_version(&self) -> u64;
 ```
+
+```rust
+// ClusteringSnapshot
+pub const fn version(&self) -> u64;
+pub fn labels(&self) -> std::sync::Arc<Vec<usize>>;
+pub fn label_slice(&self) -> &[usize];
+
+// SnapshotReader (Clone + Send + Sync + 'static)
+pub fn snapshot(&self) -> std::sync::Arc<ClusteringSnapshot>;
+pub fn snapshot_version(&self) -> u64;
+```
+
+`snapshot_version()` is no longer a `const fn`: it reads the published snapshot
+on the session's writer-local copy. The crate is pre-1.0, and no caller used it
+in a constant context.
 
 `build_session` validates `min_cluster_size > 0`, rejects
 `ExecutionStrategy::GpuPreferred`, accepts empty and undersized sources, and
@@ -1217,6 +1234,27 @@ still leaving the index empty. `append` prevalidates each requested index
 against `source.len()` before insertion so early bootstrap cases return a
 `ChutoroError::DataSource` for out-of-bounds indices even when HNSW would not
 need a distance query for the first inserted node.
+
+### Snapshot publication
+
+`ClusteringSession::publish_refresh` is the only path that publishes session
+output. It publishes through the session's single private `SnapshotPublisher`,
+which the constructor creates once and no code replaces. The re-use policy is:
+
+- New publication triggers (count-triggered refresh in 11.2.3, `refresh_full`
+  in 11.2.4) must publish through `publish_refresh`, which is the only caller of
+  `SnapshotPublisher::publish_next`.
+- A session that starts from a non-empty state (11.3.1 seeding, 12.2.3
+  restore, 14.3.1 compaction) must add a
+  `SnapshotPublisher::with_initial(ClusteringSnapshot)` constructor rather than
+  publishing its initial state, so no reader observes a spurious version
+  increment.
+- Later published data (roadmap 12.1.x fields, diagnostics in 13.3) belongs
+  on `ClusteringSnapshot`, not in a second cell, so readers keep one consistent
+  value.
+- No lock guard may escape `session/snapshot.rs` or
+  `session/snapshot_reader.rs`, and no lock may be held across a refresh,
+  reader code, or the drop of a replaced snapshot.
 
 ### Refresh domain boundary
 
