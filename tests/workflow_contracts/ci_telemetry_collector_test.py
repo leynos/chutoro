@@ -110,6 +110,8 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "missing.txt" in publish_scripts
     assert "reconciliation.txt" in publish_scripts
     assert "RECONCILE" in publish_scripts
+    assert "completed-with-record" in publish_scripts
+    assert "180 days" in publish_scripts
 
 
 def test_the_collector_installs_mold_before_building() -> None:

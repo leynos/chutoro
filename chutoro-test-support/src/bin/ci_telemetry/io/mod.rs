@@ -35,7 +35,10 @@ pub const MAX_OBSERVATIONS_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_OBSERVATION_LINES: usize = 4096;
 
 /// Largest number of series files read for one query.
-pub const MAX_SERIES_FILES: usize = 4096;
+///
+/// The publisher retains 180 days of attempts, so this is a safety bound
+/// against an unexpectedly large checkout rather than the normal working size.
+pub const MAX_SERIES_FILES: usize = 16_384;
 
 /// Deepest directory walk under the series root.
 pub const MAX_SERIES_DEPTH: usize = 3;

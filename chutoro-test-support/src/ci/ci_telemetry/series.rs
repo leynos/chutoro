@@ -7,7 +7,7 @@
 use thiserror::Error;
 
 use super::observation::Observation;
-use super::time::parse_rfc3339_utc;
+use super::time::{parse_rfc3339_utc, parse_rfc3339_utc_nanos};
 
 /// The largest window the series command accepts, in seconds.
 const MAX_WINDOW_SECONDS: u64 = 90 * 24 * 60 * 60;
@@ -115,8 +115,8 @@ pub fn select<'a>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     selected.sort_by(|left, right| {
-        let left_created = parse_rfc3339_utc(&left.run_created_at).unwrap_or(i64::MIN);
-        let right_created = parse_rfc3339_utc(&right.run_created_at).unwrap_or(i64::MIN);
+        let left_created = parse_rfc3339_utc_nanos(&left.run_created_at).unwrap_or((i64::MIN, 0));
+        let right_created = parse_rfc3339_utc_nanos(&right.run_created_at).unwrap_or((i64::MIN, 0));
         (
             left_created,
             left.run_id,
@@ -263,6 +263,28 @@ mod tests {
         assert_eq!(
             selected.last().map(|observation| observation.run_id),
             Some(2)
+        );
+    }
+
+    #[test]
+    fn a_fractional_run_sorts_after_the_whole_second_even_with_a_lower_id() {
+        let whole = observation(2, "2026-12-03T12:00:00Z", "build-test");
+        let fractional = observation(1, "2026-12-03T12:00:00.250Z", "build-test");
+        let filter = SeriesFilter {
+            workflow: None,
+            job: None,
+            now_epoch: 1_796_301_296,
+            window_seconds: 86_400,
+        };
+        let observations = [fractional, whole];
+        let selected = select(&observations, &filter).expect("series must select");
+        assert_eq!(
+            selected.first().map(|observation| observation.run_id),
+            Some(2)
+        );
+        assert_eq!(
+            selected.last().map(|observation| observation.run_id),
+            Some(1)
         );
     }
 

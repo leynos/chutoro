@@ -25,9 +25,34 @@
 /// ```
 #[must_use]
 pub fn parse_rfc3339_utc(input: &str) -> Option<i64> {
+    parse_timestamp(input).map(|(seconds, _)| seconds)
+}
+
+/// Parse one timestamp into seconds and fractional nanoseconds.
+///
+/// Series ordering needs the full instant so two runs in the same second sort
+/// chronologically rather than by identifier.
+///
+/// # Examples
+///
+/// ```
+/// use chutoro_test_support::ci::ci_telemetry::time::parse_rfc3339_utc_nanos;
+///
+/// assert_eq!(
+///     parse_rfc3339_utc_nanos("2026-12-03T12:34:56.250Z"),
+///     Some((1_796_301_296, 250_000_000))
+/// );
+/// ```
+#[must_use]
+pub fn parse_rfc3339_utc_nanos(input: &str) -> Option<(i64, u32)> {
+    parse_timestamp(input)
+}
+
+/// Parse one timestamp into epoch seconds and fractional nanoseconds.
+fn parse_timestamp(input: &str) -> Option<(i64, u32)> {
     let mut cursor = Cursor::new(input);
     let (year, month, day) = cursor.read_date()?;
-    let (hour, minute, second) = cursor.read_time()?;
+    let (hour, minute, second, nanos) = cursor.read_time()?;
     cursor.expect(b'Z')?;
     if !cursor.is_at_end() {
         return None;
@@ -46,7 +71,7 @@ pub fn parse_rfc3339_utc(input: &str) -> Option<i64> {
     if !is_valid_time(&time) {
         return None;
     }
-    seconds_since_epoch(&time)
+    Some((seconds_since_epoch(&time)?, nanos))
 }
 
 /// One parsed calendar date and time of day.
@@ -94,14 +119,14 @@ impl<'a> Cursor<'a> {
     }
 
     /// Read `HH:MM:SS` and an optional fractional second.
-    fn read_time(&mut self) -> Option<(i64, i64, i64)> {
+    fn read_time(&mut self) -> Option<(i64, i64, i64, u32)> {
         let hour = self.read_number(2)?;
         self.expect(b':')?;
         let minute = self.read_number(2)?;
         self.expect(b':')?;
         let second = self.read_number(2)?;
-        self.skip_fraction()?;
-        Some((hour, minute, second))
+        let nanos = self.skip_fraction()?;
+        Some((hour, minute, second, nanos))
     }
 
     /// Read a fixed-width decimal field, rejecting a short field.
@@ -127,10 +152,10 @@ impl<'a> Cursor<'a> {
         Some(())
     }
 
-    /// Consume an optional fractional second, rejecting an empty or long one.
-    fn skip_fraction(&mut self) -> Option<()> {
+    /// Consume an optional fractional second and return it as nanoseconds.
+    fn skip_fraction(&mut self) -> Option<u32> {
         if self.byte() != Some(b'.') {
-            return Some(());
+            return Some(0);
         }
         self.index += 1;
         let start = self.index;
@@ -144,7 +169,16 @@ impl<'a> Cursor<'a> {
         if digits > 9 {
             return None;
         }
-        Some(())
+        let fractional = self.bytes.get(start..self.index)?;
+        let mut nanos = 0u32;
+        for byte in fractional {
+            let digit = byte.checked_sub(b'0')?;
+            nanos = nanos.checked_mul(10)?.checked_add(u32::from(digit))?;
+        }
+        for _ in digits..9 {
+            nanos = nanos.checked_mul(10)?;
+        }
+        Some(nanos)
     }
 
     /// Return the current byte.
@@ -250,10 +284,26 @@ mod tests {
     }
 
     #[test]
-    fn fractional_seconds_are_ignored_because_the_series_is_whole_seconds() {
+    fn fractional_seconds_are_ignored_by_the_seconds_parser() {
         assert_eq!(
             parse_rfc3339_utc("2026-12-03T12:34:56.987654321Z"),
             Some(1_796_301_296)
+        );
+    }
+
+    #[test]
+    fn fractional_seconds_are_preserved_for_ordering() {
+        assert_eq!(
+            parse_rfc3339_utc_nanos("2026-12-03T12:34:56.25Z"),
+            Some((1_796_301_296, 250_000_000))
+        );
+        assert_eq!(
+            parse_rfc3339_utc_nanos("2026-12-03T12:34:56.000000001Z"),
+            Some((1_796_301_296, 1))
+        );
+        assert_eq!(
+            parse_rfc3339_utc_nanos("2026-12-03T12:34:56Z"),
+            Some((1_796_301_296, 0))
         );
     }
 

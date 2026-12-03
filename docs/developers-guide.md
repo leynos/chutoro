@@ -548,9 +548,12 @@ hit rate rather than a misleading zero.
 
 - The collector workflow must be on the default branch before `workflow_run`
   will start it.
-- `ENFORCE_SINCE` is `2026-12-03T00:00:00Z`. Runs created before that bound are
-  ignored by reconciliation, because no lane could have reported; moving the
-  bound earlier would make historical runs look like telemetry loss.
+- `ENFORCE_SINCE` is `2026-12-10T00:00:00Z`, the first full day after the
+  instrumented workflows are expected to reach the default branch. Runs created
+  before that bound are ignored by reconciliation, because no lane could have
+  reported; moving the bound earlier would make runs from the rollout gap look
+  like telemetry loss. If the merge slips past the bound, move it forward to
+  the first full day after the instrumented workflows actually land.
 - The `ci-telemetry` branch is created by the first successful publish. It must
   not be protected against the Actions bot, or the publish job cannot push.
 - The job that publishes needs `contents: write` from the repository's default
@@ -569,9 +572,12 @@ hit rate rather than a misleading zero.
 - The runner label cross-check is applied only when the REST label array names
   a pool (`self-hosted` or a GitHub-hosted label). An empty or estate-specific
   label list carries no information and is not treated as a mismatch.
-- The `ci-telemetry` branch grows by one file per run attempt; there is no
-  automatic pruning. Compaction, if it becomes necessary, is a deliberate
-  administrative action rather than part of collection.
+- The `ci-telemetry` branch keeps 180 days of run attempts. Scheduled
+  reconciliation prunes older attempt and health files during publication, and
+  the series reader caps a checkout at 16,384 files as a safety bound. A
+  re-collection that finds fewer complete lanes than the published record keeps
+  the published record, so a transient or expired artefact download cannot
+  remove earlier evidence.
 - The lane record reports the runner environment the job observed. REST
   requested labels remain the authority for what the lane asked for, and both
   are published so a disagreement is visible.

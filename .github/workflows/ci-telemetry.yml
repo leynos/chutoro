@@ -51,11 +51,12 @@ jobs:
       actions: read
       contents: read
     env:
-      # A run created before the feature landed cannot have lane records.
-      # This administrative bound is the rollout date; a run at or after it
+      # A run created before the instrumented workflows reached the default
+      # branch cannot have lane records. This bound is the first full day of
+      # the rollout, not the day the change was written; a run at or after it
       # must report every started lane. See "Runner-placement telemetry" in
       # docs/developers-guide.md.
-      ENFORCE_SINCE: '2026-12-03T00:00:00Z'
+      ENFORCE_SINCE: '2026-12-10T00:00:00Z'
     outputs:
       collected: ${{ steps.collect.outputs.collected }}
       reconcile: ${{ steps.collect.outputs.reconcile }}
@@ -223,6 +224,54 @@ jobs:
           worktree="$RUNNER_TEMP/ci-telemetry-branch"
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          should_publish_record() {
+            local new_file="$1" existing="$2" new_count old_count
+            if [[ ! -f "$existing" ]]; then
+              return 0
+            fi
+            new_count="$(grep -c '"state":"completed-with-record"' "$new_file" || true)"
+            old_count="$(grep -c '"state":"completed-with-record"' "$existing" || true)"
+            (( new_count >= old_count ))
+          }
+          publish_records() {
+            local new_root="$1" work_root="$2"
+            local new_file rel existing name run attempt
+            for new_file in "$new_root"/runs/*/*.jsonl; do
+              [[ -e "$new_file" ]] || continue
+              rel="${new_file#"$new_root"/}"
+              existing="$work_root/$rel"
+              if ! should_publish_record "$new_file" "$existing"; then
+                echo "ci-telemetry: keeping the more complete record at $rel" >&2
+                continue
+              fi
+              mkdir -p "$(dirname "$work_root/$rel")" || return 1
+              cp "$new_file" "$work_root/$rel" || return 1
+              name="$(basename "$rel")"
+              attempt="${name%.jsonl}"
+              run="$(basename "$(dirname "$rel")")"
+              if [[ -f "$new_root/health/$run-$attempt.json" ]]; then
+                mkdir -p "$work_root/health" || return 1
+                cp "$new_root/health/$run-$attempt.json" \
+                  "$work_root/health/$run-$attempt.json" || return 1
+              fi
+            done
+          }
+          prune_old_records() {
+            local work_root="$1" cutoff file created name attempt run
+            cutoff="$(date -u -d '-180 days' +%Y-%m-%dT%H:%M:%SZ)"
+            for file in "$work_root"/runs/*/*.jsonl; do
+              [[ -e "$file" ]] || continue
+              created="$(head -n 1 "$file" |
+                sed -n 's/.*"run_created_at":"\([^"]*\)".*/\1/p')"
+              if [[ -z "$created" ]]; then continue; fi
+              if [[ ! "$created" < "$cutoff" ]]; then continue; fi
+              name="$(basename "$file")"
+              attempt="${name%.jsonl}"
+              run="$(basename "$(dirname "$file")")"
+              rm -f "$file" "$work_root/health/$run-$attempt.json"
+              rmdir "$(dirname "$file")" 2>/dev/null || true
+            done
+          }
           publish_once() {
             git worktree prune || return 1
             rm -rf "$worktree"
@@ -240,8 +289,10 @@ jobs:
               ) || return 1
             fi
             mkdir -p "$worktree/runs" "$worktree/health" || return 1
-            cp -R "$COLLECTED/runs/." "$worktree/runs/" || return 1
-            cp -R "$COLLECTED/health/." "$worktree/health/" || return 1
+            publish_records "$COLLECTED" "$worktree" || return 1
+            if [[ "$RECONCILE" == "true" ]]; then
+              prune_old_records "$worktree" || return 1
+            fi
             # The published latest is the newest run attempt by identifier,
             # not whichever summary happened to finish last.
             latest_name="$(find "$worktree/health" -maxdepth 1 -type f \
@@ -260,6 +311,8 @@ jobs:
           - `runs/<run-id>/<attempt>.jsonl` holds one normalized record per lane
             instance for that run attempt.
           - `health/latest.json` is the newest run's health summary.
+          - `runs/` keeps 180 days; older attempts are pruned during
+            reconciliation.
           EOF
             fi
             (
