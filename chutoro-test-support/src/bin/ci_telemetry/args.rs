@@ -193,6 +193,11 @@ fn validate_value(value: &str) -> Result<(), CliError> {
     if value.is_empty() {
         return Err(CliError::Usage("an option value is empty"));
     }
+    if value.starts_with("--") {
+        // A missing shell variable can otherwise hand the next option to this
+        // one as its value and silently drop a flag such as --fail-on-missing.
+        return Err(CliError::Usage("an option value looks like an option"));
+    }
     if value.len() > MAX_OPTION_VALUE {
         return Err(CliError::Usage("an option value is too long"));
     }
@@ -277,6 +282,20 @@ mod tests {
     fn an_option_without_a_value_is_a_usage_error() {
         assert!(matches!(
             parse(&["series", "--dir"]),
+            Err(CliError::Usage(_))
+        ));
+    }
+
+    #[test]
+    fn an_option_value_that_looks_like_an_option_is_a_usage_error() {
+        assert!(matches!(
+            parse(&[
+                "health",
+                "--records",
+                "records.jsonl",
+                "--output",
+                "--fail-on-missing"
+            ]),
             Err(CliError::Usage(_))
         ));
     }

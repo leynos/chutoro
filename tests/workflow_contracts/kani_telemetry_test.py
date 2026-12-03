@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import pytest
 import yaml
+from ci_telemetry_support import normalised as _normalised
 
 from kani_pr_test import WORKFLOW_PATH, _kani_job, _steps
 
@@ -21,13 +22,6 @@ from kani_pr_test import WORKFLOW_PATH, _kani_job, _steps
 def workflow() -> dict[str, object]:
     """Parse the Kani workflow once for the telemetry tests."""
     return yaml.safe_load(WORKFLOW_PATH.read_text(encoding="utf-8"))
-
-
-def _normalised(condition: object) -> str | None:
-    """Return a step condition with the expression wrapper removed."""
-    if not isinstance(condition, str):
-        return None
-    return condition.strip().removeprefix("${{").removesuffix("}}").strip()
 
 
 #: The complete scripts a Kani telemetry step may run. A step that also runs

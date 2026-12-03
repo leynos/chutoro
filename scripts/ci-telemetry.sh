@@ -230,13 +230,16 @@ read_sccache_status() {
 disk_lines() {
   local directory="$1"
   local count=0
-  local file label="" origin="" total="" available=""
+  local file
   for file in "${directory}"/disk-*.kv; do
     [[ -e "${file}" ]] || continue
     count=$((count + 1))
     if ((count > MAX_DISK_CHECKPOINTS)); then
       fail "too many disk checkpoints"
     fi
+    # Each file starts empty: a partial reading must not inherit the previous
+    # file's label or byte counts.
+    local label="" origin="" value="" total="" available=""
     while IFS='=' read -r origin value; do
       case "${origin}" in
         disk_label) label="${value}" ;;

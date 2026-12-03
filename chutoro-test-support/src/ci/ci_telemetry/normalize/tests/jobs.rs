@@ -1,32 +1,41 @@
 //! Tests for lane and matrix selection.
 
+use rstest::rstest;
+
 use super::super::*;
 use super::support::*;
 use crate::ci::ci_telemetry::schema::RecordState;
 
-#[test]
-fn a_skipped_unexpanded_matrix_job_is_out_of_scope() {
-    let jobs = vec![job("property-tests-pr", "skipped", &[], false).expect("job")];
-    let normalized = normalize(
-        &inventory().expect("inventory"),
-        &run("Property Tests", "schedule", 1).expect("run"),
-        &jobs,
-        &[],
-    )
-    .expect("join must succeed");
-    assert_eq!(
-        first(&normalized).expect("one observation").state,
-        RecordState::Skipped
-    );
-    assert!(normalized.health().ok);
+/// One skipped-lane case: a lane GitHub declined to start.
+struct Skipped {
+    /// Reported job name.
+    name: &'static str,
+    /// Requested runner labels.
+    labels: &'static [&'static str],
+    /// Workflow display name.
+    workflow: &'static str,
+    /// Event that started the run.
+    event: &'static str,
 }
 
-#[test]
-fn a_skipped_job_needs_no_record() {
-    let jobs = vec![job("build-test", "skipped", &["ubuntu-latest"], false).expect("job")];
+#[rstest]
+#[case::unexpanded_matrix(Skipped {
+    name: "property-tests-pr",
+    labels: &[],
+    workflow: "Property Tests",
+    event: "schedule",
+})]
+#[case::declined_job(Skipped {
+    name: "build-test",
+    labels: &["ubuntu-latest"],
+    workflow: "CI",
+    event: "pull_request",
+})]
+fn a_skipped_job_needs_no_record(#[case] skipped: Skipped) {
+    let jobs = vec![job(skipped.name, "skipped", skipped.labels, false).expect("job")];
     let normalized = normalize(
         &inventory().expect("inventory"),
-        &run("CI", "pull_request", 1).expect("run"),
+        &run(skipped.workflow, skipped.event, 1).expect("run"),
         &jobs,
         &[],
     )
@@ -86,6 +95,15 @@ fn an_uninventoried_run_is_rejected() {
     )
     .expect_err("workflow must be rejected");
     assert_eq!(error, NormalizeError::UnknownWorkflow);
+}
+
+#[test]
+fn a_run_that_has_not_completed_is_rejected() {
+    let mut running = run("CI", "pull_request", 1).expect("run");
+    running.status = "in_progress".to_owned();
+    let error = normalize(&inventory().expect("inventory"), &running, &[], &[])
+        .expect_err("an unfinished run must be rejected");
+    assert_eq!(error, NormalizeError::NotCompleted);
 }
 
 #[test]

@@ -26,6 +26,9 @@ fn main() -> ExitCode {
         Err(error) => {
             let mut stderr = std::io::stderr().lock();
             writeln!(stderr, "ci_telemetry: {error}").unwrap_or(());
+            if matches!(&error, error::CliError::Usage(_)) {
+                writeln!(stderr, "{}", args::USAGE).unwrap_or(());
+            }
             ExitCode::from(error.exit_code())
         }
     }

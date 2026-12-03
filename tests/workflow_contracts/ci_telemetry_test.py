@@ -41,6 +41,9 @@ EXPECTED_CACHE_ENVIRONMENT: typ.Final[dict[str, tuple[str, ...]]] = {
     ),
 }
 
+#: Every workflow file the inventory declares, once.
+WORKFLOW_FILES = tuple(sorted({workflow_file for workflow_file, _ in LANE_COORDINATES}))
+
 #: The identity and arm fields every finalizer must carry.
 REQUIRED_ENVIRONMENT = (
     "TELEMETRY_WORKFLOW",
@@ -65,10 +68,8 @@ def test_the_inventory_matches_the_paid_job_allowlist() -> None:
     )
 
 
-@pytest.mark.parametrize(("workflow_file", "job_name"), LANE_COORDINATES)
-def test_each_inventory_workflow_has_the_documented_name(
-    workflow_file: str, job_name: str
-) -> None:
+@pytest.mark.parametrize("workflow_file", WORKFLOW_FILES)
+def test_each_inventory_workflow_has_the_documented_name(workflow_file: str) -> None:
     """A workflow_run trigger matches the display name, not the file name."""
     workflow = workflows()[workflow_file]
     assert load_workflow(workflow_file).get("name") == workflow["name"], (

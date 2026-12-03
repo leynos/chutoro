@@ -51,6 +51,16 @@ fn a_multi_axis_matrix_job_name_is_accepted() {
 }
 
 #[test]
+fn a_reusable_workflow_job_name_is_accepted() {
+    let page = r#"{"jobs":[{"id":1,"name":"automerge / build","status":"completed","conclusion":"success","run_attempt":1}]}"#;
+    let jobs = parse_jobs_pages(page).expect("an unmapped job must not reject the page");
+    assert_eq!(
+        jobs.first().map(|job| job.name.as_str()),
+        Some("automerge / build")
+    );
+}
+
+#[test]
 fn an_overlong_matrix_job_name_is_rejected() {
     let matrix = vec!["a"; 100].join(", ");
     let name = format!("property-tests-pr ({matrix})");

@@ -230,9 +230,33 @@ fn missing_lists_an_invalid_record_and_fails() {
 }
 
 #[test]
-fn a_usage_error_exits_two() {
+fn a_usage_error_exits_two_and_prints_the_usage_line() {
     let output = run_binary(&["normalize"], &[]).expect("binary");
     assert_eq!(code(&output), 2);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("ci_telemetry {normalize|health"),
+        "a miswired workflow step needs the usage line"
+    );
+}
+
+#[test]
+fn an_option_value_that_looks_like_an_option_is_a_usage_error() {
+    let output = run_binary(
+        &[
+            "health",
+            "--records",
+            "records.jsonl",
+            "--output",
+            "--fail-on-missing",
+        ],
+        &[],
+    )
+    .expect("binary");
+    assert_eq!(code(&output), 2);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("looks like an option"),
+        "a dropped --fail-on-missing must be a usage error, not a silent success"
+    );
 }
 
 #[test]

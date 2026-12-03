@@ -9,9 +9,7 @@
 use serde::Deserialize;
 use thiserror::Error;
 
-use super::schema::{
-    Event, MAX_FIELD_CHARS, MAX_LABELS, is_display_name, is_identifier, is_runner_label,
-};
+use super::schema::{Event, MAX_FIELD_CHARS, MAX_LABELS, is_display_name, is_runner_label};
 
 /// The run fields the collector needs.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -38,7 +36,8 @@ pub struct Run {
 pub struct Job {
     /// Job identifier.
     pub id: u64,
-    /// Reported job name, which includes the matrix value when expanded.
+    /// Reported job name: the matrix value when expanded, or the caller
+    /// prefix GitHub adds for a called reusable workflow.
     pub name: String,
     /// Status such as `completed`.
     pub status: String,
@@ -169,16 +168,11 @@ fn validate_run_event(run: &Run) -> Result<(), RestError> {
 
 /// Validate the run's status and conclusion.
 fn validate_run_status(run: &Run) -> Result<(), RestError> {
-    if !is_status(&run.status) {
-        return Err(RestError::InvalidRun("status"));
-    }
-    let Some(conclusion) = &run.conclusion else {
-        return Ok(());
-    };
-    if is_conclusion(conclusion) {
-        return Ok(());
-    }
-    Err(RestError::InvalidRun("conclusion"))
+    validate_status_pair(
+        &run.status,
+        run.conclusion.as_deref(),
+        RestError::InvalidRun,
+    )
 }
 
 /// Validate the run's creation timestamp.
@@ -203,12 +197,15 @@ const fn validate_job_identity(job: &Job) -> Result<(), RestError> {
     Ok(())
 }
 
-/// Validate the job's reported name, plain or matrix-expanded.
+/// Validate that the reported job name is bounded and free of control
+/// characters.
+///
+/// GitHub reports the workflow's `name:` verbatim, and prefixes the caller
+/// when a reusable workflow is called (`automerge / build`), so the
+/// vocabulary is open. Only jobs that match an inventory lane are used by the
+/// join, so an unrelated name must not reject the whole jobs payload.
 fn validate_job_name(job: &Job) -> Result<(), RestError> {
-    if is_identifier(&job.name) {
-        return Ok(());
-    }
-    if is_matrix_name(&job.name) {
+    if job.name.chars().count() <= MAX_FIELD_CHARS && !job.name.chars().any(char::is_control) {
         return Ok(());
     }
     Err(RestError::InvalidJob("name"))
@@ -216,16 +213,29 @@ fn validate_job_name(job: &Job) -> Result<(), RestError> {
 
 /// Validate the job's status and conclusion.
 fn validate_job_status(job: &Job) -> Result<(), RestError> {
-    if !is_status(&job.status) {
-        return Err(RestError::InvalidJob("status"));
+    validate_status_pair(
+        &job.status,
+        job.conclusion.as_deref(),
+        RestError::InvalidJob,
+    )
+}
+
+/// Validate one status/conclusion pair, naming the payload kind on failure.
+fn validate_status_pair(
+    status: &str,
+    conclusion: Option<&str>,
+    invalid: fn(&'static str) -> RestError,
+) -> Result<(), RestError> {
+    if !is_status(status) {
+        return Err(invalid("status"));
     }
-    let Some(conclusion) = &job.conclusion else {
+    let Some(text) = conclusion else {
         return Ok(());
     };
-    if is_conclusion(conclusion) {
+    if is_conclusion(text) {
         return Ok(());
     }
-    Err(RestError::InvalidJob("conclusion"))
+    Err(invalid("conclusion"))
 }
 
 /// Validate the job's requested runner labels.
@@ -317,23 +327,6 @@ fn is_token(value: &str) -> bool {
     !value.is_empty()
         && value.chars().count() <= 32
         && value.chars().all(|ch| ch.is_ascii_lowercase() || ch == '_')
-}
-
-/// Report whether `value` is a job name with an expanded matrix value.
-fn is_matrix_name(value: &str) -> bool {
-    if value.chars().count() > MAX_FIELD_CHARS {
-        return false;
-    }
-    let Some((job, rest)) = value.split_once(" (") else {
-        return false;
-    };
-    let Some(matrix) = rest.strip_suffix(')') else {
-        return false;
-    };
-    if !is_identifier(job) {
-        return false;
-    }
-    matrix.split(", ").all(is_identifier)
 }
 
 #[cfg(test)]

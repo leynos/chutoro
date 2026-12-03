@@ -47,6 +47,9 @@ pub enum NormalizeError {
     /// The collector was handed more artefacts than it accepts.
     #[error("the collector received too many lane artefacts")]
     TooManyArtefacts,
+    /// The run attempt has not finished, so its job states are not final.
+    #[error("the run attempt has not completed")]
+    NotCompleted,
 }
 
 /// The normalized result of one run attempt.
@@ -140,7 +143,8 @@ struct Join<'a> {
 /// # Errors
 ///
 /// Returns [`NormalizeError`] when the run payload or its event is invalid,
-/// the workflow is not inventoried, or the artefact count exceeds its bound.
+/// the run attempt has not completed, the workflow is not inventoried, or the
+/// artefact count exceeds its bound.
 ///
 /// # Examples
 ///
@@ -180,6 +184,11 @@ pub fn normalize(
 ) -> Result<NormalizedRun, NormalizeError> {
     if artefacts.len() > MAX_ARTEFACTS {
         return Err(NormalizeError::TooManyArtefacts);
+    }
+    // A queued or running job is not a lane GitHub declined to start. Refuse
+    // the whole attempt rather than record one as skipped.
+    if run.status != "completed" {
+        return Err(NormalizeError::NotCompleted);
     }
     let event = run.event()?;
     let workflow = inventory

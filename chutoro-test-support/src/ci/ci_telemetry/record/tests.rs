@@ -1,5 +1,7 @@
 //! Tests for the lane record parser.
 
+use rstest::rstest;
+
 use super::*;
 
 /// A complete record with the given cache block.
@@ -58,12 +60,38 @@ fn an_unknown_key_is_rejected() {
     );
 }
 
-#[test]
-fn a_mismatched_arm_is_rejected() {
-    let input = record(NO_CACHE).replace("event_arm=pull-request", "event_arm=scheduled");
+#[rstest]
+#[case::mismatched_arm(
+    &[("event_arm=pull-request", "event_arm=scheduled")],
+    "event and event_arm disagree"
+)]
+#[case::mismatched_runner_class(
+    &[("runner_class=paid", "runner_class=hosted")],
+    "runner_class does not match runner_environment"
+)]
+#[case::cache_on_a_lane_without_one(
+    &[("cache_restore=not-applicable", "cache_restore=miss")],
+    "a lane without a cache must report no cache evidence"
+)]
+#[case::sccache_without_a_reset(
+    &[
+        ("cache_kind=none", "cache_kind=sccache"),
+        ("cache_restore=not-applicable", "cache_restore=prefix-hit"),
+        ("cache_reset=not-applicable", "cache_reset=skipped"),
+        ("sccache_status=not-applicable", "sccache_status=ok"),
+    ],
+    "an sccache lane must reset its counters before reporting"
+)]
+fn an_inconsistent_record_is_rejected(
+    #[case] replacements: &[(&str, &str)],
+    #[case] reason: &'static str,
+) {
+    let input = replacements
+        .iter()
+        .fold(record(NO_CACHE), |text, (from, to)| text.replace(from, to));
     assert_eq!(
         LaneRecord::parse(&input),
-        Err(RecordError::Inconsistent("event and event_arm disagree"))
+        Err(RecordError::Inconsistent(reason))
     );
 }
 
@@ -88,40 +116,6 @@ fn a_fallback_arm_must_use_github_hosting() {
         LaneRecord::parse(&paid),
         Err(RecordError::Inconsistent(
             "a fallback arm must use GitHub hosting"
-        ))
-    );
-}
-
-#[test]
-fn a_mismatched_runner_class_is_rejected() {
-    let input = record(NO_CACHE).replace("runner_class=paid", "runner_class=hosted");
-    assert_eq!(
-        LaneRecord::parse(&input),
-        Err(RecordError::Inconsistent(
-            "runner_class does not match runner_environment"
-        ))
-    );
-}
-
-#[test]
-fn a_lane_without_a_cache_cannot_report_one() {
-    let input = record(NO_CACHE).replace("cache_restore=not-applicable", "cache_restore=miss");
-    assert_eq!(
-        LaneRecord::parse(&input),
-        Err(RecordError::Inconsistent(
-            "a lane without a cache must report no cache evidence"
-        ))
-    );
-}
-
-#[test]
-fn an_sccache_record_must_reset_its_counters() {
-    let cache = "cache_kind=sccache\ncache_restore=prefix-hit\n\
-                 cache_reset=skipped\nsccache_status=ok";
-    assert_eq!(
-        LaneRecord::parse(&record(cache)),
-        Err(RecordError::Inconsistent(
-            "an sccache lane must reset its counters before reporting"
         ))
     );
 }

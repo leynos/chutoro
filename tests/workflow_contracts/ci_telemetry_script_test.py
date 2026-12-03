@@ -73,3 +73,25 @@ def test_a_missing_event_is_refused(tmp_path: Path) -> None:
     )
     assert completed.returncode != 0
     assert not record_path.exists()
+
+
+def test_a_partial_checkpoint_does_not_reuse_the_previous_file(
+    tmp_path: Path,
+) -> None:
+    """A later checkpoint missing a field must not inherit it from the first."""
+    directory = tmp_path / "ci-telemetry"
+    directory.mkdir()
+    (directory / "disk-after-install.kv").write_text(
+        "disk_label=after-install\n"
+        "disk_total_bytes=100\n"
+        "disk_available_bytes=60\n",
+        encoding="utf-8",
+    )
+    (directory / "disk-after-suite.kv").write_text(
+        "disk_label=after-suite\ndisk_total_bytes=100\n",
+        encoding="utf-8",
+    )
+    completed, record_path = run_finalize(tmp_path)
+    assert completed.returncode != 0
+    assert "disk reading is incomplete" in completed.stderr
+    assert not record_path.exists()
