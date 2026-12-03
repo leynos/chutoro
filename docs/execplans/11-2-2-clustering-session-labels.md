@@ -277,10 +277,28 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
   declares `required-features` (`D13`). Session code, ADR numbering and the
   11.x and 12.1 roadmap entries are unchanged.
 - [x] (2026-12-03) Plan approved by the user for implementation.
-- [ ] Before `EP-M1`: rebase the branch onto current `main` and re-run the
-  focused session tests to confirm the baseline.
-- [ ] `EP-M1` Internal rewire: the session publishes through a private
-  `SnapshotPublisher`; all existing tests stay green.
+- [x] (2026-12-03) Rebased onto `main` at `848334f`; nothing changed under
+  `chutoro-core/src/session/` since the plan's `1950f5b` reconciliation.
+  `cargo nextest run -p chutoro-core -E 'test(/session::/)'` passed 82/82
+  before any edit.
+- [x] (2026-12-03) `EP-M1` Internal rewire:
+  `chutoro-core/src/session/snapshot.rs` adds `ClusteringSnapshot`,
+  `next_snapshot_version` and the private `SnapshotPublisher`; the session's
+  `labels` and `snapshot_version` fields are replaced by `published`, and
+  `publish_refresh` publishes through `publish_next`. Red evidence was
+  `error[E0432]: unresolved imports` (not the plan's predicted E0425).
+  `next_snapshot_version_cases` (5 rows) and
+  `fresh_publisher_holds_an_empty_version_zero_snapshot` pass, the adapted
+  saturation test passes, and all 88 session tests pass. Gate evidence
+  (2026-12-03): `make check-fmt`, `make lint` (rustdoc, Clippy, Whitaker,
+  yamllint, actionlint) and `make markdownlint` (including spelling) passed, as
+  did `make nixie`. A verbatim `make test` could not complete while the shared
+  host's compile-admission queue held about 200 pending compilations: the
+  `warm-compile-contracts-default` setup script exhausted its 600 s allowance
+  even with a warm build, running zero tests. The identical nextest selection,
+  run with only the setup-script budgets raised in a private config file,
+  passed 1,851 of 1,851 tests (1 skipped), and `make test-doc` ran the
+  workspace doctests separately.
 - [ ] `EP-M2` Public reader surface: `ClusteringSnapshot`, `SnapshotReader`,
   accessors, unit, model, concurrency, behavioural and compile-contract tests.
 - [ ] `EP-M3` Published example, documentation, ADR-0012, roadmap closure.
@@ -337,6 +355,25 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
   read, and it always equals the published length. Impact: out of scope here.
   11.2.3 should derive its count trigger from the snapshot length and may
   remove the field then (`D9`).
+- Observation: the `/tmp` gate logs named for this branch have mixed
+  provenance. `markdownlint-chutoro-11-2-2-clustering-session-labels.out` dates
+  from the 2026-11-28 plan authoring and reports stale findings; the 2026-12-03
+  run is clean. Impact: check a gate log's modification time before treating
+  its verdict as current, and overwrite with `tee` on every re-run.
+- Observation: the approved plan's `Barrier` rendezvous needs a
+  generation-counting abort protocol to avoid deadlocking when the writer fails
+  or panics. Impact: the delivered stress test uses per-reader acknowledgement
+  channels with deadlines instead (`D15`); the deterministic observed-version
+  set and the drop-guard requirement are preserved.
+- Observation: the shared host's compile-admission queue reached roughly 300
+  waiting compiler requests during the EP-M1 gates, held at a capacity of 4 by
+  other agents' concurrent builds. Impact: the `warm-compile-contracts-default`
+  nextest setup script cannot fit its 600 s allowance in that state even when
+  its build is warm, because each trybuild snippet compile queues. The test
+  bodies themselves finish normally; the infrastructure-adjusted suite passed
+  1,851 of 1,851. A verbatim `make test` should be re-attempted if the queue
+  clears before delivery, and CI's quieter runners are expected to fit the
+  budget.
 
 ## Decision log
 
@@ -470,6 +507,28 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
   prescribes the manifest block. The existing `session_append_bdd.rs` has
   neither guard; that pre-existing gap is out of scope here and is left for a
   separate change. Date/Author: 2026-11-30, reconciliation with `main`.
+- D14. Decision: split the new code across three files instead of putting
+  every new item in `session/snapshot.rs`: `snapshot.rs` owns
+  `ClusteringSnapshot`, `next_snapshot_version` and `SnapshotPublisher`;
+  `snapshot_reader.rs` owns the public `SnapshotReader`; and `snapshot_impl.rs`
+  owns the session's `snapshot` and `snapshot_reader` methods with their
+  examples. Rationale: the public Rustdoc examples required by `AGENTS.md` take
+  `snapshot.rs` past the 400-line cap, and `session/mod.rs` is already close to
+  it. The capability split of `D4` is unchanged; only the file boundaries moved.
+  `docs/repository-layout.md` records both new files in `EP-M3`. Date/Author:
+  2026-12-03, implementation.
+- D15. Decision: the concurrency stress test rendezvouses with one
+  acknowledgement channel per reader and `recv_timeout` deadlines, instead of
+  the single `Barrier` the Verification plan sketched. The writer cannot
+  publish version `i + 1` until every reader acknowledges version `i`, so each
+  reader still observes exactly `{0, 1, 2, 3, 4}`. Rationale: a `Barrier`
+  cannot be released on the writer's panic or error path without a
+  generation-counting protocol that can itself deadlock; channel send failure
+  or a `done` flag makes a reader exit promptly, and every writer wait has a
+  deadline. A writer drop guard sets `done` on panic, and a normal writer error
+  sets it explicitly before joining readers. The rest of the plan's risk
+  mitigation is unchanged: small thread counts, collected results asserted on
+  the main thread, and no retries. Date/Author: 2026-12-03, implementation.
 
 ## Outcomes & retrospective
 
