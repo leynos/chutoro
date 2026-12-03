@@ -60,27 +60,24 @@ fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
         OptionName::Output,
         OptionName::Health,
     ])?;
-    let inventory = Inventory::parse(&read_text(
-        Path::new(args.require(OptionName::Lanes)?),
-        MAX_INVENTORY_BYTES,
-    )?)?;
-    let run = Run::parse(&read_text(
-        Path::new(args.require(OptionName::Run)?),
-        MAX_RUN_BYTES,
-    )?)?;
-    let jobs = parse_jobs_pages(&read_text(
-        Path::new(args.require(OptionName::Jobs)?),
-        MAX_JOBS_BYTES,
-    )?)?;
-    let artefacts = read_artefacts(Path::new(args.require(OptionName::Artifacts)?))?;
+    // Resolve every required option before any read or write, so a missing
+    // option cannot leave an existing output file overwritten.
+    let lanes = args.require(OptionName::Lanes)?;
+    let run_path = args.require(OptionName::Run)?;
+    let jobs_path = args.require(OptionName::Jobs)?;
+    let artifacts_path = args.require(OptionName::Artifacts)?;
+    let output = args.require(OptionName::Output)?;
+    let health_path = args.require(OptionName::Health)?;
+
+    let inventory = Inventory::parse(&read_text(Path::new(lanes), MAX_INVENTORY_BYTES)?)?;
+    let run = Run::parse(&read_text(Path::new(run_path), MAX_RUN_BYTES)?)?;
+    let jobs = parse_jobs_pages(&read_text(Path::new(jobs_path), MAX_JOBS_BYTES)?)?;
+    let artefacts = read_artefacts(Path::new(artifacts_path))?;
     let normalized = normalize(&inventory, &run, &jobs, &artefacts)?;
-    write_text(
-        Path::new(args.require(OptionName::Output)?),
-        &records_text(&normalized.observations)?,
-    )?;
+    write_text(Path::new(output), &records_text(&normalized.observations)?)?;
     let health = normalized.health();
     write_text(
-        Path::new(args.require(OptionName::Health)?),
+        Path::new(health_path),
         &serde_json::to_string_pretty(&health)?,
     )?;
     append_github_output(

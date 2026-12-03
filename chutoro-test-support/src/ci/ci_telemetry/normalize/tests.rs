@@ -9,32 +9,29 @@ use crate::ci::ci_telemetry::schema::{
 };
 
 /// Return the single observation a one-lane fixture produces.
-fn first(normalized: &NormalizedRun) -> &Observation {
-    normalized
-        .observations
-        .first()
-        .expect("the fixture produces one observation")
+fn first(normalized: &NormalizedRun) -> Option<&Observation> {
+    normalized.observations.first()
 }
 
 const LANES: &str = include_str!("../../../../../tools/ci-telemetry/lanes.toml");
 
 /// The repository inventory.
-fn inventory() -> Inventory {
-    Inventory::parse(LANES).expect("inventory must parse")
+fn inventory() -> Result<Inventory, String> {
+    Inventory::parse(LANES).map_err(|error| error.to_string())
 }
 
 /// A completed run of `name`.
-fn run(name: &str, event: &str, attempt: u32) -> Run {
+fn run(name: &str, event: &str, attempt: u32) -> Result<Run, String> {
     Run::parse(&format!(
         r#"{{"id":7,"name":"{name}","event":"{event}","run_attempt":{attempt},
             "created_at":"2026-12-03T12:00:00Z","status":"completed",
             "conclusion":"success"}}"#
     ))
-    .expect("run must parse")
+    .map_err(|error| error.to_string())
 }
 
 /// One completed job starting ten seconds after creation.
-fn job(name: &str, conclusion: &str, labels: &[&str], started: bool) -> Job {
+fn job(name: &str, conclusion: &str, labels: &[&str], started: bool) -> Result<Job, String> {
     let rendered_labels = labels
         .iter()
         .map(|label| format!("\"{label}\""))
@@ -45,14 +42,16 @@ fn job(name: &str, conclusion: &str, labels: &[&str], started: bool) -> Job {
     } else {
         ""
     };
-    parse_jobs_pages(&format!(
+    let jobs = parse_jobs_pages(&format!(
         r#"{{"jobs":[{{"id":2,"name":"{name}","status":"completed",
             "conclusion":"{conclusion}","run_attempt":1,
             "created_at":"2026-12-03T12:00:00Z",{started_field}
             "labels":[{rendered_labels}]}}]}}"#
     ))
-    .expect("jobs must parse")
-    .remove(0)
+    .map_err(|error| error.to_string())?;
+    jobs.into_iter()
+        .next()
+        .ok_or_else(|| "the fixture produced no job".to_owned())
 }
 
 /// A cache block for a build-test record.
@@ -77,20 +76,20 @@ const SCCACHE: &str = r#"{"stats":{"compile_requests":10,
     "cache_size":1024,"max_cache_size":2048}"#;
 
 /// Normalize one build-test job with the supplied artefacts.
-fn normalize_build(artefacts: &[Artefact]) -> NormalizedRun {
+fn normalize_build(artefacts: &[Artefact]) -> Result<NormalizedRun, String> {
     let jobs = vec![job(
         "build-test",
         "success",
         &["self-hosted", "ubicloud-standard-4"],
         true,
-    )];
+    )?];
     normalize(
-        &inventory(),
-        &run("CI", "pull_request", 1),
+        &inventory()?,
+        &run("CI", "pull_request", 1)?,
         &jobs,
         artefacts,
     )
-    .expect("join must succeed")
+    .map_err(|error| error.to_string())
 }
 
 #[test]
@@ -98,8 +97,9 @@ fn a_valid_record_supplies_evidence_and_rest_supplies_timing() {
     let normalized = normalize_build(&[Artefact {
         record: build_record(1, BUILD_CACHE),
         sccache: Some(SCCACHE.to_owned()),
-    }]);
-    let observation = first(&normalized);
+    }])
+    .expect("fixture must normalize");
+    let observation = first(&normalized).expect("one observation");
     assert_eq!(observation.state, RecordState::CompletedWithRecord);
     assert_eq!(observation.queue_wait_seconds, Some(10));
     assert_eq!(observation.duration_seconds, Some(60));
@@ -121,9 +121,9 @@ fn a_valid_record_supplies_evidence_and_rest_supplies_timing() {
 
 #[test]
 fn a_started_lane_without_a_record_is_missing() {
-    let normalized = normalize_build(&[]);
+    let normalized = normalize_build(&[]).expect("fixture must normalize");
     assert_eq!(
-        first(&normalized).state,
+        first(&normalized).expect("one observation").state,
         RecordState::CompletedWithoutRecord
     );
     let health = normalized.health();
@@ -138,9 +138,16 @@ fn a_malformed_record_attributes_to_its_lane() {
     let normalized = normalize_build(&[Artefact {
         record,
         sccache: None,
-    }]);
-    assert_eq!(first(&normalized).state, RecordState::RecordInvalid);
-    assert_ne!(first(&normalized).problems, Vec::<String>::new());
+    }])
+    .expect("fixture must normalize");
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::RecordInvalid
+    );
+    assert_ne!(
+        first(&normalized).expect("one observation").problems,
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -148,8 +155,12 @@ fn an_attempt_mismatch_is_invalid() {
     let normalized = normalize_build(&[Artefact {
         record: build_record(2, BUILD_CACHE),
         sccache: Some(SCCACHE.to_owned()),
-    }]);
-    assert_eq!(first(&normalized).state, RecordState::RecordInvalid);
+    }])
+    .expect("fixture must normalize");
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::RecordInvalid
+    );
 }
 
 #[test]
@@ -158,10 +169,15 @@ fn duplicate_records_are_invalid() {
         record: build_record(1, BUILD_CACHE),
         sccache: Some(SCCACHE.to_owned()),
     };
-    let normalized = normalize_build(&[artefact.clone(), artefact]);
-    assert_eq!(first(&normalized).state, RecordState::RecordInvalid);
+    let normalized =
+        normalize_build(&[artefact.clone(), artefact]).expect("fixture must normalize");
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::RecordInvalid
+    );
     assert!(
         first(&normalized)
+            .expect("one observation")
             .problems
             .iter()
             .any(|problem| problem.contains("more than one"))
@@ -170,24 +186,35 @@ fn duplicate_records_are_invalid() {
 
 #[test]
 fn a_skipped_unexpanded_matrix_job_is_out_of_scope() {
-    let jobs = vec![job("property-tests-pr", "skipped", &[], false)];
+    let jobs = vec![job("property-tests-pr", "skipped", &[], false).expect("job")];
     let normalized = normalize(
-        &inventory(),
-        &run("Property Tests", "schedule", 1),
+        &inventory().expect("inventory"),
+        &run("Property Tests", "schedule", 1).expect("run"),
         &jobs,
         &[],
     )
     .expect("join must succeed");
-    assert_eq!(first(&normalized).state, RecordState::Skipped);
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::Skipped
+    );
     assert!(normalized.health().ok);
 }
 
 #[test]
 fn a_skipped_job_needs_no_record() {
-    let jobs = vec![job("build-test", "skipped", &["ubuntu-latest"], false)];
-    let normalized = normalize(&inventory(), &run("CI", "pull_request", 1), &jobs, &[])
-        .expect("join must succeed");
-    assert_eq!(first(&normalized).state, RecordState::Skipped);
+    let jobs = vec![job("build-test", "skipped", &["ubuntu-latest"], false).expect("job")];
+    let normalized = normalize(
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 1).expect("run"),
+        &jobs,
+        &[],
+    )
+    .expect("join must succeed");
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::Skipped
+    );
     assert!(normalized.health().ok);
 }
 
@@ -196,10 +223,15 @@ fn a_claimed_sccache_payload_must_exist() {
     let normalized = normalize_build(&[Artefact {
         record: build_record(1, BUILD_CACHE),
         sccache: None,
-    }]);
-    assert_eq!(first(&normalized).state, RecordState::RecordInvalid);
+    }])
+    .expect("fixture must normalize");
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::RecordInvalid
+    );
     assert!(
         first(&normalized)
+            .expect("one observation")
             .problems
             .iter()
             .any(|problem| problem.contains("sccache statistics are missing"))
@@ -208,10 +240,10 @@ fn a_claimed_sccache_payload_must_exist() {
 
 #[test]
 fn the_runner_class_must_agree_with_rest_labels() {
-    let jobs = vec![job("build-test", "success", &["ubuntu-latest"], true)];
+    let jobs = vec![job("build-test", "success", &["ubuntu-latest"], true).expect("job")];
     let normalized = normalize(
-        &inventory(),
-        &run("CI", "pull_request", 1),
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 1).expect("run"),
         &jobs,
         &[Artefact {
             record: build_record(1, BUILD_CACHE),
@@ -219,7 +251,10 @@ fn the_runner_class_must_agree_with_rest_labels() {
         }],
     )
     .expect("join must succeed");
-    assert_eq!(first(&normalized).state, RecordState::RecordInvalid);
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::RecordInvalid
+    );
 }
 
 #[test]
@@ -230,15 +265,18 @@ fn an_archive_lane_carries_restore_evidence_only() {
                   runner_environment=self-hosted\nrun_id=7\nrun_attempt=1\n\
                   cache_kind=archive\ncache_restore=prefix-hit\n\
                   cache_reset=not-applicable\nsccache_status=not-applicable\n";
-    let jobs = vec![job(
-        "verus-proofs",
-        "success",
-        &["self-hosted", "ubicloud-standard-2"],
-        true,
-    )];
+    let jobs = vec![
+        job(
+            "verus-proofs",
+            "success",
+            &["self-hosted", "ubicloud-standard-2"],
+            true,
+        )
+        .expect("job"),
+    ];
     let normalized = normalize(
-        &inventory(),
-        &run("CI", "pull_request", 1),
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 1).expect("run"),
         &jobs,
         &[Artefact {
             record: record.to_owned(),
@@ -246,7 +284,7 @@ fn an_archive_lane_carries_restore_evidence_only() {
         }],
     )
     .expect("join must succeed");
-    let observation = first(&normalized);
+    let observation = first(&normalized).expect("one observation");
     assert_eq!(observation.state, RecordState::CompletedWithRecord);
     let cache = observation.cache.as_ref().expect("cache evidence");
     assert_eq!(cache.kind, CacheKind::Archive);
@@ -263,15 +301,18 @@ fn a_matrix_instance_is_matched_by_its_parenthesised_value() {
                   run_id=7\nrun_attempt=1\ncache_kind=none\n\
                   cache_restore=not-applicable\ncache_reset=not-applicable\n\
                   sccache_status=not-applicable\n";
-    let jobs = vec![job(
-        "property-tests-pr (hnsw)",
-        "success",
-        &["self-hosted"],
-        true,
-    )];
+    let jobs = vec![
+        job(
+            "property-tests-pr (hnsw)",
+            "success",
+            &["self-hosted"],
+            true,
+        )
+        .expect("job"),
+    ];
     let normalized = normalize(
-        &inventory(),
-        &run("Property Tests", "pull_request", 1),
+        &inventory().expect("inventory"),
+        &run("Property Tests", "pull_request", 1).expect("run"),
         &jobs,
         &[Artefact {
             record: record.to_owned(),
@@ -279,8 +320,14 @@ fn a_matrix_instance_is_matched_by_its_parenthesised_value() {
         }],
     )
     .expect("join must succeed");
-    assert_eq!(first(&normalized).state, RecordState::CompletedWithRecord);
-    assert_eq!(first(&normalized).matrix_value, "hnsw");
+    assert_eq!(
+        first(&normalized).expect("one observation").state,
+        RecordState::CompletedWithRecord
+    );
+    assert_eq!(
+        first(&normalized).expect("one observation").matrix_value,
+        "hnsw"
+    );
 }
 
 #[test]
@@ -289,25 +336,36 @@ fn a_record_for_another_workflow_is_ignored() {
     let normalized = normalize_build(&[Artefact {
         record: other,
         sccache: Some(SCCACHE.to_owned()),
-    }]);
+    }])
+    .expect("fixture must normalize");
     assert_eq!(
-        first(&normalized).state,
+        first(&normalized).expect("one observation").state,
         RecordState::CompletedWithoutRecord
     );
 }
 
 #[test]
 fn an_uninventoried_run_is_rejected() {
-    let error = normalize(&inventory(), &run("Nightly Kani", "schedule", 1), &[], &[])
-        .expect_err("workflow must be rejected");
+    let error = normalize(
+        &inventory().expect("inventory"),
+        &run("Nightly Kani", "schedule", 1).expect("run"),
+        &[],
+        &[],
+    )
+    .expect_err("workflow must be rejected");
     assert_eq!(error, NormalizeError::UnknownWorkflow);
 }
 
 #[test]
 fn a_jobs_payload_with_no_inventory_lane_is_not_healthy() {
-    let jobs = vec![job("unrelated", "success", &["ubuntu-latest"], true)];
-    let normalized = normalize(&inventory(), &run("CI", "pull_request", 1), &jobs, &[])
-        .expect("join must succeed");
+    let jobs = vec![job("unrelated", "success", &["ubuntu-latest"], true).expect("job")];
+    let normalized = normalize(
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 1).expect("run"),
+        &jobs,
+        &[],
+    )
+    .expect("join must succeed");
     assert!(!normalized.structural_ok);
     assert!(!normalized.health().ok);
 }
@@ -324,10 +382,10 @@ fn the_kani_lane_requires_both_disk_checkpoints() {
              cache_reset=not-applicable\nsccache_status=not-applicable\n{checkpoints}"
         )
     };
-    let jobs = vec![job("kani", "success", &["self-hosted"], true)];
+    let jobs = vec![job("kani", "success", &["self-hosted"], true).expect("job")];
     let both = normalize(
-        &inventory(),
-        &run("Kani PR", "pull_request", 1),
+        &inventory().expect("inventory"),
+        &run("Kani PR", "pull_request", 1).expect("run"),
         &jobs,
         &[Artefact {
             record: record(
@@ -338,11 +396,14 @@ fn the_kani_lane_requires_both_disk_checkpoints() {
         }],
     )
     .expect("join must succeed");
-    assert_eq!(first(&both).state, RecordState::CompletedWithRecord);
+    assert_eq!(
+        first(&both).expect("one observation").state,
+        RecordState::CompletedWithRecord
+    );
 
     let one = normalize(
-        &inventory(),
-        &run("Kani PR", "pull_request", 1),
+        &inventory().expect("inventory"),
+        &run("Kani PR", "pull_request", 1).expect("run"),
         &jobs,
         &[Artefact {
             record: record(
@@ -352,5 +413,8 @@ fn the_kani_lane_requires_both_disk_checkpoints() {
         }],
     )
     .expect("join must succeed");
-    assert_eq!(first(&one).state, RecordState::RecordInvalid);
+    assert_eq!(
+        first(&one).expect("one observation").state,
+        RecordState::RecordInvalid
+    );
 }

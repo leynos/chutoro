@@ -162,6 +162,19 @@ jobs:
               mkdir -p "$attempt_input/artifacts"
               gh api "repos/$REPOSITORY/actions/runs/$run_id/attempts/$attempt" \
                 > "$attempt_input/run.json"
+              status="$(sed -n 's/.*"status":"\([^"]*\)".*/\1/p' \
+                "$attempt_input/run.json" | head -n 1)"
+              if [[ "$status" != "completed" ]]; then
+                echo "ci-telemetry: attempt $attempt of run $run_id is not complete; deferring" >&2
+                continue
+              fi
+              created="$(sed -n 's/.*"created_at":"\([^"]*\)".*/\1/p' \
+                "$attempt_input/run.json" | head -n 1)"
+              if [[ -n "$created" && "$created" < "$ENFORCE_SINCE" ]]; then
+                enforce=false
+              else
+                enforce=true
+              fi
               gh api --paginate \
                 "repos/$REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100" \
                 > "$attempt_input/jobs.jsonl"
@@ -170,20 +183,18 @@ jobs:
                 >/dev/null 2>&1 || true
 
               mkdir -p "$out/runs/$run_id"
-              "$bin" normalize \
+              if ! "$bin" normalize \
                 --lanes tools/ci-telemetry/lanes.toml \
                 --run "$attempt_input/run.json" \
                 --jobs "$attempt_input/jobs.jsonl" \
                 --artifacts "$attempt_input/artifacts" \
                 --output "$out/runs/$run_id/$attempt.jsonl" \
                 --health "$out/health/$run_id-$attempt.json" \
-                | tee -a "$GITHUB_STEP_SUMMARY"
-              created="$(sed -n 's/.*"created_at":"\([^"]*\)".*/\1/p' \
-                "$attempt_input/run.json" | head -n 1)"
-              if [[ -n "$created" && "$created" < "$ENFORCE_SINCE" ]]; then
-                enforce=false
-              else
-                enforce=true
+                | tee -a "$GITHUB_STEP_SUMMARY"; then
+                echo "ci-telemetry: attempt $attempt of run $run_id could not be normalized" >&2
+                printf '%s\t%s\t%s\n' "$run_id" "$attempt" false \
+                  >> "$out/reconciliation.txt"
+                continue
               fi
               if [[ "$enforce" == "true" ]]; then
                 "$bin" missing --records "$out/runs/$run_id/$attempt.jsonl" \

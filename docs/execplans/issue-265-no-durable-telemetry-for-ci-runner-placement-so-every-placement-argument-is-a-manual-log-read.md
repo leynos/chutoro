@@ -219,10 +219,15 @@ The observable acceptance is:
   exemption rather than deleting the rule. Rationale: the rule exists so a
   failed proof cannot report a green required context; exempting only telemetry
   steps and pinning the proof step keeps that intent.
-- D8. Decision: publish the normalized JSON Lines from the collect job and let
-  the publish job copy it, instead of rebuilding the join under
-  `contents: write`. Rationale: the write-capable job never parses an artefact,
-  so a parser bug cannot reach the push path.
+- D8. Decision: collect normalizes hostile artefacts and uploads the result;
+  publish merges recovered lanes by identity and recomputes health before
+  pushing. Rationale: the join, bounds, and hostile-input parsing stay in the
+  read-only collect job. The write-capable job runs the same bounded binary
+  over records already derived from the default-branch collector, so the push
+  path depends on the parser but never on a fresh artefact. Moving the merge
+  into collect would require that read-only job to know the current branch
+  state; keeping it in publish confines write privilege to the job that
+  resolves publication races.
 - D9. Decision: carry the completed event's attempt and use the
   attempt-specific run and jobs endpoints; reconciliation enumerates every
   attempt of each run in the window. Rationale: a rerun can advance the latest

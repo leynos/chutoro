@@ -104,6 +104,8 @@ def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> 
     assert "/attempts/$attempt" in collect_scripts
     assert "/attempts/$attempt/jobs" in collect_scripts
     assert "ENFORCE_SINCE" in collect_scripts
+    assert "is not complete; deferring" in collect_scripts
+    assert "could not be normalized" in collect_scripts
     assert "runs/$run_id/$attempt.jsonl" in collect_scripts
     assert "health/latest.json" in publish_scripts
     assert "-name '*-*.json'" in publish_scripts
