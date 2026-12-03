@@ -340,10 +340,25 @@ jobs:
             2>&1 | tee "${evidence}/classify.log"
           status=${PIPESTATUS[0]}
           set -e
-          # The marker is what stops the failure handler from overwriting a
-          # published verdict, so it appears only when the verdict names this
-          # stage; a classify that failed before writing one leaves no marker.
-          if grep -q '"stage": "classify"' "${evidence}/verdict.json" 2>/dev/null; then
+          # The marker stops the failure handler from overwriting a published
+          # verdict. It appears only when the verdict names this stage and its
+          # outcome agrees with the exit status: a failure after publishing a
+          # verdict (for example while writing step outputs) must still be
+          # recorded by the failure handler.
+          stage="$(sed -n 's/^[[:space:]]*"stage": "\([a-z_]*\)",$/\1/p' \
+            "${evidence}/verdict.json" 2>/dev/null | head -1)"
+          outcome="$(sed -n 's/^[[:space:]]*"outcome": "\([a-z_]*\)",$/\1/p' \
+            "${evidence}/verdict.json" 2>/dev/null | head -1)"
+          expected=""
+          case "${outcome}" in
+            pass) expected=0 ;;
+            regression) expected=1 ;;
+            incomplete) expected=2 ;;
+            incompatible) expected=3 ;;
+            no_reference) expected=4 ;;
+          esac
+          if [ "${stage}" = "classify" ] && [ -n "${expected}" ] \
+            && [ "${status}" -eq "${expected}" ]; then
             touch "${evidence}/classified"
           fi
           case "${status}" in

@@ -60,6 +60,24 @@ fn a_staging_destination_cannot_cover_another_reference_source() {
 }
 
 #[test]
+fn a_staging_destination_cannot_contain_its_own_reference_source() {
+    let mut reference_manifest = manifest("ci-reference", vec![case("fixture", true)]);
+    reference_manifest.output_root = PathBuf::from("/work/criterion/fixture/ci-reference");
+    let mut current_manifest = manifest("ci-current", vec![case("fixture", true)]);
+    current_manifest.output_root = PathBuf::from("/work/criterion");
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "a destination containing its own source must be refused",
+    );
+
+    assert_incompatible(&error);
+    assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
+    assert!(error.to_string().contains("reference source"), "{error}");
+}
+
+#[test]
 fn separate_output_roots_keep_swapped_directories_comparable() {
     let mut reference_manifest = manifest(
         "ci-reference",

@@ -171,8 +171,10 @@ pub fn run(
     Command::new(binary)
         .args(arguments)
         // An inherited summary sink would receive a synthetic verdict's
-        // Markdown; a test that wants one sets it explicitly.
+        // Markdown, and an inherited step-output sink would receive its
+        // classification values; a test that wants either sets it explicitly.
         .env_remove("GITHUB_STEP_SUMMARY")
+        .env_remove("GITHUB_OUTPUT")
         .envs(environment.iter().copied())
         .output()
 }

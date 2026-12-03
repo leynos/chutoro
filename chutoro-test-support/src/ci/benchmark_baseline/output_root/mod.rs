@@ -18,7 +18,7 @@ mod lockfile;
 mod metadata;
 mod tools;
 
-pub use lockfile::lockfile_package_version;
+pub use lockfile::{lockfile_package_version, lockfile_package_versions};
 pub use metadata::{
     CargoMetadata, benchmark_package_from_metadata, metadata_target_directory, parse_metadata,
 };

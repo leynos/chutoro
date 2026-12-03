@@ -217,13 +217,16 @@ fn check_reference_source_overlaps(
             ),
         ];
         for other in comparable {
-            if other.full_id == case.full_id {
-                continue;
-            }
             let source = reference
                 .output_root
                 .join(&other.reference_directory)
                 .join(&reference.baseline);
+            // A case may copy its own reference data onto an identical
+            // destination. Any other overlap, including strict containment,
+            // would replace or delete the source mid-transfer.
+            if other.full_id == case.full_id && writes[0].1 == source {
+                continue;
+            }
             if writes.iter().any(|(_, path)| paths_overlap(path, &source)) {
                 return Err(BaselineError::OverlappingPaths(Box::new(
                     DirectoryOverlap {
