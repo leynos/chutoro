@@ -1,0 +1,67 @@
+"""Contract-test the lane capture script's trust boundary.
+
+The Rust join treats the lane record as hostile; this module holds the script
+that produces it to the two properties a long-lived branch depends on: a cache
+key is never written, and the event arm is derived from the pull request's
+author and fork fields rather than ``github.actor``. The record is exercised
+by running the real script with a controlled environment.
+
+Run via ``make test-workflow-contracts``.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from ci_telemetry_support import RECORD_LINE, run_finalize
+
+
+def test_the_lane_record_never_contains_a_cache_key(tmp_path: Path) -> None:
+    """A long-lived branch must not receive the keys used to classify a hit."""
+    completed, record_path = run_finalize(
+        tmp_path,
+        TELEMETRY_CACHE_KIND="sccache",
+        TELEMETRY_CACHE_RESTORE_OUTCOME="success",
+        TELEMETRY_CACHE_HIT="false",
+        TELEMETRY_CACHE_MATCHED_KEY="sentinel-matched-key",
+        TELEMETRY_CACHE_PRIMARY_KEY="sentinel-primary-key",
+        TELEMETRY_CACHE_RESET_OUTCOME="success",
+    )
+    assert completed.returncode == 0, completed.stderr
+    record = record_path.read_text(encoding="utf-8")
+    assert "sentinel" not in record
+    assert "cache_restore=prefix-hit" in record
+    for line in record.splitlines():
+        assert RECORD_LINE.match(line), f"unbounded record line: {line!r}"
+
+
+@pytest.mark.parametrize(
+    ("fork", "author", "actor", "expected"),
+    [
+        ("false", "someone", "dependabot[bot]", "pull-request"),
+        ("false", "dependabot[bot]", "someone", "dependabot-fallback"),
+        ("true", "dependabot[bot]", "someone", "fork-fallback"),
+    ],
+)
+def test_the_event_arm_ignores_the_actor(
+    tmp_path: Path, fork: str, author: str, actor: str, expected: str
+) -> None:
+    """The actor changes when someone pushes; the author does not."""
+    completed, record_path = run_finalize(
+        tmp_path,
+        TELEMETRY_PR_FORK=fork,
+        TELEMETRY_PR_AUTHOR=author,
+        GITHUB_ACTOR=actor,
+    )
+    assert completed.returncode == 0, completed.stderr
+    assert f"event_arm={expected}" in record_path.read_text(encoding="utf-8")
+
+
+def test_a_missing_event_is_refused(tmp_path: Path) -> None:
+    """An unrecognised event must not produce a record with a guessed arm."""
+    completed, record_path = run_finalize(
+        tmp_path, TELEMETRY_EVENT_NAME="repository_dispatch"
+    )
+    assert completed.returncode != 0
+    assert not record_path.exists()

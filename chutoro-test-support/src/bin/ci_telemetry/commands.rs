@@ -1,0 +1,243 @@
+//! The four subcommands: normalize, health, missing, and series.
+//!
+//! Each command reads bounded inputs through [`crate::io`], calls the pure
+//! telemetry module, and writes stable output. Exit codes are the command's
+//! only verdict: zero for a successful query, one for a health failure the
+//! caller asked to enforce.
+
+use std::fmt::Write as _;
+use std::io::Write as _;
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use chutoro_test_support::ci::ci_telemetry::health::Health;
+use chutoro_test_support::ci::ci_telemetry::inventory::Inventory;
+use chutoro_test_support::ci::ci_telemetry::normalize::normalize;
+use chutoro_test_support::ci::ci_telemetry::observation::Observation;
+use chutoro_test_support::ci::ci_telemetry::rest::{Run, parse_jobs_pages};
+use chutoro_test_support::ci::ci_telemetry::schema::RecordState;
+use chutoro_test_support::ci::ci_telemetry::series::{SeriesFilter, parse_window, select};
+use chutoro_test_support::ci::ci_telemetry::time::parse_rfc3339_utc;
+use mockable::Env;
+
+use crate::args::{Args, Command};
+use crate::error::CliError;
+use crate::io::{
+    MAX_INVENTORY_BYTES, MAX_JOBS_BYTES, MAX_RUN_BYTES, append_github_output, read_artefacts,
+    read_observations, read_series, read_text, write_text,
+};
+
+/// The series table header, kept stable for downstream readers.
+const SERIES_HEADER: &str = "workflow\tjob\tmatrix\trun_id\tattempt\tstate\tevent\t\
+event_arm\trunner_class\tqueue_wait_seconds\tduration_seconds\tconclusion\t\
+cache_restore\tsccache_compile_requests\tsccache_cache_hits\t\
+sccache_cache_misses\tsccache_hit_rate\tdisk";
+
+/// Dispatch one parsed invocation.
+///
+/// # Errors
+///
+/// Returns [`CliError`] when an input is unreadable or invalid, an output
+/// cannot be written, or the join itself fails.
+pub fn run(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
+    match args.command {
+        Command::Normalize => normalize_command(args, env),
+        Command::Health => health_command(args),
+        Command::Missing => missing_command(args),
+        Command::Series => series_command(args),
+    }
+}
+
+/// Join one run's REST data with its lane artefacts.
+fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
+    let inventory = Inventory::parse(&read_text(
+        Path::new(args.require("lanes")?),
+        MAX_INVENTORY_BYTES,
+    )?)?;
+    let run = Run::parse(&read_text(Path::new(args.require("run")?), MAX_RUN_BYTES)?)?;
+    let jobs = parse_jobs_pages(&read_text(
+        Path::new(args.require("jobs")?),
+        MAX_JOBS_BYTES,
+    )?)?;
+    let artefacts = read_artefacts(Path::new(args.require("artifacts")?))?;
+    let normalized = normalize(&inventory, &run, &jobs, &artefacts)?;
+    write_text(
+        Path::new(args.require("output")?),
+        &records_text(&normalized.observations)?,
+    )?;
+    let health = normalized.health();
+    write_text(
+        Path::new(args.require("health")?),
+        &serde_json::to_string_pretty(&health)?,
+    )?;
+    append_github_output(
+        env,
+        &[
+            ("run_id", normalized.run.id.to_string()),
+            ("run_attempt", normalized.run.run_attempt.to_string()),
+            ("expected", health.expected.to_string()),
+            ("recorded", health.recorded.to_string()),
+            ("missing", health.missing.to_string()),
+            ("invalid", health.invalid.to_string()),
+            ("health_ok", health.ok.to_string()),
+        ],
+    )?;
+    write_stdout(&health.markdown())?;
+    Ok(0)
+}
+
+/// Summarize health from published observations.
+fn health_command(args: &Args) -> Result<u8, CliError> {
+    let observations = read_observations(Path::new(args.require("records")?))?;
+    let metadata = observations.first().map(|observation| {
+        (
+            observation.workflow.as_str(),
+            observation.workflow_name.as_str(),
+            observation.run_id,
+            observation.run_attempt,
+        )
+    });
+    let health = Health::from_observations(metadata, &observations);
+    if let Some(output) = args.option("output") {
+        write_text(Path::new(output), &serde_json::to_string_pretty(&health)?)?;
+    }
+    write_stdout(&health.markdown())?;
+    if args.flag("fail-on-missing") && !health.ok {
+        return Ok(1);
+    }
+    Ok(0)
+}
+
+/// List started lanes whose record is absent or invalid.
+fn missing_command(args: &Args) -> Result<u8, CliError> {
+    let observations = read_observations(Path::new(args.require("records")?))?;
+    let mut text = String::new();
+    for observation in &observations {
+        if matches!(
+            observation.state,
+            RecordState::CompletedWithoutRecord | RecordState::RecordInvalid
+        ) {
+            writeln!(
+                text,
+                "{}\t{}\t{}\t{}",
+                observation.workflow,
+                observation.job,
+                observation.matrix_value,
+                observation.state.as_str()
+            )
+            .unwrap_or(());
+        }
+    }
+    let missing = !text.is_empty();
+    write_stdout(&text)?;
+    Ok(u8::from(missing))
+}
+
+/// Print the placement series for one window.
+fn series_command(args: &Args) -> Result<u8, CliError> {
+    let observations = read_series(Path::new(args.require("dir")?))?;
+    let filter = SeriesFilter {
+        workflow: args.option("workflow").map(str::to_owned),
+        job: args.option("job").map(str::to_owned),
+        now_epoch: match args.option("now") {
+            Some(value) => {
+                parse_rfc3339_utc(value).ok_or(CliError::Input("the --now timestamp is invalid"))?
+            }
+            None => now_epoch()?,
+        },
+        window_seconds: parse_window(args.option("window").unwrap_or("7d"))?,
+    };
+    let selected = select(&observations, &filter)?;
+    write_stdout(&series_text(&selected))?;
+    Ok(0)
+}
+
+/// Render the selected observations as TSV.
+fn series_text(observations: &[&Observation]) -> String {
+    let mut text = String::new();
+    text.push_str(SERIES_HEADER);
+    text.push('\n');
+    for observation in observations {
+        let cache_evidence = observation.cache.as_ref();
+        let counters = cache_evidence.and_then(|evidence| evidence.sccache.as_ref());
+        writeln!(
+            text,
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            observation.workflow,
+            observation.job,
+            observation.matrix_value,
+            observation.run_id,
+            observation.run_attempt,
+            observation.state.as_str(),
+            observation.event.as_str(),
+            observation.event_arm.map_or("-", |arm| arm.as_str()),
+            observation.runner_class.map_or("-", |class| class.as_str()),
+            option_text(observation.queue_wait_seconds),
+            option_text(observation.duration_seconds),
+            observation.conclusion,
+            cache_evidence.map_or("-", |evidence| evidence.restore.as_str()),
+            option_text(counters.map(|entry| entry.compile_requests)),
+            option_text(counters.map(|entry| entry.cache_hits)),
+            option_text(counters.map(|entry| entry.cache_misses)),
+            counters
+                .and_then(|entry| entry.hit_rate)
+                .map_or_else(|| "-".to_owned(), |rate| format!("{rate:.3}")),
+            disk_text(observation),
+        )
+        .unwrap_or(());
+    }
+    text
+}
+
+/// Render an optional whole number.
+fn option_text(value: Option<u64>) -> String {
+    value.map_or_else(|| "-".to_owned(), |number| number.to_string())
+}
+
+/// Render the disk checkpoints as one field.
+fn disk_text(observation: &Observation) -> String {
+    if observation.disk.is_empty() {
+        return "-".to_owned();
+    }
+    observation
+        .disk
+        .iter()
+        .map(|(label, reading)| {
+            format!(
+                "{label}:{}/{}",
+                reading.available_bytes, reading.total_bytes
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+/// Render observations as JSON Lines with a trailing newline.
+fn records_text(observations: &[Observation]) -> Result<String, CliError> {
+    let mut text = String::new();
+    for observation in observations {
+        text.push_str(&serde_json::to_string(observation)?);
+        text.push('\n');
+    }
+    Ok(text)
+}
+
+/// Write one query result to standard output.
+fn write_stdout(text: &str) -> Result<(), CliError> {
+    let mut stdout = std::io::stdout().lock();
+    stdout
+        .write_all(text.as_bytes())
+        .map_err(|error| CliError::Write {
+            path: "stdout".to_owned(),
+            source: error,
+        })
+}
+
+/// Return the current time as seconds since the epoch.
+fn now_epoch() -> Result<i64, CliError> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| CliError::Input("the system clock is before the epoch"))?;
+    i64::try_from(elapsed.as_secs())
+        .map_err(|_| CliError::Input("the system clock is out of range"))
+}

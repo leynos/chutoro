@@ -70,10 +70,10 @@ The observable acceptance is:
 - Repository limits apply: modules carry `//!` comments, public items carry
   Rustdoc, files stay under 400 lines, comments and documentation use
   en-GB-oxendict spelling, and Clippy warnings are denied.
-- No dependency beyond `serde_json` (already in the lockfile) is authorised.
+- No dependency beyond `serde_json` (already in the lockfile) is authorized.
   Timestamps are parsed by a small, tested, pure parser rather than a date
   library.
-- Implementation is authorised by the work request that accompanies this plan;
+- Implementation is authorized by the work request that accompanies this plan;
   the request includes the phased plan and the instruction to implement it.
 
 ## Tolerances (exception triggers)
@@ -113,7 +113,7 @@ The observable acceptance is:
   Mitigation: the job requests `actions: read`, and the workflow is tested on
   the first merged pull request; a missing artefact is reported as a missing
   record rather than a crash.
-- Risk: a rerun reuses an artifact name from an earlier attempt, so the
+- Risk: a rerun reuses an artefact name from an earlier attempt, so the
   collector could read stale evidence. Severity: medium. Likelihood: medium.
   Mitigation: the record carries `run_attempt`, and the normalizer rejects an
   attempt mismatch.
@@ -132,9 +132,17 @@ The observable acceptance is:
   the existing sccache/Kani/placement contracts, and the documentation style.
 - [x] (2026-12-03 12:20Z) Lody session renamed and linked from issue #265.
 - [x] (2026-12-03 12:30Z) ExecPlan drafted.
-- [ ] `EP-M1` inventory, lane record schema, capture script, and lane wiring.
-- [ ] `EP-M2` normalizer, CLI, collector workflow, and series target.
-- [ ] `EP-M3` static contracts, documentation, ADR, and delivery closure.
+- [x] (2026-12-03 14:30Z) `EP-M1` inventory, lane record schema, capture
+  script, and lane wiring. Package Clippy, unit tests, and doctests pass;
+  focused workflow contracts pass.
+- [x] (2026-12-03 16:00Z) `EP-M2` normalizer, CLI, collector workflow, and
+  series target. 403 package tests, 23 doctests, and the new fixture-driven CLI
+  and property tests pass.
+- [x] (2026-12-03 16:30Z) `EP-M3` static contracts, documentation, ADR, and
+  the documentation gates. 49 telemetry contract tests pass; Markdown lint,
+  spelling, Mermaid validation, and formatting pass.
+- [ ] Full deterministic gates (`make check-fmt`, `make lint`, `make test`,
+  and `make test-workflow-contracts` through the scrutineer) and delivery.
 
 ## Surprises & discoveries
 
@@ -146,7 +154,20 @@ The observable acceptance is:
 - Observation: `kani_pr_test.py` asserts that no Kani step sets
   `continue-on-error` and that the only `always()` step is the closing disk
   reading. Evidence: `tests/workflow_contracts/kani_pr_test.py`. Impact: the
-  Kani contract needs a narrowly scoped telemetry exemption.
+  Kani contract needs a narrowly scoped telemetry exemption. It now matches the
+  telemetry script and its artefact upload only, and a new test pins the proof
+  step as intolerant.
+- Observation: the workspace's `expect_used` lint applies to
+  integration-test helper functions, not only `#[test]` bodies, despite
+  `allow-expect-in-tests = true`. Evidence: the first `ci_telemetry_cli.rs`
+  draft failed Clippy. Impact: the fixture returns `std::io::Result` and only
+  test bodies call `.expect`, matching `benchmark_regression_gate_cli.rs`.
+- Observation: the 400-line file rule forced the telemetry module, the record
+  parser, the join, and the Python contract into focused submodules. Evidence:
+  the initial `schema.rs`, `record.rs`, `normalize.rs`, and
+  `ci_telemetry_test.py` exceeded 400 lines. Impact: the layout is now
+  `schema/`, `record/`, `normalize/`, and three `ci_telemetry_*_test.py`
+  modules with a shared support module.
 
 ## Decision log
 
@@ -169,10 +190,28 @@ The observable acceptance is:
   author, not from `github.actor`. Rationale: the placement contract already
   treats the author as the stable identity; the actor changes when someone
   pushes to the branch.
+- D6. Decision: map a cancelled lane to `skipped`, and enforce missing or
+  invalid records only for a lane that reached a verdict. Rationale:
+  cancellation deliberately abandons evidence, and failing on it would make an
+  ordinary superseded pull-request push look like telemetry loss.
+- D7. Decision: keep the Kani tolerance rule and add a telemetry-only
+  exemption rather than deleting the rule. Rationale: the rule exists so a
+  failed proof cannot report a green required context; exempting only telemetry
+  steps and pinning the proof step keeps that intent.
+- D8. Decision: publish the normalized JSON Lines from the collect job and let
+  the publish job copy it, instead of rebuilding the join under
+  `contents: write`. Rationale: the write-capable job never parses an artefact,
+  so a parser bug cannot reach the push path.
 
 ## Outcomes & retrospective
 
-To be completed.
+Implementation is complete and awaiting the full deterministic gate run and
+delivery. The paid lanes emit bounded records, the collector joins them with
+REST data and publishes per attempt, the scheduled reconciliation reports
+missing or invalid records, and the series command prints the placement table.
+The main lesson so far is that the repository's 400-line rule and `expect_used`
+policy drive the module split as much as the domain does; the split makes the
+trust boundary easier to audit.
 
 ## Context and orientation
 
@@ -384,8 +423,12 @@ Evidence will be recorded here as gates run.
   JSON or TSV.
 - `scripts/ci-telemetry.sh` is the lane adapter: it reads CI environment
   variables and writes only under `$RUNNER_TEMP/ci-telemetry/`.
-- Authorised dependency: `serde_json = "1.0.154"` for the library and binary.
+- Authorized dependency: `serde_json = "1.0.154"` for the library and binary.
 
 ## Revision note
 
 - 2026-12-03: Initial draft created from the work request and reconnaissance.
+- 2026-12-03: Recorded the implementation progress, the Kani-contract
+  exemption, the helper-result convention forced by `expect_used`, and the
+  file-size-driven module split. Remaining work is the full gate run and
+  delivery.

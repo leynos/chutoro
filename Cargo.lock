@@ -609,6 +609,7 @@ dependencies = [
  "rstest",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
  "toml 1.1.4+spec-1.1.0",
  "tracing",

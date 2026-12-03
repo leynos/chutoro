@@ -1,0 +1,264 @@
+name: CI Telemetry
+
+# Collect the bounded lane records the paid workflows upload, join them with
+# GitHub's authoritative job data, and publish one JSON Lines file per run
+# attempt to the orphan `ci-telemetry` branch.
+#
+# The collector checks out the default branch only. It never checks out the
+# event head, and no step executes content downloaded from an artefact: the
+# binary parses regular files with bounded reads. The collect job can read
+# actions and contents; only the publish job can write contents, so a parsing
+# path cannot push history.
+
+'on':
+  workflow_run:
+    # This list is the inventory's workflow display names. The static contract
+    # ties it to tools/ci-telemetry/lanes.toml.
+    workflows:
+      - CI
+      - Benchmark Regressions
+      - Coverage (main)
+      - Kani PR
+      - Property Tests
+    types: [completed]
+  schedule:
+    # Off the hour, so reconciliation does not race the workflows that start
+    # on the hour. The window is shorter than the seven-day artefact
+    # retention.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: 'Collect one completed run id instead of reconciling the window'
+        required: false
+        default: ''
+      window_hours:
+        description: 'Reconciliation window in hours (1-168)'
+        required: false
+        default: '48'
+
+permissions: {}
+
+concurrency:
+  group: ci-telemetry-${{ github.event.workflow_run.id || 'reconcile' }}
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    env:
+      # A run created before the feature landed cannot have lane records.
+      # This administrative bound is the rollout date; a run at or after it
+      # must report every started lane. See "Runner-placement telemetry" in
+      # docs/developers-guide.md.
+      ENFORCE_SINCE: '2026-12-03T00:00:00Z'
+    outputs:
+      collected: ${{ steps.collect.outputs.collected }}
+      reconcile: ${{ steps.collect.outputs.reconcile }}
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+      - name: Build the collector
+        run: cargo build --locked -p chutoro-test-support --bin ci_telemetry
+      - name: Select source runs
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          INPUT_RUN: ${{ inputs.run_id }}
+          WINDOW_HOURS: ${{ inputs.window_hours || '48' }}
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/ci-telemetry-source"
+          mkdir -p "$out"
+          : > "$out/run-ids"
+          if [[ -n "$SOURCE_RUN" ]]; then
+            [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]] || { echo 'bad source run id' >&2; exit 1; }
+            printf '%s\n' "$SOURCE_RUN" > "$out/run-ids"
+          elif [[ -n "$INPUT_RUN" ]]; then
+            [[ "$INPUT_RUN" =~ ^[0-9]+$ ]] || { echo 'bad dispatch run id' >&2; exit 1; }
+            printf '%s\n' "$INPUT_RUN" > "$out/run-ids"
+          else
+            [[ "$WINDOW_HOURS" =~ ^[0-9]+$ ]] || { echo 'bad window' >&2; exit 1; }
+            if ! (( WINDOW_HOURS >= 1 && WINDOW_HOURS <= 168 )); then
+              echo 'window out of range' >&2
+              exit 1
+            fi
+            since="$(date -u -d "-${WINDOW_HOURS} hours" +%Y-%m-%dT%H:%M:%SZ)"
+            if [[ "$since" < "$ENFORCE_SINCE" ]]; then
+              since="$ENFORCE_SINCE"
+            fi
+            gh api --paginate \
+              "repos/$REPOSITORY/actions/runs?status=completed&per_page=100&created=%3E%3D${since}" \
+              --jq '.workflow_runs[] | select(.name == "CI" or .name == "Benchmark Regressions" or .name == "Coverage (main)" or .name == "Kani PR" or .name == "Property Tests") | .id' \
+              > "$out/run-ids"
+          fi
+          count="$(wc -l < "$out/run-ids" | tr -d ' ')"
+          echo "count=$count" >> "$GITHUB_OUTPUT"
+      - name: Collect each run
+        id: collect
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          bin="$GITHUB_WORKSPACE/target/debug/ci_telemetry"
+          source_dir="$RUNNER_TEMP/ci-telemetry-source"
+          out="$RUNNER_TEMP/ci-telemetry-collected"
+          mkdir -p "$out/runs" "$out/health"
+          : > "$out/missing.txt"
+          : > "$out/reconciliation.txt"
+          latest_created=""
+          collected=0
+          while IFS= read -r run_id; do
+            [[ -n "$run_id" ]] || continue
+            input="$RUNNER_TEMP/ci-telemetry-input/$run_id"
+            mkdir -p "$input/artifacts"
+            gh api "repos/$REPOSITORY/actions/runs/$run_id" > "$input/run.json"
+            attempt="$(jq -r '.run_attempt' "$input/run.json")"
+            [[ "$attempt" =~ ^[0-9]+$ ]] || { echo "bad attempt for $run_id" >&2; exit 1; }
+            gh api --paginate \
+              "repos/$REPOSITORY/actions/runs/$run_id/jobs?per_page=100" \
+              > "$input/jobs.jsonl"
+            gh run download "$run_id" --repo "$REPOSITORY" \
+              --pattern 'ci-telemetry-*' --dir "$input/artifacts" >/dev/null 2>&1 || true
+
+            mkdir -p "$out/runs/$run_id"
+            "$bin" normalize \
+              --lanes tools/ci-telemetry/lanes.toml \
+              --run "$input/run.json" \
+              --jobs "$input/jobs.jsonl" \
+              --artifacts "$input/artifacts" \
+              --output "$out/runs/$run_id/$attempt.jsonl" \
+              --health "$out/health/$run_id-$attempt.json" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
+            "$bin" missing --records "$out/runs/$run_id/$attempt.jsonl" \
+              >> "$out/missing.txt" || true
+            if "$bin" health --fail-on-missing \
+              --records "$out/runs/$run_id/$attempt.jsonl" >/dev/null; then
+              ok=true
+            else
+              ok=false
+            fi
+            printf '%s\t%s\t%s\n' "$run_id" "$attempt" "$ok" \
+              >> "$out/reconciliation.txt"
+            created="$(jq -r '.created_at' "$input/run.json")"
+            if [[ -z "$latest_created" || "$created" > "$latest_created" ]]; then
+              latest_created="$created"
+              cp "$out/health/$run_id-$attempt.json" "$out/health/latest.json"
+            fi
+            collected=$((collected + 1))
+          done < "$source_dir/run-ids"
+          if [[ ! -f "$out/health/latest.json" ]]; then
+            printf '{}\n' > "$out/health/latest.json"
+          fi
+          echo "collected=$collected" >> "$GITHUB_OUTPUT"
+          if [[ "$EVENT_NAME" == "workflow_run" ]]; then
+            echo 'reconcile=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'reconcile=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload the collected series
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-telemetry-collected
+          path: ${{ runner.temp }}/ci-telemetry-collected
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    needs: collect
+    if: ${{ needs.collect.outputs.collected != '0' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    concurrency:
+      group: ci-telemetry-publish
+      cancel-in-progress: false
+    steps:
+      - name: Check out the default branch
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+      - name: Download the collected series
+        # actions/download-artifact v4.3.0. Pinned like every other action;
+        # Dependabot owns the value.
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ci-telemetry-collected
+          path: ${{ runner.temp }}/ci-telemetry-collected
+      - name: Publish to the telemetry branch
+        env:
+          RECONCILE: ${{ needs.collect.outputs.reconcile }}
+          COLLECTED: ${{ runner.temp }}/ci-telemetry-collected
+        run: |
+          set -euo pipefail
+          branch="ci-telemetry"
+          worktree="$RUNNER_TEMP/ci-telemetry-branch"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          publish_once() {
+            git worktree prune
+            rm -rf "$worktree"
+            if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+              git fetch --quiet origin "+refs/heads/$branch:refs/remotes/origin/$branch"
+              git worktree add --detach "$worktree" "refs/remotes/origin/$branch"
+            else
+              git worktree add --detach "$worktree" HEAD
+              (
+                cd "$worktree"
+                git checkout --orphan "$branch"
+                git rm -rf . >/dev/null
+              )
+            fi
+            mkdir -p "$worktree/runs" "$worktree/health"
+            cp -R "$COLLECTED/runs/." "$worktree/runs/"
+            cp -R "$COLLECTED/health/." "$worktree/health/"
+            if [[ ! -f "$worktree/README.md" ]]; then
+              cat > "$worktree/README.md" <<'EOF'
+          # CI telemetry
+
+          Generated by `.github/workflows/ci-telemetry.yml`. Do not edit by hand.
+
+          - `runs/<run-id>/<attempt>.jsonl` holds one normalized record per lane
+            instance for that run attempt.
+          - `health/latest.json` is the newest run's health summary.
+          EOF
+            fi
+            (
+              cd "$worktree"
+              git add -A
+              if git diff --cached --quiet; then
+                exit 0
+              fi
+              git commit --quiet -m 'ci-telemetry: record runs'
+              git push --quiet origin "HEAD:refs/heads/$branch"
+            )
+          }
+          published=0
+          for attempt in 1 2 3 4 5; do
+            if publish_once; then
+              published=1
+              break
+            fi
+            sleep $((attempt * 5))
+          done
+          if [[ "$published" -ne 1 ]]; then
+            echo 'ci-telemetry: publishing failed after five attempts' >&2
+            exit 1
+          fi
+          if [[ "$RECONCILE" == "true" && -s "$COLLECTED/missing.txt" ]]; then
+            echo 'ci-telemetry: reconciliation found started lanes without a valid record' >&2
+            cat "$COLLECTED/missing.txt" >&2
+            exit 1
+          fi

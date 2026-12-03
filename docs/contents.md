@@ -82,6 +82,10 @@ open each document.
   policy](adrs/adr-0012-upper-layer-isolation.md): accepted guidance for
   base-layer reachability, permitted upper-layer isolation after eviction, and
   the search-quality trade-off.
+- [ADR 0012: durable CI runner-placement
+  telemetry](adrs/adr-0012-ci-runner-placement-telemetry.md): accepted guidance
+  for bounded lane records, the default-branch collector, and per-attempt
+  publication to the `ci-telemetry` branch.
 
 ## Requests for comments
 
@@ -147,6 +151,10 @@ open each document.
   - [Issue 255 tractable Kani coverage for connectivity
     healing](execplans/issue-255-investigate-tractable-kani-coverage-for-connectivityhealer-base-layer-healing.md):
     investigation and proof of the base-layer healing path.
+  - [Issue 265 durable runner-placement
+    telemetry](execplans/issue-265-no-durable-telemetry-for-ci-runner-placement-so-every-placement-argument-is-a-manual-log-read.md):
+    lane capture, the default-branch collector, per-attempt publication, and
+    the series target.
   - [2-3-2 Vectorize edge-weight transforms and candidate filtering](
     execplans/2-3-2-vectorize-edge-weight-transforms-and-candidate-filtering.md)
   - [Phase 1 bounded Kani harness](execplans/phase-1-bounded-kani-harness.md)
