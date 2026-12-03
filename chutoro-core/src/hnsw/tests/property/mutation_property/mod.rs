@@ -132,9 +132,14 @@ fn record_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCa
         .map_err(|err| {
             TestCaseError::fail(format!("base-layer oracle failed at {context}: {err}"))
         })?;
-    if !unreachable.is_empty() {
-        debug!(context, ?unreachable, "observed base-layer divergence");
-    }
+    // Log every observation, including an empty set, so the before/after
+    // stages documented in property-testing design §2.2 are comparable.
+    debug!(
+        context,
+        ?unreachable,
+        is_empty = unreachable.is_empty(),
+        "observed base-layer state"
+    );
     Ok(())
 }
 
