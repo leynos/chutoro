@@ -147,6 +147,10 @@ open each document.
   - [Issue 255 tractable Kani coverage for connectivity
     healing](execplans/issue-255-investigate-tractable-kani-coverage-for-connectivityhealer-base-layer-healing.md):
     investigation and proof of the base-layer healing path.
+  - [Issue 394 connect formal proofs to production
+    code](execplans/issue-394-fv05-connect-formal-proofs-to-production-code.md):
+    production-connected entry transitions, bounded checks for the Verus
+    models, an accurate MST equivalence domain, and a proof ledger.
   - [2-3-2 Vectorize edge-weight transforms and candidate filtering](
     execplans/2-3-2-vectorize-edge-weight-transforms-and-candidate-filtering.md)
   - [Phase 1 bounded Kani harness](execplans/phase-1-bounded-kani-harness.md)
