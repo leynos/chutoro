@@ -72,7 +72,7 @@ striped-lock union-find, and heap allocation for the forest.
 
 The equivalence evidence is
 `chutoro-core/src/mst/tests/kani_model_equivalence.rs` and
-`chutoro-core/src/mst/tests/kani_model_equivalence_classes.rs`. The latter
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs`. The latter
 enumerates, separately rather than as a Cartesian product:
 
 - every subset of the complete graph on one to four nodes and every weak

@@ -341,6 +341,10 @@ Six scratch mutations were applied separately and reverted after each check:
 - Changing the strict predicate to `>=` failed the Kani level-one tie harness
   with `an equal-level insertion must not prepare promotion`.
 
+The commit-call removal is detected by the ordinary twin, not by Kani: the
+retained bridge bypasses `apply` and `commit`. The Kani mutation claims apply
+only to the predicate and state-write harnesses.
+
 The full nextest suite on the final code passed 1884 of 1884 tests with one
 skip, and all doctests passed. CodeScene reported Deep, Nested Complexity in
 the new subset sweep and Bumpy Road Ahead in the weak-ordering generator; both

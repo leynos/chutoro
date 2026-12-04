@@ -7,7 +7,7 @@
 use super::super::super::kani_model::kruskal_model;
 use super::super::super::parallel_kruskal_from_edges;
 use super::super::super::property::oracle::first_validation_error;
-use super::generators::complete_graph_pairs;
+use super::generators::{complete_graph_pairs, sequence_u64};
 
 use crate::CandidateEdge;
 
@@ -47,11 +47,6 @@ fn valid_edges(count: usize) -> Vec<CandidateEdge> {
             CandidateEdge::new(source, target, weight, sequence_u64(sequence))
         })
         .collect()
-}
-
-/// Converts a small index into a sequence number without a panic path.
-fn sequence_u64(index: usize) -> u64 {
-    u64::try_from(index).unwrap_or(u64::MAX)
 }
 
 #[test]

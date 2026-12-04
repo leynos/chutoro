@@ -265,6 +265,6 @@ pub(super) fn permute_edges(edges: &[CandidateEdge], permutation: &[usize]) -> V
 }
 
 /// Converts a small index into a sequence number without a panic path.
-fn sequence_u64(index: usize) -> u64 {
+pub(super) fn sequence_u64(index: usize) -> u64 {
     u64::try_from(index).unwrap_or(u64::MAX)
 }

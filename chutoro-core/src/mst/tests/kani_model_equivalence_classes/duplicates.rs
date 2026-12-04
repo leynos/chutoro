@@ -6,7 +6,7 @@
 //! fixtures then make the retained bits observable without touching
 //! `PartialEq`.
 
-use super::generators::complete_graph_pairs;
+use super::generators::{complete_graph_pairs, sequence_u64};
 use super::{EdgeBits, assert_model_matches_production, assert_oracle_agrees};
 
 use crate::CandidateEdge;
@@ -164,11 +164,6 @@ fn expected_edge(source: usize, target: usize, weight: f32, sequence: u64) -> Ed
     }
 }
 
-/// Converts a small index into a sequence number without a panic path.
-fn sequence_u64(index: usize) -> u64 {
-    u64::try_from(index).unwrap_or(u64::MAX)
-}
-
 #[test]
 fn model_matches_production_for_every_duplicate_replacement() {
     let mut cases = 0usize;
@@ -219,7 +214,11 @@ fn signed_zero_duplicates_adjacent_after_sorting_are_deduplicated() {
 }
 
 #[test]
-fn signed_zero_duplicates_separated_by_a_zero_weight_pair_are_both_retained() {
+fn signed_zero_duplicates_separated_by_a_zero_weight_pair_agree_bitwise() {
+    // The `(1, 2, +0.0, 2)` duplicate is rejected as a cycle after the
+    // `(1, 2, -0.0, 0)` edge is accepted, so the forest cannot distinguish
+    // adjacent-only from global deduplication. This fixture pins bitwise
+    // model/production agreement and the retained signed-zero bits instead.
     let candidates = vec![
         CandidateEdge::new(1, 2, -0.0, 0),
         CandidateEdge::new(0, 3, 0.0, 1),
@@ -239,18 +238,18 @@ fn signed_zero_duplicates_separated_by_a_zero_weight_pair_are_both_retained() {
             expected_edge(0, 3, 0.0, 1),
             expected_edge(0, 1, 1.0, 3),
         ],
-        "a separated duplicate must not be removed by adjacent-only deduplication",
+        "the separated signed-zero fixture must agree bitwise with production",
     );
     assert!(
         selected
             .iter()
             .any(|edge| edge.weight_bits == (-0.0_f32).to_bits()),
-        "the retained forest must still expose the negative-zero edge",
+        "the forest must retain the negative-zero edge",
     );
     assert!(
         selected
             .iter()
             .any(|edge| edge.weight_bits == 0.0_f32.to_bits()),
-        "the retained forest must still expose the positive-zero edge",
+        "the forest must retain the intervening positive-zero edge",
     );
 }

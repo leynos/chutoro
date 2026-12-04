@@ -207,8 +207,8 @@ Assigned requirements: the fourth closure bullet and the MST part of the master
 summary.
 
 End state: a new test module
-`chutoro-core/src/mst/tests/kani_model_equivalence_classes.rs` compares model
-and production bitwise over weak orderings of up to six edges, two rank
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs` compares
+model and production bitwise over weak orderings of up to six edges, two rank
 mappings, orientation masks, sequence permutations, and input permutations. It
 covers every subset of the complete graph on one to four nodes, all 64
 orientation masks on the full four-node graph for three weight classes, all 720
@@ -318,9 +318,10 @@ claimed.
   harnesses before the 30-minute host timeout; the three unfinished proofs are
   pre-existing MST and dense-SIMD harnesses.
 - [x] Mutation evidence: all six scratch mutations were detected and
-  reverted. The commit-call removal failed the ordinary twin; the state-write
-  mutations, the skipped first-node write, and the non-strict predicate failed
-  their Kani harnesses.
+  reverted. The commit-call removal failed the ordinary twin. The retained Kani
+  bridge bypasses `apply` and `commit`, so that mutation is assigned to the
+  twin rather than Kani. The state-write mutations, the skipped first-node
+  write, and the non-strict predicate failed their Kani harnesses.
 - [x] Full repository gates: `make check-fmt`, `make lint` (including
   Whitaker, yamllint, and actionlint), and `make markdownlint` pass.
   `make test-workflow-contracts` passes with 1473 passed and 2 skipped. The

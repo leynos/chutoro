@@ -3353,7 +3353,7 @@ that are excluded; "the full bounded input domain" is not a claim the tests can
 establish without that enumeration. The MST model is the worked example:
 `chutoro-core/src/mst/tests/kani_model_equivalence.rs` covers four weight
 schemes and two deselected-edge encodings, while
-`chutoro-core/src/mst/tests/kani_model_equivalence_classes.rs` adds every
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs` adds every
 subset and weak ordering on one to four nodes under two rank mappings (9,366
 four-node assignments per mapping), every endpoint-orientation mask, every
 sequence and input permutation for two weight classes, duplicate placements
@@ -4231,7 +4231,7 @@ equivalence tests over explicitly enumerated finite classes, and the ledger
 states the classes and exclusions. The MST model is the worked example:
 `chutoro-core/src/mst/tests/kani_model_equivalence.rs` covers four weight
 schemes and two encodings, while
-`chutoro-core/src/mst/tests/kani_model_equivalence_classes.rs` adds every
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs` adds every
 subset and weak ordering on one to four nodes under two rank mappings, every
 orientation mask, every sequence and input permutation for two classes,
 duplicate placements, and invalid-edge positions. That is bounded evidence over

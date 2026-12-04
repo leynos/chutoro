@@ -49,6 +49,17 @@ KANI_COLUMNS = (
     "evidence",
 )
 
+#: The Verus table's columns, in their written order.
+VERUS_COLUMNS = (
+    "root",
+    "production",
+    "model",
+    "relation",
+    "assumptions",
+    "connection",
+    "evidence",
+)
+
 #: The tier values the ledger may record.
 TIERS = frozenset({"fast", "full"})
 
@@ -64,6 +75,9 @@ EVIDENCE_CLASSES = frozenset(
 
 #: A row that belongs to the Kani table: its first cell names a package.
 KANI_ROW_PREFIX = "| `chutoro-"
+
+#: A row that belongs to the Verus table: its first cell names a proof root.
+VERUS_ROW_PREFIX = "| `verus/"
 
 #: One default Verus root in the Makefile's assignment block.
 VERUS_ROOT_RE = re.compile(r"verus/[A-Za-z0-9_./-]+\.rs")
@@ -104,6 +118,27 @@ def _kani_rows(text: str) -> list[dict[str, str]]:
     return rows
 
 
+def _verus_rows(text: str) -> list[dict[str, str]]:
+    """Return every Verus-table row as a column mapping.
+
+    A prose mention of a root is not a row: the entry must carry the
+    production symbol, model, assumptions, connection check, and evidence
+    class in the table's columns.
+    """
+    rows: list[dict[str, str]] = []
+    for line in text.splitlines():
+        if not line.strip().startswith(VERUS_ROW_PREFIX):
+            continue
+        cells = _cells(line)
+        if len(cells) != len(VERUS_COLUMNS):
+            raise LedgerError(
+                f"Verus ledger row has {len(cells)} cells, expected "
+                f"{len(VERUS_COLUMNS)}: {line!r}"
+            )
+        rows.append(dict(zip(VERUS_COLUMNS, cells, strict=True)))
+    return rows
+
+
 def _unquote(cell: str) -> str:
     """Return a backticked cell's value without its backticks."""
     return cell.strip().strip("`")
@@ -133,6 +168,14 @@ def kani_rows() -> list[dict[str, str]]:
     """Return the ledger's Kani rows, validated for shape."""
     rows = _kani_rows(_ledger_text())
     assert rows, "the ledger must record at least one Kani harness"
+    return rows
+
+
+@pytest.fixture(scope="module")
+def verus_rows() -> list[dict[str, str]]:
+    """Return the ledger's Verus rows, validated for shape."""
+    rows = _verus_rows(_ledger_text())
+    assert rows, "the ledger must record at least one Verus root as a table row"
     return rows
 
 
@@ -234,15 +277,30 @@ def test_ledger_evidence_classes_are_known(
     )
 
 
-def test_ledger_lists_every_default_verus_root() -> None:
-    """Every root the Makefile passes to Verus is named in the ledger."""
+def test_ledger_lists_every_default_verus_root(
+    verus_rows: list[dict[str, str]],
+) -> None:
+    """Every root the Makefile passes to Verus has a full ledger row.
+
+    A prose reference is not an entry: the row must carry the production
+    symbol, model, assumptions, connection check, and evidence class.
+    """
     roots = _default_verus_roots()
     assert roots, "the Makefile must select at least one default Verus root"
-    text = _ledger_text()
-    missing = [root for root in roots if root not in text]
+    listed = [_unquote(row["root"]) for row in verus_rows]
+    duplicates = sorted(
+        root for root, count in collections.Counter(listed).items() if count > 1
+    )
+    assert not duplicates, (
+        f"the ledger records these Verus roots more than once: {duplicates!r}"
+    )
+    missing = sorted(set(roots) - set(listed))
+    unexpected = sorted(set(listed) - set(roots))
     assert not missing, (
-        "these default Verus roots have no ledger entry: "
-        f"{missing!r}"
+        f"these default Verus roots have no ledger row: {missing!r}"
+    )
+    assert not unexpected, (
+        f"these Verus rows name roots the Makefile does not select: {unexpected!r}"
     )
 
 
