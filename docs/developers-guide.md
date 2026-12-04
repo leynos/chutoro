@@ -3192,6 +3192,42 @@ To add a proof:
    proof by itself; `make kani-full` sweeps each package the manifest names,
    and the checker then requires the exact harnesses that sweep had to complete.
 
+### The proof ledger
+
+`docs/formal-verification-ledger.md` records, for every Kani harness and every
+default Verus root, the production symbol, the model or proof symbol, the
+representation relation, the assumptions, any `cfg(kani)` substitution, the
+actual domain and unwind bound, the tier or CI route, the check that connects
+the model to the implementation, and the evidence class. The evidence class is
+`proved`, `exhaustively tested over enumerated cases`, `sampled`, or
+`not connected`; a Verus proof is `proved` about its specification model, not
+about the Rust function.
+
+The entry-transition harnesses are the worked example of a direct connection.
+They call real `Graph::insert_first` and `Graph::attach_node`, then the
+extracted production methods `InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, which `apply` and `commit` call.
+They assert the prepared flag, the whole entry point, and both node level
+counts. The full `apply`/`commit` path, including both call sites, is covered
+by the ordinary twins `executor_entry_transition_matches_the_shared_rule`.
+Removing the executor's promotion call therefore fails the ordinary twin;
+making the state write a no-op or writing the wrong node or level fails Kani;
+weakening the strict predicate fails both. A full-path Kani harness was
+measured and is not retained: at unwind 16 it exceeded 8 GiB after 25 minutes,
+and at unwind 8 it did not conclude within 21 minutes at 2.27 GiB. The ledger
+records the bridge and the lost Kani coverage. The Verus roots remain abstract
+models; the bounded Kani harnesses over the Rust comparators, canonicalization,
+and core-distance selector are tested correspondence, not a refinement theorem.
+A production-only comparator change is not covered by a green Verus run unless
+a connection check in this ledger fails with it.
+
+`tests/workflow_contracts/formal_verification_ledger_test.py` requires the
+ledger to name every `#[kani::proof]` declaration and every default Verus root,
+and each recorded tier to match the `kani:` recipe. That contract protects
+wiring and documentation only; it cannot check semantic correspondence. Add a
+new proof or model to the ledger in the same change, and update an existing row
+rather than adding a second one when its connection changes.
+
 ### Installing Kani
 
 CI and local runs use the kani-verifier release pinned in `tools/kani/VERSION`,
@@ -3220,9 +3256,15 @@ The two minimum-spanning-tree (MST) harnesses are fast-tier proofs and run in
 `verify_base_layer_healing_links_isolated_node_2_nodes`, is fast-tier too: it
 drives the production `ConnectivityHealer::ensure_base_connectivity` on a
 concrete two-node graph and asserts the exact reciprocal base lists. It
-verifies in about ten seconds on the measurement host. The full tier remains
-the package-wide sweep across every declared harness, including the distance
-and HNSW invariant proofs that are not in the fast list.
+verifies in about ten seconds on the measurement host. The three edge-harvest
+ordering proofs and the core-distance selector proof are fast-tier as well;
+they are scalar harnesses that exercise the shipped comparator,
+canonicalization, sequence-first helper, and positional selector by bit
+pattern. The five entry-transition proofs call real `insert_first` and
+`attach_node` and the extracted production promotion methods, and run only in
+the full tier. The full tier remains the package-wide sweep across every
+declared harness, including the distance, HNSW invariant, and entry-transition
+proofs that are not in the fast list.
 
 What the HNSW harnesses prove is bounded. The graph-structure obligations FV04
 and FV08 model graph state — adjacency, reciprocity, level membership, and the
@@ -3237,6 +3279,23 @@ beyond that critical section must come with a bounded scheduler or lock model
 plus production-path regressions rather than an extension of these structural
 harnesses. The reasons Kani is not applied to concurrency-heavy code are
 recorded in [ADR-0002](adrs/adr-0002-adoption-of-kani-formal-verification.md).
+
+The entry-point invariant has two evidence classes, both recorded in the
+[proof ledger](formal-verification-ledger.md).
+`verify_entry_point_validity_4_nodes` is a bounded maximum-selection model over
+four values and levels `0..=2`; it applies the shared strict predicate but
+constructs no graph. The entry-transition harnesses in
+`hnsw::kani_proofs::entry_transition` drive real `Graph::insert_first` and
+`Graph::attach_node`, then the extracted production methods
+`InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, and assert the prepared flag,
+the whole entry point, and both node level counts. The ordinary twins
+`executor_entry_transition_matches_the_shared_rule` drive the full `apply` and
+`commit` path, so the two executor call sites are covered by tests rather than
+Kani. A mutation that removes the promotion call fails the twin; making the
+write a no-op or writing the wrong node or level fails Kani; weakening the
+predicate fails both. Neither class proves scheduling, larger graphs, or
+concurrent callers.
 
 Kani harnesses must stay within the tractable CBMC state space. For graph code
 there is a sharp combinatorial cliff between two-node and three-node
@@ -3291,18 +3350,31 @@ cargo test -p chutoro-core --lib --release \
 Where production code relies on concurrency that Kani models sequentially, a
 `#[cfg(kani)]` model must preserve the production ordering and selection
 semantics while omitting only unsupported runtime machinery. Every such model
-must be backed by exhaustive finite-state equivalence tests against the
-production implementation over the model's full bounded input domain; see
-`chutoro-core/src/mst/tests/kani_model_equivalence.rs`.
+must be backed by equivalence tests that state their finite classes explicitly
+and enumerate them exhaustively over the model's actual bounded domain. The
+domain statement must name the dimensions that are enumerated and the classes
+that are excluded; "the full bounded input domain" is not a claim the tests can
+establish without that enumeration. The MST model is the worked example:
+`chutoro-core/src/mst/tests/kani_model_equivalence.rs` covers four weight
+schemes and two deselected-edge encodings, while
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs` adds every
+subset and weak ordering on one to four nodes under two rank mappings (9,366
+four-node assignments per mapping), every endpoint-orientation mask, every
+sequence and input permutation for two weight classes, duplicate placements
+including signed-zero adjacent and separated cases, and every invalid-edge
+position. The model still accepts other finite weights, sequences, and
+orderings; the proof ledger records the enumerated classes rather than
+overstating them.
 
 Standard hash collections must not appear on any Kani-reachable path. The
 default `HashMap`/`HashSet` hasher seeds symbolic SipHash state that makes even
 fully deterministic harnesses intractable. Substitute a bounded linear-scan
 structure under `#[cfg(kani)]`, as `ConnectivityHealer`'s visited set does in
 `chutoro-core/src/hnsw/insert/connectivity.rs`. That substitute's insertion
-semantics are pinned by `rstest` equivalence cases, and the concrete two-node
-healing path itself is now proved by the fast-tier harness above; the
-substitute remains in use because the proof drives it.
+semantics are pinned by ordinary tests, and the concrete two-node healing path
+is proved by the fast-tier harness above. The entry-transition bridge avoids
+hash collections entirely by calling the extracted promotion methods, so it
+needs no collection substitute.
 
 Keep each `#[kani::unwind(N)]` bound as tight as the harness permits; do not
 increase a default bound to compensate for proof cost. For a demonstrably slow
@@ -4059,11 +4131,11 @@ repository different amounts at review time. The distinction that matters is
 not which tool is stronger but what each one actually checks and what runs
 before a merge.
 
-| Tool       | CI execution                                                                                                                  | Proof selection                                                   | Standing pull-request cost                                                                             | What it checks                                           |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`               | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
-| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; seven harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
-| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                               | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
+| Tool       | CI execution                                                                                                                  | Proof selection                                                    | Standing pull-request cost                                                                             | What it checks                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`                | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
+| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; eleven harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
+| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                                | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
 
 *Table 1: Verification tools, what each checks, and what it costs at review
 time.*
@@ -4101,7 +4173,7 @@ past the longest parallel job. The `.verus` cache reduces the installation cost
 but does not remove it: a cache miss downloads and verifies the pinned release
 again.
 
-Kani runs as often as Verus and is not yet enforced. `make kani` runs seven
+Kani runs as often as Verus and is not yet enforced. `make kani` runs eleven
 curated harnesses through the `kani_suite` checker, and
 `.github/workflows/kani-pr.yml` declares no path filter, so the `kani` job
 reports on every pull request to `main`. A proof reaches that check when
@@ -4132,25 +4204,43 @@ Verus proofs under `verus/` are standalone transcriptions of production logic
 into specification types. `verus/edge_harvest_proofs.rs` opens with
 `pub type NodeId = nat;`, and `verus/session_core_distance.rs` mirrors
 `chutoro_core::core_distance_from_neighbours` as a spec function. Nothing at
-build level links a proof to `src/`, and no equivalence check compares the two.
+build level links a proof to `src/`, and no equivalence proof compares the two.
 If the implementation drifts, the proof stays green and nothing reports the
-divergence.
+divergence. The [proof ledger](formal-verification-ledger.md) records each
+root's production symbol, model symbol, representation relation, assumptions,
+connection check, and evidence class so that hazard is stated rather than
+inferred.
 
-That hazard is acceptable for stable arithmetic or algebraic properties, where
-the transcription is the whole content of the claim. It is costly for logic
-expected to change, because the proof then certifies a model that no longer
-matches the code. Production-side tests mitigate it only for the cases they
-cover: `chutoro-core/src/hnsw/tests/edge_harvest/coverage.rs` and
-`chutoro-core/src/session/tests/core_distance.rs` exercise the shipped
-functions, but they are evidence about tested cases, not a proof of equivalence.
+The model's distance is `int`, not `f32`, and that difference is load-bearing.
+`CandidateEdge::PartialEq` follows `f32 ==` while `Ord` follows
+`f32::total_cmp`, so `-0.0` and `+0.0` compare equal under `PartialEq` and
+ordered under `Ord`, and NaN payloads have an `Ord` position but compare
+unequal to themselves. The Verus antisymmetry lemma therefore cannot be
+transferred to the Rust `Eq` implementation; FV01 records the mismatch. The
+edge-extraction lemma does not assert per-edge distance mapping, and the
+saturated-prefix lemma does not prove monotonicity after an HNSW append. Those
+are representation assumptions, not proved facts.
+
+Bounded Kani harnesses in `hnsw::kani_proofs::edge_harvest` and
+`core_distance::kani_proofs` exercise the shipped comparator, canonicalization,
+sequence-first harvest helper, and core-distance selector by bit pattern. That
+is tested correspondence over the stated bounds, not a refinement theorem. A
+production-only change to a comparator, field mapping, or selected index can
+invalidate the correspondence without invalidating the Verus proof; only a
+refinement theorem could promote the connection to proved correspondence.
 
 `#[cfg(kani)]` models carry the same hazard. Where a model stands in for
 concurrent production code, the [Kani CI policy](#kani-ci-policy) requires
-exhaustive finite-state equivalence tests, and
-`chutoro-core/src/mst/tests/kani_model_equivalence.rs` is the worked example:
-it enumerates every edge subset of the complete graph on one to four nodes
-under several weight assignments and both subset encodings. That is bounded
-evidence over enumerated cases, not a general equivalence proof.
+equivalence tests over explicitly enumerated finite classes, and the ledger
+states the classes and exclusions. The MST model is the worked example:
+`chutoro-core/src/mst/tests/kani_model_equivalence.rs` covers four weight
+schemes and two encodings, while
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs` adds every
+subset and weak ordering on one to four nodes under two rank mappings, every
+orientation mask, every sequence and input permutation for two classes,
+duplicate placements, and invalid-edge positions. That is bounded evidence over
+enumerated cases, not a general equivalence proof, and the ledger does not
+describe it as one.
 
 #### A selection heuristic
 

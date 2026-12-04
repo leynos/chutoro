@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use crate::hnsw::{
     error::HnswError,
     graph::{ApplyContext, Graph, NodeContext},
+    types::EntryPoint,
 };
 
 use super::commit::CommitApplicator;
@@ -35,6 +36,32 @@ impl<'graph> InsertionExecutor<'graph> {
         Self { graph }
     }
 
+    /// Returns whether an insertion at `level` prepares an entry promotion.
+    ///
+    /// This is the single execution-side rule; [`Self::apply`] stores its
+    /// result and [`Self::commit`] consumes it. Extracted so the bounded Kani
+    /// entry-transition proofs can exercise the exact rule and the state write
+    /// below without the full staging machinery.
+    pub(crate) fn prepares_entry_promotion(entry: Option<EntryPoint>, level: usize) -> bool {
+        Graph::should_promote_entry(entry, level)
+    }
+
+    /// Applies a prepared entry promotion when the prepared flag is set.
+    ///
+    /// [`Self::commit`] calls this after attaching the node. The Kani
+    /// entry-transition harnesses call the same production method directly;
+    /// the ordinary executor twins cover the `commit` call site.
+    pub(crate) fn apply_prepared_promotion(
+        graph: &mut Graph,
+        node: usize,
+        level: usize,
+        is_prepared: bool,
+    ) {
+        if is_prepared {
+            graph.promote_entry(node, level);
+        }
+    }
+
     /// Prepares an insertion commit by staging all neighbour list updates.
     ///
     /// The returned [`PreparedInsertion`] captures the new node metadata and
@@ -57,7 +84,7 @@ impl<'graph> InsertionExecutor<'graph> {
         let stager = InsertionStager::new(&*self.graph);
         stager.ensure_slot_available(node_id)?;
 
-        let promote_entry = level > self.graph.entry().map_or(0, |entry| entry.level);
+        let promote_entry = Self::prepares_entry_promotion(self.graph.entry(), level);
         let max_connections = params.max_connections();
         let LayerProcessingOutcome {
             mut new_node_neighbours,
@@ -168,9 +195,7 @@ impl<'graph> InsertionExecutor<'graph> {
         #[cfg(not(any(test, debug_assertions)))]
         let _ = &touched;
 
-        if promote_entry {
-            self.graph.promote_entry(new_node.id, new_node.level);
-        }
+        Self::apply_prepared_promotion(self.graph, new_node.id, new_node.level, promote_entry);
 
         Ok(())
     }

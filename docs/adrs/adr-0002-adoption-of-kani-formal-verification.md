@@ -290,6 +290,67 @@ demonstrates:
   0). The healing harness verified in 8.42 s and 7.71 s respectively, with both
   covers satisfied in each tier.
 
+### 2026-12-04: FV05 entry-transition measurements
+
+The direct `insert_first` + `apply` + `commit` harness on a concrete two-node
+graph was measured before the retained bridge was chosen:
+
+- `#[kani::unwind(16)]` on Kani 0.67.0 exceeded 8 GiB resident memory after 25
+  minutes and was stopped with no verification result.
+- `#[kani::unwind(8)]`, with the debug-only reciprocity audit compiled out of
+  the Kani path, reached the solver and grew to 2.27 GiB; kissat did not
+  conclude within 21 minutes. A cadical retry was stopped during formula
+  construction. Both attempts included the production staging map and set.
+
+The retained bridge extracts `InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, which `apply` and `commit` call,
+and drives real `Graph::insert_first` and `Graph::attach_node` on the same
+concrete two-node fixtures. Each of the five harnesses verifies in 4.6 to 5.5
+seconds with `#[kani::unwind(9)]`, `0 of 2692` checks failed, 148 checks
+unreachable, and `1 of 1` cover property satisfied. The commands are:
+
+```sh
+cargo kani -p chutoro-core --lib --default-unwind 9 --exact \
+  --harness hnsw::kani_proofs::entry_transition::verify_entry_transition_promotes_to_level_one
+```
+
+and the same form for the four sibling harnesses. The ordinary twins
+`executor_entry_transition_matches_the_shared_rule` and
+`graph_promote_entry_tie_retains_the_whole_entry` drive the full `apply` and
+`commit` path and cover the two call sites the bridge does not enter. This is a
+tested call-site connection, not a refinement theorem.
+
+A local `make kani` on the candidate host, with a load average around 29 on 24
+cores, verified 8 of 11 fast-tier harnesses before the 30-minute local timeout.
+All four new fast-tier proofs passed: the core-distance proof in 1.17 seconds,
+and the three edge-harvest proofs in 0.45, 3.83, and 1.92 seconds. The three
+remaining fast-tier harnesses were the pre-existing MST-minimality and dense
+SIMD proofs, one of which was mid-solve at the timeout. The pull-request CI job
+runs the complete fast tier on its own runner; the new proofs' individual
+results are recorded here rather than inferred from the interrupted local run.
+
+Six scratch mutations were applied separately and reverted after each check:
+
+- Removing the `commit` promotion call failed the ordinary twin with
+  `commit must write or retain the whole entry point`.
+- Making `Graph::promote_entry` a no-op, writing node `0` instead of the
+  inserted node, and writing `level + 1` each failed the Kani promotion harness
+  with `the production write must store the whole promoted entry point`.
+- Skipping `promote_entry_to` in `insert_first` failed the Kani promotion
+  harness with `insert_first must write the whole entry point`.
+- Changing the strict predicate to `>=` failed the Kani level-one tie harness
+  with `an equal-level insertion must not prepare promotion`.
+
+The commit-call removal is detected by the ordinary twin, not by Kani: the
+retained bridge bypasses `apply` and `commit`. The Kani mutation claims apply
+only to the predicate and state-write harnesses.
+
+The full nextest suite on the final code passed 1884 of 1884 tests with one
+skip, and all doctests passed. CodeScene reported Deep, Nested Complexity in
+the new subset sweep and Bumpy Road Ahead in the weak-ordering generator; both
+were removed by extracting small helpers, and the 14 equivalence-class tests
+still pass.
+
 ### Verification Targets (Next Invariants)
 
 The following invariants are explicitly defined to avoid ambiguity, and are
@@ -376,6 +437,26 @@ intended as future formal verification targets:
   graph (issue 255), added the `ensure_base_connectivity_for_kani` bridge and
   the fast-tier harness, and recorded the three-node probe measured while
   widening it.
+- 2026-12-04: Connected the entry transition to production for FV05 (issue
+  394). `Graph::should_promote_entry` is now the single strict predicate used by
+  `Graph::promote_entry` and the executor. `InsertionExecutor` exposes
+  `prepares_entry_promotion` and `apply_prepared_promotion`; `apply` and
+  `commit` call them, and the Kani-only predicate copy is deleted. Five
+  full-tier entry-transition harnesses call real `insert_first` and
+  `attach_node`, then those extracted production methods, and assert the
+  prepared flag, whole entry, and both node level counts. The ordinary twins
+  drive the full `apply`/`commit` path and cover both call sites. A direct
+  full-path harness was measured and not retained: at unwind 16 it exceeded 8
+  GiB after 25 minutes, and at unwind 8 with kissat it did not conclude within
+  21 minutes at 2.27 GiB; a cadical retry was stopped during formula
+  construction. The bridge needs no collection substitute. Three fast-tier
+  edge-harvest proofs and one fast-tier core-distance proof connect the Verus
+  models to the shipped Rust helpers by bit pattern without claiming refinement.
+  `docs/formal-verification-ledger.md` records every harness, both Verus model
+  families, the MST model, the substitutions, and each evidence class. The MST
+  finite-class sweeps now enumerate subsets and weak orderings, orientation
+  masks, sequence and input permutations, duplicate placements, and
+  invalid-edge positions. The proof surface is 27 harnesses.
 
 ## Amendments
 
@@ -393,6 +474,15 @@ intended as future formal verification targets:
   unconditionally and records the SHA, so commit age no longer decides whether
   a head is eligible. The bounded-proof tractability rules above are unchanged;
   what changed is when a proof is allowed to count as having run.
+- 2026-12-04: recorded the FV05 proof-connection decision. Proofs that describe
+  production behaviour must either call the production symbol or record the
+  model relation and connection check in the ledger. Verus roots stay abstract;
+  bounded Kani harnesses over the shipped comparators, canonicalization,
+  harvest helper, and core-distance selector are tested correspondence, not
+  refinement. The equivalence evidence's domain is the finite class set those
+  tests enumerate, not "the full bounded input domain"; the model itself
+  accepts other inputs outside that evidence. The ledger contract protects
+  wiring and documentation only.
 
 ## References
 

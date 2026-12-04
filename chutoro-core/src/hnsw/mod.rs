@@ -10,6 +10,7 @@
 
 mod cpu;
 mod distance_cache;
+mod edge_harvest;
 mod error;
 mod graph;
 mod helpers;
@@ -24,10 +25,11 @@ mod validate;
 pub use self::{
     cpu::CpuHnsw,
     distance_cache::DistanceCacheConfig,
+    edge_harvest::EdgeHarvest,
     error::{HnswError, HnswErrorCode},
     invariants::{HnswInvariant, HnswInvariantChecker, HnswInvariantViolation},
     params::HnswParams,
-    types::{CandidateEdge, EdgeHarvest, Neighbour},
+    types::{CandidateEdge, Neighbour},
 };
 
 #[cfg(test)]

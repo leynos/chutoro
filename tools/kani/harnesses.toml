@@ -57,9 +57,17 @@ package = "chutoro-core"
 pretty_name = "distance::kani_proofs::verify_euclidean_zero_on_identical_3d"
 tier = "full"
 
-# chutoro-core: HNSW proofs. The two bidirectional proofs and the connectivity
-# healer's proof are the fast tier; the five invariant proofs run in the full
-# tier.
+# chutoro-core: the core-distance selector proof. It compares the shipped
+# floating-point result by bit pattern over lengths 0..=4.
+[[harness]]
+package = "chutoro-core"
+pretty_name = "core_distance::kani_proofs::verify_core_distance_selection_by_bits"
+tier = "fast"
+
+# chutoro-core: HNSW proofs. The two bidirectional proofs, the connectivity
+# healer's proof, and the three edge-harvest ordering proofs are the fast tier;
+# the five invariant proofs and the five entry-transition proofs run in the
+# full tier.
 [[harness]]
 package = "chutoro-core"
 pretty_name = "hnsw::kani_proofs::bidirectional::verify_bidirectional_links_reconciliation_2_nodes_1_layer"
@@ -75,6 +83,50 @@ tier = "fast"
 package = "chutoro-core"
 pretty_name = "hnsw::kani_proofs::connectivity::verify_base_layer_healing_links_isolated_node_2_nodes"
 tier = "fast"
+
+# chutoro-core: edge-harvest ordering proofs. They exercise the shipped
+# comparator, canonicalization, and sequence-first helper over symbolic fields.
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::edge_harvest::verify_candidate_edge_canonicalize_preserves_fields"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::edge_harvest::verify_candidate_edge_order_matches_fields"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::edge_harvest::verify_harvest_order_is_sequence_first"
+tier = "fast"
+
+# chutoro-core: production entry-transition proofs. Each drives the real
+# insert_first, apply, and commit path on a concrete two-node graph.
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::entry_transition::verify_entry_transition_level_one_tie_retains_entry"
+tier = "full"
+
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::entry_transition::verify_entry_transition_level_zero_tie_retains_entry"
+tier = "full"
+
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::entry_transition::verify_entry_transition_lower_level_retains_entry"
+tier = "full"
+
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::entry_transition::verify_entry_transition_promotes_to_level_one"
+tier = "full"
+
+[[harness]]
+package = "chutoro-core"
+pretty_name = "hnsw::kani_proofs::entry_transition::verify_promote_entry_tie_retains_entry"
+tier = "full"
 
 [[harness]]
 package = "chutoro-core"

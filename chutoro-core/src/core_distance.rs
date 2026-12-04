@@ -53,6 +53,93 @@ pub fn core_distance_from_neighbours(
         .map_or(0.0, |neighbour| neighbour.distance)
 }
 
+#[cfg(kani)]
+mod kani_proofs {
+    //! Bounded production checks for the core-distance selector.
+    //!
+    //! The Verus model in `verus/session_core_distance.rs` reasons about a
+    //! `Seq<int>`. These harnesses exercise the shipped `f32` selector over
+    //! symbolic lengths, distances, and cluster sizes, and compare the result
+    //! by bit pattern. They connect the model's *rule* to the Rust function;
+    //! they do not establish a refinement between integer and floating-point
+    //! representations.
+
+    use std::num::NonZeroUsize;
+
+    use crate::Neighbour;
+
+    use super::core_distance_from_neighbours;
+
+    /// Verifies the positional selection rule against the exact result bits.
+    ///
+    /// The input distances are arbitrary, including descending orders, signed
+    /// zeros, and NaN payloads. That shows the selector reads the slice
+    /// positionally: it neither sorts the input nor rejects non-finite values.
+    /// Ascending order is the documented caller precondition, not something
+    /// this function establishes.
+    ///
+    /// # Verification Bounds
+    ///
+    /// - **Length**: `0..=4`
+    /// - **Cluster size**: `1..=5`, arbitrary `NonZeroUsize`
+    /// - **Distances**: Arbitrary `f32` bit patterns
+    /// - **Unwind**: 4
+    #[kani::proof]
+    #[kani::solver(kissat)]
+    #[kani::unwind(4)]
+    fn verify_core_distance_selection_by_bits() {
+        let length: usize = kani::any();
+        kani::assume(length <= 4);
+        let raw_cluster_size: usize = kani::any();
+        kani::assume(raw_cluster_size >= 1 && raw_cluster_size <= 5);
+        let Some(min_cluster_size) = NonZeroUsize::new(raw_cluster_size) else {
+            kani::assert(false, "the assumed cluster size is non-zero");
+            return;
+        };
+
+        let neighbours = [
+            Neighbour {
+                id: 0,
+                distance: kani::any(),
+            },
+            Neighbour {
+                id: 1,
+                distance: kani::any(),
+            },
+            Neighbour {
+                id: 2,
+                distance: kani::any(),
+            },
+            Neighbour {
+                id: 3,
+                distance: kani::any(),
+            },
+        ];
+        let slice = &neighbours[..length];
+        let selected = core_distance_from_neighbours(slice, min_cluster_size);
+
+        if let Some(indexed) = slice.get(min_cluster_size.get() - 1) {
+            kani::assert(
+                selected.to_bits() == indexed.distance.to_bits(),
+                "the `m - 1` element must be selected when it exists",
+            );
+            kani::cover!(true, "`m - 1` selection branch is reachable");
+        } else if let Some(last) = slice.last() {
+            kani::assert(
+                selected.to_bits() == last.distance.to_bits(),
+                "the last element must be the fallback when fewer than `m` exist",
+            );
+            kani::cover!(true, "last-element fallback branch is reachable");
+        } else {
+            kani::assert(
+                selected.to_bits() == 0.0_f32.to_bits(),
+                "an empty slice must yield positive zero",
+            );
+            kani::cover!(true, "empty-slice branch is reachable");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     //! Selection-rule tests covering dense, sparse, empty, and tie cases.

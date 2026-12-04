@@ -232,3 +232,4 @@ mod error_selection;
 mod forests;
 
 mod kani_model_equivalence;
+mod kani_model_equivalence_classes;
