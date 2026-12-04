@@ -99,10 +99,10 @@ the execution tier, and the evidence class.
 
 ## Risks
 
-- The executor path uses `HashMap`/`HashSet` during staging. Kani makes hash
-  state symbolic even for concrete keys, so the first measurement may show the
-  harness is intractable. Mitigation: measure first; if needed, add a private
-  bounded collection alias under `cfg(kani)` and pin it with ordinary tests.
+- The full executor path uses `HashMap`/`HashSet` during staging and builds a
+  large formula. Mitigation: it was measured, found to exceed the budget, and
+  replaced by the narrow production bridge; the ordinary twins keep the full
+  path. The retained harnesses need no collection substitute.
 - The commit path runs the debug-assertion reciprocity audit. Kani treats
   debug assertions as obligations, so the audit can add solver cost or an
   unsatisfiable branch. Mitigation: record whether the audit is compiled in the
@@ -352,8 +352,8 @@ claimed.
   both after real `insert_first` and `attach_node`, and the ordinary twins
   cover the two executor call sites. Rationale: the full path exceeded the
   measured budget in both solvers. The state write and predicate are still
-  Kani-proved; only the call-site integration is tested rather than proved,
-  and the ledger records that difference.
+  Kani-proved; only the call-site integration is tested rather than proved, and
+  the ledger records that difference.
 - Decision: the new edge-harvest fixtures live in a sibling module because
   `coverage.rs` was already within 24 lines of the 400-line limit.
 - Decision: the proof-focused script contract lives in

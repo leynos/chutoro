@@ -195,12 +195,7 @@ impl<'graph> InsertionExecutor<'graph> {
         #[cfg(not(any(test, debug_assertions)))]
         let _ = &touched;
 
-        Self::apply_prepared_promotion(
-            self.graph,
-            new_node.id,
-            new_node.level,
-            promote_entry,
-        );
+        Self::apply_prepared_promotion(self.graph, new_node.id, new_node.level, promote_entry);
 
         Ok(())
     }

@@ -290,6 +290,36 @@ demonstrates:
   0). The healing harness verified in 8.42 s and 7.71 s respectively, with both
   covers satisfied in each tier.
 
+### 2026-12-04: FV05 entry-transition measurements
+
+The direct `insert_first` + `apply` + `commit` harness on a concrete two-node
+graph was measured before the retained bridge was chosen:
+
+- `#[kani::unwind(16)]` on Kani 0.67.0 exceeded 8 GiB resident memory after 25
+  minutes and was stopped with no verification result.
+- `#[kani::unwind(8)]`, with the debug-only reciprocity audit compiled out of
+  the Kani path, reached the solver and grew to 2.27 GiB; kissat did not
+  conclude within 21 minutes. A cadical retry was stopped during formula
+  construction. Both attempts included the production staging map and set.
+
+The retained bridge extracts `InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, which `apply` and `commit` call,
+and drives real `Graph::insert_first` and `Graph::attach_node` on the same
+concrete two-node fixtures. Each of the five harnesses verifies in 4.6 to 5.5
+seconds with `#[kani::unwind(9)]`, `0 of 2692` checks failed, 148 checks
+unreachable, and `1 of 1` cover property satisfied. The commands are:
+
+```sh
+cargo kani -p chutoro-core --lib --default-unwind 9 --exact \
+  --harness hnsw::kani_proofs::entry_transition::verify_entry_transition_promotes_to_level_one
+```
+
+and the same form for the four sibling harnesses. The ordinary twins
+`executor_entry_transition_matches_the_shared_rule` and
+`graph_promote_entry_tie_retains_the_whole_entry` drive the full `apply` and
+`commit` path and cover the two call sites the bridge does not enter. This is a
+tested call-site connection, not a refinement theorem.
+
 ### Verification Targets (Next Invariants)
 
 The following invariants are explicitly defined to avoid ambiguity, and are
@@ -385,16 +415,16 @@ intended as future formal verification targets:
   `attach_node`, then those extracted production methods, and assert the
   prepared flag, whole entry, and both node level counts. The ordinary twins
   drive the full `apply`/`commit` path and cover both call sites. A direct
-  full-path harness was measured and not retained: at unwind 16 it exceeded
-  8 GiB after 25 minutes, and at unwind 8 with kissat it did not conclude within
+  full-path harness was measured and not retained: at unwind 16 it exceeded 8
+  GiB after 25 minutes, and at unwind 8 with kissat it did not conclude within
   21 minutes at 2.27 GiB; a cadical retry was stopped during formula
   construction. The bridge needs no collection substitute. Three fast-tier
   edge-harvest proofs and one fast-tier core-distance proof connect the Verus
-  models to the shipped Rust helpers by bit pattern without claiming
-  refinement. `docs/formal-verification-ledger.md` records every harness, both
-  Verus model families, the MST model, the substitutions, and each evidence
-  class. The MST finite-class sweeps now enumerate subsets and weak orderings,
-  orientation masks, sequence and input permutations, duplicate placements, and
+  models to the shipped Rust helpers by bit pattern without claiming refinement.
+  `docs/formal-verification-ledger.md` records every harness, both Verus model
+  families, the MST model, the substitutions, and each evidence class. The MST
+  finite-class sweeps now enumerate subsets and weak orderings, orientation
+  masks, sequence and input permutations, duplicate placements, and
   invalid-edge positions. The proof surface is 27 harnesses.
 
 ## Amendments
