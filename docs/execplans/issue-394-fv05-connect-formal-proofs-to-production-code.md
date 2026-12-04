@@ -19,18 +19,19 @@ comparators, canonicalization, or core-distance selector they describe. The MST
 four assigned weight schemes and two encodings rather than the full bounded
 model domain that the developers' guide claims.
 
-After this change a reader can observe the following. A mutation that removes
-the executor's promotion call, makes `Graph::promote_entry` a no-op, writes the
-wrong node or level, or weakens the strict predicate makes a Kani harness fail
-with a specific assertion. The Verus models keep their abstract proofs, and
-bounded Kani harnesses now exercise the actual Rust comparators,
-canonicalization, and core-distance selector by bit pattern. The MST sweep
-states its finite classes exactly, adds exhaustive orientation, ordering,
-permutation, duplicate-placement, and invalid-input sweeps, and the developers'
-guide no longer promises more than the sweep establishes. A contract-checked
-proof ledger records, for every proof and model, the production symbol, the
-model symbol, the representation relation, the assumptions, the actual domain,
-the execution tier, and the evidence class.
+After this change a reader can observe the following. A mutation that makes
+`Graph::promote_entry` a no-op, writes the wrong node or level, or weakens the
+strict predicate makes a Kani harness fail with a specific assertion. Removing
+the executor's promotion call is caught by the ordinary executor twin instead,
+because the retained Kani bridge bypasses `apply` and `commit`. The Verus
+models keep their abstract proofs, and bounded Kani harnesses now exercise the
+actual Rust comparators, canonicalization, and core-distance selector by bit
+pattern. The MST sweep states its finite classes exactly, adds exhaustive
+orientation, ordering, permutation, duplicate-placement, and invalid-input
+sweeps, and the developers' guide no longer promises more than the sweep
+establishes. A contract-checked proof ledger records, for every proof and
+model, the production symbol, the model symbol, the representation relation,
+the assumptions, the actual domain, the execution tier, and the evidence class.
 
 ## Conformance basis
 

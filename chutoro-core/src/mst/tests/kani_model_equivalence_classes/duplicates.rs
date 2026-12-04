@@ -50,7 +50,12 @@ fn base_edges() -> Vec<CandidateEdge> {
         .zip(BASE_WEIGHTS)
         .enumerate()
         .map(|(sequence, (&(source, target), weight))| {
-            CandidateEdge::new(source, target, weight, sequence_u64(sequence))
+            CandidateEdge::new(
+                source,
+                target,
+                weight,
+                sequence_u64(sequence).saturating_add(1),
+            )
         })
         .collect()
 }
@@ -67,7 +72,9 @@ fn duplicate_weight(copied: usize, relation: WeightRelation) -> f32 {
 
 /// Returns the copied edge's sequence under `relation`.
 fn duplicate_sequence(copied: usize, relation: SequenceRelation) -> u64 {
-    let base = sequence_u64(copied);
+    // Base sequences start at one so `Lower` is strictly below `Equal` even
+    // when the copied edge is index zero.
+    let base = sequence_u64(copied).saturating_add(1);
     match relation {
         SequenceRelation::Lower => base.saturating_sub(1),
         SequenceRelation::Equal => base,

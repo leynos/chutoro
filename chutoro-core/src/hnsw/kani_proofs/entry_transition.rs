@@ -15,8 +15,10 @@
 //! `apply` and `commit` call. The ordinary twins
 //! `hnsw::insert::executor::tests::entry_promotion` drive the full
 //! `apply`/`commit` path and assert the same prepared flag, entry, and level
-//! counts, covering the two call sites this bridge does not enter. The proof
-//! ledger records the substitution and the lost coverage.
+//! counts, covering the two call sites this bridge does not enter. Removing
+//! the executor's promotion call therefore does not fail these harnesses; the
+//! ordinary twins are the detection point for that mutation. The proof ledger
+//! records the substitution and the lost coverage.
 
 use crate::hnsw::{
     graph::{Graph, NodeContext},

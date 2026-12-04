@@ -479,9 +479,10 @@ intended as future formal verification targets:
   model relation and connection check in the ledger. Verus roots stay abstract;
   bounded Kani harnesses over the shipped comparators, canonicalization,
   harvest helper, and core-distance selector are tested correspondence, not
-  refinement. A `cfg(kani)` model's domain is the finite class set the
-  equivalence tests enumerate, not "the full bounded input domain". The ledger
-  contract protects wiring and documentation only.
+  refinement. The equivalence evidence's domain is the finite class set those
+  tests enumerate, not "the full bounded input domain"; the model itself
+  accepts other inputs outside that evidence. The ledger contract protects
+  wiring and documentation only.
 
 ## References
 

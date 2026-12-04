@@ -293,8 +293,10 @@ fn check_neighbour_uniqueness_at_level(level: usize) {
 /// It is deliberately *not* a graph or executor proof: it constructs no
 /// `Graph`, calls no insertion path, and does not show that production applies
 /// its own predicate or writes the entry. Those obligations belong to
-/// [`super::entry_transition`], whose harnesses drive real `insert_first`,
-/// `apply`, `commit`, and `Graph::promote_entry`.
+/// [`super::entry_transition`], whose harnesses drive real `insert_first` and
+/// `attach_node` plus the extracted `InsertionExecutor::prepares_entry_promotion`
+/// and `InsertionExecutor::apply_prepared_promotion` methods. The ordinary
+/// executor twins cover the `apply` and `commit` call sites.
 ///
 /// # Verification Bounds
 ///
