@@ -281,7 +281,7 @@ The obligations and their methods are:
    has at least one class that changes the selected forest; the oracle checks
    only classes without signed zero, and signed-zero classes are checked for
    mutual agreement and retained bits.
-6. The ledger and the harness inventory stay synchronised. Method: workflow
+6. The ledger and the harness inventory stay synchronized. Method: workflow
    contract over source declarations, the Makefile, and the ledger. Evidence: a
    missing ledger entry or a tier mismatch fails. This obligation protects
    wiring and documentation only, not semantic correspondence.
@@ -294,11 +294,21 @@ claimed.
 
 ## Progress
 
-- [ ] Milestone 1: production-connected entry transitions.
-- [ ] Milestone 2: Verus models connected by bounded production checks.
-- [ ] Milestone 3: accurate, extended MST equivalence domain.
-- [ ] Milestone 4: contract-checked proof ledger and corrected policy.
-- [ ] Full gates, CodeRabbit reviews, draft PR, and equilibrium merge.
+- [x] Milestone 1: production-connected entry transitions. Ordinary twins and
+  the existing entry-point test pass; the five Kani harnesses are registered
+  full-tier and their measurement is in progress.
+- [x] Milestone 2: Verus models connected by bounded production checks. The
+  comparator fixtures, the shared `harvest_order` helper, the edge-harvest
+  harnesses, and the core-distance harness are in place; ordinary tests pass.
+- [x] Milestone 3: accurate, extended MST equivalence domain. The class sweeps
+  pass in 2.8 seconds; the 9,366 four-node assignments per mapping, 64
+  orientation masks, 720 sequence and input permutations, 540 duplicate
+  placements, and 84 invalid-edge positions are asserted.
+- [x] Milestone 4: contract-checked proof ledger and corrected policy. The
+  ledger, the workflow contract, the developers' guide correction, and ADR-0002
+  are in place; `make test-workflow-contracts` passes.
+- [ ] Kani measurement for the entry-transition harnesses and final gates.
+- [ ] CodeRabbit reviews, draft PR, and equilibrium merge.
 
 ## Surprises & discoveries
 
@@ -306,6 +316,14 @@ claimed.
   commit, including the FV07 harness inventory and checker. The plan therefore
   registers new harnesses in `tools/kani/harnesses.toml` and the `kani:` recipe
   as well as declaring them.
+- The first entry-transition harness run at unwind 16 exceeded the 8 GiB
+  tolerance after 25 minutes. The cost was the debug-only reciprocity audit,
+  whose assertion messages format neighbour slices (hundreds of `DebugList`
+  unwind loops). Omitting that audit under `cfg(kani)`, while keeping it in
+  ordinary tests, is recorded as a substitution; unwind 8 is being measured.
+- The 400-line code-file limit forced the new edge-harvest fixtures into
+  `hnsw/tests/edge_harvest/comparator.rs` rather than extending `coverage.rs`,
+  which was already 376 lines.
 
 ## Decision log
 
@@ -318,6 +336,17 @@ claimed.
 - Decision: no Verus refinement theorem is attempted. The models stay
   abstract; bounded Kani harnesses over the real Rust helpers are the
   connection check.
+- Decision: the entry-transition harnesses use bounded linear-scan map and set
+  substitutes under `cfg(kani)` in `insert::bounded_collections`, and the
+  debug-only reciprocity audit is omitted there. Rationale: real hash state is
+  symbolic even for concrete keys, and the audit's formatted assertion messages
+  dominated the first measurement. Ordinary tests pin both substitutes and run
+  the audit.
+- Decision: the new edge-harvest fixtures live in a sibling module because
+  `coverage.rs` was already within 24 lines of the 400-line limit.
+- Decision: the proof-focused script contract lives in
+  `tests/workflow_contracts/` and reuses `discover`, `_entries`, and
+  `selections` rather than adding a second Rust or Makefile reader.
 
 ## Outcomes & retrospective
 

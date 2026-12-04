@@ -266,12 +266,18 @@ fn duplicate_neighbour_is_detectable() {
 // ============================================================================
 
 #[rstest]
-#[case::single_node_level_0(vec![0], 0)]
-#[case::single_node_level_1(vec![1], 1)]
-#[case::two_nodes_same_level(vec![0, 0], 0)]
-#[case::two_nodes_different_levels(vec![0, 2], 2)]
-#[case::three_nodes_varying_levels(vec![1, 0, 2], 2)]
-fn entry_point_has_max_level(#[case] levels: Vec<usize>, #[case] expected_entry_level: usize) {
+#[case::single_node_level_0(vec![0], 0, 0)]
+#[case::single_node_level_1(vec![1], 1, 0)]
+#[case::two_nodes_same_level(vec![0, 0], 0, 0)]
+#[case::two_nodes_same_level_one(vec![1, 1], 1, 0)]
+#[case::two_nodes_different_levels(vec![0, 2], 2, 1)]
+#[case::three_nodes_varying_levels(vec![1, 0, 2], 2, 2)]
+#[case::three_nodes_tied_max_level(vec![2, 1, 2], 2, 0)]
+fn entry_point_has_max_level(
+    #[case] levels: Vec<usize>,
+    #[case] expected_entry_level: usize,
+    #[case] expected_entry_node: usize,
+) {
     let max_level = *levels.iter().max().unwrap_or(&0);
     let first_level = levels
         .first()
@@ -303,18 +309,25 @@ fn entry_point_has_max_level(#[case] levels: Vec<usize>, #[case] expected_entry_
         graph.promote_entry(id, level);
     }
 
-    // Verify entry point
+    // Verify the whole entry: a same-level insertion must not displace the
+    // incumbent, and a higher level must promote the node that owns it.
     let entry = graph.entry().expect("entry should exist");
     assert_eq!(
+        entry.node, expected_entry_node,
+        "entry point should name the first node at the maximum level",
+    );
+    assert_eq!(
         entry.level, expected_entry_level,
-        "entry point should have maximum level"
+        "entry point should have the maximum level",
     );
 
-    // Verify entry node exists and has the claimed level
+    // Verify the entry node's level count exactly, so a wrong level write is
+    // not hidden by a permissive lower bound.
     let entry_node = graph.node(entry.node).expect("entry node should exist");
-    assert!(
-        entry_node.level_count() > entry.level,
-        "entry node should have at least entry.level + 1 levels"
+    assert_eq!(
+        entry_node.level_count(),
+        entry.level + 1,
+        "entry node should expose exactly entry.level + 1 levels",
     );
 }
 

@@ -6,6 +6,8 @@
 //! structure, performs bidirectional linking, and schedules trimming jobs for
 //! nodes that exceed maximum connection limits.
 
+#[cfg(any(kani, test))]
+mod bounded_collections;
 mod commit;
 mod connectivity;
 mod executor;

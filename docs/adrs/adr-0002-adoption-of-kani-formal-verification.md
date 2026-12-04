@@ -376,6 +376,21 @@ intended as future formal verification targets:
   graph (issue 255), added the `ensure_base_connectivity_for_kani` bridge and
   the fast-tier harness, and recorded the three-node probe measured while
   widening it.
+- 2026-12-04: Connected the entry transition to production for FV05 (issue
+  394). `Graph::should_promote_entry` is now the single strict predicate used by
+  `Graph::promote_entry` and `InsertionExecutor::apply`; the Kani-only copy is
+  deleted. Five full-tier entry-transition harnesses drive real `insert_first`,
+  `apply`, and `commit` on concrete two-node graphs and assert the prepared
+  flag, whole entry, and both node level counts. The commit path substitutes
+  bounded linear-scan map and set types under `cfg(kani)` and omits the
+  debug-only reciprocity audit there; the ordinary twins keep both. Three
+  fast-tier edge-harvest proofs and one fast-tier core-distance proof connect
+  the Verus models to the shipped Rust helpers by bit pattern without claiming
+  refinement. `docs/formal-verification-ledger.md` records every harness, both
+  Verus model families, the MST model, the substitutions, and each evidence
+  class. The MST finite-class sweeps now enumerate subsets and weak orderings,
+  orientation masks, sequence and input permutations, duplicate placements, and
+  invalid-edge positions. The proof surface is 27 harnesses.
 
 ## Amendments
 
@@ -393,6 +408,14 @@ intended as future formal verification targets:
   unconditionally and records the SHA, so commit age no longer decides whether
   a head is eligible. The bounded-proof tractability rules above are unchanged;
   what changed is when a proof is allowed to count as having run.
+- 2026-12-04: recorded the FV05 proof-connection decision. Proofs that describe
+  production behaviour must either call the production symbol or record the
+  model relation and connection check in the ledger. Verus roots stay abstract;
+  bounded Kani harnesses over the shipped comparators, canonicalization,
+  harvest helper, and core-distance selector are tested correspondence, not
+  refinement. A `cfg(kani)` model's domain is the finite class set the
+  equivalence tests enumerate, not "the full bounded input domain". The ledger
+  contract protects wiring and documentation only.
 
 ## References
 

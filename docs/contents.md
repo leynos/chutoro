@@ -24,6 +24,9 @@ open each document.
   guidance for benchmark dataset discovery and retrieval.
 - [Verus toolchain](verus-toolchain.md): the Verus proof toolchain setup and
   operating notes.
+- [Formal verification ledger](formal-verification-ledger.md): the production
+  connection, model, assumptions, domain, tier, and evidence class for every
+  Kani harness and default Verus root.
 
 ## Maintainer references
 

@@ -31,7 +31,7 @@ use super::helpers::{find_root, is_invalid_edge};
 ///     Some(MstError::InvalidNodeId { node: 5, node_count: 3 }),
 /// );
 /// ```
-pub(super) fn first_validation_error(
+pub(crate) fn first_validation_error(
     node_count: usize,
     edges: &[CandidateEdge],
 ) -> Option<MstError> {

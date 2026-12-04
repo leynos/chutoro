@@ -1,5 +1,7 @@
 //! Unit tests for candidate edge harvesting during HNSW construction.
 
+mod comparator;
+
 use std::{
     collections::{HashMap, HashSet},
     error::Error,

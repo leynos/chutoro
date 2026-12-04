@@ -232,6 +232,30 @@ impl CandidateEdge {
     pub const fn canonicalise(self) -> Self {
         self.canonicalize()
     }
+
+    /// Orders harvested edges by insertion sequence, then by [`Self::cmp`].
+    ///
+    /// Sequence-first ordering makes parallel insertion deterministic: work
+    /// completed out of order still produces one edge order. The natural edge
+    /// order breaks ties between edges from the same insertion. This helper is
+    /// shared by [`EdgeHarvest::from_unsorted`] and the bounded Kani proof, so
+    /// the proved ordering and the applied ordering cannot drift apart.
+    ///
+    /// # Examples
+    /// ```rust,ignore
+    /// use crate::hnsw::types::CandidateEdge;
+    ///
+    /// // Sequence is the primary key even when the distance order disagrees.
+    /// let earlier = CandidateEdge::new(0, 1, 9.0, 1);
+    /// let later = CandidateEdge::new(0, 1, 1.0, 2);
+    /// assert!(earlier.harvest_order(&later).is_lt());
+    /// ```
+    #[must_use]
+    pub(crate) fn harvest_order(&self, other: &Self) -> Ordering {
+        self.sequence()
+            .cmp(&other.sequence())
+            .then_with(|| self.cmp(other))
+    }
 }
 
 impl Eq for CandidateEdge {}
@@ -300,7 +324,7 @@ impl EdgeHarvest {
     /// (distance, source, target, sequence).
     #[must_use]
     pub fn from_unsorted(mut edges: Vec<CandidateEdge>) -> Self {
-        edges.sort_unstable_by(|a, b| a.sequence().cmp(&b.sequence()).then_with(|| a.cmp(b)));
+        edges.sort_unstable_by(CandidateEdge::harvest_order);
         Self(edges)
     }
 
