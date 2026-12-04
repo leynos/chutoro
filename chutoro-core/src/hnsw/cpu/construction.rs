@@ -11,11 +11,11 @@ use rayon::prelude::*;
 use crate::{
     DataSource,
     hnsw::{
+        EdgeHarvest,
         distance_cache::DistanceCache,
         error::HnswError,
         graph::{Graph, NodeContext},
         params::HnswParams,
-        types::EdgeHarvest,
         validate::validate_distance,
     },
 };

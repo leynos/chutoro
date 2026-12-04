@@ -2,8 +2,9 @@
 
 use rayon::prelude::*;
 
-use super::{CandidateEdge, CpuHnsw, EdgeHarvest};
+use super::{CandidateEdge, CpuHnsw};
 use crate::datasource::DataSource;
+use crate::hnsw::EdgeHarvest;
 use crate::hnsw::error::HnswError;
 
 /// Trait for collecting candidate edges during insertion.

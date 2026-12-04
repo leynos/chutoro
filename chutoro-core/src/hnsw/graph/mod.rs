@@ -2,6 +2,7 @@
 
 mod attachment;
 mod core;
+mod entry;
 #[cfg(kani)]
 mod kani;
 #[cfg(test)]
