@@ -32,18 +32,9 @@ fn model_matches_every_subset_and_weak_ordering(#[case] mapping: RankMapping) {
     let mut four_node_assignments = 0usize;
 
     for node_count in 1..=4 {
-        let pairs = complete_graph_pairs(node_count);
-        for mask in 0..(1usize << pairs.len()) {
-            let selected = selected_pairs(&pairs, mask);
-            for ranks in weak_orderings(selected.len()) {
-                let candidates = build_ranked_edges(&selected, &ranks, mapping);
-                let production = assert_model_matches_production(node_count, &candidates);
-                assert_oracle_agrees(node_count, &candidates, &production);
-
-                if node_count == 4 {
-                    four_node_assignments = four_node_assignments.saturating_add(1);
-                }
-            }
+        let assignments = sweep_node_count(node_count, mapping);
+        if node_count == 4 {
+            four_node_assignments = assignments;
         }
     }
 
@@ -51,6 +42,33 @@ fn model_matches_every_subset_and_weak_ordering(#[case] mapping: RankMapping) {
         four_node_assignments, FOUR_NODE_ASSIGNMENTS,
         "the four-node sweep must enumerate every subset and weak ordering",
     );
+}
+
+/// Sweeps every subset of a node count's complete graph.
+fn sweep_node_count(node_count: usize, mapping: RankMapping) -> usize {
+    let pairs = complete_graph_pairs(node_count);
+    (0..(1usize << pairs.len()))
+        .map(|mask| sweep_mask(node_count, &pairs, mask, mapping))
+        .sum()
+}
+
+/// Sweeps every weak ordering of one selected subset.
+fn sweep_mask(
+    node_count: usize,
+    pairs: &[(usize, usize)],
+    mask: usize,
+    mapping: RankMapping,
+) -> usize {
+    let selected = selected_pairs(pairs, mask);
+    let orderings = weak_orderings(selected.len());
+    let mut assignments = 0usize;
+    for ranks in orderings {
+        let candidates = build_ranked_edges(&selected, &ranks, mapping);
+        let production = assert_model_matches_production(node_count, &candidates);
+        assert_oracle_agrees(node_count, &candidates, &production);
+        assignments = assignments.saturating_add(1);
+    }
+    assignments
 }
 
 /// Sweeps all 64 endpoint-orientation masks for one weight class.

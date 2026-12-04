@@ -104,16 +104,26 @@ pub(super) fn weak_orderings(count: usize) -> Vec<Vec<usize>> {
 /// Recursively fills `ranks` and keeps the contiguous surjective prefixes.
 fn collect_ranks(count: usize, index: usize, ranks: &mut [usize], orderings: &mut Vec<Vec<usize>>) {
     if index == count {
-        if ranks_are_contiguous(ranks) {
-            orderings.push(ranks.to_vec());
-        }
+        record_ordering(ranks, orderings);
         return;
     }
     for rank in 0..count {
-        if let Some(slot) = ranks.get_mut(index) {
-            *slot = rank;
-        }
+        set_rank(ranks, index, rank);
         collect_ranks(count, index + 1, ranks, orderings);
+    }
+}
+
+/// Records `ranks` when it is a contiguous weak ordering.
+fn record_ordering(ranks: &[usize], orderings: &mut Vec<Vec<usize>>) {
+    if ranks_are_contiguous(ranks) {
+        orderings.push(ranks.to_vec());
+    }
+}
+
+/// Writes one rank into its slot.
+fn set_rank(ranks: &mut [usize], index: usize, rank: usize) {
+    if let Some(slot) = ranks.get_mut(index) {
+        *slot = rank;
     }
 }
 
