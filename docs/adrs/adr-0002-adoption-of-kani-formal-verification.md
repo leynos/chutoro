@@ -329,6 +329,18 @@ SIMD proofs, one of which was mid-solve at the timeout. The pull-request CI job
 runs the complete fast tier on its own runner; the new proofs' individual
 results are recorded here rather than inferred from the interrupted local run.
 
+Six scratch mutations were applied separately and reverted after each check:
+
+- Removing the `commit` promotion call failed the ordinary twin with
+  `commit must write or retain the whole entry point`.
+- Making `Graph::promote_entry` a no-op, writing node `0` instead of the
+  inserted node, and writing `level + 1` each failed the Kani promotion harness
+  with `the production write must store the whole promoted entry point`.
+- Skipping `promote_entry_to` in `insert_first` failed the Kani promotion
+  harness with `insert_first must write the whole entry point`.
+- Changing the strict predicate to `>=` failed the Kani level-one tie harness
+  with `an equal-level insertion must not prepare promotion`.
+
 ### Verification Targets (Next Invariants)
 
 The following invariants are explicitly defined to avoid ambiguity, and are

@@ -317,7 +317,11 @@ claimed.
   verify in 0.45 to 3.83 seconds. A local `make kani` reached 8 of 11 fast
   harnesses before the 30-minute host timeout; the three unfinished proofs are
   pre-existing MST and dense-SIMD harnesses.
-- [ ] Mutation evidence and full repository gates.
+- [x] Mutation evidence: all six scratch mutations were detected and
+  reverted. The commit-call removal failed the ordinary twin; the state-write
+  mutations, the skipped first-node write, and the non-strict predicate failed
+  their Kani harnesses.
+- [ ] Full repository gates.
 - [ ] CodeRabbit review, draft PR, and equilibrium merge.
 
 ## Surprises & discoveries
