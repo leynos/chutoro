@@ -321,8 +321,18 @@ claimed.
   reverted. The commit-call removal failed the ordinary twin; the state-write
   mutations, the skipped first-node write, and the non-strict predicate failed
   their Kani harnesses.
-- [ ] Full repository gates.
-- [ ] CodeRabbit review, draft PR, and equilibrium merge.
+- [x] Full repository gates: `make check-fmt`, `make lint` (including
+  Whitaker, yamllint, and actionlint), and `make markdownlint` pass.
+  `make test-workflow-contracts` passes with 1473 passed and 2 skipped. The
+  direct nextest gate ran 1884 of 1884 tests with 0 failures (1 skipped), and
+  all doctests passed. `make test` itself was interrupted twice by the local
+  runner's per-command limit during `prepare-nested-builds`; the direct nextest
+  and doctest commands are the same gate commands with the already warmed
+  nested builds.
+- [x] The CodeScene critical findings were fixed by extracting helpers in
+  `sweeps.rs` and `generators.rs`; the 14 equivalence-class tests still pass.
+- [x] Draft PR [#498](https://github.com/leynos/chutoro/pull/498) created.
+- [ ] CodeRabbit review and equilibrium merge.
 
 ## Surprises & discoveries
 
@@ -371,7 +381,30 @@ claimed.
 
 ## Outcomes & retrospective
 
-Pending. To be completed after the final gate and merge.
+The entry-promotion rule now has one production implementation, and the Kani
+harnesses exercise real graph initialization and attachment plus the production
+promotion methods. The Verus models are still abstract, but bounded harnesses
+exercise the shipped comparator, canonicalization, harvest helper, and
+core-distance selector by bit pattern, and the ledger labels that
+correspondence as tested rather than proved. The MST equivalence sweep now
+states and enumerates its finite classes instead of claiming the model's whole
+domain.
+
+The main lesson is about proof cost measurement. The direct `apply` + `commit`
+harness looked like the strongest connection, but it generated a multi-gigabyte
+formula and did not conclude in either solver. Extracting the production state
+write and predicate into small helpers kept the Kani obligation tractable,
+while ordinary twins preserved the call-site integration. The ledger records
+that split so a later reader cannot mistake it for a full commit-path proof.
+
+A second lesson is that module-size and cognitive-complexity gates act on the
+test code too: the MST sweep helpers needed extraction, and two HNSW source
+files crossed the 400-line limit. Splitting `graph/entry.rs` and
+`hnsw/edge_harvest.rs` kept the public re-exports unchanged.
+
+The draft PR is #498. The full nextest suite passed 1884 of 1884 tests with one
+skip, and all doctests passed. CodeRabbit review and the equilibrium merge are
+the remaining steps.
 
 ## Revision note
 

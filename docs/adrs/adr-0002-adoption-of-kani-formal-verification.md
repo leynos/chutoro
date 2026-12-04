@@ -341,6 +341,12 @@ Six scratch mutations were applied separately and reverted after each check:
 - Changing the strict predicate to `>=` failed the Kani level-one tie harness
   with `an equal-level insertion must not prepare promotion`.
 
+The full nextest suite on the final code passed 1884 of 1884 tests with one
+skip, and all doctests passed. CodeScene reported Deep, Nested Complexity in
+the new subset sweep and Bumpy Road Ahead in the weak-ordering generator; both
+were removed by extracting small helpers, and the 14 equivalence-class tests
+still pass.
+
 ### Verification Targets (Next Invariants)
 
 The following invariants are explicitly defined to avoid ambiguity, and are
