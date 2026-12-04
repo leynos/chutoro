@@ -125,6 +125,13 @@ pub fn commands_from(stdout: &str) -> Result<Vec<Assignment>, String> {
             // development standard. Its literal `RUSTFLAGS="-D warnings"` is the isolation
             // boundary the build-defaults rule (BD-008) asks for, not a missing assignment.
             Assignment::Flags(..) if is_isolated_whitaker(&command) => Ok(Assignment::Unassigned),
+            // The Criterion fixture is a separate workspace whose generated harness cannot
+            // carry the repository's documentation denials. The warm-up reproduces the
+            // end-to-end test's literal warning-only boundary exactly so the test reuses the
+            // build; that boundary is isolation, not a dropped caller flag.
+            Assignment::Flags(..) if is_isolated_criterion_fixture(&command) => {
+                Ok(Assignment::Unassigned)
+            }
             other => Ok(other),
         })
         .collect()
@@ -136,6 +143,16 @@ fn is_isolated_whitaker(command: &str) -> bool {
         .strip_prefix("RUSTFLAGS=\"-D warnings\" ")
         .and_then(|rest| rest.split_whitespace().next())
         .is_some_and(|binary| binary.rsplit('/').next() == Some("whitaker"))
+}
+
+/// Returns whether a command warms or builds the isolated Criterion fixture.
+///
+/// The fixture is a separate Cargo workspace with its own target directory and
+/// its own `-D warnings` boundary, matching what the end-to-end test sets when
+/// it builds the fixture itself.
+fn is_isolated_criterion_fixture(command: &str) -> bool {
+    command.contains("RUSTFLAGS=\"-D warnings\"")
+        && command.contains("criterion_baseline_fixture/Cargo.toml")
 }
 
 /// A Makefile target name, typed so a runner takes a target and not just any text.
