@@ -74,7 +74,7 @@ jobs:
       # leaving a server writing to a local directory nothing ever moves.
       - &setup_rust_step
         name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/setup-rust@51c817c24f20cd5e15376aaabeabd62a54bfc902
         with:
           install-mold: 'true'
           use-sccache: 'false'
