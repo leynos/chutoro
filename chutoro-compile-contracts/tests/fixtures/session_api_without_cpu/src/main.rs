@@ -35,4 +35,6 @@ fn main() {
     let config: &chutoro_core::SessionConfig = session.config();
     let _ = chutoro_core::SessionRefreshPolicy::manual();
     let _ = config.refresh_policy();
+    let _snapshot: Option<chutoro_core::ClusteringSnapshot> = None;
+    let _reader: Option<chutoro_core::SnapshotReader> = None;
 }
