@@ -97,25 +97,35 @@ def _cells(line: str) -> list[str]:
     return [cell.strip() for cell in line.strip().strip("|").split("|")]
 
 
-def _kani_rows(text: str) -> list[dict[str, str]]:
-    """Return every Kani-table row as a column mapping.
+def _table_rows(
+    text: str,
+    prefix: str,
+    columns: tuple[str, ...],
+    label: str,
+) -> list[dict[str, str]]:
+    """Return one ledger table's rows as column mappings.
 
     Rows with the wrong number of cells are rejected rather than skipped, so a
-    cell containing an accidental pipe cannot hide a harness from the
+    cell containing an accidental pipe cannot hide an entry from the
     comparison.
     """
     rows: list[dict[str, str]] = []
     for line in text.splitlines():
-        if not line.strip().startswith(KANI_ROW_PREFIX):
+        if not line.strip().startswith(prefix):
             continue
         cells = _cells(line)
-        if len(cells) != len(KANI_COLUMNS):
+        if len(cells) != len(columns):
             raise LedgerError(
-                f"Kani ledger row has {len(cells)} cells, expected "
-                f"{len(KANI_COLUMNS)}: {line!r}"
+                f"{label} ledger row has {len(cells)} cells, expected "
+                f"{len(columns)}: {line!r}"
             )
-        rows.append(dict(zip(KANI_COLUMNS, cells, strict=True)))
+        rows.append(dict(zip(columns, cells, strict=True)))
     return rows
+
+
+def _kani_rows(text: str) -> list[dict[str, str]]:
+    """Return every Kani-table row as a column mapping."""
+    return _table_rows(text, KANI_ROW_PREFIX, KANI_COLUMNS, "Kani")
 
 
 def _verus_rows(text: str) -> list[dict[str, str]]:
@@ -125,18 +135,7 @@ def _verus_rows(text: str) -> list[dict[str, str]]:
     production symbol, model, assumptions, connection check, and evidence
     class in the table's columns.
     """
-    rows: list[dict[str, str]] = []
-    for line in text.splitlines():
-        if not line.strip().startswith(VERUS_ROW_PREFIX):
-            continue
-        cells = _cells(line)
-        if len(cells) != len(VERUS_COLUMNS):
-            raise LedgerError(
-                f"Verus ledger row has {len(cells)} cells, expected "
-                f"{len(VERUS_COLUMNS)}: {line!r}"
-            )
-        rows.append(dict(zip(VERUS_COLUMNS, cells, strict=True)))
-    return rows
+    return _table_rows(text, VERUS_ROW_PREFIX, VERUS_COLUMNS, "Verus")
 
 
 def _unquote(cell: str) -> str:
