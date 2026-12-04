@@ -72,7 +72,7 @@ jobs:
       # workflow that has no pull request to find a merge base for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/setup-rust@51c817c24f20cd5e15376aaabeabd62a54bfc902
         with:
           install-mold: 'true'
           # The action installs sccache through mozilla-actions/sccache-action,
@@ -144,7 +144,7 @@ jobs:
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
-        uses: leynos/shared-actions/.github/actions/install-mdtablefix@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-mdtablefix@51c817c24f20cd5e15376aaabeabd62a54bfc902
         with:
           version: "0.6.1"
 
@@ -159,7 +159,7 @@ jobs:
       # crates.io source-build fallback. It owns the installer binary and
       # the ~/.local/share/whitaker suite cache.
       - name: Install Whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f # action default whitaker-installer 0.2.12
+        uses: leynos/shared-actions/.github/actions/install-whitaker@51c817c24f20cd5e15376aaabeabd62a54bfc902 # action default whitaker-installer 0.2.12
       - name: Install uv for the docstring-coverage gate
         # `make lint` runs interrogate through `uv tool run`.
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
@@ -167,7 +167,7 @@ jobs:
           # Some repositories hold each cached path to exactly one owner; this step only needs the binary.
           enable-cache: false
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@51c817c24f20cd5e15376aaabeabd62a54bfc902
       - name: Lint
         run: make lint
       - name: Doctests
@@ -200,7 +200,7 @@ jobs:
         # They run with default features, independent of the coverage action.
         run: make test-scheduling-contract
       - name: Test and Measure Coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/generate-coverage@51c817c24f20cd5e15376aaabeabd62a54bfc902
         env:
           # The cargo watchdog, one of four tiers that can end a run. It must
           # stay above the 80 m nextest global-timeout in .config/nextest.toml
@@ -297,7 +297,7 @@ jobs:
       # which this older Verus does not use.
       - name: Install Verus
         id: verus-install
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@51c817c24f20cd5e15376aaabeabd62a54bfc902
         with:
           tools: verus
           runner-image: ubuntu2404
@@ -340,7 +340,7 @@ jobs:
           # authenticated push credential it does not need.
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/setup-rust@51c817c24f20cd5e15376aaabeabd62a54bfc902
         with:
           # The build standard installs the linker on Linux for every
           # `setup-rust` step, even one whose job never links anything; the
