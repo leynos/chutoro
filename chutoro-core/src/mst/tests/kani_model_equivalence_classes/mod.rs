@@ -100,8 +100,10 @@ fn assert_model_matches_production(
     node_count: usize,
     candidates: &[CandidateEdge],
 ) -> (Vec<EdgeBits>, usize) {
-    check_model_matches_production(node_count, candidates)
-        .unwrap_or_else(|divergence| panic!("{divergence}"))
+    match check_model_matches_production(node_count, candidates) {
+        Ok(bits) => bits,
+        Err(divergence) => panic!("{divergence}"),
+    }
 }
 
 /// Asserts the independent sequential oracle selects the same edges.
