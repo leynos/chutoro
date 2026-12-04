@@ -1,20 +1,18 @@
 //! Applies staged HNSW insertions by mutating the graph and scheduling trim
 //! jobs.
 
-#[cfg(kani)]
-use super::bounded_collections::BoundedMap as HashMap;
-#[cfg(not(kani))]
 use std::collections::HashMap;
 
 use crate::hnsw::{
     error::HnswError,
     graph::{ApplyContext, Graph, NodeContext},
+    types::EntryPoint,
 };
 
 use super::commit::CommitApplicator;
 use super::connectivity::ConnectivityHealer;
 use super::limits::compute_connection_limit;
-#[cfg(all(not(kani), any(test, debug_assertions)))]
+#[cfg(any(test, debug_assertions))]
 use super::reciprocity::ReciprocityAuditor;
 use super::reciprocity::ReciprocityWorkspace;
 use super::staging::InsertionStager;
@@ -36,6 +34,32 @@ impl<'graph> InsertionExecutor<'graph> {
     /// Bind an insertion executor to the graph that receives the insertion.
     pub(crate) const fn new(graph: &'graph mut Graph) -> Self {
         Self { graph }
+    }
+
+    /// Returns whether an insertion at `level` prepares an entry promotion.
+    ///
+    /// This is the single execution-side rule; [`Self::apply`] stores its
+    /// result and [`Self::commit`] consumes it. Extracted so the bounded Kani
+    /// entry-transition proofs can exercise the exact rule and the state write
+    /// below without the full staging machinery.
+    pub(crate) fn prepares_entry_promotion(entry: Option<EntryPoint>, level: usize) -> bool {
+        Graph::should_promote_entry(entry, level)
+    }
+
+    /// Applies a prepared entry promotion when the prepared flag is set.
+    ///
+    /// [`Self::commit`] calls this after attaching the node. The Kani
+    /// entry-transition harnesses call the same production method directly;
+    /// the ordinary executor twins cover the `commit` call site.
+    pub(crate) fn apply_prepared_promotion(
+        graph: &mut Graph,
+        node: usize,
+        level: usize,
+        is_prepared: bool,
+    ) {
+        if is_prepared {
+            graph.promote_entry(node, level);
+        }
     }
 
     /// Prepares an insertion commit by staging all neighbour list updates.
@@ -60,7 +84,7 @@ impl<'graph> InsertionExecutor<'graph> {
         let stager = InsertionStager::new(&*self.graph);
         stager.ensure_slot_available(node_id)?;
 
-        let promote_entry = Graph::should_promote_entry(self.graph.entry(), level);
+        let promote_entry = Self::prepares_entry_promotion(self.graph.entry(), level);
         let max_connections = params.max_connections();
         let LayerProcessingOutcome {
             mut new_node_neighbours,
@@ -163,23 +187,20 @@ impl<'graph> InsertionExecutor<'graph> {
         #[cfg(test)]
         self.graph.record_touched_nodes(touched.iter().copied());
 
-        // Kani rewrites the audit's `assert!` conditions, whose failure
-        // messages format neighbour slices, into obligations. The concrete
-        // fixture satisfies them, but unwinding the formatting loops costs
-        // more than the graph state under test, so the audit stays in ordinary
-        // debug and test builds and is recorded as a substitution in the proof
-        // ledger. The same audit runs in the ordinary twins of these proofs.
-        #[cfg(all(not(kani), any(test, debug_assertions)))]
+        #[cfg(any(test, debug_assertions))]
         {
             let auditor = ReciprocityAuditor::new(self.graph);
             auditor.assert_reciprocity_for_touched(&touched, max_connections);
         }
-        #[cfg(not(all(not(kani), any(test, debug_assertions))))]
+        #[cfg(not(any(test, debug_assertions)))]
         let _ = &touched;
 
-        if promote_entry {
-            self.graph.promote_entry(new_node.id, new_node.level);
-        }
+        Self::apply_prepared_promotion(
+            self.graph,
+            new_node.id,
+            new_node.level,
+            promote_entry,
+        );
 
         Ok(())
     }

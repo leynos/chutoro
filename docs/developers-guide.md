@@ -3200,11 +3200,18 @@ the model to the implementation, and the evidence class. The evidence class is
 about the Rust function.
 
 The entry-transition harnesses are the worked example of a direct connection.
-Each calls the real `insert_first`, `apply`, and `commit` on a concrete
-two-node graph and asserts the prepared flag, the whole entry point, and both
-node level counts. Removing the executor's promotion call, making
-`Graph::promote_entry` a no-op, writing the wrong node or level, or weakening
-the strict predicate therefore fails a check. The Verus roots remain abstract
+They call real `Graph::insert_first` and `Graph::attach_node`, then the
+extracted production methods `InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, which `apply` and `commit` call.
+They assert the prepared flag, the whole entry point, and both node level
+counts. The full `apply`/`commit` path, including both call sites, is covered
+by the ordinary twins `executor_entry_transition_matches_the_shared_rule`.
+Removing the executor's promotion call therefore fails the ordinary twin;
+making the state write a no-op or writing the wrong node or level fails Kani;
+weakening the strict predicate fails both. A full-path Kani harness was
+measured and is not retained: at unwind 16 it exceeded 8 GiB after 25 minutes,
+and at unwind 8 it did not conclude within 21 minutes at 2.27 GiB. The ledger
+records the bridge and the lost Kani coverage. The Verus roots remain abstract
 models; the bounded Kani harnesses over the Rust comparators, canonicalization,
 and core-distance selector are tested correspondence, not a refinement theorem.
 A production-only comparator change is not covered by a green Verus run unless
@@ -3249,10 +3256,11 @@ verifies in about ten seconds on the measurement host. The three edge-harvest
 ordering proofs and the core-distance selector proof are fast-tier as well;
 they are scalar harnesses that exercise the shipped comparator,
 canonicalization, sequence-first helper, and positional selector by bit
-pattern. The five entry-transition proofs call the real `insert_first`,
-`apply`, and `commit` path and run only in the full tier. The full tier remains
-the package-wide sweep across every declared harness, including the distance,
-HNSW invariant, and entry-transition proofs that are not in the fast list.
+pattern. The five entry-transition proofs call real `insert_first` and
+`attach_node` and the extracted production promotion methods, and run only in
+the full tier. The full tier remains the package-wide sweep across every
+declared harness, including the distance, HNSW invariant, and entry-transition
+proofs that are not in the fast list.
 
 What the HNSW harnesses prove is bounded. The graph-structure obligations FV04
 and FV08 model graph state — adjacency, reciprocity, level membership, and the
@@ -3273,12 +3281,17 @@ The entry-point invariant has two evidence classes, both recorded in the
 `verify_entry_point_validity_4_nodes` is a bounded maximum-selection model over
 four values and levels `0..=2`; it applies the shared strict predicate but
 constructs no graph. The entry-transition harnesses in
-`hnsw::kani_proofs::entry_transition` drive real `insert_first`, `apply`, and
-`commit` on concrete two-node graphs and assert the prepared flag, the whole
-entry point, and both node level counts. A mutation that removes the promotion
-call, makes `Graph::promote_entry` a no-op, writes the wrong node or level, or
-weakens the predicate fails one of those checks. Neither class proves
-scheduling, larger graphs, or concurrent callers.
+`hnsw::kani_proofs::entry_transition` drive real `Graph::insert_first` and
+`Graph::attach_node`, then the extracted production methods
+`InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, and assert the prepared flag,
+the whole entry point, and both node level counts. The ordinary twins
+`executor_entry_transition_matches_the_shared_rule` drive the full `apply` and
+`commit` path, so the two executor call sites are covered by tests rather than
+Kani. A mutation that removes the promotion call fails the twin; making the
+write a no-op or writing the wrong node or level fails Kani; weakening the
+predicate fails both. Neither class proves scheduling, larger graphs, or
+concurrent callers.
 
 Kani harnesses must stay within the tractable CBMC state space. For graph code
 there is a sharp combinatorial cliff between two-node and three-node
@@ -3353,11 +3366,11 @@ Standard hash collections must not appear on any Kani-reachable path. The
 default `HashMap`/`HashSet` hasher seeds symbolic SipHash state that makes even
 fully deterministic harnesses intractable. Substitute a bounded linear-scan
 structure under `#[cfg(kani)]`, as `ConnectivityHealer`'s visited set does in
-`chutoro-core/src/hnsw/insert/connectivity.rs`, and as
-`hnsw::insert::bounded_collections` does for the staging, trimming, and commit
-maps and sets. Those substitutes' operations are pinned by ordinary tests, and
-the concrete two-node healing path and the entry-transition harnesses drive
-them; the substitutes remain in use because the proofs drive them.
+`chutoro-core/src/hnsw/insert/connectivity.rs`. That substitute's insertion
+semantics are pinned by ordinary tests, and the concrete two-node healing path
+is proved by the fast-tier harness above. The entry-transition bridge avoids
+hash collections entirely by calling the extracted promotion methods, so it
+needs no collection substitute.
 
 Keep each `#[kani::unwind(N)]` bound as tight as the harness permits; do not
 increase a default bound to compensate for proof cost. For a demonstrably slow

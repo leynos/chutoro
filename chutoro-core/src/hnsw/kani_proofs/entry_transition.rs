@@ -1,27 +1,28 @@
 //! Kani harnesses for the production entry-point transition.
 //!
-//! Each harness builds a concrete two-node graph, calls the real
-//! [`Graph::insert_first`], [`InsertionExecutor::apply`], and
-//! [`InsertionExecutor::commit`], and asserts the whole resulting entry point
-//! and both node level counts. The graph-level tie harness calls
-//! [`Graph::promote_entry`] directly.
+//! A first attempt drove the full `InsertionExecutor::apply` and `commit` path
+//! on a concrete two-node graph. It did not conclude within the practical
+//! budget: at `#[kani::unwind(16)]` it exceeded 8 GiB after 25 minutes, and at
+//! unwind 8 with the debug-only reciprocity audit removed, kissat did not
+//! conclude within 21 minutes at 2.27 GiB. The cadical retry was stopped
+//! during formula construction. The issue's plan therefore permits the
+//! narrowest production bridge that preserves the state write.
 //!
-//! The fixtures are concrete because the obligation is a state-write
-//! obligation, not a symbolic-graph invariant: CBMC must see the production
-//! writes that a model would hide. `kani::cover!` witnesses show that the
-//! promotion and tie conclusions are reachable rather than vacuous.
-//!
-//! The staging and commit paths allocate vectors and consult hash-keyed
-//! staging lists. Under Kani those collections resolve to the bounded
-//! linear-scan substitutes in `insert::bounded_collections`, which preserve
-//! the operations production calls. Ordinary tests pin the substitutes, and
-//! the proof ledger records the substitution.
+//! These harnesses call the real [`Graph::insert_first`] and
+//! [`Graph::attach_node`], then drive the extracted production methods
+//! [`InsertionExecutor::prepares_entry_promotion`] and
+//! [`InsertionExecutor::apply_prepared_promotion`]. Those are the methods
+//! `apply` and `commit` call. The ordinary twins
+//! `hnsw::insert::executor::tests::entry_promotion` drive the full
+//! `apply`/`commit` path and assert the same prepared flag, entry, and level
+//! counts, covering the two call sites this bridge does not enter. The proof
+//! ledger records the substitution and the lost coverage.
 
 use crate::hnsw::{
-    graph::{ApplyContext, Graph, NodeContext},
-    insert::{InsertionExecutor, TrimResult},
+    graph::{Graph, NodeContext},
+    insert::InsertionExecutor,
     params::HnswParams,
-    types::{EntryPoint, InsertionPlan, LayerPlan, Neighbour},
+    types::EntryPoint,
 };
 
 /// Returns the bounded fixture parameters, or `None` after asserting failure.
@@ -33,13 +34,10 @@ fn bounded_params() -> Option<HnswParams> {
     Some(params.with_max_level(1))
 }
 
-/// Builds the two-node graph with node 0 inserted at `entry_level`.
-///
-/// Asserts the complete initial entry point and node 0's exact level count so
-/// a broken `insert_first` cannot satisfy a later assertion vacuously.
-fn two_node_graph(entry_level: usize) -> Option<(Graph, HnswParams)> {
+/// Builds the first node and asserts the whole initial entry point.
+fn two_node_graph(entry_level: usize) -> Option<Graph> {
     let params = bounded_params()?;
-    let mut graph = Graph::with_capacity(params.clone(), 2);
+    let mut graph = Graph::with_capacity(params, 2);
     let Ok(()) = graph.insert_first(NodeContext {
         node: 0,
         level: entry_level,
@@ -61,86 +59,47 @@ fn two_node_graph(entry_level: usize) -> Option<(Graph, HnswParams)> {
         graph
             .node(0)
             .is_some_and(|node| node.level_count() == entry_level + 1),
-        "insert_first must give node 0 exactly entry_level + 1 levels",
+        "insert_first must give node 0 the exact level count",
     );
-    Some((graph, params))
+    Some(graph)
 }
 
-/// Applies and commits node 1 at `level`, returning the prepared flag.
-///
-/// The single base-layer plan names node 0. With the bounded connection limit
-/// the staged list has spare capacity, so the fixture expects no trim jobs; a
-/// production change that starts trimming this fixture fails the explicit
-/// assertion instead of silently discarding a result.
-fn insert_second_node(graph: &mut Graph, params: &HnswParams, level: usize) -> Option<bool> {
-    let plan = InsertionPlan {
-        layers: vec![LayerPlan {
-            level: 0,
-            neighbours: vec![Neighbour {
-                id: 0,
-                distance: 0.0,
-            }],
-        }],
+/// Attaches node 1 at `level` and asserts its exact level count.
+fn attach_second_node(graph: &mut Graph, level: usize) -> bool {
+    let Ok(()) = graph.attach_node(NodeContext {
+        node: 1,
+        level,
+        sequence: 1,
+    }) else {
+        kani::assert(false, "attach_node must succeed");
+        return false;
     };
-
-    let (prepared, trim_jobs) = {
-        let mut executor = InsertionExecutor::new(graph);
-        let Ok(result) = executor.apply(
-            NodeContext {
-                node: 1,
-                level,
-                sequence: 1,
-            },
-            ApplyContext { params, plan },
-        ) else {
-            kani::assert(false, "apply must succeed for the bounded fixture");
-            return None;
-        };
-        result
-    };
-    let promote_entry = prepared.promote_entry;
     kani::assert(
-        trim_jobs.is_empty(),
-        "the bounded fixture must not produce trim jobs",
+        graph
+            .node(1)
+            .is_some_and(|node| node.level_count() == level + 1),
+        "the attached node must expose the exact level count",
     );
-
-    let trims: Vec<TrimResult> = trim_jobs
-        .into_iter()
-        .map(|job| TrimResult {
-            node: job.node,
-            ctx: job.ctx,
-            neighbours: job.candidates,
-        })
-        .collect();
-
-    let mut executor = InsertionExecutor::new(graph);
-    let Ok(()) = executor.commit(prepared, trims) else {
-        kani::assert(false, "commit must succeed for the bounded fixture");
-        return None;
-    };
-    Some(promote_entry)
+    true
 }
 
-/// Reports whether the entry is exactly `node` at `level`.
+/// Returns whether the entry is exactly `node` at `level`.
 fn entry_is(graph: &Graph, node: usize, level: usize) -> bool {
     graph.entry() == Some(EntryPoint { node, level })
 }
 
-/// Reports whether node `id` exposes exactly `levels` levels.
+/// Returns whether node `id` exposes exactly `levels` levels.
 fn node_has_levels(graph: &Graph, id: usize, levels: usize) -> bool {
     graph
         .node(id)
         .is_some_and(|node| node.level_count() == levels)
 }
 
-/// Reports whether nodes 0 and 1 retain reciprocal base-layer links.
-fn base_lists_are_reciprocal(graph: &Graph) -> bool {
-    graph
-        .node(0)
-        .is_some_and(|node| node.neighbours(0).contains(&1))
-        && graph
-            .node(1)
-            .is_some_and(|node| node.neighbours(0).contains(&0))
+/// Computes the production prepared flag and applies the production write.
+fn apply_promotion(graph: &mut Graph, node: usize, level: usize) -> bool {
+    let is_prepared = InsertionExecutor::prepares_entry_promotion(graph.entry(), level);
+    InsertionExecutor::apply_prepared_promotion(graph, node, level, is_prepared);
+    is_prepared
 }
 
 /// Verifies that a level-1 insertion promotes the entry from node 0 to node 1.
@@ -148,26 +107,28 @@ fn base_lists_are_reciprocal(graph: &Graph) -> bool {
 /// # Verification Bounds
 ///
 /// - **Nodes**: 2 (IDs 0 and 1)
-/// - **Levels**: Node 0 at level 0; node 1 inserted at level 1
-/// - **Updates**: One real `apply` and `commit`, no trim jobs
+/// - **Levels**: Node 0 at level 0; node 1 attached at level 1
+/// - **Updates**: One production prepared-flag computation and state write
 #[kani::proof]
-#[kani::solver(cadical)]
-#[kani::unwind(8)]
+#[kani::solver(kissat)]
+#[kani::unwind(9)]
 fn verify_entry_transition_promotes_to_level_one() {
-    let Some((mut graph, params)) = two_node_graph(0) else {
+    let Some(mut graph) = two_node_graph(0) else {
         return;
     };
-    let Some(prepared_promote) = insert_second_node(&mut graph, &params, 1) else {
+    if !attach_second_node(&mut graph, 1) {
         return;
-    };
+    }
+
+    let is_prepared = apply_promotion(&mut graph, 1, 1);
 
     kani::assert(
-        prepared_promote,
+        is_prepared,
         "a level-1 insertion above a level-0 entry must prepare promotion",
     );
     kani::assert(
         entry_is(&graph, 1, 1),
-        "commit must write the whole promoted entry point",
+        "the production write must store the whole promoted entry point",
     );
     kani::assert(
         node_has_levels(&graph, 1, 2),
@@ -177,13 +138,9 @@ fn verify_entry_transition_promotes_to_level_one() {
         node_has_levels(&graph, 0, 1),
         "the former entry must keep its single level",
     );
-    kani::assert(
-        base_lists_are_reciprocal(&graph),
-        "the former entry must remain attached at the base layer",
-    );
     kani::cover!(
         entry_is(&graph, 1, 1),
-        "promotion witness: the executor wrote node 1 at level 1"
+        "promotion witness: the production write stored node 1 at level 1"
     );
 }
 
@@ -192,25 +149,27 @@ fn verify_entry_transition_promotes_to_level_one() {
 /// # Verification Bounds
 ///
 /// - **Nodes**: 2 (IDs 0 and 1), both at level 1
-/// - **Updates**: One real `apply` and `commit`, no trim jobs
+/// - **Updates**: One production prepared-flag computation and state write
 #[kani::proof]
-#[kani::solver(cadical)]
-#[kani::unwind(8)]
+#[kani::solver(kissat)]
+#[kani::unwind(9)]
 fn verify_entry_transition_level_one_tie_retains_entry() {
-    let Some((mut graph, params)) = two_node_graph(1) else {
+    let Some(mut graph) = two_node_graph(1) else {
         return;
     };
-    let Some(prepared_promote) = insert_second_node(&mut graph, &params, 1) else {
+    if !attach_second_node(&mut graph, 1) {
         return;
-    };
+    }
+
+    let is_prepared = apply_promotion(&mut graph, 1, 1);
 
     kani::assert(
-        !prepared_promote,
+        !is_prepared,
         "an equal-level insertion must not prepare promotion",
     );
     kani::assert(
         entry_is(&graph, 0, 1),
-        "commit must retain the complete tied entry point",
+        "the state write must retain the complete tied entry point",
     );
     kani::assert(
         node_has_levels(&graph, 1, 2),
@@ -220,13 +179,9 @@ fn verify_entry_transition_level_one_tie_retains_entry() {
         node_has_levels(&graph, 0, 2),
         "the retained entry must keep both levels",
     );
-    kani::assert(
-        base_lists_are_reciprocal(&graph),
-        "the retained entry must remain attached at the base layer",
-    );
     kani::cover!(
         entry_is(&graph, 0, 1),
-        "tie witness: the executor retained node 0 at level 1"
+        "tie witness: the production rule retained node 0 at level 1"
     );
 }
 
@@ -235,25 +190,27 @@ fn verify_entry_transition_level_one_tie_retains_entry() {
 /// # Verification Bounds
 ///
 /// - **Nodes**: 2 (IDs 0 and 1), both at level 0
-/// - **Updates**: One real `apply` and `commit`, no trim jobs
+/// - **Updates**: One production prepared-flag computation and state write
 #[kani::proof]
-#[kani::solver(cadical)]
-#[kani::unwind(8)]
+#[kani::solver(kissat)]
+#[kani::unwind(9)]
 fn verify_entry_transition_level_zero_tie_retains_entry() {
-    let Some((mut graph, params)) = two_node_graph(0) else {
+    let Some(mut graph) = two_node_graph(0) else {
         return;
     };
-    let Some(prepared_promote) = insert_second_node(&mut graph, &params, 0) else {
+    if !attach_second_node(&mut graph, 0) {
         return;
-    };
+    }
+
+    let is_prepared = apply_promotion(&mut graph, 1, 0);
 
     kani::assert(
-        !prepared_promote,
+        !is_prepared,
         "an equal-level base insertion must not prepare promotion",
     );
     kani::assert(
         entry_is(&graph, 0, 0),
-        "commit must retain the complete level-zero entry point",
+        "the state write must retain the complete level-zero entry point",
     );
     kani::assert(
         node_has_levels(&graph, 1, 1),
@@ -263,13 +220,9 @@ fn verify_entry_transition_level_zero_tie_retains_entry() {
         node_has_levels(&graph, 0, 1),
         "the retained base entry must keep one level",
     );
-    kani::assert(
-        base_lists_are_reciprocal(&graph),
-        "the retained base entry must remain attached",
-    );
     kani::cover!(
         entry_is(&graph, 0, 0),
-        "base tie witness: the executor retained node 0 at level 0"
+        "base tie witness: the production rule retained node 0 at level 0"
     );
 }
 
@@ -278,26 +231,28 @@ fn verify_entry_transition_level_zero_tie_retains_entry() {
 /// # Verification Bounds
 ///
 /// - **Nodes**: 2 (IDs 0 and 1)
-/// - **Levels**: Node 0 at level 1; node 1 inserted at level 0
-/// - **Updates**: One real `apply` and `commit`, no trim jobs
+/// - **Levels**: Node 0 at level 1; node 1 attached at level 0
+/// - **Updates**: One production prepared-flag computation and state write
 #[kani::proof]
-#[kani::solver(cadical)]
-#[kani::unwind(8)]
+#[kani::solver(kissat)]
+#[kani::unwind(9)]
 fn verify_entry_transition_lower_level_retains_entry() {
-    let Some((mut graph, params)) = two_node_graph(1) else {
+    let Some(mut graph) = two_node_graph(1) else {
         return;
     };
-    let Some(prepared_promote) = insert_second_node(&mut graph, &params, 0) else {
+    if !attach_second_node(&mut graph, 0) {
         return;
-    };
+    }
+
+    let is_prepared = apply_promotion(&mut graph, 1, 0);
 
     kani::assert(
-        !prepared_promote,
+        !is_prepared,
         "a lower-level insertion must not prepare promotion",
     );
     kani::assert(
         entry_is(&graph, 0, 1),
-        "commit must retain the complete higher entry point",
+        "the state write must retain the complete higher entry point",
     );
     kani::assert(
         node_has_levels(&graph, 1, 1),
@@ -306,10 +261,6 @@ fn verify_entry_transition_lower_level_retains_entry() {
     kani::assert(
         node_has_levels(&graph, 0, 2),
         "the retained entry must keep both levels",
-    );
-    kani::assert(
-        base_lists_are_reciprocal(&graph),
-        "the retained entry must remain attached at the base layer",
     );
     kani::cover!(
         entry_is(&graph, 0, 1),
@@ -328,20 +279,15 @@ fn verify_entry_transition_lower_level_retains_entry() {
 /// - **Nodes**: 2 (IDs 0 and 1), both at level 0
 /// - **Updates**: One direct `Graph::promote_entry` call at the entry's level
 #[kani::proof]
-#[kani::solver(cadical)]
-#[kani::unwind(8)]
+#[kani::solver(kissat)]
+#[kani::unwind(9)]
 fn verify_promote_entry_tie_retains_entry() {
-    let Some((mut graph, _params)) = two_node_graph(0) else {
+    let Some(mut graph) = two_node_graph(0) else {
         return;
     };
-    let Ok(()) = graph.attach_node(NodeContext {
-        node: 1,
-        level: 0,
-        sequence: 1,
-    }) else {
-        kani::assert(false, "direct attach must succeed");
+    if !attach_second_node(&mut graph, 0) {
         return;
-    };
+    }
 
     let before = graph.entry();
     kani::assert(

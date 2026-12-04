@@ -163,13 +163,14 @@ the actual entry state transition; share pure production helpers where
 possible).
 
 End state: one pure `pub(crate)` strict promotion predicate lives beside
-`Graph::promote_entry`, both production call sites use it, and the Kani-only
-copy is deleted. New Kani harnesses call real `insert_first`, `apply`,
-`commit`, and direct `Graph::promote_entry` on concrete two-node graphs, assert
-the prepared flag, the whole entry value, and both node level counts, and
-include `kani::cover!` witnesses. Ordinary `rstest` twins assert the same
-outcomes and the existing entry-point test asserts the exact entry node and tie
-retention.
+`Graph::promote_entry`, the executor exposes `prepares_entry_promotion` and
+`apply_prepared_promotion`, both production call sites use them, and the
+Kani-only copy is deleted. New Kani harnesses call real `insert_first` and
+`attach_node`, then the extracted promotion methods, on concrete two-node
+graphs; they assert the prepared flag, the whole entry value, and both node
+level counts, and include `kani::cover!` witnesses. Ordinary `rstest` twins
+drive the full `apply`/`commit` path and assert the same outcomes, and the
+existing entry-point test asserts the exact entry node and tie retention.
 
 Acceptance evidence: mutation runs in the scratch tree show each of the six
 listed mutations fails its intended assertion; every cover is `SATISFIED`; the
@@ -253,13 +254,15 @@ The obligations and their methods are:
 
 1. Entry promotion is applied exactly when the incoming level is strictly
    greater than the current entry level, and `insert_first` writes the entry
-   unconditionally. Method: shared pure predicate plus concrete Kani harnesses
-   over real `insert_first`/`apply`/`commit`, with ordinary `rstest` twins.
-   Evidence: whole-entry equality, prepared flags, node level counts, and six
-   mutation runs. Non-vacuity: promotion, level-1 tie, level-0 tie, and
-   lower-level cases each have a cover and an ordinary twin. Assumption:
-   `cargo kani` compiles the executor path with whatever collections and debug
-   assertions it reaches; the ledger records them.
+   unconditionally. Method: shared pure predicate, extracted production
+   `prepares_entry_promotion` and `apply_prepared_promotion` methods, concrete
+   Kani harnesses over real `insert_first` and `attach_node`, and ordinary
+   `rstest` twins over the full `apply`/`commit` path. Evidence: whole-entry
+   equality, prepared flags, node level counts, and the mutation runs.
+   Non-vacuity: promotion, level-1 tie, level-0 tie, and lower-level cases each
+   have a cover and an ordinary twin. Assumption: the Kani harnesses prove the
+   predicate and state write, while the ordinary twins cover the `apply` and
+   `commit` call sites; the ledger records that split.
 2. `CandidateEdge::cmp` orders by distance `total_cmp`, then source, target, and
    sequence; equality holds exactly when all four fields match bitwise. Method:
    bounded Kani over arbitrary `f32` and symbolic `usize`/`u64`. Evidence:
@@ -295,8 +298,10 @@ claimed.
 ## Progress
 
 - [x] Milestone 1: production-connected entry transitions. Ordinary twins and
-  the existing entry-point test pass; the five Kani harnesses are registered
-  full-tier and their measurement is in progress.
+  the existing entry-point test pass. The direct full-path harness exceeded the
+  measured budget, so the five full-tier harnesses now drive real
+  `insert_first` and `attach_node` plus the extracted production promotion
+  methods; the ordinary twins keep the full `apply`/`commit` call sites.
 - [x] Milestone 2: Verus models connected by bounded production checks. The
   comparator fixtures, the shared `harvest_order` helper, the edge-harvest
   harnesses, and the core-distance harness are in place; ordinary tests pass.
@@ -316,11 +321,16 @@ claimed.
   commit, including the FV07 harness inventory and checker. The plan therefore
   registers new harnesses in `tools/kani/harnesses.toml` and the `kani:` recipe
   as well as declaring them.
-- The first entry-transition harness run at unwind 16 exceeded the 8 GiB
-  tolerance after 25 minutes. The cost was the debug-only reciprocity audit,
-  whose assertion messages format neighbour slices (hundreds of `DebugList`
-  unwind loops). Omitting that audit under `cfg(kani)`, while keeping it in
-  ordinary tests, is recorded as a substitution; unwind 8 is being measured.
+- The direct full-path entry-transition harness exceeded the practical budget.
+  At unwind 16 it passed 8 GiB after 25 minutes. At unwind 8, with the
+  debug-only reciprocity audit removed from the Kani path, kissat did not
+  conclude within 21 minutes at 2.27 GiB; a cadical retry was stopped during
+  formula construction. The plan's tolerance permits the narrowest production
+  bridge that preserves the state write. The bridge calls real `insert_first`
+  and `attach_node` plus `InsertionExecutor::prepares_entry_promotion` and
+  `InsertionExecutor::apply_prepared_promotion`, which `apply` and `commit`
+  call. The ordinary twins cover the two call sites that the bridge does not
+  enter, and the ledger records the lost Kani coverage.
 - The 400-line code-file limit forced the new edge-harvest fixtures into
   `hnsw/tests/edge_harvest/comparator.rs` rather than extending `coverage.rs`,
   which was already 376 lines.
@@ -336,12 +346,14 @@ claimed.
 - Decision: no Verus refinement theorem is attempted. The models stay
   abstract; bounded Kani harnesses over the real Rust helpers are the
   connection check.
-- Decision: the entry-transition harnesses use bounded linear-scan map and set
-  substitutes under `cfg(kani)` in `insert::bounded_collections`, and the
-  debug-only reciprocity audit is omitted there. Rationale: real hash state is
-  symbolic even for concrete keys, and the audit's formatted assertion messages
-  dominated the first measurement. Ordinary tests pin both substitutes and run
-  the audit.
+- Decision: the entry-transition harnesses use a narrow production bridge
+  rather than the full `apply`/`commit` path. `InsertionExecutor` exposes
+  `prepares_entry_promotion` and `apply_prepared_promotion`; the harness calls
+  both after real `insert_first` and `attach_node`, and the ordinary twins
+  cover the two executor call sites. Rationale: the full path exceeded the
+  measured budget in both solvers. The state write and predicate are still
+  Kani-proved; only the call-site integration is tested rather than proved,
+  and the ledger records that difference.
 - Decision: the new edge-harvest fixtures live in a sibling module because
   `coverage.rs` was already within 24 lines of the 400-line limit.
 - Decision: the proof-focused script contract lives in

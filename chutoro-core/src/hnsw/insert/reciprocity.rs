@@ -5,18 +5,15 @@
 //! new node's neighbour lists based on which connections were successfully
 //! reciprocated.
 
-#[cfg(kani)]
-use super::bounded_collections::BoundedSet as HashSet;
-#[cfg(not(kani))]
 use std::collections::HashSet;
 
-#[cfg(all(not(kani), any(test, debug_assertions)))]
+#[cfg(any(test, debug_assertions))]
 use crate::hnsw::graph::Graph;
 
 use super::{limits::compute_connection_limit, types::FinalizedUpdate};
 
 /// Verifies reciprocity and degree bounds for insertion-touched nodes.
-#[cfg(all(not(kani), any(test, debug_assertions)))]
+#[cfg(any(test, debug_assertions))]
 #[derive(Debug)]
 pub(super) struct ReciprocityAuditor<'graph> {
     /// Graph containing the committed adjacency lists under audit.
@@ -24,7 +21,7 @@ pub(super) struct ReciprocityAuditor<'graph> {
 }
 
 /// Level-specific limits used while auditing reciprocal edges.
-#[cfg(all(not(kani), any(test, debug_assertions)))]
+#[cfg(any(test, debug_assertions))]
 #[derive(Debug, Clone, Copy)]
 struct AuditContext {
     /// Graph level under inspection.
@@ -33,7 +30,7 @@ struct AuditContext {
     max_connections: usize,
 }
 
-#[cfg(all(not(kani), any(test, debug_assertions)))]
+#[cfg(any(test, debug_assertions))]
 impl<'graph> ReciprocityAuditor<'graph> {
     /// Bind an auditor to the graph whose insertion result is inspected.
     pub(super) const fn new(graph: &'graph Graph) -> Self {

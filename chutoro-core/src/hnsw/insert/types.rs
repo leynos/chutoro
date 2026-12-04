@@ -5,9 +5,6 @@
 //! module to avoid visibility tangles between sibling components such as
 //! staging, reconciliation, and connectivity healing.
 
-#[cfg(kani)]
-use super::bounded_collections::{BoundedMap as HashMap, BoundedSet as HashSet};
-#[cfg(not(kani))]
 use std::collections::{HashMap, HashSet};
 
 use crate::hnsw::graph::{EdgeContext, NodeContext};

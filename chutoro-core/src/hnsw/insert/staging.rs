@@ -5,9 +5,6 @@
 //! are known. It intentionally leaves trimming decisions to callers so that
 //! distance computation can occur without holding graph locks.
 
-#[cfg(kani)]
-use super::bounded_collections::{BoundedMap as HashMap, BoundedSet as HashSet};
-#[cfg(not(kani))]
 use std::collections::{HashMap, HashSet};
 
 use crate::hnsw::{

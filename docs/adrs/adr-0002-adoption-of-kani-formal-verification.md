@@ -378,14 +378,19 @@ intended as future formal verification targets:
   widening it.
 - 2026-12-04: Connected the entry transition to production for FV05 (issue
   394). `Graph::should_promote_entry` is now the single strict predicate used by
-  `Graph::promote_entry` and `InsertionExecutor::apply`; the Kani-only copy is
-  deleted. Five full-tier entry-transition harnesses drive real `insert_first`,
-  `apply`, and `commit` on concrete two-node graphs and assert the prepared
-  flag, whole entry, and both node level counts. The commit path substitutes
-  bounded linear-scan map and set types under `cfg(kani)` and omits the
-  debug-only reciprocity audit there; the ordinary twins keep both. Three
-  fast-tier edge-harvest proofs and one fast-tier core-distance proof connect
-  the Verus models to the shipped Rust helpers by bit pattern without claiming
+  `Graph::promote_entry` and the executor. `InsertionExecutor` exposes
+  `prepares_entry_promotion` and `apply_prepared_promotion`; `apply` and
+  `commit` call them, and the Kani-only predicate copy is deleted. Five
+  full-tier entry-transition harnesses call real `insert_first` and
+  `attach_node`, then those extracted production methods, and assert the
+  prepared flag, whole entry, and both node level counts. The ordinary twins
+  drive the full `apply`/`commit` path and cover both call sites. A direct
+  full-path harness was measured and not retained: at unwind 16 it exceeded
+  8 GiB after 25 minutes, and at unwind 8 with kissat it did not conclude within
+  21 minutes at 2.27 GiB; a cadical retry was stopped during formula
+  construction. The bridge needs no collection substitute. Three fast-tier
+  edge-harvest proofs and one fast-tier core-distance proof connect the Verus
+  models to the shipped Rust helpers by bit pattern without claiming
   refinement. `docs/formal-verification-ledger.md` records every harness, both
   Verus model families, the MST model, the substitutions, and each evidence
   class. The MST finite-class sweeps now enumerate subsets and weak orderings,
