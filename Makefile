@@ -326,11 +326,14 @@ bench: ## Run Criterion benchmarks
 # prerequisite is absent, so a bare count cannot tell a provisioned host from
 # an unprovisioned one, and a CI log with only "N skipped" cannot show which
 # contracts actually ran.
+# The suite runs under pytest-xdist (`-n auto`). `--dist loadfile` keeps each
+# module on one worker, so module-scoped fixtures and the real-Cargo contracts
+# are not shared across workers.
 test-workflow-contracts: ## Validate the CI workflow contracts
 	$(CV005_CONTRACTS) check --repository .
-	uv run --with 'pytest>=8' --with 'pyyaml>=6' --with 'pathspec>=0.12' \
-		--with 'hypothesis>=6' pytest tests/workflow_contracts \
-		--doctest-modules -q -rs
+	uv run --with 'pytest>=8' --with 'pytest-xdist>=3' --with 'pyyaml>=6' \
+		--with 'pathspec>=0.12' --with 'hypothesis>=6' pytest tests/workflow_contracts \
+		--doctest-modules -q -rs -n auto --dist loadfile
 
 # The two regressions are the runtime scheduling evidence for the insertion
 # critical section. A filter that matches nothing passes by default, so
