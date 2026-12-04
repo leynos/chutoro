@@ -312,8 +312,13 @@ claimed.
 - [x] Milestone 4: contract-checked proof ledger and corrected policy. The
   ledger, the workflow contract, the developers' guide correction, and ADR-0002
   are in place; `make test-workflow-contracts` passes.
-- [ ] Kani measurement for the entry-transition harnesses and final gates.
-- [ ] CodeRabbit reviews, draft PR, and equilibrium merge.
+- [x] Kani measurement for the entry-transition harnesses. All five verify in
+  4.6 to 5.5 seconds with their covers satisfied. The four new fast-tier proofs
+  verify in 0.45 to 3.83 seconds. A local `make kani` reached 8 of 11 fast
+  harnesses before the 30-minute host timeout; the three unfinished proofs are
+  pre-existing MST and dense-SIMD harnesses.
+- [ ] Mutation evidence and full repository gates.
+- [ ] CodeRabbit review, draft PR, and equilibrium merge.
 
 ## Surprises & discoveries
 

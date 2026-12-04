@@ -320,6 +320,15 @@ and the same form for the four sibling harnesses. The ordinary twins
 `commit` path and cover the two call sites the bridge does not enter. This is a
 tested call-site connection, not a refinement theorem.
 
+A local `make kani` on the candidate host, with a load average around 29 on 24
+cores, verified 8 of 11 fast-tier harnesses before the 30-minute local timeout.
+All four new fast-tier proofs passed: the core-distance proof in 1.17 seconds,
+and the three edge-harvest proofs in 0.45, 3.83, and 1.92 seconds. The three
+remaining fast-tier harnesses were the pre-existing MST-minimality and dense
+SIMD proofs, one of which was mid-solve at the timeout. The pull-request CI job
+runs the complete fast tier on its own runner; the new proofs' individual
+results are recorded here rather than inferred from the interrupted local run.
+
 ### Verification Targets (Next Invariants)
 
 The following invariants are explicitly defined to avoid ambiguity, and are
