@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import shlex
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -285,6 +286,38 @@ def test_peaks_and_percentage_match_controlled_readings(tmp_path: Path) -> None:
     assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
     assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
     assert "| Minimum free disk | 117 MiB |" in summary
+
+
+def test_the_report_takes_a_final_reading(tmp_path: Path) -> None:
+    """A job that ends between intervals still records its last state.
+
+    The loop is stopped before the readings worsen, so only the report's own
+    final sample can have produced the figures the summary carries.
+    """
+    environment = _prepare(
+        tmp_path, total_kib=1_000_000, used_kib=100_000, free_kib=150_000
+    )
+    started = _run("start", environment)
+    assert started.returncode == 0, started.stderr
+    pid = int(
+        (tmp_path / "state" / "contract-job" / "sampler.pid")
+        .read_text(encoding="utf-8")
+        .strip()
+    )
+    os.kill(pid, signal.SIGTERM)
+    assert _wait_until_gone(pid), "the loop did not stop before the final sample"
+    _write_meminfo(
+        tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000
+    )
+    _write_disk_reading(tmp_path / "df-readings", free_kib=90_000)
+
+    reported = _run("report", environment)
+
+    assert reported.returncode == 0, reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| Peak memory used | 390 MiB of 976 MiB (40%) |" in summary
+    assert "| Peak disk used | 107 MiB of 195 MiB (55%) |" in summary
+    assert "| Minimum free disk | 87 MiB |" in summary
 
 
 def test_the_background_loop_records_intermediate_extrema(tmp_path: Path) -> None:
