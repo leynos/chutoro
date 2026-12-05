@@ -143,10 +143,10 @@ may publish coverage" in the
 - **Different metrics.** The local ratchet compares the workspace coverage
   percentage with a repository baseline. A baseline above the 85% floor passes
   whenever coverage stays at or above the floor, with a warning when it drops
-  more than one point; a baseline at or below the floor must stay within one
-  point of the baseline. It is not a changed-line or new-code gate, it does not
-  enforce the hosted overall threshold, and it does not share CodeScene's
-  exclusion configuration.
+  more than one point; a baseline at or below the floor allows any increase and
+  rejects a decrease of more than one point. It is not a changed-line or
+  new-code gate, it does not enforce the hosted overall threshold, and it does
+  not share CodeScene's exclusion configuration.
 - **Metric drift.** Changes to coverage instrumentation or the baseline can
   move the ratchet independently of CodeScene's reported coverage.
 - **A missing baseline looks like a pass.** The action restores the baseline

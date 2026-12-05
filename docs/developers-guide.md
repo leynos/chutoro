@@ -2989,12 +2989,14 @@ failed with `received project-config isn't valid` until the check was removed.
 What a pull request keeps is the measurement. `build-test` calls
 `generate-coverage` with `with-ratchet: true`, comparing the workspace coverage
 percentage against the baseline `coverage-main.yml` wrote, so an author still
-learns whether aggregate coverage has fallen. It also passes
-`publish-artefact: 'false'`. That input is the only part of the boundary
-visible in the workflow file: the action archives the report under a step
-inside itself, which no scan of this file's steps can see, so a caller that
-reaches the action without the opt-out has published the report whether or not
-the workflow declares an artefact step.
+learns whether aggregate coverage has fallen. A cache restore that yields no
+baseline compares against 0% and cannot show a fall;
+[ADR 0013](adrs/adr-0013-codescene-coverage-gate-boundary.md) records the
+restore evidence to check. It also passes `publish-artefact: 'false'`. That
+input is the only part of the boundary visible in the workflow file: the action
+archives the report under a step inside itself, which no scan of this file's
+steps can see, so a caller that reaches the action without the opt-out has
+published the report whether or not the workflow declares an artefact step.
 
 `make test-workflow-contracts` holds all of this by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
