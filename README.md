@@ -174,6 +174,7 @@ ______________________________________________________________________
 - [Design document](docs/chutoro-design.md) — architecture and literature
   survey
 - [Roadmap](docs/roadmap.md) — planned features and progress
+- [Changelog](CHANGELOG.md) — notable changes in each release
 
 ______________________________________________________________________
 
