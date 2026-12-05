@@ -459,11 +459,16 @@ jobs:
           esac
           set -o pipefail
           recorded=0
+          # A separate output file makes this attempt's verdict fresh: an
+          # earlier incompatible or no-reference verdict cannot be mistaken
+          # for a recorded failure.
+          failure_verdict="${evidence}/failure-verdict.json"
+          rm -f "${failure_verdict}"
           if command -v cargo >/dev/null 2>&1 \
             && cargo run -p chutoro-test-support --bin benchmark_baseline -- classify \
               --bench "${{ matrix.bench }}" \
               --preflight "${evidence}/preflight.json" \
-              --verdict "${evidence}/verdict.json" \
+              --verdict "${failure_verdict}" \
               --threshold "${CHUTORO_BASELINE_THRESHOLD}" \
               --failed-stage "${stage}" \
               --failure-reason "stage ${stage} failed; see ${evidence}/${log}" \
@@ -471,8 +476,9 @@ jobs:
             recorded=1
           fi
           failed_stage="$(sed -n 's/^[[:space:]]*"failed_stage": "\([a-z_-]*\)",$/\1/p' \
-            "${evidence}/verdict.json" 2>/dev/null | head -1)"
+            "${failure_verdict}" 2>/dev/null | head -1)"
           if [ "${failed_stage}" = "${stage}" ]; then
+            cp "${failure_verdict}" "${evidence}/verdict.json"
             recorded=1
           fi
           if [ "${recorded}" -ne 1 ]; then

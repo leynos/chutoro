@@ -18,7 +18,9 @@ Run via ``make test-workflow-contracts``.
 from __future__ import annotations
 
 import re
+import subprocess
 import typing as typ
+from pathlib import Path
 
 import pytest
 from workflow_support import job, read_workflow_text, steps
@@ -28,6 +30,13 @@ COMPARE_JOB = "benchmark-baseline-compare"
 
 #: The literal path that made every earlier run fail before comparing.
 OBSOLETE_PATH = "target/criterion/ci-reference"
+
+#: The pipeline-status capture every evidence path must use.
+PIPELINE_STATUS_CHECK = """statuses=("${PIPESTATUS[@]}")
+status=${statuses[0]}
+tee_status=${statuses[1]}
+if [ "${tee_status}" -ne 0 ]; then"""
+
 
 #: Helper invocations the lane must reach, in the order they must appear.
 HELPER_SEQUENCE = ("inventory", "inventory", "stage", "classify")
@@ -134,53 +143,108 @@ def test_no_reference_marker_requires_status_agreement() -> None:
     assert 'status}" -eq 4' in text, "the marker must require the no-reference status"
 
 
-def test_every_evidence_pipeline_checks_the_log_writer() -> None:
-    """A log-write failure must not let a successful command look complete."""
+@pytest.mark.parametrize(
+    "step_name",
+    [
+        "Stage reference baselines",
+        "Warn when no reference commit exists",
+        "Classify benchmark comparison",
+    ],
+)
+def test_each_evidence_path_checks_the_log_writer(step_name: str) -> None:
+    """Stage, no-reference, and classify must all inspect the tee status."""
+    steps = [step for step in _steps() if step.get("name") == step_name]
+    assert len(steps) == 1, step_name
+    assert PIPELINE_STATUS_CHECK in steps[0].get("run", ""), step_name
+
+
+def _run_bash(script: str) -> subprocess.CompletedProcess[str]:
+    """Run a Bash snippet and return its completed process."""
+    return subprocess.run(
+        ["bash", "-c", script],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_a_failed_log_writer_blocks_the_classified_marker(tmp_path: Path) -> None:
+    """A successful command with an unwritable log must not touch the marker."""
+    marker = tmp_path / "classified"
+    blocked = tmp_path / "log-directory"
+    blocked.mkdir()
+    script = (
+        "set +e\n"
+        f'true | tee "{blocked}"\n'
+        f"{PIPELINE_STATUS_CHECK}\n"
+        "  exit 2\n"
+        "fi\n"
+        f'touch "{marker}"\n'
+    )
+    result = _run_bash(script)
+    assert result.returncode == 2, result.stderr
+    assert not marker.exists(), "a failed log writer preserved the verdict"
+
+    log = tmp_path / "classify.log"
+    script = (
+        "set +e\n"
+        f'true | tee "{log}" > /dev/null\n'
+        f"{PIPELINE_STATUS_CHECK}\n"
+        "  exit 2\n"
+        "fi\n"
+        f'touch "{marker}"\n'
+    )
+    result = _run_bash(script)
+    assert result.returncode == 0, result.stderr
+    assert marker.exists(), "a successful log write must allow the marker"
+
+
+def test_the_failure_handler_reads_only_its_own_fresh_verdict() -> None:
+    """A stale incompatible verdict must not count as a recorded failure."""
     text = _script_text()
 
-    assert text.count('statuses=("${PIPESTATUS[@]}")') == 3, (
-        "stage, no-reference, and classify must capture both pipeline statuses"
+    assert 'failure_verdict="${evidence}/failure-verdict.json"' in text
+    assert 'rm -f "${failure_verdict}"' in text
+    assert '--verdict "${failure_verdict}"' in text
+    assert 'cp "${failure_verdict}" "${evidence}/verdict.json"' in text
+
+
+def test_a_stale_verdict_does_not_supply_a_failed_stage(tmp_path: Path) -> None:
+    """The handler's fresh path is empty until its own attempt writes it."""
+    failure = tmp_path / "failure-verdict.json"
+    reader = tmp_path / "read-stage.sh"
+    reader.write_text(
+        r"""#!/usr/bin/env bash
+failed_stage="$(sed -n 's/^[[:space:]]*"failed_stage": "\([a-z_-]*\)",$/\1/p' "$1" 2>/dev/null | head -1)"
+printf "%s" "$failed_stage"
+""",
+        encoding="utf-8",
     )
-    assert "the evidence is incomplete" in text
-    # Assigning status first resets PIPESTATUS, so the array capture must
-    # come before any element assignment.
-    assert "status=${PIPESTATUS[0]}\n          tee_status=${PIPESTATUS[1]}" not in text
 
-
-def test_capturing_pipestatus_before_assigning_observes_both_statuses() -> None:
-    """The array capture is what preserves the log-writer status."""
-    import subprocess
-
-    captured = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'set -o pipefail\n'
-            'false | tee /dev/null\n'
-            'statuses=("${PIPESTATUS[@]}")\n'
-            'printf "%s:%s\\n" "${statuses[0]}" "${statuses[1]}"',
-        ],
+    result = subprocess.run(
+        ["bash", str(reader), str(failure)],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
-    assert captured.stdout == "1:0\n"
+    assert result.stdout == "", "an absent fresh verdict must not be accepted"
 
-    lost = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'set -o pipefail\n'
-            'false | tee /dev/null\n'
-            'status=${PIPESTATUS[0]}\n'
-            'tee_status=${PIPESTATUS[1]}\n'
-            'printf "%s:%s\\n" "$status" "$tee_status"',
-        ],
+    failure.write_text(
+        '{\n'
+        '  "outcome": "incomplete",\n'
+        '  "stage": "classify",\n'
+        '  "failed_stage": "classify",\n'
+        '  "reason": "stage classify failed"\n'
+        '}\n',
+        encoding="utf-8",
+    )
+    result = subprocess.run(
+        ["bash", str(reader), str(failure)],
         capture_output=True,
         text=True,
-        check=True,
+        check=False,
     )
-    assert lost.stdout == "1:\n", "assigning status first loses the tee status"
+    assert result.stdout == "classify"
 
 
 def test_a_recorded_incomplete_verdict_does_not_trigger_the_fallback() -> None:
