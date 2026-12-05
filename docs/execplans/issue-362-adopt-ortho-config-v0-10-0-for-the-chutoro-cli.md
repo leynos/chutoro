@@ -122,7 +122,7 @@ plain values; it never learns about OrthoConfig.
 - [x] 2026-12-05: Captured the baseline at `b73b35b6` with rustc 1.99.1 and
   cargo-nextest 0.9.133; 61 focused CLI tests passed.
 - [x] 2026-12-05: Recorded the configuration design in design section 10.5.2,
-  ADR-0013, roadmap 0.3.5, and the documentation index.
+  ADR-0014, roadmap 0.3.5, and the documentation index.
 - [x] 2026-12-05: Added `ortho_config = "0.12.0"`, `serde`, and
   `rust-version = "1.89.0"` to `chutoro-cli`; the derived types compile.
 - [x] 2026-12-05: Implemented precedence resolution with injected sources and
@@ -142,8 +142,13 @@ plain values; it never learns about OrthoConfig.
   except CodeScene, which reported a Complex Method in the precedence matrix
   test; the test now uses a `highest_present` helper and `cs check` reports
   10.00 code health.
-- [ ] Push the CodeScene refactor, clear assessments and CodeRabbit review, and
-  merge PR #506.
+- [x] 2026-12-05: Pushed the CodeScene refactor and confirmed hosted CodeScene
+  passes on the new head.
+- [x] 2026-12-06: Rebased the branch onto `main` at
+  `a9efe0977add47e77d36063f8b0781925f925e5d`. `main` had merged a different
+  ADR-0013 (CodeScene coverage gates), so the CLI configuration ADR was
+  renumbered to ADR-0014 and every reference updated.
+- [ ] Clear assessments and CodeRabbit review, and merge PR #506.
 
 ## Surprises & discoveries
 
@@ -180,6 +185,11 @@ plain values; it never learns about OrthoConfig.
   expectation chains as a Complex Method at the threshold. Extracting the
   `highest_present` helper removes the branching from the test; `cs check`
   reports 10.00 and `cs delta` against the base reports no new issues.
+- 2026-12-06: Rebasing onto current `main` exposed an ADR number collision:
+  `main` had merged ADR-0013 for CodeScene coverage gates. The CLI
+  configuration decision is now ADR-0014 at
+  `docs/adrs/adr-0014-cli-configuration-layering.md`, with design, roadmap,
+  contents, developers' guide, and ExecPlan references updated.
 
 ## Decision log
 
@@ -227,6 +237,9 @@ plain values; it never learns about OrthoConfig.
 - 2026-12-05: The CodeScene Complex Method finding is repaired by extracting
   `highest_present` rather than suppressing the rule. The helper is test-only,
   generic over the value type, and documents the precedence it encodes.
+- 2026-12-06: The rebased CLI configuration ADR is renumbered from 0013 to
+  0014 so both decisions retain a stable, unique identifier; the design
+  document and roadmap keep the ADR-0014 links.
 
 ## Context and orientation
 
