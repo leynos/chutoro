@@ -23,6 +23,12 @@ POISONED_LOCK_TEST = (
     "hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring"
 )
 
+#: The name fragment the newer poison-recovery regressions share. Nextest's
+#: bare `test(...)` predicate matches a substring, so the development filter
+#: removes the whole family with one clause; the model must read that clause
+#: the same way.
+POISON_RECOVERY_MARKER = "poison_recovery"
+
 #: A complete registered test name, as nextest reports it.
 type TestName = str
 
@@ -55,12 +61,32 @@ UNIVERSE: tuple[TestId, ...] = (
     (OTHER_PACKAGE, "other-crate::test::case"),
     (DEV_PACKAGE, COLLIDING_TEST),
     (OTHER_PACKAGE, COLLIDING_TEST),
+    (
+        DEV_PACKAGE,
+        "hnsw::distance_cache::poison_tests::distance_cache_poison_recovery_case",
+    ),
+    (
+        OTHER_PACKAGE,
+        "tracing::tests::recording_layer_poison_recovery_case",
+    ),
 )
 BENCH_TESTS: frozenset[TestId] = frozenset({(DEV_PACKAGE, "bench::hnsw::throughput")})
 
-#: What `dev-test` is meant to run: the standard selection, minus the one case.
+#: The exact case plus every name in the marker family.
+POISON_RECOVERY_TESTS: frozenset[TestId] = frozenset(
+    {
+        (DEV_PACKAGE, POISONED_LOCK_TEST),
+        *(
+            (owner, name)
+            for owner, name in UNIVERSE
+            if POISON_RECOVERY_MARKER in name
+        ),
+    }
+)
+
+#: What `dev-test` is meant to run: the standard selection minus the family.
 intended_selection: frozenset[TestId] = frozenset(
-    set(UNIVERSE) - BENCH_TESTS - {(DEV_PACKAGE, POISONED_LOCK_TEST)}
+    set(UNIVERSE) - BENCH_TESTS - POISON_RECOVERY_TESTS
 )
 
 
@@ -76,7 +102,7 @@ def model_selection(expression: str) -> frozenset[TestId]:
     vacuously.
 
     >>> sorted(model_selection("not kind(bench) & package(chutoro-core) & not test(=hnsw::cpu::other::case)"))
-    [('chutoro-core', 'gw::collide::case'), ('chutoro-core', 'hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring')]
+    [('chutoro-core', 'gw::collide::case'), ('chutoro-core', 'hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring'), ('chutoro-core', 'hnsw::distance_cache::poison_tests::distance_cache_poison_recovery_case')]
 
     The collision is the point of keying on ``(package, name)``: one
     ``test(=...)`` predicate matches both registrations of `COLLIDING_TEST`,
@@ -261,7 +287,7 @@ def _package_selection(package: str) -> set[TestId]:
     traceback alone and this doctest can pin the message.
 
     >>> sorted(_package_selection(DEV_PACKAGE))
-    [('chutoro-core', 'bench::hnsw::throughput'), ('chutoro-core', 'gw::collide::case'), ('chutoro-core', 'hnsw::cpu::other::case'), ('chutoro-core', 'hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring')]
+    [('chutoro-core', 'bench::hnsw::throughput'), ('chutoro-core', 'gw::collide::case'), ('chutoro-core', 'hnsw::cpu::other::case'), ('chutoro-core', 'hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring'), ('chutoro-core', 'hnsw::distance_cache::poison_tests::distance_cache_poison_recovery_case')]
     >>> _package_selection("chutoro-providers-dense")
     Traceback (most recent call last):
     ...
@@ -273,12 +299,13 @@ def _package_selection(package: str) -> set[TestId]:
 
 
 def _test_name_selection(token: str, argument: str) -> set[TestId]:
-    """Return the tests a ``test(=name)`` predicate selects.
+    """Return the tests a ``test(...)`` predicate selects.
 
-    nextest 0.9.143 compares ``=`` against the whole registered test name,
-    module path included, so this is an exact match and not a suffix match.
+    nextest compares ``=name`` against the whole registered test name, module
+    path included, so that form is an exact match and not a suffix match.
     Conflating the two would make every test whose name ends in the same
-    segment identical.
+    segment identical. A bare argument is a substring match, which is how one
+    clause excludes the whole poison-recovery family.
 
     A name is not unique across packages: ``gw::collide::case`` is registered
     in two crates here, so this predicate returns both and only
@@ -288,10 +315,13 @@ def _test_name_selection(token: str, argument: str) -> set[TestId]:
     [('chutoro-core', 'hnsw::cpu::other::case')]
     >>> sorted(_test_name_selection("test(=gw::collide::case)", "=gw::collide::case"))
     [('chutoro-core', 'gw::collide::case'), ('other-crate', 'gw::collide::case')]
+    >>> sorted(_test_name_selection("test(poison_recovery)", "poison_recovery"))
+    [('chutoro-core', 'hnsw::distance_cache::poison_tests::distance_cache_poison_recovery_case'), ('other-crate', 'tracing::tests::recording_layer_poison_recovery_case')]
     """
-    assert argument.startswith("="), f"unsupported test predicate: {token!r}"
-    named = argument.removeprefix("=")
-    return {(owner, name) for owner, name in UNIVERSE if name == named}
+    if argument.startswith("="):
+        named = argument.removeprefix("=")
+        return {(owner, name) for owner, name in UNIVERSE if name == named}
+    return {(owner, name) for owner, name in UNIVERSE if argument in name}
 
 
 def _split_predicate(token: str) -> tuple[str, str]:
@@ -318,7 +348,7 @@ def selection_of(expression: str) -> frozenset[TestId]:
     error rather than as the intended set.
 
     >>> sorted(selection_of("not kind(bench) & not (package(chutoro-core) & test(=hnsw::cpu::other::case))"))
-    [('chutoro-core', 'gw::collide::case'), ('chutoro-core', 'hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring'), ('other-crate', 'gw::collide::case'), ('other-crate', 'other-crate::test::case')]
+    [('chutoro-core', 'gw::collide::case'), ('chutoro-core', 'hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring'), ('chutoro-core', 'hnsw::distance_cache::poison_tests::distance_cache_poison_recovery_case'), ('other-crate', 'gw::collide::case'), ('other-crate', 'other-crate::test::case'), ('other-crate', 'tracing::tests::recording_layer_poison_recovery_case')]
     """
     return model_selection(expression) | _unknown_tests(expression)
 

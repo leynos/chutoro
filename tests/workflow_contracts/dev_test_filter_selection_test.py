@@ -20,6 +20,7 @@ import json
 import subprocess
 from typing import Any
 
+from dev_fast_expression_model import POISON_RECOVERY_MARKER
 from dev_fast_make_support import REPO_ROOT, _make_output, _nextest_filter_expression
 from dev_fast_routing_test import POISONED_LOCK_TEST
 
@@ -83,11 +84,12 @@ def _cases(report: dict[str, Any]) -> dict[tuple[str, str], tuple[str, bool, str
 
 
 def test_development_filter_selects_exactly_the_intended_cases() -> None:
-    """Nextest must select the suite minus benchmarks and the poisoned-lock case.
+    """Nextest must select the suite minus benchmarks and the poison family.
 
     The baseline is unfiltered so the exclusions cannot pass because the cases
-    were absent: a renamed regression or a removed benchmark fails the
-    precondition assertions instead of silently satisfying the exclusion.
+    were absent: a renamed regression, a removed benchmark, or a marker that
+    matches nothing fails the precondition assertions instead of silently
+    satisfying the exclusion.
     """
     output = _make_output("dev-test", overrides=("DEV_FAST_HOST_OS=Linux",))
     expression = _nextest_filter_expression(output)
@@ -125,6 +127,19 @@ def test_development_filter_selects_exactly_the_intended_cases() -> None:
         f"got {poisoned_status!r}"
     )
 
+    marker_cases = {
+        key for key in baseline if POISON_RECOVERY_MARKER in key[1]
+    }
+    assert marker_cases, (
+        "the baseline must contain the poison-recovery regressions; without "
+        "them the marker clause excludes nothing"
+    )
+    for key in marker_cases:
+        status = selected.get(key, ("", False, "absent"))[2]
+        assert status == "mismatch", (
+            f"the development filter must reject {key!r}, got {status!r}"
+        )
+
     benchmarks = {key for key, (kind, _, _) in baseline.items() if kind == "bench"}
     assert benchmarks, "the baseline must contain benchmark cases"
     assert not benchmarks & set(selected), (
@@ -137,6 +152,6 @@ def test_development_filter_selects_exactly_the_intended_cases() -> None:
         for key, (kind, ignored, _) in baseline.items()
         if kind != "bench" and not ignored
     }
-    assert matched == runnable - {poisoned_key}, (
+    assert matched == runnable - {poisoned_key} - marker_cases, (
         "the development route must select every other runnable case"
     )
