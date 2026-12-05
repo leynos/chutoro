@@ -51,10 +51,14 @@ def write_fake_df(command: Path, readings: Path) -> None:
 
     The sampler parses the capacity, used and available columns, so the
     stand-in emits the header and one filesystem line that ``df -Pk`` would
-    produce.
+    produce. It also records its arguments, so a contract can prove the
+    sampler asked about the workspace volume rather than whatever directory
+    the step happened to start in.
     """
+    arguments = f"{readings}.args"
     command.write_text(
         "#!/usr/bin/env bash\n"
+        f"printf '%s\\n' \"$*\" > {shlex.quote(arguments)}\n"
         "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
         f"cat {shlex.quote(str(readings))}\n",
         encoding="utf-8",
@@ -74,6 +78,7 @@ def sampler_environment(tmp_path: Path) -> dict[str, str]:
             "SAMPLER_STOP_TIMEOUT_SECONDS": "3",
             "GITHUB_JOB": "contract-job",
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+            "GITHUB_WORKSPACE": str(tmp_path),
             "RUNNER_TEMP": str(tmp_path),
         }
     )

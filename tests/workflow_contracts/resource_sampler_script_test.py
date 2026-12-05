@@ -62,6 +62,17 @@ def test_peaks_and_percentage_match_controlled_readings(
     assert "| Minimum free disk | 117 MiB |" in summary
 
 
+def test_the_disk_reading_names_the_workspace_volume(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """The reading is the workspace volume, not the caller's directory."""
+    start_sampler()
+
+    arguments = (tmp_path / "df-readings.args").read_text(encoding="utf-8").strip()
+
+    assert arguments == f"-Pk {tmp_path}"
+
+
 def test_the_report_takes_a_final_reading(
     tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
 ) -> None:
@@ -289,6 +300,45 @@ def test_start_leaves_a_live_sampler_that_report_stops(tmp_path: Path) -> None:
 
     assert wait_until_gone(pid), "the report must stop the sampler it started"
     assert not pid_file.exists()
+
+
+def _process_start_ticks(pid: int) -> str:
+    """Return the start-time field from ``/proc/<pid>/stat``."""
+    stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    return stat[stat.rfind(") ") + 2 :].split()[19]
+
+
+def test_the_report_kills_a_sampler_that_ignores_term(tmp_path: Path) -> None:
+    """A sampler that ignores SIGTERM must not outlive the stop timeout."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "1"
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    (state / "peak-memory-kib").write_text("300000\n", encoding="utf-8")
+    (state / "peak-disk-used-kib").write_text("80000\n", encoding="utf-8")
+    (state / "disk-total-kib").write_text("200000\n", encoding="utf-8")
+    (state / "min-free-kib").write_text("120000\n", encoding="utf-8")
+    (state / "incomplete-samples").write_text("0\n", encoding="utf-8")
+    victim = subprocess.Popen(
+        ["bash", "-c", "trap '' TERM; while :; do sleep 1; done"]
+    )
+    try:
+        (state / "sampler.pid").write_text(f"{victim.pid}\n", encoding="utf-8")
+        (state / "sampler-start-ticks").write_text(
+            f"{_process_start_ticks(victim.pid)}\n", encoding="utf-8"
+        )
+
+        reported = run_action("report", environment)
+
+        assert reported.returncode == 0, reported.stderr
+        victim.wait(timeout=10)
+        assert victim.poll() is not None, "the ignored SIGTERM was never escalated"
+        assert "did not exit; killing" in reported.stderr
+    finally:
+        victim.kill()
+        victim.wait(timeout=10)
 
 
 def test_the_report_leaves_an_unrelated_process_alone(tmp_path: Path) -> None:
