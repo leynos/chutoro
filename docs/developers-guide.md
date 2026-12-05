@@ -1197,13 +1197,15 @@ arbitrary values for the latter). Add a new `cfg` name to the root `check-cfg`
 list when introducing a supported build mode so local Rustc diagnostics and the
 commit gates agree.
 
-Whitaker filesystem exceptions are boundary-specific entries in `dylint.toml`,
-not crate-wide opt-outs. The current exceptions cover the CLI's ambient input
-boundary, CLI file-backed test fixtures, the dense provider's parquet-path
-adapter, benchmark report writers and Linux `/proc` sampling, MNIST cache
-staging, and the separately compiled CI gate binaries. Keep the rest of each
-workspace crate under `no_std_fs_operations` enforcement and add an explanatory
-comment whenever a new boundary is unavoidable.
+Whitaker filesystem exceptions are boundary-specific entries in `dylint.toml`.
+The `excluded_paths` entries stay module-scoped: they cover the CLI's ambient
+input boundary, CLI file-backed test fixtures, the dense provider's
+parquet-path adapter, benchmark report writers, Linux `/proc` sampling, MNIST
+cache staging, and the Kani suite manifest reader. The `excluded_crates`
+entries name the separately compiled CI gate binaries and their integration
+test crates as whole crates. Keep every other workspace crate under
+`no_std_fs_operations` enforcement and add an explanatory comment whenever a
+new boundary is unavoidable.
 
 A capability root is not a filesystem exception. When `cap-std` lacks an
 operation, borrow the descriptor it already owns (`AsFd`) rather than
@@ -1390,11 +1392,13 @@ carries two exclusion lists:
 
 - `excluded_paths` names individual boundary modules: the CLI's ambient
   input boundary, the CLI's file-backed test fixtures, the dense provider's
-  parquet-path adapter, benchmark report writers, Linux `/proc` sampling, and
-  MNIST cache staging.
-- `excluded_crates` excludes the separately compiled CI gate binaries and
-  their integration test crates outright, because they read workflow-provided
-  ambient runner paths by design.
+  parquet-path adapter, benchmark report writers, Linux `/proc` sampling, MNIST
+  cache staging, and the Kani suite manifest reader.
+- `excluded_crates` excludes the separately compiled CI gate binaries, which
+  read gate input files and stream a delegated process's output from
+  workflow-provided ambient runner paths, and their integration test crates,
+  which stage gate input files in ambient temporary directories and spawn the
+  binaries against them.
 
 Every exclusion is annotated with a rationale comment explaining why the
 boundary is ambient. Keep every other workspace crate under
