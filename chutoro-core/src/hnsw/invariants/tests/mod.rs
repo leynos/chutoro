@@ -305,4 +305,5 @@ fn collect_all_reports_multiple_violations(
 }
 
 mod collection;
+mod poison_recovery;
 use collection::assert_collects_unreachable_nodes;

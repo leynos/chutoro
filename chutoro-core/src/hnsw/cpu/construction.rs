@@ -2,7 +2,7 @@
 
 use std::sync::{
     Arc, Mutex, RwLock,
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 
 use rand::{SeedableRng, rngs::SmallRng};
@@ -233,6 +233,7 @@ impl CpuHnsw {
             insert_mutex: Mutex::new(()),
             next_sequence: AtomicU64::new(0),
             len: AtomicUsize::new(0),
+            graph_poison_reported: AtomicBool::new(false),
             params,
         })
     }
