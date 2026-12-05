@@ -159,7 +159,7 @@ def read_workflow_document(path: Path) -> object:
 
 
 def all_workflow_documents(
-    directory: Path = WORKFLOW_DIR,
+    directory: Path | None = None,
 ) -> dict[str, dict[str, typ.Any]]:
     r"""Return every workflow document in a directory, keyed by file name.
 
@@ -173,7 +173,8 @@ def all_workflow_documents(
     Parameters
     ----------
     directory : pathlib.Path, optional
-        The directory to read. Defaults to :data:`WORKFLOW_DIR`.
+        The directory to read. Defaults to :data:`WORKFLOW_DIR` at call
+        time.
 
     Returns
     -------
@@ -190,8 +191,8 @@ def all_workflow_documents(
     --------
     >>> with _temporary_workflow_directory(
     ...     {"ci.yml": "jobs: {}\n", "release.yaml": "jobs: {}\n"}
-    ... ) as root:
-    ...     sorted(all_workflow_documents(root))
+    ... ):
+    ...     sorted(all_workflow_documents())
     ['ci.yml', 'release.yaml']
     >>> with _temporary_workflow_directory({}) as root:
     ...     try:
@@ -203,12 +204,15 @@ def all_workflow_documents(
     # `Path.glob` yields nothing for a missing path and for a path that
     # is not a directory, so without this guard the reading would return
     # an empty mapping and every contract above it would pass having
-    # read no workflow at all.
-    if not directory.is_dir():
-        message = f"{directory} is not a directory, so no workflow was read"
+    # read no workflow at all. Resolve the default here rather than in
+    # the signature, so redirecting WORKFLOW_DIR also redirects a call
+    # that passes no directory.
+    target = WORKFLOW_DIR if directory is None else directory
+    if not target.is_dir():
+        message = f"{target} is not a directory, so no workflow was read"
         raise WorkflowReadError(message)
     paths = sorted(
-        path for suffix in WORKFLOW_SUFFIXES for path in directory.glob(suffix)
+        path for suffix in WORKFLOW_SUFFIXES for path in target.glob(suffix)
     )
     documents: dict[str, dict[str, typ.Any]] = {}
     for path in paths:
