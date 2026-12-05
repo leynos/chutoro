@@ -1392,8 +1392,9 @@ $ make test
 Acceptance is behavioural, not structural.
 
 **Integrity.** The parsing half is already delivered on `main` by #439 and must
-keep passing: `Checksum::parse("sha256:" + 64 hex chars)` returns a checksum
-whose `Display` reproduces the input. A 63-character digest, a non-hex
+keep passing: `Checksum::parse("sha256:" + 64 hex chars)` accepts either
+hexadecimal case, and `Display` emits the canonical lowercase `sha256:<hex>`
+form, which parses back to an equal value. A 63-character digest, a non-hex
 character, an unknown algorithm prefix, and a bare digest with no prefix each
 return `RecipeError::Integrity` carrying the matching `IntegrityFailure`
 variant. Stage A adds `verify_file`: the same bytes, streamed in one pass or
