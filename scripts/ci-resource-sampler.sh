@@ -66,9 +66,13 @@ total_memory_kib() {
 
 # One filesystem line, in KiB: capacity, used and available. All three are
 # kept because peak use against capacity is the percentage a resize decision
-# reads, while available is the low-water mark a full-disk failure shows.
+# reads, while available is the low-water mark a full-disk failure shows. Name
+# GITHUB_WORKSPACE rather than `.` so the reading is the workspace volume even
+# if a caller invokes the script from another directory; the workflow's steps
+# happen to start in the workspace, which is what hid the ambiguity.
 disk_reading() {
-  "${DF_COMMAND}" -Pk . | awk 'NR == 2 { print $2, $3, $4 }'
+  "${DF_COMMAND}" -Pk "${GITHUB_WORKSPACE:-.}" |
+    awk 'NR == 2 { print $2, $3, $4 }'
 }
 
 # Write through a temporary file and rename, so a reader sees either the old
