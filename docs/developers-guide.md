@@ -2987,13 +2987,16 @@ gates configuration, and every pull-request lane that ran `cs-coverage check`
 failed with `received project-config isn't valid` until the check was removed.
 
 What a pull request keeps is the measurement. `build-test` calls
-`generate-coverage` with `with-ratchet: true`, comparing against the baseline
-`coverage-main.yml` wrote, so an author still learns whether changed lines are
-covered. It also passes `publish-artefact: 'false'`. That input is the only
-part of the boundary visible in the workflow file: the action archives the
-report under a step inside itself, which no scan of this file's steps can see,
-so a caller that reaches the action without the opt-out has published the
-report whether or not the workflow declares an artefact step.
+`generate-coverage` with `with-ratchet: true`, comparing the workspace coverage
+percentage against the baseline `coverage-main.yml` wrote, so an author still
+learns whether aggregate coverage has fallen. A cache restore that yields no
+baseline compares against 0% and cannot show a fall;
+[ADR 0013](adrs/adr-0013-codescene-coverage-gate-boundary.md) records the
+restore evidence to check. It also passes `publish-artefact: 'false'`. That
+input is the only part of the boundary visible in the workflow file: the action
+archives the report under a step inside itself, which no scan of this file's
+steps can see, so a caller that reaches the action without the opt-out has
+published the report whether or not the workflow declares an artefact step.
 
 `make test-workflow-contracts` holds all of this by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
@@ -3091,6 +3094,66 @@ The pull-request lane also checks out shallow. Full history was fetched for
 `cs-coverage check`, which diffed against the merge base; the ratchet reads no
 history, and a contract refuses a deeper `fetch-depth` on `build-test` until a
 step that uses the merge base argues for it.
+
+### Restoring the hosted coverage gates
+
+The CodeScene coverage gates are configured in the CodeScene UI, not in this
+repository. `.codescene/code-health-rules.json` configures Code Health rule
+overrides, not coverage gates, and the public REST API exposes no write
+endpoint for coverage-gate settings. Project 71838 returns a zero-length
+project-config document:
+
+```sh
+curl -fsS -H "Authorization: Bearer ${CS_ACCESS_TOKEN}" \
+  https://api.codescene.io/v2/code-coverage/projects/71838/config
+```
+
+`cs-coverage check` treats that document as invalid:
+
+```plaintext
+HTTP call succeeded, but the received project-config isn't valid. Lacks the
+gates configuration.
+```
+
+Recover the approved gate policy and thresholds from the project owner or an
+authoritative prior configuration; do not invent a gate, a threshold, or an
+enabled state when the policy is unavailable, and record the gap for the owner
+instead. An owner restores the gates by opening the project's **Configuration >
+Coverage Gates** page, choosing a project-specific override, applying the
+recovered policy (the gates it enables and their thresholds), and saving.
+CodeScene's default enables New and Changed Code, but the recovered policy is
+the authority when it differs. Saving a project-specific override materializes
+the `gates` array that the CLI requires. Selecting the organization defaults
+may leave the project's own document empty; because project 71838 currently
+returns an empty document, the owner should rerun the diagnostic request after
+saving and confirm that the response includes a `gates` array.
+
+After saving, run a supported coverage check in an authorized environment with
+the recovered policy and a coverage report. Use a full-history checkout with
+the target branch fetched; a CI checkout uses `fetch-depth: 0` and fetches the
+target branch, for example `git fetch origin main:refs/remotes/origin/main`.
+Outside a pull-request context, the New and Changed Code gate treats the last
+commit as the changed code, so a build-context verdict covers only that commit.
+The merge-base comparison applies only in a pull-request context, which CV-005
+does not permit here.
+
+```sh
+CS_PROJECT_URL=https://api.codescene.io/v2/projects/71838 \
+  cs-coverage check --coverage-files /path/to/lcov.info
+```
+
+Both commands read `CS_ACCESS_TOKEN` from the environment. Record the actual
+pass or threshold-failure verdict. A `gates` array whose entries are all
+`enabled: false` satisfies the CLI's shape check but enables no gate, so it
+cannot produce a verdict; a `gates` array alone does not establish one either.
+Keep this check outside the pull-request workflow; it is an operator
+verification, not a substitute for CV-005.
+
+The repair affects CodeScene's own reporting and any hosted coverage check. It
+does not restore a required check in this repository: the live ruleset requires
+`build-test` and `verus-proofs`, and `build-test` measures coverage with the
+local ratchet. The boundary is recorded in
+[ADR 0013](adrs/adr-0013-codescene-coverage-gate-boundary.md).
 
 ## Kani CI policy
 
