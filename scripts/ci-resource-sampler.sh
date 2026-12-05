@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 #
-# Sample peak memory use and minimum free disk while a CI job runs.
+# Sample peak memory and disk use, and the minimum free disk, during a CI job.
 #
-# Right-sizing a runner needs two numbers the job does not otherwise report:
-# how much memory it actually used at its peak, and how close it came to
+# Right-sizing a runner needs figures the job does not otherwise report: how
+# much memory and disk it actually used at its peak, and how close it came to
 # filling the volume. Both belong to the shape, not to the workload: Cargo
 # scales parallelism with the processor count, so a peak measured on one shape
 # does not transfer to another. Sample on the shape you intend to use.
@@ -31,6 +31,8 @@ set -euo pipefail
 STATE_ROOT="${SAMPLER_STATE_ROOT:-${RUNNER_TEMP:-/tmp}/ci-resource-sampler}"
 JOB_STATE_DIR="${STATE_ROOT}/${GITHUB_JOB:-local}"
 PEAK_FILE="${JOB_STATE_DIR}/peak-memory-kib"
+PEAK_DISK_FILE="${JOB_STATE_DIR}/peak-disk-used-kib"
+DISK_TOTAL_FILE="${JOB_STATE_DIR}/disk-total-kib"
 FREE_FILE="${JOB_STATE_DIR}/min-free-kib"
 PID_FILE="${JOB_STATE_DIR}/sampler.pid"
 LOG_FILE="${JOB_STATE_DIR}/sampler.log"
@@ -62,8 +64,11 @@ total_memory_kib() {
     "${MEMINFO}"
 }
 
-free_disk_kib() {
-  "${DF_COMMAND}" -Pk . | awk 'NR == 2 { print $4 }'
+# One filesystem line, in KiB: capacity, used and available. All three are
+# kept because peak use against capacity is the percentage a resize decision
+# reads, while available is the low-water mark a full-disk failure shows.
+disk_reading() {
+  "${DF_COMMAND}" -Pk . | awk 'NR == 2 { print $2, $3, $4 }'
 }
 
 # Write through a temporary file and rename, so a reader sees either the old
@@ -90,16 +95,27 @@ read_number() {
 }
 
 sample_once() {
-  local used free previous
+  local used disk total used_disk free previous
   used="$(used_memory_kib 2>/dev/null || true)"
-  free="$(free_disk_kib 2>/dev/null || true)"
-  if [[ ! "${used}" =~ ^[0-9]+$ || ! "${free}" =~ ^[0-9]+$ ]]; then
+  disk="$(disk_reading 2>/dev/null || true)"
+  read -r total used_disk free <<<"${disk}"
+  if [[ ! "${used}" =~ ^[0-9]+$ ||
+    ! "${total}" =~ ^[0-9]+$ ||
+    ! "${used_disk}" =~ ^[0-9]+$ ||
+    ! "${free}" =~ ^[0-9]+$ ]]; then
     return 1
   fi
   previous="$(read_number "${PEAK_FILE}" 0)"
   if ((used > previous)); then
     write_atomic "${PEAK_FILE}" "${used}"
   fi
+  previous="$(read_number "${PEAK_DISK_FILE}" 0)"
+  if ((used_disk > previous)); then
+    write_atomic "${PEAK_DISK_FILE}" "${used_disk}"
+  fi
+  # Capacity identifies what the peak is a percentage of, so the latest
+  # reading replaces the previous one.
+  write_atomic "${DISK_TOTAL_FILE}" "${total}"
   previous="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
   if ((free < previous)); then
     write_atomic "${FREE_FILE}" "${free}"
@@ -137,6 +153,8 @@ start_sampler() {
   stop_sampler
   mkdir -p "${JOB_STATE_DIR}"
   printf '0\n' > "${PEAK_FILE}"
+  printf '0\n' > "${PEAK_DISK_FILE}"
+  printf '0\n' > "${DISK_TOTAL_FILE}"
   printf '%s\n' "${FREE_DISK_SEED_KIB}" > "${FREE_FILE}"
   # Take the first reading in the foreground. A job that finishes inside one
   # interval then still reports a real figure rather than the seed values.
@@ -185,7 +203,9 @@ stop_sampler() {
 }
 
 report_sampler() {
-  local peak_kib free_kib total_kib peak_mib free_mib total_mib memory_value
+  local peak_kib peak_disk_kib disk_total_kib free_kib total_kib
+  local peak_mib peak_disk_mib disk_total_mib free_mib total_mib
+  local memory_value disk_value
   stop_sampler
   if [[ ! -f "${PEAK_FILE}" || ! -f "${FREE_FILE}" ]]; then
     printf 'resource sampler: no samples recorded\n'
@@ -196,12 +216,16 @@ report_sampler() {
   # by this point, so this cannot race.
   sample_once || printf 'resource sampler: the final sample failed\n' >&2
   peak_kib="$(read_number "${PEAK_FILE}" 0)"
+  peak_disk_kib="$(read_number "${PEAK_DISK_FILE}" 0)"
+  disk_total_kib="$(read_number "${DISK_TOTAL_FILE}" 0)"
   free_kib="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
   if ((peak_kib == 0 && free_kib == FREE_DISK_SEED_KIB)); then
     printf 'resource sampler: no samples recorded\n'
     return 0
   fi
   peak_mib="$((peak_kib / 1024))"
+  peak_disk_mib="$((peak_disk_kib / 1024))"
+  disk_total_mib="$((disk_total_kib / 1024))"
   free_mib="$((free_kib / 1024))"
   total_kib="$(total_memory_kib 2>/dev/null || true)"
   if [[ "${total_kib}" =~ ^[0-9]+$ ]] && ((total_kib > 0)); then
@@ -211,13 +235,22 @@ report_sampler() {
   else
     memory_value="$(printf '%s MiB (total unavailable)' "${peak_mib}")"
   fi
+  if ((disk_total_kib > 0)); then
+    disk_value="$(printf '%s MiB of %s MiB (%s%%)' \
+      "${peak_disk_mib}" "${disk_total_mib}" \
+      "$((peak_disk_kib * 100 / disk_total_kib))")"
+  else
+    disk_value="$(printf '%s MiB (capacity unavailable)' "${peak_disk_mib}")"
+  fi
   printf 'resource sampler: peak memory used %s\n' "${memory_value}"
+  printf 'resource sampler: peak disk used %s\n' "${disk_value}"
   printf 'resource sampler: minimum free disk %s MiB\n' "${free_mib}"
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     {
       printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
       printf '| Measure | Value |\n| --- | --- |\n'
       printf '| Peak memory used | %s |\n' "${memory_value}"
+      printf '| Peak disk used | %s |\n' "${disk_value}"
       printf '| Minimum free disk | %s MiB |\n' "${free_mib}"
     } >>"${GITHUB_STEP_SUMMARY}" ||
       printf 'resource sampler: could not write the job summary\n' >&2

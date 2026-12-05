@@ -420,9 +420,15 @@ shows no figure there.
 started immediately after the checkout and reported last, under `if: always()`.
 Every fifteen seconds it records memory in use, which is `MemTotal` minus
 `MemAvailable` rather than total minus free because page cache is reclaimable,
-and the free space on the workspace volume. At the end it prints the peak
-memory used with its share of `MemTotal`, and the lowest free-disk mark, to the
-log and the job summary.
+and the capacity, used space and free space of the workspace volume. At the end
+it prints peak memory used with its share of `MemTotal`, peak disk used with
+its share of capacity, and the lowest free-disk mark, to the log and the job
+summary.
+
+The script belongs to those two workflows. A job may call it only when its
+shape is a sizing decision, and the benchmark jobs must not; the contract in
+`tests/workflow_contracts/resource_sampler_test.py` holds the permitted call
+sites. A new caller adds the start and report steps and updates that contract.
 
 The peaks are what a right-sizing decision rests on. A job on the critical path
 may move to a smaller shape only if the larger shape is within 1.5 times its

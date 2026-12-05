@@ -277,11 +277,13 @@ def test_peaks_and_percentage_match_controlled_readings(tmp_path: Path) -> None:
     reported = _run("report", environment)
     assert reported.returncode == 0, reported.stderr
     assert "peak memory used 292 MiB of 976 MiB (30%)" in reported.stdout
+    assert "peak disk used 78 MiB of 195 MiB (40%)" in reported.stdout
     assert "minimum free disk 117 MiB" in reported.stdout
 
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "### Resource sampler (contract-job)" in summary
     assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
+    assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
     assert "| Minimum free disk | 117 MiB |" in summary
 
 
@@ -324,6 +326,7 @@ def test_the_background_loop_records_intermediate_extrema(tmp_path: Path) -> Non
 
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "| Peak memory used | 390 MiB of 976 MiB (40%) |" in summary
+    assert "| Peak disk used | 107 MiB of 195 MiB (55%) |" in summary
     assert "| Minimum free disk | 87 MiB |" in summary
 
 
@@ -338,6 +341,44 @@ def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:
     assert not (tmp_path / "summary.md").exists(), (
         "a report with no samples must not claim a measurement"
     )
+
+
+def test_a_malformed_disk_reading_keeps_the_stored_peak(tmp_path: Path) -> None:
+    """An unreadable df must not discard the measurement already taken."""
+    environment = _prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    started = _run("start", environment)
+    assert started.returncode == 0, started.stderr
+    (tmp_path / "df-readings").write_text("", encoding="utf-8")
+
+    reported = _run("report", environment)
+
+    assert reported.returncode == 0, reported.stderr
+    assert "the final sample failed" in reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
+    assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
+
+
+def test_a_malformed_memory_reading_does_not_fail_the_step(
+    tmp_path: Path,
+) -> None:
+    """A kernel without MemAvailable reports what it knows and stops there."""
+    environment = _prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    started = _run("start", environment)
+    assert started.returncode == 0, started.stderr
+    (tmp_path / "meminfo").write_text("MemTotal: 1000000 kB\n", encoding="utf-8")
+
+    reported = _run("report", environment)
+
+    assert reported.returncode == 0, reported.stderr
+    assert "the final sample failed" in reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
+    assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
 
 
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
