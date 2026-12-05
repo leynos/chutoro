@@ -285,8 +285,10 @@ def load_workflow(name: str) -> dict[str, typ.Any]:
     Parameters
     ----------
     name : str
-        The workflow file name, such as ``"ci.yml"``. A path is not
-        accepted; the directory is fixed by :data:`WORKFLOW_DIR`.
+        The workflow file name, such as ``"ci.yml"``. Callers are
+        expected to pass a bare file name under :data:`WORKFLOW_DIR`;
+        an absolute path replaces that directory, because the lookup
+        joins with ``/``.
 
     Returns
     -------
