@@ -34,6 +34,32 @@ fn caches_and_reuses_distances() {
 }
 
 #[rstest]
+fn repeated_hits_keep_the_entry_cached() {
+    let cache = cache_with_capacity(4).expect("capacity must be non-zero");
+    let metric = MetricDescriptor::new("repeated-hits");
+
+    let LookupOutcome::Miss(miss) = cache.begin_lookup(&metric, 0, 1) else {
+        panic!("initial cache lookup must miss");
+    };
+    cache
+        .complete_miss(miss, 0.5)
+        .expect("completing miss must succeed");
+
+    // The second hit is the regression: the touch performed by the first hit
+    // must not remove the entry from the value map. `LruCache::push` reports a
+    // replaced pair for an update as well as for an eviction, and treating
+    // every report as an eviction made each cached entry one-shot.
+    for lookup in 1..=2 {
+        match cache.begin_lookup(&metric, 0, 1) {
+            LookupOutcome::Hit(value) => assert!(value.total_cmp(&0.5).is_eq()),
+            LookupOutcome::Miss(_) => {
+                panic!("hit number {lookup} must find the entry the first hit kept")
+            }
+        }
+    }
+}
+
+#[rstest]
 fn lru_eviction_discards_oldest_entry() {
     let cache = cache_with_capacity(2).expect("capacity must be non-zero");
     let metric = MetricDescriptor::new("lru");
