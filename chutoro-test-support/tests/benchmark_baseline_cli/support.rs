@@ -57,9 +57,16 @@ impl Sandbox {
             path.join("benchmark.json"),
             format!(r#"{{"full_id":"{directory}","directory_name":"{directory}"}}"#),
         )?;
-        for file in ["estimates.json", "sample.json"] {
-            fs::write(path.join(file), "{}")?;
-        }
+        fs::write(
+            path.join("estimates.json"),
+            "{\"mean\":{\"confidence_interval\":{\"confidence_level\":0.95,\
+             \"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\
+             \"standard_error\":0.0}}",
+        )?;
+        fs::write(
+            path.join("sample.json"),
+            "{\"sampling_mode\":\"Linear\",\"iters\":[1],\"times\":[1.0]}",
+        )?;
         Ok(())
     }
 

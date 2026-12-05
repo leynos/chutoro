@@ -9,7 +9,7 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use mockable::DefaultEnv;
+use mockable::{DefaultEnv, Env};
 
 use super::args::{InventoryArgs, StageArgs};
 use super::compatibility::{Compatibility, check};
@@ -31,8 +31,10 @@ pub const CURRENT_MANIFEST_FILE: &str = "current-manifest.json";
 pub const PREFLIGHT_FILE: &str = "preflight.json";
 
 mod classify;
+mod output;
 
 pub use classify::{run_classify, run_classify_with_env};
+pub use output::{emit_github_output, emit_github_output_with_env};
 
 /// Run `inventory` and write the manifest.
 ///
@@ -60,9 +62,21 @@ pub use classify::{run_classify, run_classify_with_env};
 /// assert_eq!(manifest.bench, "hnsw");
 /// ```
 pub fn run_inventory(args: &InventoryArgs) -> Result<BaselineManifest, BaselineError> {
-    let env = DefaultEnv;
-    let output_root = resolve_workspace_output_root(&args.workspace, &args.bench, &env)?;
-    let environment: BTreeMap<String, String> = collect_bench_environment(&env);
+    run_inventory_with_env(args, &DefaultEnv)
+}
+
+/// Run `inventory` against an explicit environment and write the manifest.
+///
+/// # Errors
+///
+/// Returns an error when the output root cannot be resolved, tool versions
+/// cannot be recorded, or the manifest cannot be written.
+pub fn run_inventory_with_env(
+    args: &InventoryArgs,
+    env: &dyn Env,
+) -> Result<BaselineManifest, BaselineError> {
+    let output_root = resolve_workspace_output_root(&args.workspace, &args.bench, env)?;
+    let environment: BTreeMap<String, String> = collect_bench_environment(env);
     let manifest = inventory(
         &super::manifest::InventoryRequest {
             workspace: &args.workspace,
@@ -74,7 +88,7 @@ pub fn run_inventory(args: &InventoryArgs) -> Result<BaselineManifest, BaselineE
             bench_arguments: &args.bench_arguments,
             environment: &environment,
         },
-        &env,
+        env,
     )?;
     write_manifest(&args.output, &manifest)?;
 
@@ -124,66 +138,90 @@ pub fn run_stage(args: &StageArgs) -> Result<PreflightReport, BaselineError> {
     let current =
         read_stage_manifest(&args.current_manifest, "current", &mut report, &report_path)?;
     report.current = Some(ManifestSummary::from_manifest(&current));
-    check_requested_bench(&reference, &current, &args.bench)
-        .map_err(|error| record_stage_failure(&mut report, &report_path, "compatibility", error))?;
 
-    let compatibility = match check(&reference, &current) {
-        Ok(compatibility) => compatibility,
-        Err(error) => {
-            return Err(record_stage_failure(
-                &mut report,
-                &report_path,
-                "compatibility",
-                error,
-            ));
+    match stage_comparison(args, &reference, &current, &mut report) {
+        Ok(staged) => {
+            record_success(&mut report, &staged.compatibility, &staged.outcome);
+            report.write(&report_path)?;
+            Ok(report)
         }
-    };
-    // Publish what compatibility established before transferring, so a
-    // transfer or filter failure still records the comparable, new, and
-    // removed identifiers in the report. `outcome` stays incomplete until
-    // the transfer and filter succeed.
+        Err((stage, error)) => Err(record_stage_failure(
+            &mut report,
+            &report_path,
+            stage,
+            *error,
+        )),
+    }
+}
+
+/// A comparison that passed compatibility, transfer, and filter writing.
+struct StagedStage {
+    /// Compatibility findings, retained for the preflight report.
+    compatibility: Compatibility,
+    /// Staged identifiers and the filter selecting them.
+    outcome: StageOutcome,
+}
+
+/// Run the compatibility, transfer, and filter steps in order.
+///
+/// Compatibility findings are published as soon as compatibility succeeds, so
+/// a later failure still records the comparable, new, and removed identifiers.
+/// `outcome` stays incomplete until the transfer and filter succeed.
+fn stage_comparison(
+    args: &StageArgs,
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+    report: &mut PreflightReport,
+) -> Result<StagedStage, (&'static str, Box<BaselineError>)> {
+    let compatibility = stage_compatibility(reference, current, &args.bench)
+        .map_err(|error| ("compatibility", Box::new(error)))?;
     report.comparable.clone_from(&compatibility.comparable);
     report
         .new_unverified
         .clone_from(&compatibility.new_unverified);
     report.removed.clone_from(&compatibility.removed);
 
-    let outcome = match stage(&StageRequest {
+    let outcome = stage_transfer(reference, current, &compatibility)
+        .map_err(|error| ("stage", Box::new(error)))?;
+    // Write the filter before publishing a passing report: classification
+    // treats `Pass` as permission to use the comparison, so a filter that
+    // could not be written must not leave that permission behind.
+    write_stage_filter(args.filter_output.as_deref(), &outcome.filter)
+        .map_err(|error| ("stage", Box::new(error)))?;
+
+    Ok(StagedStage {
+        compatibility,
+        outcome,
+    })
+}
+
+/// Check the requested target and the two manifests' compatibility.
+fn stage_compatibility(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+    bench: &str,
+) -> Result<Compatibility, BaselineError> {
+    check_requested_bench(reference, current, bench)?;
+    check(reference, current)
+}
+
+/// Transfer the comparable reference baselines into the current tree.
+fn stage_transfer(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+    compatibility: &Compatibility,
+) -> Result<StageOutcome, BaselineError> {
+    stage(&StageRequest {
         reference_root: &reference.output_root,
         current_root: &current.output_root,
         reference_baseline: &reference.baseline,
         comparable: &compatibility.comparable,
-    }) {
-        Ok(outcome) => outcome,
-        Err(error) => {
-            return Err(record_stage_failure(
-                &mut report,
-                &report_path,
-                "stage",
-                error,
-            ));
-        }
-    };
+    })
+}
 
-    // Write the filter before publishing a passing report: classification
-    // treats `Pass` as permission to use the comparison, so a filter that
-    // could not be written must not leave that permission behind.
-    if let Some(error) = args
-        .filter_output
-        .as_deref()
-        .and_then(|path| write_filter(path, &outcome.filter).err())
-    {
-        return Err(record_stage_failure(
-            &mut report,
-            &report_path,
-            "stage",
-            error,
-        ));
-    }
-    record_success(&mut report, &compatibility, &outcome);
-    report.write(&report_path)?;
-
-    Ok(report)
+/// Write the emitted filter when the caller requested a filter file.
+fn write_stage_filter(path: Option<&Path>, filter: &str) -> Result<(), BaselineError> {
+    path.map_or(Ok(()), |target| write_filter(target, filter))
 }
 
 /// Reject manifests recorded for a different benchmark target.
@@ -312,7 +350,20 @@ pub fn workspace_output_root(
     workspace: &Path,
     bench: &str,
 ) -> Result<std::path::PathBuf, BaselineError> {
-    resolve_workspace_output_root(workspace, bench, &DefaultEnv)
+    workspace_output_root_with_env(workspace, bench, &DefaultEnv)
+}
+
+/// Resolve the output root for a workspace using an explicit environment.
+///
+/// # Errors
+///
+/// Returns an error when the root cannot be resolved.
+pub fn workspace_output_root_with_env(
+    workspace: &Path,
+    bench: &str,
+    env: &dyn Env,
+) -> Result<std::path::PathBuf, BaselineError> {
+    resolve_workspace_output_root(workspace, bench, env)
 }
 
 #[cfg(test)]

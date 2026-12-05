@@ -19,10 +19,10 @@ use chutoro_test_support::ci::benchmark_baseline::compatibility;
 use chutoro_test_support::ci::benchmark_baseline::preflight::PreflightReport;
 use chutoro_test_support::ci::benchmark_baseline::runner::{PREFLIGHT_FILE, run_stage};
 use chutoro_test_support::ci::benchmark_baseline::transfer::{StageRequest, stage};
-use chutoro_test_support::ci::benchmark_baseline::{CaseClass, Outcome};
+use chutoro_test_support::ci::benchmark_baseline::{BaselineVerdict, CaseClass, Outcome};
 use support::{
-    classify, compare_baseline, inventory_tree, measure_pair, save_baseline, stage_reference,
-    temporary_root, write_manifests,
+    classify, compare_baseline, inventory_tree, measure_pair, save_baseline,
+    save_baseline_with_extra, stage_reference, temporary_root, write_manifests,
 };
 
 /// Threshold the fixture tests apply.
@@ -224,4 +224,53 @@ fn stage_transfer_is_exercised_directly_for_nested_identifiers() {
     for staged in &outcome.staged {
         assert!(staged.destination.join("sample.json").is_file());
     }
+}
+
+#[test]
+fn a_small_real_slowdown_fails_through_the_cli() {
+    let root = temporary_root().expect("temporary root must be created");
+    let evidence = root.path().join("evidence");
+    fs::create_dir_all(&evidence).expect("evidence directory must be created");
+    let reference_home = root.path().join("reference-criterion");
+    let current_home = root.path().join("current-criterion");
+    save_baseline(&reference_home, "ci-reference", 1).expect("reference must be saved");
+    // A 25% larger workload is a small slowdown that still clears the
+    // production 0.05 threshold after a real Criterion measurement.
+    save_baseline_with_extra(&current_home, "ci-current", 1, 500).expect("current must be saved");
+    let reference = inventory_tree(&reference_home, "ci-reference", "reference-revision")
+        .expect("reference must be inventoried");
+    let current = inventory_tree(&current_home, "ci-current", "current-revision")
+        .expect("current must be inventoried");
+    let (reference_path, current_path) =
+        write_manifests(&evidence, &reference, &current).expect("manifests must be written");
+    let filter = stage_reference(&evidence, &reference_path, &current_path)
+        .expect("a filter must be emitted");
+    compare_baseline(&current_home, &filter, 1).expect("the comparison must run");
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_benchmark_baseline"))
+        .arg("classify")
+        .arg("--bench")
+        .arg("baseline")
+        .arg("--preflight")
+        .arg(evidence.join(PREFLIGHT_FILE))
+        .arg("--verdict")
+        .arg(evidence.join("verdict.json"))
+        .arg("--threshold")
+        .arg("0.05")
+        .env_remove("GITHUB_OUTPUT")
+        .env_remove("GITHUB_STEP_SUMMARY")
+        .output()
+        .expect("the classify helper must run");
+
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr),
+    );
+    let verdict = BaselineVerdict::read(&evidence.join("verdict.json"))
+        .expect("the helper must write a verdict");
+    assert_eq!(verdict.outcome, Outcome::Regression);
+    assert_ne!(verdict.regressed_ids(), [] as [&str; 0]);
 }

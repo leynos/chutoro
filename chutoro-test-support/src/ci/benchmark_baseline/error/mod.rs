@@ -167,6 +167,18 @@ pub enum BaselineError {
         /// Remedy for the maintainer.
         remedy: &'static str,
     },
+    /// A measurement file is present but not valid Criterion data.
+    #[error("benchmark id {id} has malformed measurement file {path}: {message}; {remedy}")]
+    MalformedMeasurement {
+        /// Benchmark identifier.
+        id: String,
+        /// Path of the malformed file.
+        path: PathBuf,
+        /// What is wrong with the file.
+        message: String,
+        /// Remedy for the maintainer.
+        remedy: &'static str,
+    },
     /// A required file was absent.
     #[error("benchmark id {id} is missing required file {path}; {remedy}")]
     MissingRequiredFile {

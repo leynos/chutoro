@@ -110,6 +110,16 @@ pub fn child_failure(arguments: &[&str], output: &Output) -> String {
 
 /// Run the fixture bench with the supplied Criterion arguments.
 pub fn run_fixture(criterion_home: &Path, slowdown: u64, arguments: &[&str]) -> TestResult<Output> {
+    run_fixture_with_extra(criterion_home, slowdown, 0, arguments)
+}
+
+/// Run the fixture bench with extra work units and the supplied arguments.
+pub fn run_fixture_with_extra(
+    criterion_home: &Path,
+    slowdown: u64,
+    extra_units: u64,
+    arguments: &[&str],
+) -> TestResult<Output> {
     let output = Command::new(env!("CARGO"))
         .args(["bench", "--offline", "--locked", "--manifest-path"])
         .arg(fixture_directory().join("Cargo.toml"))
@@ -121,6 +131,7 @@ pub fn run_fixture(criterion_home: &Path, slowdown: u64, arguments: &[&str]) -> 
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env("CRITERION_HOME", criterion_home)
         .env("CHUTORO_FIXTURE_SLOWDOWN", slowdown.to_string())
+        .env("CHUTORO_FIXTURE_EXTRA_UNITS", extra_units.to_string())
         .output()?;
     if !output.status.success() {
         return Err(child_failure(arguments, &output).into());
@@ -131,9 +142,20 @@ pub fn run_fixture(criterion_home: &Path, slowdown: u64, arguments: &[&str]) -> 
 
 /// Run the fixture bench, saving `baseline` into `criterion_home`.
 pub fn save_baseline(criterion_home: &Path, baseline: &str, slowdown: u64) -> TestResult<()> {
-    run_fixture(
+    save_baseline_with_extra(criterion_home, baseline, slowdown, 0)
+}
+
+/// Save a baseline with extra work units added to every iteration.
+pub fn save_baseline_with_extra(
+    criterion_home: &Path,
+    baseline: &str,
+    slowdown: u64,
+    extra_units: u64,
+) -> TestResult<()> {
+    run_fixture_with_extra(
         criterion_home,
         slowdown,
+        extra_units,
         &["--save-baseline", baseline, "--noplot", "--color", "never"],
     )?;
     Ok(())

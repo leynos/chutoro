@@ -150,6 +150,37 @@ fn current_only_identifiers_are_new_unverified() {
     assert_eq!(compatibility.new_unverified, vec!["fixture/beta"]);
 }
 
+#[rstest]
+#[case::current_only(false)]
+#[case::reference_only(true)]
+fn one_sided_identifiers_must_still_have_complete_files(#[case] on_reference: bool) {
+    let complete = case("fixture/alpha", true);
+    let incomplete = case_with_files("fixture/beta", true, false);
+    let (reference_cases, current_cases) = if on_reference {
+        (
+            vec![complete, incomplete],
+            vec![case("fixture/alpha", true)],
+        )
+    } else {
+        (
+            vec![case("fixture/alpha", true)],
+            vec![complete, incomplete],
+        )
+    };
+
+    let error = check_cases_error(
+        reference_cases,
+        current_cases,
+        "an incomplete one-sided identifier must be refused",
+    );
+
+    assert_incomplete(&error);
+    assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
+    let message = error.to_string();
+    assert!(message.contains("fixture/beta"), "{message}");
+    assert!(message.contains("sample.json"), "{message}");
+}
+
 #[test]
 fn reference_only_identifiers_are_removed() {
     let compatibility = check(

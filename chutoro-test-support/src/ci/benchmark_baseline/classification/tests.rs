@@ -2,6 +2,7 @@
 
 use std::fs;
 
+use proptest::prelude::*;
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -208,4 +209,39 @@ fn well_formed_change_estimates_are_read() {
 
     assert_eq!(classification.class, CaseClass::Regressed);
     assert_eq!(change.estimates.mean.point_estimate, 0.3);
+}
+
+proptest! {
+    #[test]
+    fn the_interval_policy_partitions_finite_inputs(
+        first in prop::num::f64::ANY,
+        second in prop::num::f64::ANY,
+        magnitude in prop::num::f64::ANY,
+    ) {
+        prop_assume!(first.is_finite() && second.is_finite() && magnitude.is_finite());
+        let (lower_bound, upper_bound) = if first <= second {
+            (first, second)
+        } else {
+            (second, first)
+        };
+        let threshold = magnitude.abs();
+        prop_assume!(threshold > 0.0);
+
+        let classification = classify_interval(IntervalInput {
+            lower_bound,
+            upper_bound,
+            threshold,
+        })
+        .expect("a finite ordered interval with a positive threshold must classify");
+
+        let negative_threshold = threshold.copysign(-1.0);
+        let expected = if lower_bound > threshold {
+            CaseClass::Regressed
+        } else if upper_bound < negative_threshold {
+            CaseClass::Improved
+        } else {
+            CaseClass::WithinNoise
+        };
+        prop_assert_eq!(classification.class, expected);
+    }
 }

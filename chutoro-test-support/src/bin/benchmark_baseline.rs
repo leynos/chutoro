@@ -11,12 +11,9 @@ use std::process::ExitCode;
 
 use chutoro_test_support::ci::benchmark_baseline::args::{Command, parse};
 use chutoro_test_support::ci::benchmark_baseline::runner::{
-    run_classify, run_inventory, run_stage,
+    emit_github_output, run_classify, run_inventory, run_stage,
 };
-use chutoro_test_support::ci::benchmark_baseline::{
-    BaselineError, BaselineVerdict, EXIT_PASS, Outcome, exit_code,
-};
-use mockable::{DefaultEnv, Env};
+use chutoro_test_support::ci::benchmark_baseline::{BaselineError, EXIT_PASS, exit_code};
 
 fn main() -> ExitCode {
     init_tracing();
@@ -121,46 +118,6 @@ Exit codes:
     )
 }
 
-/// Append the classification outcome and counts to `GITHUB_OUTPUT` when set.
-fn emit_github_output(verdict: &BaselineVerdict) -> Result<(), BaselineError> {
-    // `path_buf` keeps a non-Unicode path; `string` would silently skip the
-    // step outputs the workflow consumes.
-    let Some(path) = DefaultEnv.path_buf("GITHUB_OUTPUT") else {
-        return Ok(());
-    };
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&path)
-        .map_err(|source| BaselineError::Write {
-            path: path.clone(),
-            source,
-            remedy: "ensure GITHUB_OUTPUT names a writable file",
-        })?;
-
-    let write_failed = |source| BaselineError::Write {
-        path: path.clone(),
-        source,
-        remedy: "ensure GITHUB_OUTPUT names a writable file",
-    };
-    writeln!(file, "outcome={}", verdict.outcome.as_str()).map_err(write_failed)?;
-    writeln!(file, "comparable={}", verdict.comparable_count).map_err(write_failed)?;
-    writeln!(file, "regressed={}", verdict.regressed_ids().len()).map_err(write_failed)?;
-    writeln!(file, "stage={}", verdict.stage).map_err(write_failed)?;
-    if verdict.outcome == Outcome::Pass {
-        return Ok(());
-    }
-    let reason = verdict.reason.clone().unwrap_or_default();
-    writeln!(file, "reason={}", sanitize_output(&reason)).map_err(write_failed)?;
-
-    Ok(())
-}
-
-/// Flatten a reason so it stays a single `GITHUB_OUTPUT` line.
-fn sanitize_output(value: &str) -> String {
-    value.replace(['\n', '\r'], " ")
-}
-
 /// Initialize non-failing stderr tracing for the helper process.
 fn init_tracing() {
     let _subscriber_init_result = tracing_subscriber::fmt()
@@ -168,24 +125,4 @@ fn init_tracing() {
         .without_time()
         .with_writer(std::io::stderr)
         .try_init();
-}
-
-#[cfg(test)]
-mod tests {
-    //! Tests for helper output formatting.
-
-    use super::sanitize_output;
-
-    #[test]
-    fn multiline_reasons_become_one_line() {
-        assert_eq!(
-            sanitize_output("first\nsecond\r\nthird"),
-            "first second  third"
-        );
-    }
-
-    #[test]
-    fn single_line_reasons_are_unchanged() {
-        assert_eq!(sanitize_output("one line"), "one line");
-    }
 }

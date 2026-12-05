@@ -44,6 +44,7 @@ impl BaselineError {
             | Self::Serialize { .. }
             | Self::DuplicateId { .. }
             | Self::MissingRequiredFile { .. }
+            | Self::MalformedMeasurement { .. }
             | Self::StaleBaseline { .. }
             | Self::EmptyComparable { .. }
             | Self::StageCopy { .. }
@@ -117,6 +118,7 @@ impl BaselineError {
             | Self::MetadataJson { workspace, .. } => (None, Some(workspace.clone()), None),
             Self::DuplicateId { id, first, .. } => (Some(id.clone()), Some(first.clone()), None),
             Self::MissingRequiredFile { id, path, .. }
+            | Self::MalformedMeasurement { id, path, .. }
             | Self::MissingChange { id, path, .. }
             | Self::MalformedChange { id, path, .. } => {
                 (Some(id.clone()), Some(path.clone()), None)
@@ -176,6 +178,7 @@ impl BaselineError {
             | Self::Schema { remedy, .. }
             | Self::DuplicateId { remedy, .. }
             | Self::MissingRequiredFile { remedy, .. }
+            | Self::MalformedMeasurement { remedy, .. }
             | Self::StaleBaseline { remedy, .. }
             | Self::EmptyComparable { remedy, .. }
             | Self::Incompatible { remedy, .. }

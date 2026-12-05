@@ -123,7 +123,8 @@ pub fn check(
         });
     }
 
-    check_required_files(reference, current, &comparable)?;
+    check_all_required_files(reference)?;
+    check_all_required_files(current)?;
     check_directory_overlaps(reference, current, &comparable)?;
 
     Ok(Compatibility {
@@ -283,58 +284,25 @@ fn case_path(manifest: &BaselineManifest, case: &BaselineCase) -> PathBuf {
         .join("benchmark.json")
 }
 
-/// Reject comparable identifiers that lack files Criterion needs.
-fn check_required_files(
-    reference: &BaselineManifest,
-    current: &BaselineManifest,
-    comparable: &[ComparableCase],
-) -> Result<(), BaselineError> {
-    let reference_cases = case_lookup(reference);
-    let current_cases = case_lookup(current);
-    for comparable_case in comparable {
-        check_one_side(
-            reference,
-            reference_cases
-                .get(comparable_case.full_id.as_str())
-                .copied(),
-            &comparable_case.full_id,
-        )?;
-        check_one_side(
-            current,
-            current_cases.get(comparable_case.full_id.as_str()).copied(),
-            &comparable_case.full_id,
-        )?;
+/// Reject any recorded identifier that lacks files Criterion needs.
+///
+/// Every saved baseline needs all three Criterion files, including one that is
+/// current-only or reference-only: an incomplete save must be reported as a
+/// lane defect, not hidden as an unverified or removed identifier.
+fn check_all_required_files(manifest: &BaselineManifest) -> Result<(), BaselineError> {
+    for case in &manifest.cases {
+        check_one_side(manifest, case)?;
     }
 
     Ok(())
 }
 
-/// Index a manifest's cases by identifier.
-fn case_lookup(manifest: &BaselineManifest) -> HashMap<&str, &BaselineCase> {
-    manifest
-        .cases
-        .iter()
-        .map(|case| (case.full_id.as_str(), case))
-        .collect()
-}
-
-/// Reject one side of a comparable identifier when a file is absent.
-fn check_one_side(
-    manifest: &BaselineManifest,
-    case: Option<&BaselineCase>,
-    full_id: &str,
-) -> Result<(), BaselineError> {
-    let Some(recorded) = case else {
-        return Err(BaselineError::MissingRequiredFile {
-            id: full_id.to_owned(),
-            path: manifest.output_root.join(&manifest.baseline),
-            remedy: "rerun inventory and staging against the same manifests",
-        });
-    };
-    let required = recorded.required_files;
+/// Reject one recorded identifier when a required file is absent.
+fn check_one_side(manifest: &BaselineManifest, case: &BaselineCase) -> Result<(), BaselineError> {
+    let required = case.required_files;
     let baseline_directory = manifest
         .output_root
-        .join(&recorded.relative_directory)
+        .join(&case.relative_directory)
         .join(&manifest.baseline);
     for (present, file) in [
         (required.benchmark, "benchmark.json"),
@@ -343,7 +311,7 @@ fn check_one_side(
     ] {
         if !present {
             return Err(BaselineError::MissingRequiredFile {
-                id: recorded.full_id.clone(),
+                id: case.full_id.clone(),
                 path: baseline_directory.join(file),
                 remedy: "delete the partial baseline and rerun the save step",
             });

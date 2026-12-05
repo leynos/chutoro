@@ -8,6 +8,7 @@ use std::time::SystemTime;
 use serde::Deserialize;
 
 use super::super::error::BaselineError;
+use super::measurement::validate_measurements;
 use super::save;
 use super::{BaselineCase, RequiredFiles};
 
@@ -234,6 +235,27 @@ fn identifier_directory<'a>(path: &'a Path, baseline: &str) -> Option<&'a Path> 
     baseline_directory.parent()
 }
 
+/// Reject an identifier already recorded from another directory.
+fn reject_duplicate(
+    discovery: &mut Discovery<'_>,
+    record: &CriterionBenchmarkId,
+    path: &Path,
+) -> Result<(), BaselineError> {
+    if let Some(first) = discovery.first_seen.get(&record.full_id) {
+        return Err(BaselineError::DuplicateId {
+            id: record.full_id.clone(),
+            first: first.clone(),
+            second: path.to_path_buf(),
+            remedy: "delete the stale baseline tree and rerun the save step",
+        });
+    }
+    discovery
+        .first_seen
+        .insert(record.full_id.clone(), path.to_path_buf());
+
+    Ok(())
+}
+
 /// Record a `benchmark.json` when it sits directly inside the baseline.
 fn consider_file(path: &Path, discovery: &mut Discovery<'_>) -> Result<(), BaselineError> {
     let Some(identifier_directory) = identifier_directory(path, discovery.baseline) else {
@@ -275,17 +297,7 @@ fn consider_file(path: &Path, discovery: &mut Discovery<'_>) -> Result<(), Basel
         });
     }
 
-    if let Some(first) = discovery.first_seen.get(&record.full_id) {
-        return Err(BaselineError::DuplicateId {
-            id: record.full_id,
-            first: first.clone(),
-            second: path.to_path_buf(),
-            remedy: "delete the stale baseline tree and rerun the save step",
-        });
-    }
-    discovery
-        .first_seen
-        .insert(record.full_id.clone(), path.to_path_buf());
+    reject_duplicate(discovery, &record, path)?;
 
     let recorded_baseline = path.parent().unwrap_or(path);
     let estimates = recorded_baseline.join("estimates.json");
@@ -303,6 +315,7 @@ fn consider_file(path: &Path, discovery: &mut Discovery<'_>) -> Result<(), Basel
         estimates: estimates.is_file(),
         sample: sample.is_file(),
     };
+    validate_measurements(recorded_baseline, &record.full_id, required_files)?;
     discovery.cases.push(BaselineCase {
         full_id: record.full_id,
         directory_name: record.directory_name,

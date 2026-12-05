@@ -1,5 +1,6 @@
 //! Unit tests for helper orchestration.
 
+mod inventory;
 mod stage;
 
 use std::collections::BTreeMap;
@@ -22,9 +23,23 @@ use crate::ci::benchmark_baseline::{BaselineVerdict, CaseClass, Outcome};
 fn write_baseline(root: &Path, directory: &str, baseline: &str) {
     let path = root.join(directory).join(baseline);
     fs::create_dir_all(&path).expect("baseline directory must be created");
-    for file in ["benchmark.json", "estimates.json", "sample.json"] {
-        fs::write(path.join(file), "{}").expect("file must be written");
-    }
+    fs::write(
+        path.join("benchmark.json"),
+        format!("{{\"full_id\":\"{directory}\",\"directory_name\":\"{directory}\"}}"),
+    )
+    .expect("benchmark.json must be written");
+    fs::write(
+        path.join("estimates.json"),
+        "{\"mean\":{\"confidence_interval\":{\"confidence_level\":0.95,\
+         \"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\
+         \"standard_error\":0.0}}",
+    )
+    .expect("estimates.json must be written");
+    fs::write(
+        path.join("sample.json"),
+        "{\"sampling_mode\":\"Linear\",\"iters\":[1],\"times\":[1.0]}",
+    )
+    .expect("sample.json must be written");
 }
 
 /// Write change estimates with a supplied mean interval.

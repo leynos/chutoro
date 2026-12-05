@@ -3,6 +3,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use proptest::prelude::*;
+use regex::Regex;
 use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
@@ -235,4 +237,68 @@ fn filter_selects_each_identifier_exactly_once() {
     assert_eq!(filter.matches('|').count(), 1);
     assert!(filter.contains("fixture/alpha"));
     assert!(filter.contains("fixture/beta"));
+}
+
+/// One character an identifier can contain, including regex metacharacters.
+fn identifier_char() -> impl Strategy<Value = char> {
+    prop_oneof![
+        Just('a'),
+        Just('b'),
+        Just('Z'),
+        Just('0'),
+        Just('/'),
+        Just('.'),
+        Just('*'),
+        Just('?'),
+        Just('('),
+        Just(')'),
+        Just('['),
+        Just(']'),
+        Just('{'),
+        Just('}'),
+        Just('|'),
+        Just('^'),
+        Just('$'),
+        Just('+'),
+        Just('\\'),
+        Just('-'),
+        Just('='),
+        Just(','),
+    ]
+}
+
+/// A non-empty identifier drawn from characters Criterion can record.
+fn identifier() -> impl Strategy<Value = String> {
+    prop::collection::vec(identifier_char(), 1..24)
+        .prop_map(|characters| characters.into_iter().collect())
+}
+
+proptest! {
+    #[test]
+    fn the_filter_selects_exactly_the_supplied_identifiers(
+        identifiers in prop::collection::vec(identifier(), 1..6),
+    ) {
+        let mut unique = identifiers;
+        unique.sort();
+        unique.dedup();
+        let filter = build_filter(&unique);
+        let regex = Regex::new(&filter).expect("the filter must be a valid regular expression");
+        for id in &unique {
+            prop_assert!(regex.is_match(id), "filter {:?} must match {:?}", filter, id);
+            let with_suffix = format!("{id}\u{0}");
+            let with_prefix = format!("\u{0}{id}");
+            prop_assert!(
+                !regex.is_match(&with_suffix),
+                "filter {:?} must not match {:?}",
+                filter,
+                with_suffix,
+            );
+            prop_assert!(
+                !regex.is_match(&with_prefix),
+                "filter {:?} must not match {:?}",
+                filter,
+                with_prefix,
+            );
+        }
+    }
 }

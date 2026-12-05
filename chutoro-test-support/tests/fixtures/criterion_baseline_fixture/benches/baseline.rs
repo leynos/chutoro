@@ -31,9 +31,18 @@ fn slowdown() -> u64 {
         .unwrap_or(1)
 }
 
+/// Return extra work units requested by the test environment.
+fn extra_units() -> u64 {
+    std::env::var("CHUTORO_FIXTURE_EXTRA_UNITS")
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0)
+}
+
 /// Register the fixture identifiers.
 fn baseline(c: &mut Criterion) {
     let multiplier = slowdown();
+    let extra = extra_units();
     let mut group = c.benchmark_group("fixture");
     group.sample_size(10);
     group.warm_up_time(Duration::from_millis(50));
@@ -48,7 +57,7 @@ fn baseline(c: &mut Criterion) {
             BenchmarkId::new(name, parameter),
             &multiplier,
             |bencher, &scale| {
-                bencher.iter(|| black_box(work(black_box(2_000 * scale))));
+                bencher.iter(|| black_box(work(black_box(2_000 * scale + extra))));
             },
         );
     }
