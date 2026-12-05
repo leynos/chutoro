@@ -1,0 +1,137 @@
+"""Helpers shared by the resource-sampler contract and behaviour tests.
+
+The wiring contract reads the workflows; the behaviour contract drives the
+real script against controlled readings. Both need the same script path, step
+names, and fixture readers, so those live here rather than being restated.
+
+Re-use policy: import no module here; request the helpers by name.
+"""
+
+from __future__ import annotations
+
+import os
+import shlex
+import subprocess
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / "scripts" / "ci-resource-sampler.sh"
+START_STEP = "Start the resource sampler"
+REPORT_STEP = "Report resource peaks"
+SAMPLED_JOBS = (
+    ("ci.yml", "build-test"),
+    ("coverage-main.yml", "coverage-upload"),
+)
+BENCHMARK_WORKFLOW = "benchmark-regressions.yml"
+CHECKOUT = "actions/checkout@"
+
+
+def write_meminfo(path: Path, *, total_kib: int, available_kib: int) -> None:
+    """Write a controlled ``/proc/meminfo`` for the sampler to read."""
+    path.write_text(
+        f"MemTotal:       {total_kib} kB\n"
+        f"MemAvailable:   {available_kib} kB\n",
+        encoding="utf-8",
+    )
+
+
+def write_disk_reading(
+    path: Path, *, free_kib: int, total_kib: int = 200_000
+) -> None:
+    """Record one filesystem line for the fake ``df`` to print."""
+    path.write_text(
+        f"/dev/fake {total_kib} {total_kib - free_kib} {free_kib} 50% /\n",
+        encoding="utf-8",
+    )
+
+
+def write_fake_df(command: Path, readings: Path) -> None:
+    """Write a ``df`` stand-in that reports the line currently in ``readings``.
+
+    The sampler parses the capacity, used and available columns, so the
+    stand-in emits the header and one filesystem line that ``df -Pk`` would
+    produce.
+    """
+    command.write_text(
+        "#!/usr/bin/env bash\n"
+        "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
+        f"cat {shlex.quote(str(readings))}\n",
+        encoding="utf-8",
+    )
+    command.chmod(0o755)
+
+
+def sampler_environment(tmp_path: Path) -> dict[str, str]:
+    """Return an environment that isolates one sampler run under ``tmp_path``."""
+    environment = os.environ.copy()
+    environment.update(
+        {
+            "SAMPLER_STATE_ROOT": str(tmp_path / "state"),
+            "SAMPLER_MEMINFO": str(tmp_path / "meminfo"),
+            "SAMPLER_DF": str(tmp_path / "df"),
+            "SAMPLER_INTERVAL_SECONDS": "3600",
+            "SAMPLER_STOP_TIMEOUT_SECONDS": "3",
+            "GITHUB_JOB": "contract-job",
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+            "RUNNER_TEMP": str(tmp_path),
+        }
+    )
+    return environment
+
+
+def prepare(
+    tmp_path: Path, *, total_kib: int, used_kib: int, free_kib: int
+) -> dict[str, str]:
+    """Write controlled readings and return the environment that reads them."""
+    write_meminfo(
+        tmp_path / "meminfo",
+        total_kib=total_kib,
+        available_kib=total_kib - used_kib,
+    )
+    write_disk_reading(tmp_path / "df-readings", free_kib=free_kib)
+    write_fake_df(tmp_path / "df", tmp_path / "df-readings")
+    return sampler_environment(tmp_path)
+
+
+def run_action(
+    action: str, environment: dict[str, str], *, timeout: float = 30
+) -> subprocess.CompletedProcess[str]:
+    """Run one sampler action and return its completed process."""
+    return subprocess.run(
+        [str(SCRIPT), action],
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def is_alive(pid: int) -> bool:
+    """Report whether a process id still exists."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def wait_until_gone(pid: int, *, timeout: float = 5) -> bool:
+    """Wait for a process to disappear, reporting whether it did."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not is_alive(pid):
+            return True
+        time.sleep(0.1)
+    return not is_alive(pid)
+
+
+def wait_for_value(path: Path, expected: str, *, timeout: float = 10) -> bool:
+    """Wait for a state file to hold ``expected``, reporting whether it did."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.is_file() and path.read_text(encoding="utf-8").strip() == expected:
+            return True
+        time.sleep(0.05)
+    return False
