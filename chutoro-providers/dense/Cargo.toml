@@ -2,7 +2,6 @@
 name = "chutoro-providers-dense"
 version.workspace = true
 edition.workspace = true
-rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Parquet and Arrow dense-vector data source for chutoro clustering."
@@ -24,7 +23,7 @@ bytes = { version = "1.10", optional = true }
 parquet = { workspace = true, features = ["arrow"] }
 thiserror = "2.0.17"
 [dependencies.chutoro-core]
-version = "0.1.0"
+version = "0.1.0-beta1"
 path = "../../chutoro-core"
 default-features = false
 

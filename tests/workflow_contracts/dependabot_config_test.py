@@ -201,7 +201,7 @@ def _assert_rust_toolchain_entry(config: dict[str, Any]) -> dict[str, Any]:
     ...     "directory": "/",
     ...     "open-pull-requests-limit": 5,
     ...     "labels": ["dependencies", "rust-toolchain"],
-    ...     "schedule": {"interval": "weekly"},
+    ...     "schedule": {"interval": "daily"},
     ... }
     >>> _assert_rust_toolchain_entry({"updates": [entry]})[
     ...     "package-ecosystem"
@@ -231,8 +231,8 @@ def _assert_rust_toolchain_entry(config: dict[str, Any]) -> dict[str, Any]:
         "rust-toolchain",
     }, "rust-toolchain updates must carry the dependency and toolchain labels"
     schedule = entry.get("schedule")
-    assert isinstance(schedule, dict) and schedule.get("interval") == "weekly", (
-        "rust-toolchain updates must run weekly"
+    assert isinstance(schedule, dict) and schedule.get("interval") == "daily", (
+        "rust-toolchain updates must run daily"
     )
     return entry
 
@@ -250,10 +250,10 @@ def test_dependabot_ecosystems_are_unique_and_expected(
     assert set(ecosystems) == {"cargo", "github-actions", "rust-toolchain"}
 
 
-def test_rust_toolchain_entry_tracks_the_root_manifest_weekly(
+def test_rust_toolchain_entry_tracks_the_root_manifest_daily(
     dependabot_config: dict[str, Any],
 ) -> None:
-    """Keep the pinned root toolchain manifest under weekly Dependabot updates."""
+    """Keep the pinned root toolchain manifest under daily Dependabot updates."""
     _assert_rust_toolchain_entry(dependabot_config)
 
     read_rust_toolchain_manifest(RUST_TOOLCHAIN_MANIFEST)
@@ -346,7 +346,7 @@ def test_toolchain_manifest_requires_a_pinned_channel(
         pytest.param("missing", "exactly one rust-toolchain", id="missing-entry"),
         pytest.param("duplicate", "exactly one rust-toolchain", id="duplicate-entry"),
         pytest.param("directory", "repository root", id="wrong-directory"),
-        pytest.param("schedule", "run weekly", id="wrong-schedule"),
+        pytest.param("schedule", "run daily", id="wrong-schedule"),
         pytest.param("limit", "limit open pull requests to five", id="wrong-limit"),
         pytest.param(
             "missing-label", "dependency and toolchain labels", id="missing-label"
@@ -383,7 +383,7 @@ def test_rust_toolchain_contract_rejects_invalid_entries(
         case "directory":
             entry["directory"] = "/crates"
         case "schedule":
-            entry["schedule"]["interval"] = "daily"
+            entry["schedule"]["interval"] = "weekly"
         case "limit":
             entry["open-pull-requests-limit"] = 4
         case "missing-label":

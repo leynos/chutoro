@@ -8,6 +8,12 @@
 //! same batch touch overlapping edges. After all updates are processed, the
 //! deferred scrubs are filtered against the final edge set to ensure we don't
 //! remove edges that were added by later updates.
+//!
+//! Healing is base-only by design. An emptied neighbour list above level 0 is
+//! a permitted state rather than a defect, because upper layers only guide
+//! descent while level-0 best-first search produces the result set. See
+//! `docs/chutoro-design.md` §6.5.1 and ADR 0012 for the policy and its recall
+//! trade-off. Every `level == 0` condition below implements that boundary.
 
 use crate::hnsw::graph::Graph;
 
@@ -87,7 +93,9 @@ impl<'graph> EdgeReconciler<'graph> {
     /// Removes the target's reciprocal edge to the origin.
     ///
     /// Returns whether the removal leaves a base-layer target isolated, so the
-    /// caller can defer healing until all removals are complete.
+    /// caller can defer healing until all removals are complete. An emptied
+    /// upper-layer list is the permitted isolation state from design §6.5.1
+    /// and does not request healing.
     fn remove_reverse_edge(&mut self, ctx: &UpdateContext, target: usize) -> bool {
         let Some(target_node) = self.graph.node_mut(target) else {
             return false;
@@ -104,6 +112,9 @@ impl<'graph> EdgeReconciler<'graph> {
         };
 
         neighbours.remove(pos);
+        // Base-only by policy: an emptied upper-layer list is permitted
+        // because the node stays level-0 reachable when the base layer is
+        // connected (ADR 0012); bounded search may stop before visiting it.
         ctx.level == 0 && neighbours.is_empty()
     }
 
@@ -152,8 +163,12 @@ impl<'graph> EdgeReconciler<'graph> {
         if neighbours.len() < limit {
             neighbours.push(ctx.origin);
         } else if !neighbours.is_empty() {
-            // Neighbour lists produced by trimming are ordered furthest-first; evict
-            // the furthest (front) to preserve closer entries when capacity is full.
+            // Keep the committed length while making room: drop the front entry
+            // and append the origin. A trimmed list is ordered nearest-first, so
+            // a front entry there is not the furthest; the workspace fallback
+            // instead evicts the tail. Neither choice is a distance judgement,
+            // and design §6.8 documents both as local ordering choices rather
+            // than a furthest-first policy.
             evicted_origin = Some(neighbours.remove(0));
             neighbours.push(ctx.origin);
         }
@@ -250,6 +265,10 @@ impl<'graph> EdgeReconciler<'graph> {
     /// Returns true if connectivity healing should be triggered after removing
     /// a neighbour. Healing is needed when a node becomes isolated at the base
     /// layer after a successful removal.
+    ///
+    /// The `level == 0` requirement is the policy boundary: upper-layer
+    /// isolation is permitted, so a scrub that empties an upper-layer list is
+    /// left alone. See design §6.5.1 and ADR 0012.
     const fn should_heal_connectivity(
         initial_len: usize,
         neighbours: &[usize],

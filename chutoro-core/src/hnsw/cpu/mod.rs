@@ -32,7 +32,7 @@ use super::{
     insert::{PlanningInputs, extract_candidate_edges},
     invariants::HnswInvariantChecker,
     params::HnswParams,
-    types::{CandidateEdge, EdgeHarvest, Neighbour},
+    types::{CandidateEdge, Neighbour},
 };
 
 use self::collectors::{EdgeCollector, NoopCollector, VecCollector};
@@ -107,7 +107,8 @@ impl CpuHnsw {
 
     /// Inserts a node and returns the candidate edges discovered during planning.
     ///
-    /// This is used internally by [`EdgeHarvest::from_parallel_inserts`] to
+    /// This is used internally by
+    /// [`crate::hnsw::EdgeHarvest::from_parallel_inserts`] to
     /// accumulate edges via Rayon `map` → `reduce` for MST construction.
     fn insert_with_edges<D: DataSource + Sync>(
         &self,

@@ -54,9 +54,16 @@ updates:
   # Keep the pinned Rust toolchain current alongside Cargo dependencies.
   - package-ecosystem: "rust-toolchain"
     directory: "/"
+    groups:
+      minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
     open-pull-requests-limit: 5
     labels:
       - "dependencies"
       - "rust-toolchain"
     schedule:
-      interval: "weekly"
+      interval: "daily"

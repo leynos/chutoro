@@ -125,6 +125,37 @@ fn remove_reverse_edge_reports_isolation_only_at_the_base_layer(
     );
 }
 
+/// Upper-layer isolation is permitted, but only for the upper layer.
+///
+/// Removing the target's last level-1 reverse edge leaves it isolated there,
+/// as design §6.5.1 and ADR 0012 allow. The reciprocal base-layer edges are not
+/// part of the removal and must survive unchanged.
+#[test]
+fn upper_layer_reverse_edge_removal_keeps_base_edges() {
+    let mut graph = graph_with_nodes(1, 2).expect("test graph must be valid");
+    add_edge_if_missing(&mut graph, 0, 1, 0);
+    add_edge_if_missing(&mut graph, 1, 0, 0);
+    graph
+        .node_mut(1)
+        .expect("target node must be present")
+        .neighbours_mut(1)
+        .expect("target must expose level 1")
+        .push(0);
+
+    let mut reconciler = EdgeReconciler::new(&mut graph);
+
+    assert!(!reconciler.remove_reverse_edge(&update_context(1), 1));
+    assert_eq!(
+        reconciler
+            .graph
+            .node(1)
+            .expect("target node must be present")
+            .neighbours(1),
+        [] as [usize; 0]
+    );
+    assert_bidirectional_edge!(reconciler.graph, 0, 1, 0);
+}
+
 #[test]
 fn remove_reverse_edge_returns_false_when_the_reverse_edge_is_missing() {
     let mut graph = graph_with_nodes(0, 2).expect("test graph must be valid");

@@ -223,6 +223,13 @@ ______________________________________________________________________
 - [x] 1.4.2. Surface HNSW structural invariant checkers (layer
   consistency, degree bounds, reachability, bidirectional links) callable from
   properties. (See property-testing-design §2.2)
+  - [x] Add a base-layer-only reachability check to the invariant oracle and
+    the `sequential_insertions_preserve_base_layer_invariants` property test
+    for sequential public insertion in a well-connected regime.
+  - [ ] Enforce base-layer reachability in production reconciliation. ADR 0012
+    and design §6.5.1 make it normative; only the enforcement mechanism is
+    still open. The checker gap is tracked by issue #393 and production
+    enforcement by issue #495.
 - [x] 1.4.3. Add HNSW search correctness property comparing index
   results against a brute-force oracle with a configurable recall threshold and
   timing capture. (See property-testing-design §2.3.1)

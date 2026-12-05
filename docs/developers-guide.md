@@ -6,10 +6,11 @@ keeps operational guidance in one place.
 
 ## Rust toolchain and build routing
 
-The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares
-Rust 1.89 as its minimum supported Rust version (MSRV). Every standard Cargo
-gate runs on that stable pin and reads `.cargo/config.toml`, which supplies the
-documentation-warning flags and, on Linux, the `mold` linker.
+The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares no
+minimum supported Rust version: its crates are unpublished (`publish = false`)
+and no job tests a floor. The AVX-512 kernels need Rust 1.89 or newer. Every
+standard Cargo gate runs on that stable pin and reads `.cargo/config.toml`,
+which supplies the documentation-warning flags and, on Linux, the `mold` linker.
 [The build standard](#the-build-standard) describes those recipes and the
 contract tests that hold them.
 
@@ -423,6 +424,7 @@ Table: Every workflow job, the runner it uses, and what it does.
 | `benchmark-regressions.yml` | `benchmark-smoke`            | `ubicloud-standard-2` on a non-fork, non-Dependabot pull request, `ubuntu-latest` otherwise | Criterion discovery smoke check               |
 | `benchmark-regressions.yml` | `benchmark-baseline-compare` | `ubuntu-latest`                                                                             | Compare against the previous commit           |
 | `ci.yml`                    | `build-test`                 | `ubicloud-standard-4`, `ubuntu-latest` for a fork or Dependabot                             | Format, lint, spelling, contracts, coverage   |
+| `ci.yml`                    | `cargo-deny`                 | `ubuntu-latest`                                                                             | Advisory, licence and duplicate-crate policy  |
 | `ci.yml`                    | `verus-proofs`               | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Verus edge-harvest proofs                     |
 | `coverage-main.yml`         | `coverage-upload`            | `ubicloud-standard-4`                                                                       | Upload trunk coverage and advance the ratchet |
 | `dependabot-automerge.yml`  | `automerge`                  | callee-selected                                                                             | Reusable workflow, API-bound                  |
@@ -449,15 +451,23 @@ version and digest are pinned.
 | mdtablefix    | `leynos/shared-actions/.github/actions/install-mdtablefix` | Action input, currently 0.6.1                                                             |
 | cargo-nextest | `scripts/install-nextest.sh`                               | `tools/nextest/VERSION` and `SHA256SUMS`                                                  |
 | sccache       | `scripts/install-sccache.sh`                               | `tools/sccache/VERSION` and `SHA256SUMS`                                                  |
+| cargo-deny    | `scripts/install-cargo-deny.sh`                            | `tools/cargo-deny/VERSION` and `SHA256SUMS`                                               |
 | Kani          | `make install-kani`                                        | `tools/kani/VERSION`                                                                      |
 | Verus         | `make install-verus`                                       | `tools/verus/VERSION` and `SHA256SUMS`                                                    |
 
-The two remaining repository scripts share `scripts/lib/pinned-download.sh`,
-which reads the pinned version, looks the archive's SHA-256 up in the sibling
+The repository installer scripts share `scripts/lib/pinned-download.sh`, which
+reads the pinned version, looks the archive's SHA-256 up in the sibling
 manifest, and fails closed when either is missing or does not match. That
 helper is for repository installer scripts only; it is not a general download
-utility and must not be sourced from application code. Each script also probes
-for its own executable first, so a warm cache repeats no download.
+utility and must not be sourced from application code. The nextest and sccache
+scripts probe for their own executable first, so a warm cache repeats no
+download. The cargo-deny installer deliberately does not: a version string
+costs an attacker nothing, so it always fetches and verifies the archive. The
+default install directory is `${CARGO_HOME:-$HOME/.cargo}/bin`, which Cargo
+searches before `PATH` for a subcommand and which the Makefile also puts first;
+pass `CARGO_DENY_INSTALL_DIR` to install elsewhere for a one-off, but keep the
+default where `make deny` must use the pin, because the default is the only
+directory that is certain to win.
 
 ### The shared prover tool
 
@@ -1758,16 +1768,20 @@ placement, the tool installs, the cache ownership, the CodeScene rule set, the
 gate-binary layout under a split build directory and the timeout tiers below.
 
 The target needs `uv` on the path for its Python harness: it obtains `pytest`,
-`PyYAML`, `pathspec` and `hypothesis` for the run through `uv run --with`, so
-the versions are the target's business rather than the developer's.
-`hypothesis` is there because the timeout derivations are driven as properties
-over generated configurations, not only against the values this repository
-happens to hold. One contract also needs a Rust toolchain and `cargo nextest`
-on the path: `dev_test_filter_selection_test.py` runs `cargo nextest list` over
-the workspace, which compiles the test binaries without running them. CI
-installs the pinned Nextest from `scripts/install-nextest.sh` before the
-contract step. The `build-test` job runs the same target, so a contract that
-passes here passes there.
+`pytest-xdist`, `PyYAML`, `pathspec` and `hypothesis` for the run through
+`uv run --with`, so the versions are the target's business rather than the
+developer's. The suites run in parallel (`-n auto --dist loadfile`): each
+module stays on one worker, so a module-scoped fixture or a real-Cargo contract
+is never shared between workers. A new contract module must not depend on state
+left behind by another module. `hypothesis` is there because the timeout
+derivations are driven as properties over generated configurations, not only
+against the values this repository happens to hold. One contract also needs a
+Rust toolchain and `cargo nextest` on the path:
+`dev_test_filter_selection_test.py` runs `cargo nextest list` over the
+workspace, which compiles the test binaries without running them. CI installs
+the pinned Nextest from `scripts/install-nextest.sh` before the contract step.
+The `build-test` job runs the same target, so a contract that passes here
+passes there.
 
 The target runs pytest with `-rs` as well as `--doctest-modules`. Skips are a
 normal outcome here because a contract whose prerequisite is absent declines
@@ -2212,21 +2226,26 @@ slots and 1,800 seconds. Tests in `chutoro-core/tests/nextest_config.rs` pin
 the compile-contract and benchmark smoke allowances to the authoritative
 overrides in `.config/nextest.toml`.
 
-Those two groups no longer pay for their nested builds inside a timed test. The
-`default` profile (which `ci` inherits) runs setup scripts first: `warm-benches`
-(`cargo bench --no-run` for the benchmark crate) and `warm-compile-contracts`
-(the compile-contract tests, run once and serially, with all features as
-`make test` does), then `warm-compile-contracts-default` (the same suite with
-default features, so a direct run without `--all-features` finds its
-feature-negative fixtures built). Each runs only when a test it serves is
-selected and has its own allowance of 1,800 s, 1,800 s and 600 s. On a host
-whose shared compile pool is saturated, the wait for a compile slot is
-therefore spent in a setup script, where a timeout names the script, and not in
-a test that then reads as a defect. The three allowances sum to 4,200 s, which
-the 80 m `global-timeout` (4,800 s) stays above even with the 235 s a warm full
-run takes. Run a single nested test by hand with
-`cargo nextest run -E 'binary(benchmark_smoke)'` and the scripts run first, so
-no manual pre-warming is needed.
+Those two groups no longer pay for their nested builds inside a timed test, or
+inside a kill timer of any kind. `make prepare-nested-builds` runs
+`cargo bench --no-run` for the benchmark crate, then the compile-contract tests
+once and serially with all features (as `make test` does), then the same suite
+with default features (so a direct run without `--all-features` finds its
+feature-negative fixtures built). It has no wall-clock cap: on a host whose
+shared compile pool is saturated the wait for a compile slot can outlast any
+fixed allowance, which cancelled whole runs with no test executed when this ran
+as nextest setup scripts with `terminate-after`. The CI job ceiling and the 80 m
+`global-timeout` bound it instead, and a failing warm-up fails with its own
+error. `make test` depends on the target, which is split into
+`prepare-benches-build` and `prepare-compile-contracts` so a filtered run
+prepares only the group it starts. A direct or coverage `cargo nextest run` of
+either group runs a setup script that delegates to the matching target with
+`NESTED_WARMUP_INHERIT=1` (so the warm-up builds under exactly the caller's
+`RUSTFLAGS`), unless `make test` already did the work (it sets
+`NESTED_BUILDS_PREPARED`); no manual pre-warming is needed. A run that reaches
+nextest without `make test` still pays for the delegated warm-up inside the 80 m
+`global-timeout`: that is the remaining limit, and `make test` is not exposed
+to it.
 
 ### The cargo watchdog is the tier nobody expects
 
@@ -2643,6 +2662,117 @@ covers security updates. Both match `arrow*` and `parquet`. Do not accept a
 single-package update from either category: update all three direct workspace
 requirements together, regenerate `Cargo.lock`, and run the Arrow/Parquet
 compile-pass test before the full quality gates.
+
+### The supply-chain gate
+
+`deny.toml` is the project's dependency policy, and `make deny` is the single
+command that applies it:
+
+```sh
+cargo deny --locked --config deny.toml check advisories bans licenses
+```
+
+Install the pinned tool first with `scripts/install-cargo-deny.sh`. It writes to
+`${CARGO_HOME:-$HOME/.cargo}/bin`, which Cargo searches before `PATH` and
+which the Makefile already puts first; set `CARGO_DENY_INSTALL_DIR` to install
+elsewhere. The installer always fetches and verifies the pinned archive, so
+running it before a gate costs one small download rather than trusting whatever
+binary is already on `PATH`.
+
+The `cargo-deny` job in `ci.yml` runs the same target, so a local pass and a CI
+pass mean the same thing. It is an independent job with no `needs`, `if` or
+`continue-on-error`: a dependency that trips the policy fails the supply-chain
+lane even when every other lane is green. The job installs the pinned tool
+through `scripts/install-cargo-deny.sh` with no directory override, because the
+installer's default is `${CARGO_HOME:-$HOME/.cargo}/bin`, which Cargo searches
+before `PATH`; a binary installed anywhere else could lose to an existing one
+there. A following step requires `cargo deny --version` to match
+`tools/cargo-deny/VERSION`, so a different binary fails the job instead of
+silently applying a policy the pin was never checked against. sccache is
+disabled: the check runs `cargo metadata` and never compiles the workspace.
+
+The policy covers the workspace graph with `--all-features` and no target
+filter, so a dependency reached only from a benchmark, a test-support crate, or
+a platform-specific `cfg` is still checked. The compile-test fixture manifests
+under `chutoro-compile-contracts/tests/fixtures/` are not workspace members and
+are therefore outside the policy; they exist to compile a deliberately broken
+or feature-starved crate, not to ship.
+
+#### What the checks enforce
+
+- **Advisories.** Vulnerabilities fail the gate. `unmaintained` reports only
+  when a workspace member depends on the crate directly, so an advisory on a
+  transitive crate this project does not choose is visible in `cargo tree` but
+  does not block unrelated work. Yanked versions are denied outright.
+- **Licences.** The allowlist in `deny.toml` is exactly the set the resolved
+  graph requires. A new licence is a policy change: add it deliberately, in the
+  same pull request that introduces the crate, with a reason in the review. A
+  licence that only one crate needs belongs in `[[licenses.exceptions]]` beside
+  that crate name, not in the global `allow` list. The `libbz2-rs-sys` entry is
+  active ahead of roadmap 10.1.2: an exception that matches nothing is only a
+  warning, so the allowance is already recorded and takes effect when the
+  dependency arrives.
+- **Bans.** Duplicate versions warn, because the workspace does not control
+  the transitive `getrandom`, `hashbrown` and similar generations. One
+  duplicate is an error: two `digest` generations split the hash traits in two,
+  so `[[bans.deny]]` sets `deny-multiple-versions` for `digest`. The check
+  includes dev-dependencies because the only current `digest` path is dev-only.
+  Registry wildcards are denied. The path-dependency exemption is narrow: path
+  dev-dependencies are exempt in every crate, and path dependencies are exempt
+  in a `publish = false` crate. Every workspace member is now unpublished, so
+  the workspace's path entries are covered; a publishable crate's ordinary path
+  dependency would still need a version, because publishing would otherwise
+  record no requirement.
+
+#### Changing the pin
+
+`tools/cargo-deny/VERSION` and `tools/cargo-deny/SHA256SUMS` are the only
+source of truth for the tool. To move the pin:
+
+1. Download every supported archive from the new release and verify each
+   published `.sha256` against the file it names.
+2. Update `VERSION` and `SHA256SUMS` together; the supported assets are the
+   `x86_64` and `aarch64` `unknown-linux-musl` archives.
+3. Run `scripts/install-cargo-deny.sh` to replace the local binary, then
+   `make deny` and `make test-workflow-contracts`.
+
+The digest in `SHA256SUMS` is fetched from the same GitHub release as the
+archive, so it detects a corrupted or substituted download but not a
+compromised release. Treat a version bump as a change of trust: read the
+release notes and the diff before updating the pin. Nothing is cached: the
+installer re-downloads and re-verifies every time, because a binary that
+reports the pinned version is not evidence that it is the pinned binary.
+
+#### Adding an advisory ignore
+
+An advisory may be ignored only with a `reason` and an `expiry`:
+
+```toml
+ignore = [
+  { id = "RUSTSEC-0000-0000", reason = "not reachable from this code path", expiry = "2026-12-31" },
+]
+```
+
+An ignore without an expiry is a permanent hole, and an expired ignore is
+reported as a normal advisory again. Fix the dependency first; ignore only what
+the project cannot fix, and record why in the pull request that adds the entry.
+
+The gate found live work on the day it was introduced. `RUSTSEC-2026-0595`,
+which the RustSec database assigned on 2026-11-23, applies to `parquet` 60.1.0,
+where writing an encrypted file with a bloom filter put the filter's header and
+bitsets in plaintext. The branch had already passed `make deny` that morning;
+the advisory landed afterwards, and the next run failed on it. Moving `parquet`,
+`arrow-array` and `arrow-schema` to 60.2.0 together cleared it. That is the
+behaviour to expect: the database moves under a branch, and a green run is only
+green for the graph and the database it actually saw.
+
+#### Required check
+
+Adding the job does not make it required. A repository maintainer must add the
+`cargo-deny` job to the GitHub `main` ruleset's required status checks;
+otherwise a red supply-chain lane can be merged through. The ruleset lives in
+repository settings, not in this checkout, so it cannot be changed by a pull
+request here.
 
 ## CodeScene rule overrides
 
@@ -3062,6 +3192,42 @@ To add a proof:
    proof by itself; `make kani-full` sweeps each package the manifest names,
    and the checker then requires the exact harnesses that sweep had to complete.
 
+### The proof ledger
+
+`docs/formal-verification-ledger.md` records, for every Kani harness and every
+default Verus root, the production symbol, the model or proof symbol, the
+representation relation, the assumptions, any `cfg(kani)` substitution, the
+actual domain and unwind bound, the tier or CI route, the check that connects
+the model to the implementation, and the evidence class. The evidence class is
+`proved`, `exhaustively tested over enumerated cases`, `sampled`, or
+`not connected`; a Verus proof is `proved` about its specification model, not
+about the Rust function.
+
+The entry-transition harnesses are the worked example of a direct connection.
+They call real `Graph::insert_first` and `Graph::attach_node`, then the
+extracted production methods `InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, which `apply` and `commit` call.
+They assert the prepared flag, the whole entry point, and both node level
+counts. The full `apply`/`commit` path, including both call sites, is covered
+by the ordinary twins `executor_entry_transition_matches_the_shared_rule`.
+Removing the executor's promotion call therefore fails the ordinary twin;
+making the state write a no-op or writing the wrong node or level fails Kani;
+weakening the strict predicate fails both. A full-path Kani harness was
+measured and is not retained: at unwind 16 it exceeded 8 GiB after 25 minutes,
+and at unwind 8 it did not conclude within 21 minutes at 2.27 GiB. The ledger
+records the bridge and the lost Kani coverage. The Verus roots remain abstract
+models; the bounded Kani harnesses over the Rust comparators, canonicalization,
+and core-distance selector are tested correspondence, not a refinement theorem.
+A production-only comparator change is not covered by a green Verus run unless
+a connection check in this ledger fails with it.
+
+`tests/workflow_contracts/formal_verification_ledger_test.py` requires the
+ledger to name every `#[kani::proof]` declaration and every default Verus root,
+and each recorded tier to match the `kani:` recipe. That contract protects
+wiring and documentation only; it cannot check semantic correspondence. Add a
+new proof or model to the ledger in the same change, and update an existing row
+rather than adding a second one when its connection changes.
+
 ### Installing Kani
 
 CI and local runs use the kani-verifier release pinned in `tools/kani/VERSION`,
@@ -3090,9 +3256,15 @@ The two minimum-spanning-tree (MST) harnesses are fast-tier proofs and run in
 `verify_base_layer_healing_links_isolated_node_2_nodes`, is fast-tier too: it
 drives the production `ConnectivityHealer::ensure_base_connectivity` on a
 concrete two-node graph and asserts the exact reciprocal base lists. It
-verifies in about ten seconds on the measurement host. The full tier remains
-the package-wide sweep across every declared harness, including the distance
-and HNSW invariant proofs that are not in the fast list.
+verifies in about ten seconds on the measurement host. The three edge-harvest
+ordering proofs and the core-distance selector proof are fast-tier as well;
+they are scalar harnesses that exercise the shipped comparator,
+canonicalization, sequence-first helper, and positional selector by bit
+pattern. The five entry-transition proofs call real `insert_first` and
+`attach_node` and the extracted production promotion methods, and run only in
+the full tier. The full tier remains the package-wide sweep across every
+declared harness, including the distance, HNSW invariant, and entry-transition
+proofs that are not in the fast list.
 
 What the HNSW harnesses prove is bounded. The graph-structure obligations FV04
 and FV08 model graph state — adjacency, reciprocity, level membership, and the
@@ -3107,6 +3279,23 @@ beyond that critical section must come with a bounded scheduler or lock model
 plus production-path regressions rather than an extension of these structural
 harnesses. The reasons Kani is not applied to concurrency-heavy code are
 recorded in [ADR-0002](adrs/adr-0002-adoption-of-kani-formal-verification.md).
+
+The entry-point invariant has two evidence classes, both recorded in the
+[proof ledger](formal-verification-ledger.md).
+`verify_entry_point_validity_4_nodes` is a bounded maximum-selection model over
+four values and levels `0..=2`; it applies the shared strict predicate but
+constructs no graph. The entry-transition harnesses in
+`hnsw::kani_proofs::entry_transition` drive real `Graph::insert_first` and
+`Graph::attach_node`, then the extracted production methods
+`InsertionExecutor::prepares_entry_promotion` and
+`InsertionExecutor::apply_prepared_promotion`, and assert the prepared flag,
+the whole entry point, and both node level counts. The ordinary twins
+`executor_entry_transition_matches_the_shared_rule` drive the full `apply` and
+`commit` path, so the two executor call sites are covered by tests rather than
+Kani. A mutation that removes the promotion call fails the twin; making the
+write a no-op or writing the wrong node or level fails Kani; weakening the
+predicate fails both. Neither class proves scheduling, larger graphs, or
+concurrent callers.
 
 Kani harnesses must stay within the tractable CBMC state space. For graph code
 there is a sharp combinatorial cliff between two-node and three-node
@@ -3161,18 +3350,31 @@ cargo test -p chutoro-core --lib --release \
 Where production code relies on concurrency that Kani models sequentially, a
 `#[cfg(kani)]` model must preserve the production ordering and selection
 semantics while omitting only unsupported runtime machinery. Every such model
-must be backed by exhaustive finite-state equivalence tests against the
-production implementation over the model's full bounded input domain; see
-`chutoro-core/src/mst/tests/kani_model_equivalence.rs`.
+must be backed by equivalence tests that state their finite classes explicitly
+and enumerate them exhaustively over the model's actual bounded domain. The
+domain statement must name the dimensions that are enumerated and the classes
+that are excluded; "the full bounded input domain" is not a claim the tests can
+establish without that enumeration. The MST model is the worked example:
+`chutoro-core/src/mst/tests/kani_model_equivalence.rs` covers four weight
+schemes and two deselected-edge encodings, while
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs` adds every
+subset and weak ordering on one to four nodes under two rank mappings (9,366
+four-node assignments per mapping), every endpoint-orientation mask, every
+sequence and input permutation for two weight classes, duplicate placements
+including signed-zero adjacent and separated cases, and every invalid-edge
+position. The model still accepts other finite weights, sequences, and
+orderings; the proof ledger records the enumerated classes rather than
+overstating them.
 
 Standard hash collections must not appear on any Kani-reachable path. The
 default `HashMap`/`HashSet` hasher seeds symbolic SipHash state that makes even
 fully deterministic harnesses intractable. Substitute a bounded linear-scan
 structure under `#[cfg(kani)]`, as `ConnectivityHealer`'s visited set does in
 `chutoro-core/src/hnsw/insert/connectivity.rs`. That substitute's insertion
-semantics are pinned by `rstest` equivalence cases, and the concrete two-node
-healing path itself is now proved by the fast-tier harness above; the
-substitute remains in use because the proof drives it.
+semantics are pinned by ordinary tests, and the concrete two-node healing path
+is proved by the fast-tier harness above. The entry-transition bridge avoids
+hash collections entirely by calling the extracted promotion methods, so it
+needs no collection substitute.
 
 Keep each `#[kani::unwind(N)]` bound as tight as the harness permits; do not
 increase a default bound to compensate for proof cost. For a demonstrably slow
@@ -3765,20 +3967,40 @@ A from the original list and puts the new node at the tail of A's final list
 before commit. The plan stages at most L existing update owners at that level,
 where L is the connection limit. With A as one owner, at most L - 1 other
 updates can add distinct reverse links to A. Commit appends each reverse link
-and removes the furthest (front) entry when full, so evicting the new node from
-the tail would need L insertions. Commit ordering therefore keeps A
-reciprocated, and `heal_connectivity_gaps` skips its candidate fallback. If the
-original candidate slice is empty, that helper falls back to the entry node
-instead. The new node's layer is empty on that first link. A non-isolated
-cleanup may queue the entry as a sentinel; the entry-node check skips it. If
-the base-layer queue retries the target, both directed edges are already
-present, so the duplicate insertions do not evict neighbours.
+and removes the front entry when full, so evicting the new node from the tail
+would need L insertions. Commit ordering therefore keeps A reciprocated, and
+`heal_connectivity_gaps` skips its candidate fallback. If the original
+candidate slice is empty, that helper falls back to the entry node instead. The
+new node's layer is empty on that first link. A non-isolated cleanup may queue
+the entry as a sentinel; the entry-node check skips it. If the base-layer queue
+retries the target, both directed edges are already present, so the duplicate
+insertions do not evict neighbours.
 
 `ConnectivityHealer` intentionally cleans only an origin-side eviction and
 ignores an eviction from the reciprocal insertion. This relies on the planner's
 owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
+
+### Base-layer reachability oracle
+
+`chutoro-core/src/hnsw/tests/base_layer_reachability.rs` provides the test-only
+oracle for the normative base-layer requirement in
+[design §6.5.1](chutoro-design.md#651-layer-specific-connectivity-policy) and
+[ADR 0012](adrs/adr-0012-upper-layer-isolation.md).
+`unreachable_base_layer_nodes` traverses level-0 edges only and returns the
+populated nodes that are unreachable from the entry point in ascending
+identifier order. It reports `BaseLayerOracleError` when a populated graph has
+no entry point, when the entry is outside the graph's slots or names an
+unpopulated slot, or when a followed level-0 edge targets an invalid node.
+
+Tests that check the normative base-layer requirement must use this oracle, not
+`HnswInvariantChecker::reachability`. The public checker traverses every layer,
+so an upper-layer edge can bridge two base-layer components and let a split
+pass. The oracle is test-only. The
+[checker and oracle gap](https://github.com/leynos/chutoro/issues/393) is
+tracked separately from
+[production enforcement](https://github.com/leynos/chutoro/issues/495).
 
 ## Benchmark dataset recipes
 
@@ -3909,11 +4131,11 @@ repository different amounts at review time. The distinction that matters is
 not which tool is stronger but what each one actually checks and what runs
 before a merge.
 
-| Tool       | CI execution                                                                                                                  | Proof selection                                                   | Standing pull-request cost                                                                             | What it checks                                           |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`               | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
-| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; seven harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
-| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                               | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
+| Tool       | CI execution                                                                                                                  | Proof selection                                                    | Standing pull-request cost                                                                             | What it checks                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`                | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
+| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; eleven harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
+| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                                | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
 
 *Table 1: Verification tools, what each checks, and what it costs at review
 time.*
@@ -3951,7 +4173,7 @@ past the longest parallel job. The `.verus` cache reduces the installation cost
 but does not remove it: a cache miss downloads and verifies the pinned release
 again.
 
-Kani runs as often as Verus and is not yet enforced. `make kani` runs seven
+Kani runs as often as Verus and is not yet enforced. `make kani` runs eleven
 curated harnesses through the `kani_suite` checker, and
 `.github/workflows/kani-pr.yml` declares no path filter, so the `kani` job
 reports on every pull request to `main`. A proof reaches that check when
@@ -3982,25 +4204,43 @@ Verus proofs under `verus/` are standalone transcriptions of production logic
 into specification types. `verus/edge_harvest_proofs.rs` opens with
 `pub type NodeId = nat;`, and `verus/session_core_distance.rs` mirrors
 `chutoro_core::core_distance_from_neighbours` as a spec function. Nothing at
-build level links a proof to `src/`, and no equivalence check compares the two.
+build level links a proof to `src/`, and no equivalence proof compares the two.
 If the implementation drifts, the proof stays green and nothing reports the
-divergence.
+divergence. The [proof ledger](formal-verification-ledger.md) records each
+root's production symbol, model symbol, representation relation, assumptions,
+connection check, and evidence class so that hazard is stated rather than
+inferred.
 
-That hazard is acceptable for stable arithmetic or algebraic properties, where
-the transcription is the whole content of the claim. It is costly for logic
-expected to change, because the proof then certifies a model that no longer
-matches the code. Production-side tests mitigate it only for the cases they
-cover: `chutoro-core/src/hnsw/tests/edge_harvest/coverage.rs` and
-`chutoro-core/src/session/tests/core_distance.rs` exercise the shipped
-functions, but they are evidence about tested cases, not a proof of equivalence.
+The model's distance is `int`, not `f32`, and that difference is load-bearing.
+`CandidateEdge::PartialEq` follows `f32 ==` while `Ord` follows
+`f32::total_cmp`, so `-0.0` and `+0.0` compare equal under `PartialEq` and
+ordered under `Ord`, and NaN payloads have an `Ord` position but compare
+unequal to themselves. The Verus antisymmetry lemma therefore cannot be
+transferred to the Rust `Eq` implementation; FV01 records the mismatch. The
+edge-extraction lemma does not assert per-edge distance mapping, and the
+saturated-prefix lemma does not prove monotonicity after an HNSW append. Those
+are representation assumptions, not proved facts.
+
+Bounded Kani harnesses in `hnsw::kani_proofs::edge_harvest` and
+`core_distance::kani_proofs` exercise the shipped comparator, canonicalization,
+sequence-first harvest helper, and core-distance selector by bit pattern. That
+is tested correspondence over the stated bounds, not a refinement theorem. A
+production-only change to a comparator, field mapping, or selected index can
+invalidate the correspondence without invalidating the Verus proof; only a
+refinement theorem could promote the connection to proved correspondence.
 
 `#[cfg(kani)]` models carry the same hazard. Where a model stands in for
 concurrent production code, the [Kani CI policy](#kani-ci-policy) requires
-exhaustive finite-state equivalence tests, and
-`chutoro-core/src/mst/tests/kani_model_equivalence.rs` is the worked example:
-it enumerates every edge subset of the complete graph on one to four nodes
-under several weight assignments and both subset encodings. That is bounded
-evidence over enumerated cases, not a general equivalence proof.
+equivalence tests over explicitly enumerated finite classes, and the ledger
+states the classes and exclusions. The MST model is the worked example:
+`chutoro-core/src/mst/tests/kani_model_equivalence.rs` covers four weight
+schemes and two encodings, while
+`chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs` adds every
+subset and weak ordering on one to four nodes under two rank mappings, every
+orientation mask, every sequence and input permutation for two classes,
+duplicate placements, and invalid-edge positions. That is bounded evidence over
+enumerated cases, not a general equivalence proof, and the ledger does not
+describe it as one.
 
 #### A selection heuristic
 

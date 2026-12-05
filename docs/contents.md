@@ -24,6 +24,9 @@ open each document.
   guidance for benchmark dataset discovery and retrieval.
 - [Verus toolchain](verus-toolchain.md): the Verus proof toolchain setup and
   operating notes.
+- [Formal verification ledger](formal-verification-ledger.md): the production
+  connection, model, assumptions, domain, tier, and evidence class for every
+  Kani harness and default Verus root.
 
 ## Maintainer references
 
@@ -80,6 +83,10 @@ open each document.
   proposed whole-file re-hash after an interruption, no hash state across
   processes, the durable restart counter, and the rejection of chunk and
   midstate staging digests.
+- [ADR 012: upper-layer isolation
+  policy](adrs/adr-0012-upper-layer-isolation.md): accepted guidance for
+  base-layer reachability, permitted upper-layer isolation after eviction, and
+  the search-quality trade-off.
 
 ## Requests for comments
 
@@ -148,6 +155,10 @@ open each document.
   - [Issue 255 tractable Kani coverage for connectivity
     healing](execplans/issue-255-investigate-tractable-kani-coverage-for-connectivityhealer-base-layer-healing.md):
     investigation and proof of the base-layer healing path.
+  - [Issue 394 connect formal proofs to production
+    code](execplans/issue-394-fv05-connect-formal-proofs-to-production-code.md):
+    production-connected entry transitions, bounded checks for the Verus
+    models, an accurate MST equivalence domain, and a proof ledger.
   - [2-3-2 Vectorize edge-weight transforms and candidate filtering](
     execplans/2-3-2-vectorize-edge-weight-transforms-and-candidate-filtering.md)
   - [Phase 1 bounded Kani harness](execplans/phase-1-bounded-kani-harness.md)

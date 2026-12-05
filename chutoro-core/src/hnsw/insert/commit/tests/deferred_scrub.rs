@@ -151,13 +151,15 @@ fn multiple_evictions_in_batch_update(
     assert_bidirectional_edge!(&graph, 5, 3, 1);
 }
 
-/// Tests that eviction respects furthest-first ordering.
+/// Tests that `ensure_reverse_edge` evicts the front entry, not the tail.
 ///
 /// Scenario: Node 1 has two neighbours (node 2 at front, node 3 at back).
-/// When a new edge is added, the front entry (node 2, furthest) should be
-/// evicted, not the back entry (node 3, closer).
+/// When a new edge is added, the front entry (node 2) is evicted and node 3
+/// stays. The front is a positional choice, not a distance judgement: trim
+/// emits ascending distance order, so the workspace fallback evicts the tail
+/// instead. Design §6.8 records both as local ordering choices.
 #[rstest]
-fn eviction_respects_furthest_first_ordering(
+fn eviction_keeps_the_tail_and_evicts_the_front_entry(
     #[from(params_two_connections)] params_res: Result<HnswParams, HnswError>,
 ) {
     // Use max_connections = 2 so level-1 capacity is 2
@@ -171,17 +173,16 @@ fn eviction_respects_furthest_first_ordering(
     insert_node(&mut graph, 3, 1, 3).expect("insert node 3");
     insert_node(&mut graph, 4, 1, 4).expect("insert node 4");
 
-    // Seed node 1 at capacity with nodes 2 (furthest, front) and 3 (closer, back)
-    // Order matters: push node 2 first (furthest), then node 3 (closer)
+    // Seed node 1 at capacity with nodes 2 (front) and 3 (back)
     let node1 = graph.node_mut(1).expect("node 1 should exist");
     node1
         .neighbours_mut(1)
         .expect("node 1 must expose level 1")
-        .push(2); // furthest (front)
+        .push(2); // front
     node1
         .neighbours_mut(1)
         .expect("node 1 must expose level 1")
-        .push(3); // closer (back)
+        .push(3); // back
 
     // Add reciprocal edges
     add_edge_if_missing(&mut graph, 2, 1, 1);
@@ -199,11 +200,11 @@ fn eviction_respects_furthest_first_ordering(
         .apply_new_node_neighbours(new_node.id, new_node.level, reciprocated)
         .expect("apply new-node neighbours");
 
-    // Node 2 (furthest, front) should be evicted
+    // Node 2 (front) should be evicted
     assert_no_edge(&graph, 1, 2, 1);
     assert_no_edge(&graph, 2, 1, 1);
 
-    // Node 3 (closer, back) should remain
+    // Node 3 (back) should remain
     assert_has_edge(&graph, 1, 3, 1);
 
     // New edge should be added
@@ -314,6 +315,9 @@ fn commit_path_reconciliation_keeps_bidirectionality(
 /// Scenario: node 1 is at level-1 capacity with node 2. Node 0's update adds
 /// node 1, evicting node 2 from node 1 and deferring a scrub that removes the
 /// orphaned (2 -> 1) forward edge.
+///
+/// Node 2 is then isolated at level 1, which design §6.5.1 permits, while its
+/// reciprocal base-layer edge with node 1 survives untouched.
 #[rstest]
 fn eviction_deferred_scrub_keeps_reciprocity(
     #[from(params_one_connection)] params_res: Result<HnswParams, HnswError>,
@@ -326,7 +330,25 @@ fn eviction_deferred_scrub_keeps_reciprocity(
     assert_has_edge(&graph, 1, 0, 1);
     assert_no_edge(&graph, 2, 1, 1);
     assert_no_edge(&graph, 1, 2, 1);
+    assert_upper_isolation_after_eviction(&graph);
     assert_graph_bidirectional(&graph, 4);
 
     Ok(())
+}
+
+/// Asserts node 2's post-eviction shape at both layers.
+///
+/// Level 1 must be empty, which design §6.5.1 permits, and the reciprocal
+/// base-layer edge must survive because only level-0 isolation is a defect.
+fn assert_upper_isolation_after_eviction(graph: &Graph) {
+    let node_two = graph.node(2).expect("node 2 should exist");
+    assert!(
+        node_two.neighbours(1).is_empty(),
+        "upper-layer isolation after eviction is permitted by design §6.5.1",
+    );
+    assert!(
+        !node_two.neighbours(0).is_empty(),
+        "base-layer edges must survive upper-layer isolation",
+    );
+    assert_bidirectional_edge!(graph, 1, 2, 0);
 }
