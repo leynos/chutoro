@@ -443,7 +443,7 @@ summary. And a spike between two samples is invisible; the fifteen-second
 interval bounds the miss but does not eliminate it.
 
 The sampler does not run on the benchmark jobs. It wakes on a timer and shells
-out, which is negligible against a compile and interference in a measurement
+out, which is negligible against a compile but interference in a measurement
 whose output is a timing. A contract holds both sides: the two build lanes must
 carry it, and no job in `benchmark-regressions.yml` may.
 
