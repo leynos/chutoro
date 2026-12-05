@@ -7,6 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from release_consumer import (
     CLI_CASES,
+    LIBRARY_CRATES,
     PUBLISHED_CRATES,
     RUST_EXAMPLES,
     ConsumerError,
@@ -158,6 +159,11 @@ def test_registry_resolution_is_accepted_at_the_exact_version() -> None:
         pytest.param(_package("chutoro-core", version="9.9.9"), "not", id="wrong-version"),
         pytest.param(_package("chutoro-core", source=None), "crates.io", id="path-source"),
         pytest.param(_package("chutoro-core", source="git+https://example/x"), "crates.io", id="git-source"),
+        pytest.param(
+            _package("chutoro-core", source="registry+https://example/x"),
+            "crates.io",
+            id="other-registry",
+        ),
         pytest.param(_package("other", source=None), "expected one chutoro-core", id="missing"),
     ],
 )
@@ -199,7 +205,7 @@ def test_the_manifest_pins_every_library_at_one_version(version: str) -> None:
 
     manifest = _manifest(version)
 
-    assert manifest.count(f"={version}") == len(PUBLISHED_CRATES) - 1
+    assert manifest.count(f"={version}") == len(LIBRARY_CRATES)
     assert "chutoro-cli" not in manifest
 
 

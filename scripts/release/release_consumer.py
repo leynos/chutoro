@@ -39,13 +39,15 @@ RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
 #: Text-cluster cases whose corpus, command, and printed output are documented.
 CLI_CASES: typ.Final[tuple[str, ...]] = ("readme-cli", "guide-cli-text")
 
-#: The crates a release publishes, and the tag the consumer pins exactly.
-PUBLISHED_CRATES: typ.Final[tuple[str, ...]] = (
+#: The library crates the consumer links, each pinned exactly.
+LIBRARY_CRATES: typ.Final[tuple[str, ...]] = (
     "chutoro-core",
     "chutoro-providers-dense",
     "chutoro-providers-text",
-    "chutoro-cli",
 )
+
+#: Every crate a release publishes; the CLI is installed, not linked.
+PUBLISHED_CRATES: typ.Final[tuple[str, ...]] = (*LIBRARY_CRATES, "chutoro-cli")
 
 #: Arrow crates the dense provider example names directly.
 ARROW_VERSION: typ.Final[str] = "60.2.0"
@@ -186,7 +188,7 @@ def _example(examples: dict[str, Example], identifier: str, language: str) -> Ex
 def _manifest(version: str) -> str:
     """Render the consumer manifest with exact registry requirements."""
     requirements = "\n".join(
-        f'{name} = "={version}"' for name in PUBLISHED_CRATES[:3]
+        f'{name} = "={version}"' for name in LIBRARY_CRATES
     )
     return (
         "[package]\n"
@@ -314,7 +316,11 @@ def assert_registry(
             message = f"{name} resolved as {package.get('version')}, not {version}"
             raise ConsumerError(message)
         source = package.get("source")
-        if not isinstance(source, str) or "crates.io" not in source:
+        if not (
+            isinstance(source, str)
+            and source.startswith("registry+")
+            and "crates.io" in source
+        ):
             message = f"{name} did not resolve from crates.io: {source!r}"
             raise ConsumerError(message)
         evidence.append(f"{name} {version} from {source}")

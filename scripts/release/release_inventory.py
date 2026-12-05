@@ -3,7 +3,8 @@
 :mod:`release_workspace_manifests` owns the workspace side: the publish order,
 the members, the versions, and the dependency requirements. This module owns
 the packaged side. It requires ``target/package`` to hold exactly the archives
-the candidate names, and it opens each packaged ``Cargo.toml``, where Cargo has
+the candidate names for its version, ignoring a stale build of another
+version, and it opens each packaged ``Cargo.toml``, where Cargo has
 resolved workspace inheritance and removed path dependencies, to refuse a
 dependency on a private crate, a sibling at another version, an unresolved
 path, or a missing build input.
