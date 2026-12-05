@@ -17,8 +17,10 @@ import os
 import shlex
 import signal
 import subprocess
+import typing as typ
 from pathlib import Path
 
+import pytest
 from resource_sampler_support import (
     SCRIPT,
     is_alive,
@@ -147,34 +149,38 @@ def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:
     )
 
 
-def test_a_malformed_disk_reading_keeps_the_stored_peak(tmp_path: Path) -> None:
-    """An unreadable df must not discard the measurement already taken."""
-    environment = prepare(
-        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
-    )
-    started = run_action("start", environment)
-    assert started.returncode == 0, started.stderr
+def _drop_disk_line(tmp_path: Path) -> None:
+    """Leave the fake df with its header and no filesystem line."""
     (tmp_path / "df-readings").write_text("", encoding="utf-8")
 
-    reported = run_action("report", environment)
 
-    assert reported.returncode == 0, reported.stderr
-    assert "the final sample failed" in reported.stderr
-    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
-    assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
+def _drop_memavailable(tmp_path: Path) -> None:
+    """Leave MemTotal without the MemAvailable line the sampler needs."""
+    (tmp_path / "meminfo").write_text("MemTotal: 1000000 kB\n", encoding="utf-8")
 
 
-def test_a_malformed_memory_reading_does_not_fail_the_step(
-    tmp_path: Path,
+@pytest.mark.parametrize(
+    "corrupt",
+    (
+        pytest.param(_drop_disk_line, id="disk"),
+        pytest.param(_drop_memavailable, id="memory"),
+    ),
+)
+def test_a_malformed_reading_keeps_the_stored_peak(
+    tmp_path: Path, corrupt: typ.Callable[[Path], None]
 ) -> None:
-    """A kernel without MemAvailable reports what it knows and stops there."""
+    """A malformed reading must not discard the measurement already taken.
+
+    The report says the final sample failed and still prints the peaks from
+    the last good sample, so a full disk or an old kernel leaves a gap in the
+    log rather than a missing or failing summary.
+    """
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
     started = run_action("start", environment)
     assert started.returncode == 0, started.stderr
-    (tmp_path / "meminfo").write_text("MemTotal: 1000000 kB\n", encoding="utf-8")
+    corrupt(tmp_path)
 
     reported = run_action("report", environment)
 
