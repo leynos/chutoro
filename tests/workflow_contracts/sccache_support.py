@@ -80,7 +80,41 @@ SETUP_RUST = "/actions/setup-rust@"
 
 
 def is_build_step(step: dict[str, typ.Any]) -> bool:
-    """Report whether a step compiles Rust."""
+    """Report whether a step compiles Rust.
+
+    A step counts as a build when its ``run`` script invokes ``cargo``
+    with ``nextest``, ``test``, ``build``, ``clippy``, or ``llvm-cov``,
+    or when it calls a shared action that compiles on the caller's
+    behalf. The reading exists to order the cache reset, the build, and
+    the statistics report, so it must include compilations hidden
+    inside actions.
+
+    Parameters
+    ----------
+    step : dict[str, typing.Any]
+        One step, as parsed from a workflow document.
+
+    Returns
+    -------
+    bool
+        True when the step compiles Rust.
+
+    Examples
+    --------
+    >>> is_build_step({"run": "cargo nextest run --all-targets"})
+    True
+    >>> is_build_step(
+    ...     {
+    ...         "uses": (
+    ...             "leynos/shared-actions/.github/actions/"
+    ...             "generate-coverage@abc123"
+    ...         )
+    ...     }
+    ... )
+    True
+    >>> is_build_step({"run": "cargo fmt --check"})
+    False
+    """
     if BUILD_COMMAND.search(run_script(step)):
         return True
     reference = uses_reference(step)
@@ -88,7 +122,39 @@ def is_build_step(step: dict[str, typ.Any]) -> bool:
 
 
 def is_sccache_cache_step(step: dict[str, typ.Any]) -> bool:
-    """Report whether a step restores or saves the compiler-cache directory."""
+    """Report whether a step restores or saves the compiler-cache directory.
+
+    The step must use ``actions/cache`` or one of its split halves, and
+    must name :data:`EXPECTED_CACHE_DIR` among its declared paths. A
+    cache step for any other directory is not the compiler cache, and a
+    script that mentions the directory is not a cache step at all.
+
+    Parameters
+    ----------
+    step : dict[str, typing.Any]
+        One step, as parsed from a workflow document.
+
+    Returns
+    -------
+    bool
+        True when the step caches the compiler-cache directory.
+
+    Examples
+    --------
+    >>> is_sccache_cache_step(
+    ...     {
+    ...         "uses": "actions/cache@v4",
+    ...         "with": {"path": EXPECTED_CACHE_DIR},
+    ...     }
+    ... )
+    True
+    >>> is_sccache_cache_step(
+    ...     {"uses": "actions/cache@v4", "with": {"path": "~/.cargo"}}
+    ... )
+    False
+    >>> is_sccache_cache_step({"run": "echo " + EXPECTED_CACHE_DIR})
+    False
+    """
     if not uses_reference(step).startswith("actions/cache"):
         return False
     return EXPECTED_CACHE_DIR in declared_cache_paths(step)
@@ -102,14 +168,42 @@ JobEntry = tuple[str, str, dict[str, typ.Any]]
 def all_jobs() -> tuple[JobEntry, ...]:
     """Return every job in every workflow.
 
-    Cached, and a tuple rather than a list, because the parametrization
-    decorators in both contract modules call this at collection time and
-    `all_job_ids`, `wrapper_jobs` and `wrapper_job_ids` each call it again.
-    Without the cache the workflow directory is parsed about a dozen times
-    per run. The tuple is what makes the cache safe to share: a caller
-    cannot append to it and change what the next caller sees. The job
-    definitions inside are still the parsed mappings, and no contract
-    mutates them.
+    The result is cached and is a tuple rather than a list. The
+    parametrization decorators in both contract modules call this at
+    collection time, and :func:`all_job_ids`, :func:`wrapper_jobs`, and
+    :func:`wrapper_job_ids` each call it again; without the cache the
+    workflow directory would be parsed about a dozen times per run.
+
+    Returns
+    -------
+    tuple[JobEntry, ...]
+        ``(workflow file name, job name, job definition)`` for every job,
+        in workflow-name order and then declaration order.
+
+    Raises
+    ------
+    OSError
+        If a workflow cannot be read.
+    yaml.YAMLError
+        If a workflow is not YAML.
+    AssertionError
+        If a workflow document or its jobs value is not a mapping.
+
+    Notes
+    -----
+    The tuple is what makes the cache safe to share: a caller cannot
+    append to it and change what the next caller sees. The job
+    definitions inside are still the shared parsed mappings, and no
+    contract mutates them. A contract that needs to mutate one must copy
+    it first, rather than treating the cached value as owned.
+
+    Examples
+    --------
+    >>> entries = all_jobs()
+    >>> all(isinstance(definition, dict) for _, _, definition in entries)
+    True
+    >>> all_jobs() is entries
+    True
     """
     return tuple(
         (workflow_name, job_name, definition)
@@ -119,13 +213,71 @@ def all_jobs() -> tuple[JobEntry, ...]:
 
 
 def all_job_ids() -> list[str]:
-    """Return stable identifiers for the whole-estate parametrization."""
+    """Return stable identifiers for the whole-estate parametrization.
+
+    Each identifier is ``"<workflow>:<job>"``, matching the order of
+    :func:`all_jobs`. The list is built fresh on every call and is safe
+    for pytest to use as parameter identifiers.
+
+    Returns
+    -------
+    list[str]
+        One identifier per job in every workflow.
+
+    Examples
+    --------
+    >>> identifiers = all_job_ids()
+    >>> len(identifiers) == len(all_jobs())
+    True
+    >>> all(":" in identifier for identifier in identifiers)
+    True
+    """
     return [f"{workflow}:{name}" for workflow, name, _ in all_jobs()]
 
 
 @functools.cache
 def wrapper_jobs() -> tuple[JobEntry, ...]:
-    """Return every job that names a compiler wrapper."""
+    """Return every job that names a compiler wrapper.
+
+    A job qualifies when its ``env`` mapping names ``RUSTC_WRAPPER``.
+    The value is not checked here; the wiring contracts test that it is
+    :data:`EXPECTED_WRAPPER`.
+
+    Returns
+    -------
+    tuple[JobEntry, ...]
+        The matching ``(workflow file name, job name, job definition)``
+        entries, in :func:`all_jobs` order.
+
+    Raises
+    ------
+    OSError
+        If a workflow cannot be read.
+    yaml.YAMLError
+        If a workflow is not YAML.
+    AssertionError
+        If a workflow document or its jobs value is not a mapping.
+
+    Notes
+    -----
+    Like :func:`all_jobs`, this result is cached and is a tuple rather
+    than a list. A shared cached list would be a caller-visible mutation
+    hazard whose failure would present as a test-ordering bug. The job
+    definitions inside are shared parsed mappings, and no contract
+    mutates them; a contract that needs to mutate one must copy it
+    first.
+
+    Examples
+    --------
+    >>> entries = wrapper_jobs()
+    >>> all(
+    ...     "RUSTC_WRAPPER" in definition["env"]
+    ...     for _, _, definition in entries
+    ... )
+    True
+    >>> wrapper_jobs() is entries
+    True
+    """
     return tuple(
         (workflow_name, job_name, definition)
         for workflow_name, job_name, definition in all_jobs()
@@ -135,7 +287,24 @@ def wrapper_jobs() -> tuple[JobEntry, ...]:
 
 
 def wrapper_job_ids() -> list[str]:
-    """Return stable identifiers for the wrapper-job parametrization."""
+    """Return stable identifiers for the wrapper-job parametrization.
+
+    Each identifier is ``"<workflow>:<job>"``, matching the order of
+    :func:`wrapper_jobs`. The list is built fresh on every call.
+
+    Returns
+    -------
+    list[str]
+        One identifier per job that names a compiler wrapper.
+
+    Examples
+    --------
+    >>> identifiers = wrapper_job_ids()
+    >>> len(identifiers) == len(wrapper_jobs())
+    True
+    >>> all(":" in identifier for identifier in identifiers)
+    True
+    """
     return [f"{workflow}:{name}" for workflow, name, _ in wrapper_jobs()]
 
 
@@ -143,7 +312,36 @@ def step_index(
     definition: dict[str, typ.Any],
     predicate: typ.Callable[[dict[str, typ.Any]], bool],
 ) -> int | None:
-    """Return the index of the first step satisfying a predicate."""
+    """Return the index of the first step satisfying a predicate.
+
+    The index counts only mapping steps, because
+    :func:`workflow_support.steps` drops anything else, so it can be
+    compared with indices read from the same job's steps. ``None`` means
+    no step matched; callers use that to report a missing step rather
+    than to assume one exists.
+
+    Parameters
+    ----------
+    definition : dict[str, typing.Any]
+        One job, as parsed from a workflow document.
+    predicate : typing.Callable[[dict[str, typing.Any]], bool]
+        A test applied to each step in turn.
+
+    Returns
+    -------
+    int | None
+        The zero-based index of the first matching step, or ``None``.
+
+    Examples
+    --------
+    >>> definition = {
+    ...     "steps": [{"run": "install"}, {"run": "build"}, {"run": "report"}]
+    ... }
+    >>> step_index(definition, lambda step: step["run"] == "build")
+    1
+    >>> step_index(definition, lambda step: step["run"] == "missing") is None
+    True
+    """
     return next(
         (index for index, step in enumerate(steps(definition)) if predicate(step)),
         None,
