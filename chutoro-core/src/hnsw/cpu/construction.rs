@@ -1,12 +1,16 @@
 //! Constructors and bulk-build entry points for [`CpuHnsw`].
 
-use std::sync::{
-    Arc, Mutex, RwLock,
-    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 
 use rand::{SeedableRng, rngs::SmallRng};
 use rayon::prelude::*;
+use tracing::{field, info_span};
 
 use crate::{
     DataSource,
@@ -21,6 +25,98 @@ use crate::{
 };
 
 use super::{CpuHnsw, rng::build_worker_rngs};
+
+/// Constructor operations measured by [`record_constructor`].
+#[derive(Clone, Copy, Debug)]
+enum ConstructorOperation {
+    /// [`CpuHnsw::build`].
+    Build,
+    /// [`CpuHnsw::build_with_edges`].
+    BuildWithEdges,
+    /// [`CpuHnsw::with_capacity`].
+    WithCapacity,
+}
+
+impl ConstructorOperation {
+    /// Return the stable span and metric label for this operation.
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Build => "build",
+            Self::BuildWithEdges => "build_with_edges",
+            Self::WithCapacity => "with_capacity",
+        }
+    }
+}
+
+/// Record one constructor's span, completion event, and latency metric.
+///
+/// The span and event are INFO-level, so the default `warn` filter hides them
+/// on a normal run and `RUST_LOG=info` opts in. The closure is synchronous by
+/// construction: the bulk constructors never hold a runtime across an await.
+/// Duration and outcome are recorded after the closure returns, including an
+/// early error that never reached the graph.
+fn record_constructor<T>(
+    operation: ConstructorOperation,
+    construct: impl FnOnce() -> Result<T, HnswError>,
+) -> Result<T, HnswError> {
+    let span = info_span!(
+        "hnsw.constructor",
+        operation = operation.as_str(),
+        outcome = field::Empty,
+        duration_seconds = field::Empty,
+    );
+    let started = Instant::now();
+    let result = span.in_scope(construct);
+    let elapsed = started.elapsed();
+    let outcome = if result.is_ok() { "ok" } else { "error" };
+    span.record("outcome", outcome);
+    span.record("duration_seconds", elapsed.as_secs_f64());
+    tracing::info!(
+        parent: &span,
+        operation = operation.as_str(),
+        outcome,
+        duration_seconds = elapsed.as_secs_f64(),
+        "HNSW constructor completed"
+    );
+    record_constructor_duration(operation, outcome, elapsed);
+    result
+}
+
+/// Record the constructor latency histogram when the `metrics` feature is on.
+///
+/// `with_capacity` is a nested component of `build` and `build_with_edges`:
+/// those constructors call it through their shared initial setup, so one build
+/// emits both samples. The labels let consumers select one operation rather
+/// than summing them.
+#[cfg(feature = "metrics")]
+fn record_constructor_duration(
+    operation: ConstructorOperation,
+    outcome: &'static str,
+    elapsed: Duration,
+) {
+    metrics::describe_histogram!(
+        "chutoro.hnsw.constructor.duration_seconds",
+        metrics::Unit::Seconds,
+        "Wall time of a bulk HNSW constructor in seconds, labelled by operation \
+         (`build`, `build_with_edges`, `with_capacity`) and outcome (`ok`, \
+         `error`). `with_capacity` is a nested component when a build calls it."
+    );
+    metrics::histogram!(
+        "chutoro.hnsw.constructor.duration_seconds",
+        "operation" => operation.as_str(),
+        "outcome" => outcome,
+    )
+    .record(elapsed.as_secs_f64());
+}
+
+/// Discard constructor latency when metrics are not compiled.
+#[cfg(not(feature = "metrics"))]
+const fn record_constructor_duration(
+    _operation: ConstructorOperation,
+    _outcome: &'static str,
+    _elapsed: Duration,
+) {
+}
 
 impl CpuHnsw {
     /// Builds a new HNSW index from the provided [`DataSource`].
@@ -61,19 +157,22 @@ impl CpuHnsw {
     /// Returns [`HnswError`] when initialization or a source-backed insertion
     /// fails.
     pub fn build<D: DataSource + Sync>(source: &D, params: HnswParams) -> Result<Self, HnswError> {
-        let index = Self::build_initial(source, params)?;
-        let items = source.len();
+        record_constructor(ConstructorOperation::Build, || {
+            let index = Self::build_initial(source, params)?;
+            let items = source.len();
 
-        // Non-harvesting path: `try_for_each` discards per-node results, and the
-        // `NoopCollector` insertion reports `WANTS_EDGES = false`, so neither
-        // candidate edges nor a per-insert edge vector are ever built.
-        if items > 1 {
-            (1..items)
-                .into_par_iter()
-                .try_for_each(|node| index.insert(node, source))?;
-        }
+            // Non-harvesting path: `try_for_each` discards per-node results, and
+            // the `NoopCollector` insertion reports `WANTS_EDGES = false`, so
+            // neither candidate edges nor a per-insert edge vector are ever
+            // built.
+            if items > 1 {
+                (1..items)
+                    .into_par_iter()
+                    .try_for_each(|node| index.insert(node, source))?;
+            }
 
-        Ok(index)
+            Ok(index)
+        })
     }
 
     /// Builds an HNSW index and returns candidate edges for MST construction.
@@ -119,17 +218,20 @@ impl CpuHnsw {
         source: &D,
         params: HnswParams,
     ) -> Result<(Self, EdgeHarvest), HnswError> {
-        let index = Self::build_initial(source, params)?;
-        let items = source.len();
+        record_constructor(ConstructorOperation::BuildWithEdges, || {
+            let index = Self::build_initial(source, params)?;
+            let items = source.len();
 
-        // Node 0 has no edges to harvest (it's the entry point with no prior nodes)
-        let edges = if items > 1 {
-            EdgeHarvest::from_parallel_inserts(&index, source, items)?
-        } else {
-            EdgeHarvest::default()
-        };
+            // Node 0 has no edges to harvest (it's the entry point with no prior
+            // nodes).
+            let edges = if items > 1 {
+                EdgeHarvest::from_parallel_inserts(&index, source, items)?
+            } else {
+                EdgeHarvest::default()
+            };
 
-        Ok((index, edges))
+            Ok((index, edges))
+        })
     }
 
     /// Shared initial setup for both `build` and `build_with_edges`.
@@ -185,56 +287,58 @@ impl CpuHnsw {
     ///
     /// Returns [`HnswError::InvalidParameters`] when `capacity` is zero.
     pub fn with_capacity(params: HnswParams, capacity: usize) -> Result<Self, HnswError> {
-        if capacity == 0 {
-            return Err(HnswError::InvalidParameters {
-                reason: "capacity must be greater than zero".into(),
-            });
-        }
-        #[cfg(feature = "metrics")]
-        {
-            metrics::describe_counter!(
-                "chutoro.hnsw.reconciliation.healed_nodes_total",
-                metrics::Unit::Count,
-                "Nodes re-linked to the entry after removed-edge \
-                 reconciliation isolated them at the base layer."
-            );
-            metrics::describe_counter!(
-                "chutoro.hnsw.reconciliation.orphan_scrubs_total",
-                metrics::Unit::Count,
-                "Orphaned forward edges removed by deferred scrubs, \
-                 labelled by base or upper layer."
-            );
-            metrics::describe_counter!(
-                "chutoro.hnsw.trim.jobs_submitted_total",
-                metrics::Unit::Count,
-                "Trim jobs submitted for scoring at the insertion boundary, \
-                 counted once per non-empty batch. A batch that fails scoring \
-                 still counts every job it was given."
-            );
-            metrics::describe_histogram!(
-                "chutoro.hnsw.trim.duration_seconds",
-                metrics::Unit::Seconds,
-                "Wall time to score one batch of trim jobs on the thread \
-                 holding the insertion mutex."
-            );
-        }
+        record_constructor(ConstructorOperation::WithCapacity, || {
+            if capacity == 0 {
+                return Err(HnswError::InvalidParameters {
+                    reason: "capacity must be greater than zero".into(),
+                });
+            }
+            #[cfg(feature = "metrics")]
+            {
+                metrics::describe_counter!(
+                    "chutoro.hnsw.reconciliation.healed_nodes_total",
+                    metrics::Unit::Count,
+                    "Nodes re-linked to the entry after removed-edge \
+                     reconciliation isolated them at the base layer."
+                );
+                metrics::describe_counter!(
+                    "chutoro.hnsw.reconciliation.orphan_scrubs_total",
+                    metrics::Unit::Count,
+                    "Orphaned forward edges removed by deferred scrubs, \
+                     labelled by base or upper layer."
+                );
+                metrics::describe_counter!(
+                    "chutoro.hnsw.trim.jobs_submitted_total",
+                    metrics::Unit::Count,
+                    "Trim jobs submitted for scoring at the insertion boundary, \
+                     counted once per non-empty batch. A batch that fails scoring \
+                     still counts every job it was given."
+                );
+                metrics::describe_histogram!(
+                    "chutoro.hnsw.trim.duration_seconds",
+                    metrics::Unit::Seconds,
+                    "Wall time to score one batch of trim jobs on the thread \
+                     holding the insertion mutex."
+                );
+            }
 
-        let base_seed = params.rng_seed();
-        let worker_rngs = build_worker_rngs(base_seed);
+            let base_seed = params.rng_seed();
+            let worker_rngs = build_worker_rngs(base_seed);
 
-        let cache = DistanceCache::new(*params.distance_cache_config());
-        let graph = Graph::with_capacity(params.clone(), capacity);
+            let cache = DistanceCache::new(*params.distance_cache_config());
+            let graph = Graph::with_capacity(params.clone(), capacity);
 
-        Ok(Self {
-            rng: Mutex::new(SmallRng::seed_from_u64(base_seed)),
-            worker_rngs,
-            graph: Arc::new(RwLock::new(graph)),
-            distance_cache: cache,
-            insert_mutex: Mutex::new(()),
-            next_sequence: AtomicU64::new(0),
-            len: AtomicUsize::new(0),
-            graph_poison_reported: AtomicBool::new(false),
-            params,
+            Ok(Self {
+                rng: Mutex::new(SmallRng::seed_from_u64(base_seed)),
+                worker_rngs,
+                graph: Arc::new(RwLock::new(graph)),
+                distance_cache: cache,
+                insert_mutex: Mutex::new(()),
+                next_sequence: AtomicU64::new(0),
+                len: AtomicUsize::new(0),
+                graph_poison_reported: AtomicBool::new(false),
+                params,
+            })
         })
     }
 }
