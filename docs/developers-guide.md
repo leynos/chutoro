@@ -446,7 +446,7 @@ version and digest are pinned.
 
 | Tool          | Installer                                                  | Pin                                                                                       |
 | ------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12, at action commit `a0519a1476ab769ca7b8badfa794f3751213f1ea` |
+| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12, at action commit `46fdc6895e463f3b4eb6f015cdb983ba4b4e705f` |
 | `mold`        | `leynos/shared-actions/.github/actions/setup-rust`         | Action input, currently 2.41.0                                                            |
 | mdtablefix    | `leynos/shared-actions/.github/actions/install-mdtablefix` | Action input, currently 0.6.1                                                             |
 | cargo-nextest | `scripts/install-nextest.sh`                               | `tools/nextest/VERSION` and `SHA256SUMS`                                                  |
@@ -1296,8 +1296,8 @@ rounded percentage can hide a single gap. Add a new Python directory to
 `tests/workflow_contracts/interrogate_gate_test.py` holds the wiring.
 
 Whitaker is a Dylint lint suite that runs as a commit gate alongside Clippy.
-`make lint` runs `lint-clippy` (rustdoc plus Clippy) followed by
-`lint-whitaker`, which invokes the `whitaker` wrapper with
+`make lint` runs `make lint-clippy` (rustdoc plus Clippy) followed by
+`make lint-whitaker`, which invokes the `whitaker` wrapper with
 `RUSTFLAGS="-D warnings"` over `--all-targets --all-features`. That literal
 `RUSTFLAGS` is the isolation boundary: Whitaker runs under the toolchain its
 installer manages, so it takes none of the development standard (no `mold`
@@ -1317,26 +1317,30 @@ experimental `macro_aware_cognitive_complexity` gates it at
 `[whitaker] experimental = ["macro_aware_cognitive_complexity"]`. Fix a finding
 by extracting named helpers, never by raising the threshold.
 
-### Installing Whitaker locally
+### Installing Whitaker: CI and local routes
 
-Install the `whitaker` wrapper the same way continuous integration (CI) does,
-by installing `whitaker-installer` and letting it place the wrapper on your
-`PATH`:
+CI installs Whitaker through the shared `install-whitaker` action. Contributors
+may install the wrapper locally, but agents and repository tooling must not
+install, upgrade, or downgrade it. Keep the split in mind when reading a local
+result: CI pins the installer, while a local installation follows whichever
+release its installer resolves.
+
+CI never runs `whitaker-installer` from a repository recipe. It calls the
+shared action, which resolves a pinned prebuilt release and verifies its
+published digest. The former crates.io source-build fallback has been removed:
+a fallback that compiles is a policy failure in CI, not a convenience.
+
+A contributor who wants the full `make lint` gate locally can install the
+wrapper with `cargo-binstall` and let it place the `whitaker` wrapper on `PATH`:
 
 ```shell
 cargo binstall --no-confirm --locked whitaker-installer
 whitaker-installer
 ```
 
-CI does not use this path. It installs Whitaker through the shared
-`install-whitaker` action, which resolves a pinned prebuilt release and
-verifies its published digest. The former crates.io source-build fallback has
-been removed: a fallback that compiles is a policy failure in CI, not a
-convenience.
-
-`whitaker-installer` installs the `whitaker` wrapper itself; the Makefile
-invokes it by bare name, so it must resolve on `PATH`. Override the `WHITAKER`
-make variable with an explicit path if you keep the binary somewhere else:
+This local route is optional and unpinned, so it is not the route CI takes. The
+Makefile invokes the wrapper by bare name; override the `WHITAKER` make
+variable with an explicit path if you keep the binary somewhere else:
 
 ```shell
 make lint WHITAKER=/path/to/whitaker
@@ -1346,21 +1350,30 @@ If `whitaker` is unavailable, run `make lint-clippy` for a Clippy-only pass.
 
 **Agents must not install, upgrade, or downgrade Whitaker from this repository,
 and must not otherwise modify the user's Whitaker installation.** If the
-wrapper is missing, ask the user to install it. See `AGENTS.md` for the full
-agent-facing rule.
+wrapper is missing, ask the user to install it. See [AGENTS.md](../AGENTS.md)
+for the full agent-facing rule.
 
 ### CI resolution and configuration
 
-CI installs Whitaker through the shared `install-whitaker` action, pinned to
-the reviewed `leynos/shared-actions` commit
-`a0519a1476ab769ca7b8badfa794f3751213f1ea`; at that commit the action's input
-defaults to `whitaker-installer` 0.2.12. The action resolves the pinned
-prebuilt release, verifies the installer and Clippy-snapshot digests against
-its own manifest, and runs the installer with `--no-source-fallback`, so a
-source build is a failure rather than a slow success. The installer bootstraps
-the Dylint driver from a verified, commit-pinned Clippy snapshot; installer
-0.2.8 instead asked upstream Clippy for `master`, and a cold driver build
-failed once Clippy renamed that branch to `main`.
+Both `ci.yml` and `coverage-main.yml` run `make lint`, and each installs
+Whitaker first through the shared `install-whitaker` action. The action is
+pinned to the reviewed `leynos/shared-actions` commit
+`46fdc6895e463f3b4eb6f015cdb983ba4b4e705f`; at that commit its input defaults to
+`whitaker-installer` 0.2.12. The action resolves the pinned prebuilt release,
+verifies the installer and Clippy-snapshot digests against its own manifest,
+and runs the installer with `--no-source-fallback`, so a source build is a
+failure rather than a slow success. The installer bootstraps the Dylint driver
+from a verified, commit-pinned Clippy snapshot; installer 0.2.8 instead asked
+upstream Clippy for `master`, and a cold driver build failed once Clippy
+renamed that branch to `main`.
+
+The commit pin, rather than a moving tag or `releases/latest`, is what makes a
+new installer a reviewed change. Two workflow contracts hold the rest of the
+flow in place: `tests/workflow_contracts/tool_install_test.py` requires every
+workflow that runs `make lint` to install Whitaker first and requires all
+workflows to agree on one action pin, and
+`tests/workflow_contracts/whitaker_isolation_test.py` holds the literal
+`RUSTFLAGS` boundary in `make lint-whitaker`.
 
 The lint suite itself is still a rolling release taken from Whitaker's default
 branch tip, because prebuilt lint libraries are published only for the tip. A
@@ -1370,8 +1383,29 @@ pinning around them. Retuning one of a rule's own thresholds in `dylint.toml`
 is not pinning: it changes how the rule scores code, so it needs recorded
 evidence and a rationale comment beside the setting.
 
-Per-lint configuration, including `no_std_fs_operations` crate exclusions with
-rationale comments, lives in the root `dylint.toml`.
+### `dylint.toml` exclusions
+
+Per-lint configuration lives in the root `dylint.toml`. `no_std_fs_operations`
+carries two exclusion lists, and both are boundary-specific rather than
+crate-wide opt-outs:
+
+- `excluded_paths` names modules: the CLI's ambient input boundary, the
+  CLI's file-backed test fixtures, the dense provider's parquet-path adapter,
+  benchmark report writers, Linux `/proc` sampling, and MNIST cache staging.
+- `excluded_crates` names the separately compiled CI gate binaries and their
+  integration test crates, which read workflow-provided ambient runner paths by
+  design.
+
+Every exclusion is annotated with a rationale comment explaining why the
+boundary is ambient. Keep the rest of each workspace crate under
+`no_std_fs_operations` enforcement, and prefer a capability-preserving route
+before adding an exception: when `cap-std` lacks an operation, borrow the
+descriptor it already owns (`AsFd`) rather than recovering an ambient
+`std::fs::File` with `into_std()`. The
+[workspace lint and check-cfg policy](#workspace-lint-and-check-cfg-policy)
+records the same rule and the staging-lock example. Threshold settings for
+`macro_aware_cognitive_complexity` and `bumpy_road_function` are explained
+above and beside their entries.
 
 ### `bumpy_road_function` threshold
 
