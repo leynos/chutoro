@@ -15,8 +15,8 @@ use super::{HnswInvariantViolation, LayerConsistencyDetail};
 ///
 /// Invariant checks only read the graph, so a poisoned writer cannot corrupt
 /// this pass and the checker recovers instead of returning
-/// [`crate::hnsw::HnswError::LockPoisoned`]. The warning is emitted outside
-/// the guard and once per index, because the poison flag survives recovery.
+/// `HnswError::LockPoisoned`. The warning is emitted outside the guard and
+/// once per index, because the poison flag survives recovery.
 pub(super) fn read_graph_for_diagnostics(index: &CpuHnsw) -> RwLockReadGuard<'_, Graph> {
     match index.graph.read() {
         Ok(guard) => guard,
