@@ -41,16 +41,16 @@ modules. `make test-release-scripts` is part of the blocking `build-test` job.
 ## Rehearse on a pull request
 
 `release-dry-run.yml` runs the read-only `release-package.yml` for every pull
-request. It packages the workspace, records the candidate for the pull
-request's head commit, surveys crates.io, and—when the version is not yet
-published—runs lading's dry-run rehearsal. The survey is skipped when the
-workspace still carries an already published version, which is most pull
-requests, because Cargo would resolve the sibling crate to that older release.
-`make package-crates` still runs in that case.
+request. It packages the workspace, records the candidate for the tested merge
+commit (GitHub's `github.sha` for a pull request), surveys crates.io, and—when
+the version is not yet published—runs lading's dry-run rehearsal. The rehearsal
+is skipped when the workspace still carries an already published version, which
+is most pull requests, because Cargo would resolve the sibling crate to that
+older release. `make package-crates` still runs in that case.
 
-A green rehearsal qualifies the machinery at that head. It does not publish
-anything and does not prove that a reader can install the release. Record the
-run link for the proposed release commit in the pull request; the tag run
+A green rehearsal qualifies the machinery at that merge commit. It does not
+publish anything and does not prove that a reader can install the release.
+Record the run link for the proposed release in the pull request; the tag run
 records its own candidate at the tagged commit, because Cargo writes that
 commit into every archive.
 
@@ -62,7 +62,8 @@ commit into every archive.
 2. Run `make check-fmt`, `make lint`, `make test`, `make test-doc`,
    `make markdownlint`, and `make nixie`.
 3. Merge the reviewed release pull request and record the landing commit.
-4. Confirm the rehearsal and every required check ran on that exact commit.
+4. Confirm the rehearsal and every required check passed on the pull
+   request's final head; the tag run records its own candidate.
 
 ## Configure publishing once
 
@@ -78,8 +79,8 @@ token-based upload first; see
 [Bootstrap the first publication](#bootstrap-the-first-publication). After that
 upload, register a Trusted Publisher for the crate with owner `leynos`,
 repository `chutoro`, workflow `release.yml`, and environment `crates-io`.
-Those three values are the whole scope: a different workflow file or
-environment cannot exchange an OIDC token for that crate.
+Those four values are the whole scope: a different workflow file or environment
+cannot exchange an OIDC token for that crate.
 
 Create the GitHub environment named `crates-io` with a required reviewer and a
 deployment rule for version tags. Set the repository Actions variable
@@ -108,11 +109,12 @@ uv run --no-project --python 3.14 scripts/release/release_workspace_cli.py recor
 ```
 
 Then publish exactly one crate at a time, in order. The bootstrap command
-verifies the retained archives and the workspace, surveys crates.io, refuses to
-select anything but the next absent crate, writes a temporary lading
-configuration for that crate, proves that `lading.toml` is the only tracked
-change, runs the same digest-checked uploader the tag workflow uses, and
-downloads the published archive to compare its digest.
+verifies the retained archives, the workspace, and the record against the named
+commit and tag, surveys crates.io, refuses to select anything but the next
+absent crate, writes a temporary lading configuration for that crate, proves
+that `lading.toml` is the only tracked change, runs the same digest-checked
+uploader the tag workflow uses, and downloads the published archive to compare
+its digest.
 
 ```sh
 for crate in chutoro-core chutoro-providers-dense chutoro-providers-text chutoro-cli; do
@@ -121,6 +123,8 @@ for crate in chutoro-core chutoro-providers-dense chutoro-providers-text chutoro
     --candidate "$candidate_dir/candidate.json" \
     --package-directory "$candidate_dir" \
     --workspace-root . \
+    --commit "$release_commit" \
+    --tag "$release_tag" \
     --crate "$crate" \
     --config "$candidate_dir/lading.bootstrap.toml" \
     --digests "$candidate_dir/expected-digests" \
@@ -147,7 +151,7 @@ annotated tag. Confirm the commit is on `main` before pushing it.
 
 ```sh
 git fetch origin main
-release_pr=500 # Substitute the number of the merged release PR.
+release_pr=123 # Substitute the number of the merged release PR.
 release_commit=$(gh pr view "$release_pr" --json mergeCommit --jq .mergeCommit.oid)
 release_tag=v0.1.0-beta1
 git merge-base --is-ancestor "$release_commit" origin/main &&
@@ -194,8 +198,8 @@ The release is announced only after all of these succeed:
 
 - `release_workspace_cli.py verify` reports a matching digest for every
   archive;
-- `consumer-smoke.sh` reports every selected example ran, both providers and
-  core resolved exactly once from crates.io, the CLI installed at the exact
+- `consumer-smoke.sh` reports every documented Rust example ran, both providers
+  and core resolved exactly once from crates.io, the CLI installed at the exact
   version, and every documented text run matched its published output;
 - the `consumer-evidence` artefact is attached to the workflow run;
 - the GitHub release lists the four `.crate` files and `SHA256SUMS`, marked as

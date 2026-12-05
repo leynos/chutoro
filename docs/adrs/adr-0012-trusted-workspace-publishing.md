@@ -74,13 +74,14 @@ published-consumer checks, including for a release whose crates were already
 uploaded from the same commit.
 
 A crate's first version is published through
-`release_workspace_cli.py bootstrap`. It selects the next absent crate, refuses
-anything but the next one, writes a one-crate lading configuration, proves that
-file is the only tracked change, and drives the same digest-checked uploader.
-There is no permanent token path in the tagged workflow: the bootstrap is a
-documented, one-time operator action with a token scoped to the four crate
-names and revoked afterwards. Diagnostics never receive the token; lading
-redacts credential values.
+`release_workspace_cli.py bootstrap`. It verifies the record against the named
+commit and tag, selects the next absent crate, refuses anything but the next
+one, writes a one-crate lading configuration, proves that file is the only
+tracked change, and drives the same digest-checked uploader. There is no
+permanent token path in the tagged workflow: the bootstrap is a documented,
+one-time operator action with a token scoped to the four crate names and
+revoked afterwards. Diagnostics never receive the token; lading redacts
+credential values.
 
 The verification job downloads every published archive and compares its SHA-256
 digest. It then builds every complete README and users'-guide Rust example in a

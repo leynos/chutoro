@@ -154,6 +154,7 @@ def plan(
     workspace_root: pathlib.Path,
     requested: str,
     registry: release_workspace_registry.Registry,
+    expectation: workspace_candidate.Expectation,
 ) -> tuple[str, str, str]:
     """Verify the candidate, survey crates.io, and render the upload plan.
 
@@ -169,11 +170,7 @@ def plan(
     BootstrapError
         If the registry does not permit this crate to go next.
     """
-    workspace_candidate.check_candidate(
-        candidate,
-        package_directory,
-        workspace_candidate.Expectation(candidate.commit, candidate.tag),
-    )
+    workspace_candidate.check_candidate(candidate, package_directory, expectation)
     release_inventory.validate_candidate(candidate, workspace_root, package_directory)
     observed = release_workspace_registry.survey(candidate, registry)
     for name, crate_state in observed.items():
@@ -218,13 +215,23 @@ def _run_make(
 
 
 def _worktree_status(root: pathlib.Path) -> str:
-    """Return the tracked changes in ``root``, if Git can report them."""
-    result = subprocess.run(
-        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
+    """Return the tracked changes in ``root``, if Git can report them.
+
+    Raises
+    ------
+    BootstrapError
+        If Git cannot report the status, so a dirty tree is never assumed.
+    """
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except (OSError, subprocess.CalledProcessError) as error:
+        message = f"git could not report the workspace status: {error}"
+        raise BootstrapError(message) from error
     return result.stdout
 
 

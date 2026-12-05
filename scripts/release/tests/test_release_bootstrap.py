@@ -136,6 +136,7 @@ def test_planning_selects_the_next_crate_and_its_files(
         tmp_path,
         CRATES[0],
         _registry(_absent(), _absent()),
+        TAGGED,
     )
 
     assert selected == CRATES[0]
@@ -154,6 +155,7 @@ def test_planning_refuses_an_unreadable_registry(tmp_path: pathlib.Path) -> None
             tmp_path,
             CRATES[0],
             _registry(_absent(), FakeResponse(200, b"[]")),
+            TAGGED,
         )
 
 
@@ -280,6 +282,10 @@ def test_the_bootstrap_command_writes_a_plan_without_a_token(
             str(packages),
             "--workspace-root",
             str(tmp_path),
+            "--commit",
+            COMMIT,
+            "--tag",
+            TAG,
             "--crate",
             CRATES[0],
             "--config",
@@ -293,6 +299,44 @@ def test_the_bootstrap_command_writes_a_plan_without_a_token(
     assert result == EXIT_OK
     assert f'order = ["{CRATES[0]}"]' in config.read_text()
     assert digests.read_text().startswith(candidate.crates[0].sha256)
+
+
+def test_the_bootstrap_command_refuses_another_commit(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A retained candidate must belong to the commit being bootstrapped."""
+    packages, candidate = _candidate(tmp_path)
+    record = tmp_path / "retained" / "candidate.json"
+    record.parent.mkdir()
+    record.write_text(json.dumps({
+        "commit": candidate.commit,
+        "tag": candidate.tag,
+        "crates": [dataclasses.asdict(crate) for crate in candidate.crates],
+    }), encoding="utf-8")
+
+    result = main(
+        [
+            "bootstrap",
+            "--candidate",
+            str(record),
+            "--package-directory",
+            str(packages),
+            "--workspace-root",
+            str(tmp_path),
+            "--commit",
+            "f" * 40,
+            "--crate",
+            CRATES[0],
+            "--config",
+            str(tmp_path / "config"),
+            "--digests",
+            str(tmp_path / "digests"),
+        ],
+        registry=_registry(),
+    )
+
+    assert result == EXIT_REFUSED
+    assert not (tmp_path / "config").exists()
 
 
 def test_the_bootstrap_command_refuses_a_later_crate(
@@ -317,6 +361,10 @@ def test_the_bootstrap_command_refuses_a_later_crate(
             str(packages),
             "--workspace-root",
             str(tmp_path),
+            "--commit",
+            COMMIT,
+            "--tag",
+            TAG,
             "--crate",
             CRATES[1],
             "--config",

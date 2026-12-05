@@ -78,6 +78,8 @@ def build_parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--workspace-root", default=pathlib.Path(), type=pathlib.Path
             )
+            command.add_argument("--commit", required=True)
+            command.add_argument("--tag", default="")
         if name == "survey":
             command.add_argument("--github-output", required=True, type=pathlib.Path)
         if name == "verify":
@@ -211,6 +213,7 @@ def _run_bootstrap(
         arguments.workspace_root,
         arguments.crate,
         registry,
+        Expectation(arguments.commit, arguments.tag),
     )
     arguments.config.write_text(config, encoding="utf-8")
     arguments.digests.write_text(digests, encoding="utf-8")
