@@ -17,11 +17,12 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from pathlib import Path
 import json
 import re
 import subprocess
 import typing as typ
-from pathlib import Path
 
 import pytest
 from workflow_support import job, read_workflow_text, steps
@@ -503,6 +504,7 @@ def _render_step(script: str) -> str:
     }
 
     def substitute(match: re.Match[str]) -> str:
+        """Resolve one GitHub expression to its test value."""
         return values.get(match.group(1).strip(), "")
 
     rendered = re.sub(r"\$\{\{\s*(.*?)\s*\}\}", substitute, script)
@@ -536,18 +538,30 @@ def _verdict_text(
     )
 
 
+@dataclass
+class StepRun:
+    """Options for executing one workflow step script."""
+
+    cargo_exit: int = 0
+    cargo_body: str = ""
+    log_path: str | None = None
+    verdict: str | None = None
+    with_cargo: bool = True
+    stage: str = "test"
+
+
 def _run_step(
     name: str,
     tmp_path: Path,
-    *,
-    cargo_exit: int = 0,
-    cargo_body: str = "",
-    log_path: str | None = None,
-    verdict: str | None = None,
-    with_cargo: bool = True,
-    stage: str = "test",
+    options: StepRun,
 ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
     """Execute one workflow step with a stub Cargo and a controlled tree."""
+    cargo_exit = options.cargo_exit
+    cargo_body = options.cargo_body
+    log_path = options.log_path
+    verdict = options.verdict
+    with_cargo = options.with_cargo
+    stage = options.stage
     evidence = tmp_path / "bench-evidence" / "hnsw"
     evidence.mkdir(parents=True)
     (evidence / "current-stage").write_text(stage, encoding="utf-8")
@@ -587,69 +601,72 @@ def _run_step(
     return result, evidence, github_output
 
 
+@dataclass
+class EvidencePath:
+    """One workflow path and the stub behaviour it needs."""
+
+    step_name: str
+    log_name: str
+    cargo_exit: int
+    verdict: str | None
+
+
 EVIDENCE_PATHS = [
-    ("Stage reference baselines", "preflight.log", 0, None),
-    (
+    EvidencePath("Stage reference baselines", "preflight.log", 0, None),
+    EvidencePath(
         "Warn when no reference commit exists",
         "classify.log",
         4,
         _verdict_text("no_reference"),
     ),
-    ("Classify benchmark comparison", "classify.log", 0, _verdict_text("pass")),
+    EvidencePath(
+        "Classify benchmark comparison",
+        "classify.log",
+        0,
+        _verdict_text("pass"),
+    ),
 ]
 
 
-@pytest.mark.parametrize(
-    ("step_name", "log_name", "cargo_exit", "verdict"),
-    EVIDENCE_PATHS,
-)
+@pytest.mark.parametrize("case", EVIDENCE_PATHS)
 def test_a_failed_log_writer_fails_the_actual_step(
-    step_name: str,
-    log_name: str,
-    cargo_exit: int,
-    verdict: str | None,
+    case: EvidencePath,
     tmp_path: Path,
 ) -> None:
     """A successful helper with an unwritable log fails the real script."""
     result, evidence, output = _run_step(
-        step_name,
+        case.step_name,
         tmp_path,
-        cargo_exit=cargo_exit,
-        log_path=log_name,
-        verdict=verdict,
+        StepRun(
+            cargo_exit=case.cargo_exit,
+            log_path=case.log_name,
+            verdict=case.verdict,
+        ),
     )
 
     assert result.returncode == 2, result.stderr
-    assert not (evidence / "classified").exists(), step_name
-    if step_name.startswith("Stage"):
+    assert not (evidence / "classified").exists(), case.step_name
+    if case.step_name.startswith("Stage"):
         assert "status=0" not in output.read_text(encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    ("step_name", "log_name", "cargo_exit", "verdict"),
-    EVIDENCE_PATHS,
-)
+@pytest.mark.parametrize("case", EVIDENCE_PATHS)
 def test_a_successful_log_writer_completes_the_actual_step(
-    step_name: str,
-    log_name: str,
-    cargo_exit: int,
-    verdict: str | None,
+    case: EvidencePath,
     tmp_path: Path,
 ) -> None:
     """The same scripts succeed and preserve their verdict when tee works."""
     result, evidence, output = _run_step(
-        step_name,
+        case.step_name,
         tmp_path,
-        cargo_exit=cargo_exit,
-        log_path=None,
-        verdict=verdict,
+        StepRun(cargo_exit=case.cargo_exit, verdict=case.verdict),
     )
 
     assert result.returncode == 0, result.stderr
-    if step_name.startswith("Stage"):
+    if case.step_name.startswith("Stage"):
         assert "status=0" in output.read_text(encoding="utf-8")
     else:
-        assert (evidence / "classified").exists(), step_name
+        assert (evidence / "classified").exists(), case.step_name
 
 
 @pytest.mark.parametrize(("with_cargo", "cargo_exit"), [(False, 0), (True, 1)])
@@ -666,10 +683,12 @@ def test_the_failure_handler_records_a_setup_failure(
     result, evidence, _ = _run_step(
         "Record the failed stage in the verdict",
         tmp_path,
-        cargo_exit=cargo_exit,
-        verdict=stale,
-        with_cargo=with_cargo,
-        stage="setup",
+        StepRun(
+            cargo_exit=cargo_exit,
+            verdict=stale,
+            with_cargo=with_cargo,
+            stage="setup",
+        ),
     )
 
     assert result.returncode == 1, result.stderr
@@ -693,10 +712,12 @@ JSON"""
     result, evidence, _ = _run_step(
         "Record the failed stage in the verdict",
         tmp_path,
-        cargo_exit=2,
-        cargo_body=cargo_body,
-        verdict=stale,
-        stage="setup",
+        StepRun(
+            cargo_exit=2,
+            cargo_body=cargo_body,
+            verdict=stale,
+            stage="setup",
+        ),
     )
 
     assert result.returncode == 1, result.stderr
