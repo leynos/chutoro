@@ -104,6 +104,53 @@ def test_helper_subcommands_run_in_order() -> None:
     )
 
 
+def test_evidence_is_created_before_checkout_or_rust_setup() -> None:
+    """Evidence must exist even when checkout or Rust setup fails."""
+    names = [step.get("name", "") for step in _steps()]
+    assert names[0] == "Create benchmark evidence directory", names
+    first_use = next(step for step in _steps() if "uses" in step)
+    assert "checkout" in first_use["uses"], first_use
+
+
+def test_failure_evidence_does_not_depend_on_a_built_helper() -> None:
+    """A setup failure must still leave a diagnosed verdict."""
+    text = _script_text()
+
+    assert "command -v cargo" in text, "the handler must check for the helper"
+    assert "python3 -" in text, "a shell fallback must record the failed stage"
+
+
+def test_no_reference_marker_requires_status_agreement() -> None:
+    """"no_reference" must preserve a verdict only for its own exit status."""
+    guard = [
+        step
+        for step in _steps()
+        if "has_reference != 'true'" in str(step.get("if", ""))
+    ]
+    assert len(guard) == 1
+    text = guard[0].get("run", "")
+
+    assert '"no_reference"' in text, "the marker must name the expected outcome"
+    assert 'status}" -eq 4' in text, "the marker must require the no-reference status"
+
+
+def test_benchmark_commands_are_locked() -> None:
+    """A benchmark run must not update the workspace lockfile."""
+    text = re.sub(r"\s+", " ", _script_text())
+
+    assert text.count("cargo bench --locked -p chutoro-benches") >= 2, (
+        "every measurement and comparison must pass --locked"
+    )
+
+
+def test_uncompared_identifiers_are_named_in_warnings() -> None:
+    """A pass must still surface identifiers the lane did not compare."""
+    text = _script_text()
+
+    assert "new_unverified ids were not compared" in text
+    assert "removed ids had no current data" in text
+
+
 def test_evidence_lives_outside_the_reference_worktree() -> None:
     """Evidence must survive the worktree removal that follows the comparison."""
     text = _script_text()

@@ -3493,17 +3493,25 @@ stage. The scheduled lane runs them in this order for each benchmark target:
 | `classify`  | Reads each comparable identifier's `change/estimates.json` and applies the regression policy.                                                   | `verdict.json`, the step summary                   |
 
 The comparison itself runs
-`cargo bench … -- --load-baseline ci-current
+`cargo bench --locked … -- --load-baseline ci-current
 --baseline ci-reference --noplot --color never "<filter>"`,
 so the current measurement is sampled once and the comparison does not measure
-again.
+again. Every save, compare, and inventory Cargo invocation is locked, because
+an updated lockfile would make the manifest's revision SHA describe a different
+build.
 
-Staging is transactional: each identifier is copied into a temporary sibling
-directory, validated, and renamed into place, so an interrupted copy cannot
-destroy the previous destination. The emitted filter is anchored and
-regex-escaped, and names only comparable identifiers, because `--baseline` is
-strict and panics on any selected identifier without reference data. Do not add
-`--exact`: it matches the filter literally and would select nothing.
+Staging is transactional across the whole comparison: every identifier is
+copied into a temporary sibling and validated before any destination changes. A
+later source failure therefore leaves every earlier destination untouched, and
+a failed commit rename restores the destinations already committed. The
+inventory additionally requires every recorded identifier — including one that
+exists on only one side — to carry complete `benchmark.json`, `estimates.json`,
+and `sample.json` files, and rejects measurement files whose JSON shape is not
+Criterion's, so an incomplete save is reported as a lane defect rather than
+hidden as an unverified or removed identifier. The emitted filter is anchored
+and regex-escaped, and names only comparable identifiers, because `--baseline`
+is strict and panics on any selected identifier without reference data. Do not
+add `--exact`: it matches the filter literally and would select nothing.
 
 #### Outcomes and exit codes
 
@@ -3532,13 +3540,20 @@ The workflow's job-status policy:
   listing the regressed identifiers.
 - `incomplete`, and any subprocess failure, fails with an error stating "lane
   defect, not a performance regression" and naming the failed stage.
+- A warning always names any `new_unverified` or `removed` identifiers, so a
+  passing comparison cannot hide evidence it did not assess. An `incompatible`
+  warning includes the recorded reason.
 
 A successful save, a successful comparison command, or a passing smoke job is
 not a pass. Only `classify` reporting `pass` is.
 
 #### Reading the evidence
 
-Each matrix job uploads `benchmark-baseline-<bench>` with both manifests, the
+The initial verdict and evidence directory are created before checkout and Rust
+setup, so a failure in either still leaves a record. The failure handler uses
+the helper when Cargo is available and falls back to a runner-provided Python
+interpreter otherwise, recording the failed stage in the same verdict. Each
+matrix job uploads `benchmark-baseline-<bench>` with both manifests, the
 preflight report, `verdict.json`, and every stage log, including
 `reference-save.log`, `current-save.log`, `preflight.log`, `compare.log`, and
 `classify.log`. Staging and compatibility failures also write `preflight.json`,

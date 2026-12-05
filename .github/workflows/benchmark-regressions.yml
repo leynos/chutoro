@@ -148,18 +148,6 @@ jobs:
       # "Benchmark regression workflow" in docs/developers-guide.md.
       CHUTORO_BASELINE_THRESHOLD: '0.05'
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          fetch-depth: 2
-      # No compiler cache here. These jobs have no writer on main, so an
-      # installed sccache would start a server against a local directory
-      # nothing ever moves, which reports a healthy cache that stores
-      # nothing. Skipping the install also saves the download.
-      - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
-        with:
-          install-mold: 'true'
-          use-sccache: 'false'
       - name: Create benchmark evidence directory
         run: |
           set -o pipefail
@@ -182,6 +170,18 @@ jobs:
           }
           EOF
           echo "resolve-reference" > "${evidence}/current-stage"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      # No compiler cache here. These jobs have no writer on main, so an
+      # installed sccache would start a server against a local directory
+      # nothing ever moves, which reports a healthy cache that stores
+      # nothing. Skipping the install also saves the download.
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          install-mold: 'true'
+          use-sccache: 'false'
       - name: Resolve benchmark reference commit
         id: reference
         run: |
@@ -222,7 +222,12 @@ jobs:
             2>&1 | tee "${evidence}/classify.log"
           status=${PIPESTATUS[0]}
           set -e
-          if grep -q '"stage": "classify"' "${evidence}/verdict.json" 2>/dev/null; then
+          stage="$(sed -n 's/^[[:space:]]*"stage": "\([a-z_]*\)",$/\1/p' \
+            "${evidence}/verdict.json" 2>/dev/null | head -1)"
+          outcome="$(sed -n 's/^[[:space:]]*"outcome": "\([a-z_]*\)",$/\1/p' \
+            "${evidence}/verdict.json" 2>/dev/null | head -1)"
+          if [ "${stage}" = "classify" ] && [ "${outcome}" = "no_reference" ] \
+            && [ "${status}" -eq 4 ]; then
             touch "${evidence}/classified"
           fi
           if [ "${status}" -eq 4 ]; then
@@ -242,7 +247,7 @@ jobs:
           (
             cd "${reference_dir}"
             set -o pipefail
-            cargo bench -p chutoro-benches --bench "${{ matrix.bench }}" -- \
+            cargo bench --locked -p chutoro-benches --bench "${{ matrix.bench }}" -- \
               --save-baseline ci-reference --noplot --color never \
               2>&1 | tee "${evidence}/reference-save.log"
           )
@@ -270,7 +275,7 @@ jobs:
           set -o pipefail
           evidence="${RUNNER_TEMP}/bench-evidence/${{ matrix.bench }}"
           echo "current-save" > "${evidence}/current-stage"
-          cargo bench -p chutoro-benches --bench "${{ matrix.bench }}" -- \
+          cargo bench --locked -p chutoro-benches --bench "${{ matrix.bench }}" -- \
             --save-baseline ci-current --noplot --color never \
             2>&1 | tee "${evidence}/current-save.log"
       - name: Inventory current baseline
@@ -321,7 +326,7 @@ jobs:
           evidence="${RUNNER_TEMP}/bench-evidence/${{ matrix.bench }}"
           echo "compare" > "${evidence}/current-stage"
           filter="$(cat "${evidence}/filter.txt")"
-          cargo bench -p chutoro-benches --bench "${{ matrix.bench }}" -- \
+          cargo bench --locked -p chutoro-benches --bench "${{ matrix.bench }}" -- \
             --load-baseline ci-current --baseline ci-reference \
             --noplot --color never "${filter}" \
             2>&1 | tee "${evidence}/compare.log"
@@ -361,6 +366,16 @@ jobs:
             && [ "${status}" -eq "${expected}" ]; then
             touch "${evidence}/classified"
           fi
+          new_ids="$(jq -r '.cases[] | select(.class == "new_unverified") | .id' \
+            "${evidence}/verdict.json" 2>/dev/null | paste -sd, -)"
+          removed_ids="$(jq -r '.cases[] | select(.class == "removed") | .id' \
+            "${evidence}/verdict.json" 2>/dev/null | paste -sd, -)"
+          if [ -n "${new_ids}" ]; then
+            echo "::warning::benchmark baseline new_unverified ids were not compared: ${new_ids}"
+          fi
+          if [ -n "${removed_ids}" ]; then
+            echo "::warning::benchmark baseline removed ids had no current data: ${removed_ids}"
+          fi
           case "${status}" in
             0)
               echo "benchmark baseline outcome=pass"
@@ -371,7 +386,8 @@ jobs:
               exit 1
               ;;
             3)
-              echo "::warning::benchmark baseline outcome=incompatible; no comparison was possible"
+              reason="$(jq -r '.reason // ""' "${evidence}/verdict.json" 2>/dev/null)"
+              echo "::warning::benchmark baseline outcome=incompatible reason=${reason:-see verdict.json}; no comparison was possible"
               ;;
             4)
               echo "::warning::benchmark baseline outcome=no_reference; no comparison was possible"
@@ -400,14 +416,46 @@ jobs:
             compare) log="compare.log" ;;
             *) log="the uploaded evidence" ;;
           esac
-          cargo run -p chutoro-test-support --bin benchmark_baseline -- classify \
-            --bench "${{ matrix.bench }}" \
-            --preflight "${evidence}/preflight.json" \
-            --verdict "${evidence}/verdict.json" \
-            --threshold "${CHUTORO_BASELINE_THRESHOLD}" \
-            --failed-stage "${stage}" \
-            --failure-reason "stage ${stage} failed; see ${evidence}/${log}" \
-            2>&1 | tee -a "${evidence}/classify.log" || true
+          if command -v cargo >/dev/null 2>&1; then
+            cargo run -p chutoro-test-support --bin benchmark_baseline -- classify \
+              --bench "${{ matrix.bench }}" \
+              --preflight "${evidence}/preflight.json" \
+              --verdict "${evidence}/verdict.json" \
+              --threshold "${CHUTORO_BASELINE_THRESHOLD}" \
+              --failed-stage "${stage}" \
+              --failure-reason "stage ${stage} failed; see ${evidence}/${log}" \
+              2>&1 | tee -a "${evidence}/classify.log" || true
+          else
+            # Checkout or Rust setup failed before the helper could build.
+            # The initial evidence exists, so record the stage with the
+            # interpreter the runner already provides.
+            python3 - "${evidence}/verdict.json" "${stage}" "${evidence}/${log}" <<'PY'
+          import json
+          import sys
+
+          path, stage, log = sys.argv[1:4]
+          with open(path, encoding="utf-8") as handle:
+              verdict = json.load(handle)
+          reason = f"stage {stage} failed; see {log}"
+          verdict.update({
+              "outcome": "incomplete",
+              "stage": "classify",
+              "failed_stage": stage,
+              "reason": reason,
+          })
+          verdict.setdefault("diagnostics", []).append({
+              "stage": stage,
+              "outcome": "incomplete",
+              "id": None,
+              "path": None,
+              "expected": None,
+              "remedy": "see the stage log",
+              "message": reason,
+          })
+          with open(path, "w", encoding="utf-8") as handle:
+              json.dump(verdict, handle, indent=2)
+          PY
+          fi
           echo "::error::benchmark baseline lane defect, not a performance regression: stage=${stage}"
           exit 1
       - name: Remove the reference worktree
