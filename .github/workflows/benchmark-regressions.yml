@@ -475,8 +475,9 @@ jobs:
               2>&1 | tee -a "${evidence}/classify.log"; then
             recorded=1
           fi
+          # The attempt file may not exist; errexit must not skip the fallback.
           failed_stage="$(sed -n 's/^[[:space:]]*"failed_stage": "\([a-z_-]*\)",$/\1/p' \
-            "${failure_verdict}" 2>/dev/null | head -1)"
+            "${failure_verdict}" 2>/dev/null | head -1 || true)"
           if [ "${failed_stage}" = "${stage}" ]; then
             cp "${failure_verdict}" "${evidence}/verdict.json"
             recorded=1
