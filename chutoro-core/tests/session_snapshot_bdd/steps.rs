@@ -64,6 +64,13 @@ fn parse_indices(indices: &str) -> StepResult<Vec<usize>, BddStepError> {
 
 #[when("I refresh the session")]
 fn refresh_session(world: &mut SnapshotWorld) -> StepResult<(), BddStepError> {
+    world.session_mut()?.refresh()?;
+    world.last_error = None;
+    Ok(())
+}
+
+#[when("I attempt a refresh")]
+fn attempt_refresh(world: &mut SnapshotWorld) -> StepResult<(), BddStepError> {
     world.last_error = world.session_mut()?.refresh().err();
     Ok(())
 }

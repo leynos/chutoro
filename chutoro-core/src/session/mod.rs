@@ -63,7 +63,7 @@ pub use snapshot_reader::SnapshotReader;
 /// with the `metrics` Cargo feature).
 ///
 /// # Examples
-/// ```rust,no_run
+/// ```rust
 /// use std::sync::Arc;
 ///
 /// use chutoro_core::{
@@ -205,7 +205,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// snapshot is empty.
     ///
     /// # Examples
-    /// ```rust,no_run
+    /// ```rust
     /// # use std::sync::Arc;
     /// # use chutoro_core::{
     /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
@@ -248,7 +248,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// since insertion. Non-finite cells are also treated as unavailable.
     ///
     /// # Examples
-    /// ```rust,no_run
+    /// ```rust
     /// # use std::sync::Arc;
     /// # use chutoro_core::{
     /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,

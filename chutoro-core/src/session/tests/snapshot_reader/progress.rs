@@ -9,7 +9,7 @@ use std::sync::{Arc, RwLock, mpsc};
 use rstest::rstest;
 
 use super::super::common::{make_session, session_builder};
-use super::{CONTRAST_TIMEOUT, HOLD_DEADLINE, PUBLISH_DEADLINE, READ_DEADLINE};
+use super::{CONTRAST_TIMEOUT, PUBLISH_DEADLINE, READ_DEADLINE};
 use crate::ChutoroBuilder;
 use crate::session::refresh_impl::RefreshPause;
 
@@ -31,10 +31,7 @@ fn writer_publishes_while_a_reader_holds_a_snapshot(session_builder: ChutoroBuil
         holding_tx
             .send(())
             .expect("the main thread must observe the held snapshot");
-        if release_rx.recv_timeout(HOLD_DEADLINE).is_err() {
-            // The main thread gave up or timed out; the snapshot is still a
-            // valid result to return.
-        }
+        let _released = release_rx.recv();
         snapshot
     });
     holding_rx
@@ -118,17 +115,10 @@ fn reader_loads_complete_while_a_refresh_is_paused_mid_computation(
     let snapshot_observed = snapshot_rx.recv_timeout(READ_DEADLINE);
     let version_observed = version_rx.recv_timeout(READ_DEADLINE);
 
-    // Release and join before asserting, so a failed read cannot strand the
-    // paused writer or the reader threads.
+    // Release, then assert the bounded completion results before joining, so
+    // a stalled worker is reported instead of blocking an unbounded join.
     let released = release_tx.send(());
     let completed = done_rx.recv_timeout(PUBLISH_DEADLINE);
-    snapshot_thread
-        .join()
-        .expect("the snapshot reader must not panic");
-    version_thread
-        .join()
-        .expect("the version reader must not panic");
-    writer.join().expect("the writer thread must not panic");
 
     assert!(
         reached.is_ok(),
@@ -144,6 +134,14 @@ fn reader_loads_complete_while_a_refresh_is_paused_mid_computation(
         matches!(completed, Ok(Ok(()))),
         "the paused refresh must finish: {completed:?}"
     );
+
+    snapshot_thread
+        .join()
+        .expect("the snapshot reader must not panic");
+    version_thread
+        .join()
+        .expect("the version reader must not panic");
+    writer.join().expect("the writer thread must not panic");
     let published = reader.snapshot();
     assert_eq!(published.version(), 2);
     assert_eq!(published.label_slice().len(), 4);
@@ -214,9 +212,7 @@ fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder
         holding_tx
             .send(())
             .expect("the main thread must observe the held guard");
-        if release_rx.recv_timeout(HOLD_DEADLINE).is_err() {
-            // The main thread gave up; drop the guard so the writer proceeds.
-        }
+        let _released = release_rx.recv();
         drop(guard);
     });
     holding_rx
@@ -224,8 +220,12 @@ fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder
         .expect("the reader must hold the session read guard");
 
     let (done_tx, done_rx) = mpsc::channel();
+    let (attempt_tx, attempt_rx) = mpsc::channel();
     let writer_session = Arc::clone(&shared);
     let writer = std::thread::spawn(move || {
+        attempt_tx
+            .send(())
+            .expect("the main thread must await the write attempt");
         let mut guard = writer_session
             .write()
             .expect("the session write lock must not be poisoned");
@@ -234,11 +234,15 @@ fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder
             .send(result)
             .expect("the main thread must await the writer");
     });
+    attempt_rx
+        .recv_timeout(PUBLISH_DEADLINE)
+        .expect("the writer must reach the write lock");
 
     let blocked = done_rx.recv_timeout(CONTRAST_TIMEOUT);
     release_tx
         .send(())
         .expect("the reader thread must be waiting");
+    let completed = done_rx.recv_timeout(PUBLISH_DEADLINE);
     writer.join().expect("the writer thread must not panic");
     reader_thread
         .join()
@@ -247,5 +251,9 @@ fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder
     assert!(
         matches!(blocked, Err(mpsc::RecvTimeoutError::Timeout)),
         "a held session read guard must block the writer; observed {blocked:?}"
+    );
+    assert!(
+        matches!(completed, Ok(Ok(()))),
+        "the writer must complete once the read guard is released: {completed:?}"
     );
 }

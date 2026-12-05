@@ -982,9 +982,9 @@ ______________________________________________________________________
   latest `Arc<Vec<usize>>` label snapshot without blocking the writer. Requires
   11.2.1 (`refresh` publishes the label snapshot). (See
   `docs/chutoro-design.md` §12.6)
-  - The reader contract: `SnapshotReader` handles synchronize with the writer
-    only around a single `Arc` clone and never wait for a refresh; a
-    `ClusteringSnapshot` pairs the version with the labels. See
+  - The reader contract: `SnapshotReader` handles never wait for refresh
+    computation, but may briefly wait while the writer replaces the published
+    pointer; a `ClusteringSnapshot` pairs the version with the labels. See
     [ADR-0014](adrs/adr-0014-session-snapshot-publication.md).
 - [ ] 11.2.3. Add count-triggered refresh policy: configure
   `SessionConfig` with an optional `refresh_every_n` threshold so that `append`

@@ -411,6 +411,19 @@ The decision reopens if the user reverses the authorization (`D21`).
   skipped, followed by the workspace doctests. The earlier setup-script
   expiries were host-contention effects, not test or product defects.
 
+- [x] (2026-12-03) Formal review repair. CodeRabbit's first full review
+  requested ten minor changes and one pre-merge Testing (Overall) item; all
+  were applied. The model oracle now checks the reader allocation immediately
+  after a rejected refresh; the coverage test no longer requires an exact
+  observation count (saved replays add observations); the progress and contrast
+  tests release and report bounded completion before joining, and the contrast
+  test signals the write attempt before its timeout; the reader release waits
+  use `recv`; the BDD success step asserts the refresh result; the lock-wait
+  and starvation claims in ADR-0013, the plan and the roadmap, and the users'
+  guide writer note, now state the refined guarantee. A new poison-recovery
+  test covers every reader and publisher `into_inner` path, and the session
+  Rustdoc examples now execute as doctests (`D22`).
+
 ## Surprises & discoveries
 
 - Observation: `ClusteringSession::labels` already exists.
@@ -517,17 +530,11 @@ The decision reopens if the user reverses the authorization (`D21`).
   - The writer can wait only for readers that are inside their critical
     section, between taking the read guard and finishing one `Arc::clone`.
   - A reader can wait only for the writer's pointer replacement.
-  - Either wait lasts one critical section, unless the scheduler preempts the
-    thread holding the guard.
-  Rationale:
-  - It meets the roadmap's need as the maintainer defined it. Readers never
-    wait for a refresh, and the
-    writer never waits for reader code or for a held snapshot.
-  - It adds no dependency, no imported `unsafe` code and no MSRV risk, and it
-    can later be modelled with `loom` or paired with a `Condvar` for change
-    notification.
-  - On Linux, `std`'s `RwLock` is futex-based and prefers writers, so readers
-    cannot starve the writer.
+  - Each wait is short while the holder stays inside its short critical
+    section. No strict bound holds: it depends on the platform scheduler and
+    lock fairness. The standard `RwLock` guarantees no priority policy, so
+    readers can overtake a waiting writer and this design does not prevent
+    writer starvation.
   - Poisoning, which happens when a thread panics while holding the lock, is
     unreachable: neither critical section can panic (`Arc::clone` aborts on
     overflow and does not unwind). Lock results are still handled with
@@ -724,6 +731,13 @@ The decision reopens if the user reverses the authorization (`D21`).
   interface is exactly the authorized set, every quality gate passes, and the
   growth is structural—400-line-cap splits, mandatory Rustdoc examples and
   required test volume. Date/Author: 2026-12-03, user authorization.
+- D22. Decision: add poison-recovery coverage and make the session examples
+  executable. `poisoned_publication_lock_recovers_for_readers_and_writer`
+  poisons the publication cell and requires both reader accessors and the next
+  publication to recover; changing any of the three `into_inner` recoveries to
+  `expect` makes it fail. The `ClusteringSnapshot`, `SnapshotReader` and
+  session accessor examples changed from `rust,no_run` to `rust`, so their
+  assertions run in the doctest gate. Date/Author: 2026-12-03, review response.
 
 ## Outcomes & retrospective
 
@@ -1090,10 +1104,9 @@ malformed input is impossible.
 
 - `AXIOM-RWLOCK`: `std::sync::RwLock` gives mutual exclusion between a writer
   and readers. Releasing a guard happens-before any later acquisition of the
-  lock, so operations under the lock are linearizable. On Linux the
-  implementation prefers writers. Source: the standard library documentation for
-  `RwLock` and its futex implementation. Boundary: the shared cell in
-  `session/snapshot.rs`.
+  lock, so operations under the lock are linearizable. On Linux the policy is
+  not guaranteed. Source: the standard library documentation for `RwLock` and
+  its futex implementation. Boundary: the shared cell in `session/snapshot.rs`.
 - `AXIOM-ARC`: `std::sync::Arc<T>` gives shared, unchangeable access. Without
   interior mutability in `T`, the pointee cannot change while it is shared.
   `Arc::clone` cannot unwind. Boundary: `ClusteringSnapshot` has no `Cell`,
@@ -1218,6 +1231,10 @@ malformed input is impossible.
       fails (9 of 10 pass).
 
     Every mutant was reverted, and no regression file created by them remains.
+  - the three poison-recovery calls, each changed to `expect` in turn and
+    rejected by `poisoned_publication_lock_recovers_for_readers_and_writer`
+    with `PoisonError` on the reader snapshot, the reader version, and the
+    writer's next publication respectively.
   - `SnapshotReader` caching its snapshot at creation (a stale `Load`);
   - a `Clone` that copies the snapshot into a new cell (the cloned reader goes
     stale);

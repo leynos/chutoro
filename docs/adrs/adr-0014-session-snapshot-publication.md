@@ -91,9 +91,11 @@ which the maintainer accepted on 2026-11-30:
   finishing one `Arc::clone`.
 - A reader holds the lock only to clone one `Arc` and can wait only for the
   writer's pointer replacement.
-- Either wait lasts one critical section unless the scheduler preempts the
-  thread holding the guard. On Linux the standard `RwLock` is futex-based and
-  prefers writers, so readers cannot starve the writer.
+- Each wait is short while the lock holder stays inside its short critical
+  section. No strict bound holds: the wait depends on the platform scheduler
+  and on lock fairness. The standard `RwLock` does not guarantee a priority
+  policy, so readers can acquire the lock before a waiting writer, and this
+  design does not prevent writer starvation.
 - The replaced snapshot is dropped after the write guard is released, so
   freeing it never happens under the lock.
 

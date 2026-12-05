@@ -24,6 +24,7 @@ use super::common::{make_session, session_builder};
 use crate::test_utils::NumericTestSource;
 use crate::{ChutoroBuilder, ClusteringSession, ClusteringSnapshot, SnapshotReader};
 
+mod poison;
 mod progress;
 
 /// Number of reader threads in the concurrent-publication test.
@@ -41,8 +42,6 @@ const PUBLISH_DEADLINE: Duration = Duration::from_secs(30);
 /// Kept well below nextest's 60-second slow-timeout so a blocked load is
 /// reported as a failed assertion, not as a killed test.
 pub(super) const READ_DEADLINE: Duration = Duration::from_secs(5);
-/// Deadline for a reader thread to hold its snapshot before release.
-const HOLD_DEADLINE: Duration = Duration::from_secs(30);
 /// Timeout that proves a held session read guard blocks the writer.
 const CONTRAST_TIMEOUT: Duration = Duration::from_millis(200);
 

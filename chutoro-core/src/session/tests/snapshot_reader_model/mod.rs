@@ -166,7 +166,11 @@ impl ModelHarness {
 
     /// Attempts one refresh with the source failing, accepting either outcome.
     fn failing_refresh(&mut self) -> Result<(), String> {
+        // The observer reader makes a shared-cell-only publication on the
+        // failure path visible; the session-side check alone could miss it.
+        let observer = self.session.snapshot_reader();
         let before = self.session.snapshot();
+        let reader_before = observer.snapshot();
         self.source.fail();
         let result = self.session.refresh();
         self.source.recover();
@@ -175,7 +179,13 @@ impl ModelHarness {
             Ok(())
         } else {
             self.saw_failing_refresh_error = true;
-            self.verify_publication_unchanged(&before)
+            self.verify_publication_unchanged(&before)?;
+            let reader_after = observer.snapshot();
+            if Arc::ptr_eq(&reader_before, &reader_after) {
+                Ok(())
+            } else {
+                Err("a failed refresh replaced the reader's published snapshot".to_owned())
+            }
         }
     }
 
@@ -322,13 +332,10 @@ fn reader_tracks_publications() -> TestCaseResult {
         Ok(())
     })?;
 
+    // The runner enforces the configured number of new successes; saved
+    // counterexample replays add observations without counting against it, so
+    // an exact count would reject a healthy run after a fix.
     let collected = observed.into_inner();
-    if collected.len() != cases {
-        return Err(TestCaseError::fail(format!(
-            "expected {cases} cases, collected {}",
-            collected.len()
-        )));
-    }
 
     let mut coverage = Coverage::default();
     let mut saw_failing_refresh_error = false;
