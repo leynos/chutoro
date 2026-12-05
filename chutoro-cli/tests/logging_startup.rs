@@ -19,13 +19,22 @@ const CONFLICT_WARNING: &str = "structured logging already configured";
 
 /// Run the CLI binary Cargo built for this package with `args` and `envs`.
 ///
-/// The logging environment is cleared first so each case observes only the
-/// settings it passes.
+/// The child starts with a cleared environment and an isolated home and XDG
+/// tree, so neither the host's logging settings nor a developer's
+/// `.chutoro.toml` can reach the case.
 fn run_cli_with_env(args: &[&str], envs: &[(&str, &str)]) -> io::Result<Output> {
+    let sandbox = tempfile::tempdir()?;
+    let home = sandbox.path().join("home");
+    let xdg = sandbox.path().join("xdg");
+    let xdg_dirs = sandbox.path().join("xdg-dirs");
+
     Command::new(env!("CARGO_BIN_EXE_chutoro-cli"))
         .args(args)
-        .env_remove("RUST_LOG")
-        .env_remove("CHUTORO_LOG_FORMAT")
+        .current_dir(sandbox.path())
+        .env_clear()
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &xdg)
+        .env("XDG_CONFIG_DIRS", &xdg_dirs)
         .envs(envs.iter().copied())
         .output()
 }

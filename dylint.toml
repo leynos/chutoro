@@ -41,6 +41,9 @@ excluded_paths = [
     # These test-only modules stage CLI inputs as real files for command tests.
     "chutoro_cli::cli::tests::test_helpers",
     "chutoro_cli::cli::tests::test_fixtures",
+    # Unit tests for layered configuration write and remove TOML files in a
+    # temporary directory so discovery can be exercised without process state.
+    "chutoro_cli::cli::test_config",
     # Dense provider convenience constructor: this private adapter opens a
     # caller-supplied ambient path. The provider and its reader constructor
     # remain capability-clean.
@@ -73,4 +76,9 @@ excluded_crates = [
     # ambient runner paths by design.
     "kani_suite",
     "benchmark_regression_gate",
+    # Process-level CLI configuration tests stage a corpus, TOML files, and
+    # an isolated HOME/XDG tree in ambient temporary directories, then spawn
+    # the built binary against them. The ambient boundary is the test's
+    # subject, not incidental implementation.
+    "cli_config",
 ]

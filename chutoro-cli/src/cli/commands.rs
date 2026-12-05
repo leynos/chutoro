@@ -1,18 +1,25 @@
 //! Command implementations and argument parsing for the chutoro CLI.
 
 use std::fs::File;
-use std::io::{self, BufReader, Write};
+use std::io::{self, BufReader};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use chutoro_core::{Chutoro, ChutoroBuilder, ChutoroError, ClusteringResult, DataSource};
+use chutoro_core::{Chutoro, ChutoroBuilder, ChutoroError, DataSource};
 use chutoro_providers_dense::{DenseMatrixProvider, DenseMatrixProviderError};
 use chutoro_providers_text::{TextProvider, TextProviderError};
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use ortho_config::OrthoError;
 use thiserror::Error;
 use tracing::{info, instrument};
 
+use super::config::ResolvedRunSettings;
+use super::summary::ExecutionSummary;
+
+pub(super) use super::config::parse_byte_size;
+
 /// Default minimum number of items retained in a cluster.
-const DEFAULT_MIN_CLUSTER_SIZE: usize = 5;
+pub(crate) const DEFAULT_MIN_CLUSTER_SIZE: usize = 5;
 
 /// Top-level CLI options parsed by [`clap`].
 #[derive(Debug, Parser, Clone)]
@@ -148,15 +155,16 @@ pub enum CliError {
     /// Core orchestration failed.
     #[error(transparent)]
     Core(#[from] ChutoroError),
-}
-
-/// Summarizes the outcome of executing a CLI command.
-#[derive(Debug, Clone)]
-pub struct ExecutionSummary {
-    /// Name reported by the data source implementation.
-    pub data_source: String,
-    /// Cluster assignments produced by the clustering pipeline.
-    pub result: ClusteringResult,
+    /// Configuration discovery or merging failed.
+    #[error("failed to load configuration: {cause}")]
+    Config {
+        /// Underlying `OrthoConfig` failure.
+        #[from]
+        cause: Arc<OrthoError>,
+    },
+    /// The parsed clap tree did not contain the selected run subcommand.
+    #[error("internal error: clap did not produce matches for the selected subcommand")]
+    CliTreeMismatch,
 }
 
 /// Executes the CLI command represented by `cli`.
@@ -191,31 +199,93 @@ pub struct ExecutionSummary {
 /// ```
 #[instrument(name = "cli.run", err, skip(cli), fields(command = %cli.command.name()))]
 pub fn run_cli(cli: Cli) -> Result<ExecutionSummary, CliError> {
+    let settings = ResolvedRunSettings::from_cli(&cli);
+    run_cli_with_settings(cli, settings)
+}
+
+/// Execute the CLI command using settings resolved from every configuration
+/// layer.
+///
+/// The binary resolves settings with
+/// [`crate::cli::resolve_run_settings`] before calling this function. The
+/// CLI-only [`run_cli`] wrapper exists for direct library callers and tests.
+///
+/// # Errors
+/// Returns [`CliError`] when the command fails.
+///
+/// # Examples
+/// ```
+/// # use std::error::Error;
+/// # use chutoro_cli::cli::{
+/// #     Cli, Command, ResolvedRunSettings, RunCommand, RunSource, TextArgs, TextMetric,
+/// #     run_cli_with_settings,
+/// # };
+/// # use tempfile::NamedTempFile;
+/// #
+/// # fn main() -> Result<(), Box<dyn Error>> {
+/// let file = NamedTempFile::new()?;
+/// std::fs::write(file.path(), "alpha\nbeta\n")?;
+/// let cli = Cli {
+///     command: Command::Run(RunCommand {
+///         min_cluster_size: 1,
+///         max_bytes: None,
+///         source: RunSource::Text(TextArgs {
+///             path: file.path().to_path_buf(),
+///             metric: TextMetric::Levenshtein,
+///             name: None,
+///         }),
+///     }),
+/// };
+/// let settings = ResolvedRunSettings {
+///     min_cluster_size: 1,
+///     max_bytes: None,
+///     source_name: Some("words".into()),
+/// };
+/// let summary = run_cli_with_settings(cli, settings)?;
+/// assert_eq!(summary.data_source, "words");
+/// # Ok(())
+/// # }
+/// ```
+pub fn run_cli_with_settings(
+    cli: Cli,
+    settings: ResolvedRunSettings,
+) -> Result<ExecutionSummary, CliError> {
     match cli.command {
-        Command::Run(run) => run_command(run),
+        Command::Run(run) => run_command_with_settings(run, settings),
     }
 }
 
-/// Execute the selected run subcommand.
+/// Execute the selected run subcommand with its CLI-only settings.
+#[cfg(test)]
+pub(super) fn run_command(command: RunCommand) -> Result<ExecutionSummary, CliError> {
+    let settings = ResolvedRunSettings::from_run_command(&command);
+    run_command_with_settings(command, settings)
+}
+
+/// Execute the selected run subcommand with resolved settings.
 #[instrument(
     name = "cli.execute",
     err,
-    skip(command),
+    skip(command, settings),
     fields(
-        min_cluster_size = command.min_cluster_size,
+        min_cluster_size = settings.min_cluster_size,
+        max_bytes = ?settings.max_bytes,
         source = %command.source.kind()
     ),
 )]
-pub(super) fn run_command(command: RunCommand) -> Result<ExecutionSummary, CliError> {
-    let mut builder = ChutoroBuilder::new().with_min_cluster_size(command.min_cluster_size);
-    if let Some(bytes) = command.max_bytes {
+pub(super) fn run_command_with_settings(
+    command: RunCommand,
+    settings: ResolvedRunSettings,
+) -> Result<ExecutionSummary, CliError> {
+    let mut builder = ChutoroBuilder::new().with_min_cluster_size(settings.min_cluster_size);
+    if let Some(bytes) = settings.max_bytes {
         builder = builder.with_max_bytes(bytes);
     }
     let chutoro = builder.build()?;
 
     let summary = match command.source {
-        RunSource::Parquet(args) => run_parquet(&chutoro, args)?,
-        RunSource::Text(args) => run_text(&chutoro, args)?,
+        RunSource::Parquet(args) => run_parquet(&chutoro, args, settings.source_name)?,
+        RunSource::Text(args) => run_text(&chutoro, args, settings.source_name)?,
     };
 
     info!(
@@ -230,19 +300,20 @@ pub(super) fn run_command(command: RunCommand) -> Result<ExecutionSummary, CliEr
 #[instrument(
     name = "cli.run_parquet",
     err,
-    skip(chutoro, args),
+    skip(chutoro, args, source_name),
     fields(
         path = %path_label(&args.path),
         column = %args.column,
-        override_name = %args.name.as_deref().unwrap_or("<derived>")
+        override_name = %source_name.as_deref().unwrap_or("<derived>")
     ),
 )]
 pub(super) fn run_parquet(
     chutoro: &Chutoro,
     args: ParquetArgs,
+    source_name: Option<String>,
 ) -> Result<ExecutionSummary, CliError> {
-    let ParquetArgs { path, column, name } = args;
-    let chosen_name = derive_data_source_name(&path, name.as_deref());
+    let ParquetArgs { path, column, .. } = args;
+    let chosen_name = derive_data_source_name(&path, source_name.as_deref());
     let provider = DenseMatrixProvider::try_from_parquet_path(chosen_name, &path, &column)?;
     execute_with_provider(chutoro, &provider)
 }
@@ -251,16 +322,20 @@ pub(super) fn run_parquet(
 #[instrument(
     name = "cli.run_text",
     err,
-    skip(chutoro, args),
+    skip(chutoro, args, source_name),
     fields(
         path = %path_label(&args.path),
         metric = args.metric.label(),
-        override_name = %args.name.as_deref().unwrap_or("<derived>")
+        override_name = %source_name.as_deref().unwrap_or("<derived>")
     ),
 )]
-pub(super) fn run_text(chutoro: &Chutoro, args: TextArgs) -> Result<ExecutionSummary, CliError> {
-    let TextArgs { path, metric, name } = args;
-    let chosen_name = derive_data_source_name(&path, name.as_deref());
+pub(super) fn run_text(
+    chutoro: &Chutoro,
+    args: TextArgs,
+    source_name: Option<String>,
+) -> Result<ExecutionSummary, CliError> {
+    let TextArgs { path, metric, .. } = args;
+    let chosen_name = derive_data_source_name(&path, source_name.as_deref());
     let reader = open_text_reader(&path)?;
     let provider = match metric {
         TextMetric::Levenshtein => TextProvider::try_from_reader(chosen_name, reader)?,
@@ -294,44 +369,6 @@ pub(super) fn derive_data_source_name(path: &Path, override_name: Option<&str>) 
         .map_or_else(|| "data_source".to_owned(), ToOwned::to_owned)
 }
 
-/// Parses a human-readable byte size such as `"512M"` or `"2G"` into a `u64`.
-///
-/// Recognized suffixes (case-insensitive): `K`/`KB`/`KiB`, `M`/`MB`/`MiB`,
-/// `G`/`GB`/`GiB`, `T`/`TB`/`TiB`.  Plain integers are treated as bytes.
-pub(super) fn parse_byte_size(value: &str) -> Result<u64, String> {
-    let trimmed_value = value.trim();
-    if trimmed_value.is_empty() {
-        return Err("byte size must not be empty".to_owned());
-    }
-
-    // Split into leading digits and trailing suffix.
-    let split = trimmed_value
-        .find(|ch: char| !ch.is_ascii_digit())
-        .unwrap_or(trimmed_value.len());
-    let (num_part, suffix) = trimmed_value.split_at(split);
-
-    let base: u64 = num_part
-        .parse()
-        .map_err(|err| format!("invalid byte size `{num_part}`: {err}"))?;
-
-    let multiplier = suffix_multiplier(suffix)?;
-
-    base.checked_mul(multiplier)
-        .ok_or_else(|| "byte size overflows u64".to_owned())
-}
-
-/// Maps a byte-size suffix to its multiplier (in bytes).
-fn suffix_multiplier(suffix: &str) -> Result<u64, String> {
-    match suffix.trim().to_ascii_lowercase().as_str() {
-        "" => Ok(1_u64),
-        "k" | "kb" | "kib" => Ok(1024),
-        "m" | "mb" | "mib" => Ok(1024 * 1024),
-        "g" | "gb" | "gib" => Ok(1024 * 1024 * 1024),
-        "t" | "tb" | "tib" => Ok(1024_u64 * 1024 * 1024 * 1024),
-        other => Err(format!("unknown size suffix: `{other}`")),
-    }
-}
-
 /// Produce a redacted label for a path that avoids leaking absolute directories.
 fn path_label(path: &Path) -> String {
     path.file_name().map_or_else(
@@ -350,39 +387,4 @@ where
         data_source: provider.name().to_owned(),
         result,
     })
-}
-
-/// Renders `summary` to `writer` in a human-readable text format.
-///
-/// # Errors
-/// Returns [`io::Error`] if writing to the supplied writer fails.
-///
-/// # Examples
-/// ```
-/// # use std::error::Error;
-/// # use std::io::Cursor;
-/// # use chutoro_cli::cli::{ExecutionSummary, render_summary};
-/// # use chutoro_core::{ClusteringResult, ClusterId};
-/// #
-/// # fn main() -> Result<(), Box<dyn Error>> {
-/// let summary = ExecutionSummary {
-///     data_source: "demo".into(),
-///     result: ClusteringResult::try_from_assignments(vec![
-///         ClusterId::new(0),
-///         ClusterId::new(1),
-///     ])?,
-/// };
-/// let mut buffer = Cursor::new(Vec::new());
-/// render_summary(&summary, &mut buffer)?;
-/// assert_eq!(buffer.into_inner().len(), 38);
-/// # Ok(())
-/// # }
-/// ```
-pub fn render_summary(summary: &ExecutionSummary, mut writer: impl Write) -> io::Result<()> {
-    writeln!(writer, "data source: {}", summary.data_source)?;
-    writeln!(writer, "clusters: {}", summary.result.cluster_count())?;
-    for (index, cluster) in summary.result.assignments().iter().enumerate() {
-        writeln!(writer, "{index}\t{}", cluster.get())?;
-    }
-    Ok(())
 }
