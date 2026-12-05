@@ -926,10 +926,27 @@ unchanged. On a four-thread pool the stage improved by 3.81x at 1,000 points
 and 3.66x at 10,000 points, close enough to linear that shard contention in the
 distance cache is not a limiting factor at this width; the whole-pipeline gain
 is smaller because HNSW construction still dominates. The incremental session
-path (`recompute_core_distances` and `recompute_core_distances_full`) remains
-serial: those methods interleave searches with writes to session state, so
-parallelizing them requires a separate ownership change and is tracked as
-follow-up work rather than folded into this stage.
+path (`recompute_core_distances` and `recompute_core_distances_full`) was left
+serial in that change; it was parallelized separately in the implementation
+update below.
+
+_Implementation update (2026-12-05)._ The incremental session path now runs its
+core-distance searches on the caller's Rayon pool through the same
+order-preserving collector. `recompute_core_distances` searches the dirty new
+points and the existing points their arrival disturbs as two ordered stages,
+then applies the collected values serially. It writes no session state unless
+every search succeeds, so a failure leaves every dirty cell dirty for a retry;
+the reported error is the lowest failing position in the stage that failed,
+with new points taking precedence over touched existing points. The former
+serial order imposed the same precedence. `recompute_core_distances_full`
+collects per-index outcomes instead of a whole-stage result, because it must
+preserve the serial loop's successful-prefix behaviour: results before the
+lowest failing index are applied, that index and every later one are left
+untouched, and the error is returned afterwards. Every inserted point is
+searched before that error is reported; the extra searches only populate the
+distance cache. The shared collector lives in
+`chutoro-core/src/ordered_results.rs`, so the batch and session paths cannot
+drift in value order or error identity.
 
 - **Cluster Extraction:** The final stage, which involves processing the MST to
   build the cluster hierarchy and extract the stable clusters, is generally
@@ -3520,7 +3537,10 @@ currently recomputes from scratch. Specifically:
   distance, and also recomputes existing points that appeared in those new
   points' non-self neighbour lists. Calling `recompute_core_distances_full()`
   searches every inserted point and mirrors only the batch core-distance loop.
-  It does not rebuild the minimum spanning tree (MST), labels, or snapshots;
+  Both calls run those searches on the caller's Rayon pool (§6.2). The
+  incremental pass writes nothing unless both search stages succeed, while the
+  full pass applies its successful prefix before the lowest failing index.
+  Neither call rebuilds the minimum spanning tree (MST), labels, or snapshots;
   later `refresh_full()` work will call this core-distance step and then
   separately rebuild the MST and publish a new snapshot. Dirty state is a
   `Vec<bool>` rather than `FixedBitSet` because the workspace did not already

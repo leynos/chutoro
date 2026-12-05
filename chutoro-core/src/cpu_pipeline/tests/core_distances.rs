@@ -16,12 +16,13 @@ use proptest::test_runner::TestCaseError;
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
 
-use crate::test_utils::{NumericTestSource, suite_proptest_config};
+use crate::ordered_results::collect_ordered_results;
+use crate::test_utils::{NumericTestSource, suite_proptest_config, with_rayon_pool};
 use crate::{CpuHnsw, DataSource, HnswParams, MetricDescriptor};
 
-use super::super::{CoreDistanceInputs, collect_ordered_results, compute_core_distances};
+use super::super::{CoreDistanceInputs, compute_core_distances};
 use super::core_distance_support::{
-    build_fixture_index, distinct_values, generated_source, sequential_core_distances, with_pool,
+    build_fixture_index, distinct_values, generated_source, sequential_core_distances,
 };
 
 /// Rayon thread counts every result must agree on.
@@ -65,7 +66,7 @@ fn parallel_searches_match_the_sequential_reference(
 
     let trial = NumericTestSource::new(name, values)
         .using_metric_descriptor(MetricDescriptor::new(format!("{name}:trial")));
-    let actual = with_pool(threads, || compute_core_distances(&trial, &index, &inputs))
+    let actual = with_rayon_pool(threads, || compute_core_distances(&trial, &index, &inputs))
         .expect("thread pool must build")
         .expect("parallel computation must succeed");
 
@@ -83,7 +84,7 @@ fn sparse_and_singleton_sources_keep_their_fallbacks(#[case] threads: usize) {
         NonZeroUsize::new(5).expect("five is non-zero"),
         sparse_ef,
     );
-    let sparse_result = with_pool(threads, || {
+    let sparse_result = with_rayon_pool(threads, || {
         compute_core_distances(&sparse, &sparse_index, &sparse_inputs)
     })
     .expect("thread pool must build")
@@ -98,7 +99,7 @@ fn sparse_and_singleton_sources_keep_their_fallbacks(#[case] threads: usize) {
         NonZeroUsize::new(2).expect("two is non-zero"),
         singleton_ef,
     );
-    let singleton_result = with_pool(threads, || {
+    let singleton_result = with_rayon_pool(threads, || {
         compute_core_distances(&singleton, &singleton_index, &singleton_inputs)
     })
     .expect("thread pool must build")
@@ -118,7 +119,7 @@ fn empty_input_produces_no_results(#[case] threads: usize) {
     let (index, ef) = build_fixture_index(&source).expect("fixture index must build");
     let inputs = CoreDistanceInputs::new(0, NonZeroUsize::new(2).expect("two is non-zero"), ef);
 
-    let actual = with_pool(threads, || compute_core_distances(&source, &index, &inputs))
+    let actual = with_rayon_pool(threads, || compute_core_distances(&source, &index, &inputs))
         .expect("thread pool must build")
         .expect("empty computation must succeed");
 
@@ -131,7 +132,7 @@ fn empty_input_produces_no_results(#[case] threads: usize) {
 fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
     // Lower indices sleep longest, so the higher-index failures finish first
     // and a completion-ordered collector would report index 11.
-    let (result, completed) = with_pool(threads, || {
+    let (result, completed) = with_rayon_pool(threads, || {
         let completed = AtomicUsize::new(0);
         let result = collect_ordered_results((0..SYNTHETIC_ITEMS).into_par_iter().map(|index| {
             completed.fetch_add(1, Ordering::SeqCst);
@@ -158,7 +159,7 @@ fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
 #[case::single_thread(1)]
 #[case::eight_threads(8)]
 fn successful_results_keep_source_order(#[case] threads: usize) {
-    let actual = with_pool(threads, || {
+    let actual = with_rayon_pool(threads, || {
         collect_ordered_results((0..8usize).into_par_iter().map(|index| {
             // Reverse the completion order relative to the index order.
             std::thread::sleep(Duration::from_millis(u64::try_from(8 - index).unwrap_or(0)));

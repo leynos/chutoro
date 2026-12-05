@@ -187,7 +187,8 @@ indexed Rayon parallel iterator instead of a serial loop. Output order and
 error identity are unchanged: results stay in source-index order, and the
 reported error belongs to the lowest source index at any thread count. Callers
 that pinned behaviour to a single thread should pin `RAYON_NUM_THREADS` or
-install an explicit Rayon pool. The incremental session path remains serial. The
+install an explicit Rayon pool. The incremental session path is covered by the
+next subsection. The
 [user's guide](users-guide.md#running-the-clustering-pipeline) documents the
 contract.
 
@@ -201,6 +202,18 @@ new `estimate_peak_bytes_for_hnsw_params_with_concurrency` takes the cluster
 size and the pool width explicitly, so each worker's search state is sized to
 the width the batch stage actually searches at rather than to the construction
 breadth alone.
+
+### Session core distances run in parallel
+
+`ClusteringSession::recompute_core_distances` and
+`recompute_core_distances_full` now search on the caller's Rayon pool instead
+of one point at a time. The observable rules are unchanged: an incremental
+failure still writes nothing and leaves every dirty cell for a retry, and a
+full recompute still applies the successful prefix before returning the error
+at the lowest failing index. As with the batch stage, every target is searched
+even after an early failure, so a failing run can perform more work than
+before; those searches only populate the distance cache. Pin
+`RAYON_NUM_THREADS` or install an explicit pool to control the width.
 
 ### Additive API: dense-provider test fixtures
 
