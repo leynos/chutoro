@@ -2708,6 +2708,54 @@ its `RunCommand` builders remain with the CLI command model.
 This keeps test-only sharing aligned with crate ownership and avoids adding
 Arrow or Parquet dependencies to the `chutoro-test-support` leaf.
 
+##### 10.5.2. Layered CLI configuration
+
+The CLI resolves its run settings through OrthoConfig v0.12.0. The
+configuration types live in `chutoro-cli/src/cli/config.rs`; the published clap
+parser stays in `chutoro-cli/src/cli/commands.rs`. The binary parses once with
+clap, resolves the effective settings, and passes a `ResolvedRunSettings` value
+to the existing execution functions. The domain and the reusable crates see
+only validated plain values and never depend on OrthoConfig.
+
+Three subcommand namespaces mirror the command tree:
+
+```toml
+[cmds.run]
+min_cluster_size = 8
+max_bytes = "2G"
+
+[cmds.parquet]
+name = "feature-vectors"
+
+[cmds.text]
+name = "words"
+```
+
+`min_cluster_size` and `max_bytes` are shared run settings. `name` is the
+existing optional data-source override and is configured per source. The
+positional path, `--column`, and `--metric` remain command-line only: the first
+two identify the data rather than tune the pipeline, and the single-valued
+metric cannot differ from its default. `max_bytes` accepts the same
+human-readable suffixes in files and environment variables as the flag.
+
+Discovery merges every existing TOML candidate in this order:
+`$HOME/.chutoro.toml`, the XDG `chutoro/config.toml` candidates, and
+`./.chutoro.toml`; later candidates override earlier ones. A missing candidate
+is absence, while an unreadable or malformed existing file is a configuration
+failure reported on `stderr` with exit status 1. Environment values use the
+`CHUTORO_CMDS_<COMMAND>_<FIELD>` names, such as
+`CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`. The existing `CHUTORO_LOG_FORMAT` and
+`RUST_LOG` controls are outside the `CHUTORO_CMDS_*` scan and keep their
+meaning.
+
+Precedence is built-in defaults, then configuration files, then environment
+variables, then explicit command-line arguments. `min_cluster_size` uses
+`cli_default_as_absent`: omitting the flag lets a file or environment value
+win, while an explicit `--min-cluster-size 5` still overrides a configured
+value. The CLI offers no named profiles, no `--config-path` flag, no
+localization, and no Cargo external-subcommand wrapper; those choices are
+recorded in [ADR-0015](adrs/adr-0015-cli-configuration-layering.md).
+
 #### 10.6. Error taxonomy and propagation
 
 Public crates expose structured errors built with `thiserror`. The core crate

@@ -1,0 +1,339 @@
+# Adopt ortho_config v0.12.0 for the chutoro CLI
+
+This ExecPlan is a living document. The sections `Constraints`, `Tolerances`,
+`Risks`, `Progress`, `Surprises & discoveries`, `Decision log`, and
+`Outcomes & retrospective` must be kept up to date as work proceeds.
+
+Status: IN PROGRESS
+
+## Purpose / big picture
+
+The `chutoro-cli` application currently accepts every setting on its command
+line. Operators who run the same dataset repeatedly cannot keep tuning values
+in one place, and deployment environments cannot adjust a memory guard without
+rewriting a command. After this change, `chutoro run` reads a TOML
+configuration file and `CHUTORO_CMDS_*` environment variables in addition to
+its existing flags, while an invocation with no file and no configuration
+variables behaves exactly as it does today: the same flags, defaults, stdout
+summary, stderr diagnostics, and exit statuses.
+
+The change is deliberately confined to the application crate. `chutoro-core`,
+the providers, benchmarks, and `chutoro-test-support` keep their existing
+dependency graphs and MSRVs. The reusable clustering library receives validated
+plain values; it never learns about OrthoConfig.
+
+## Conformance basis
+
+- Issue [#362](https://github.com/leynos/chutoro/issues/362), "Adopt
+  ortho_config v0.10.0 for the chutoro CLI", open. Its body names v0.12.0 and
+  is the authority for this work.
+- Baseline tree inspected on 2026-12-05 at
+  `b73b35b6d2663c90b673355ea385ee5c8db55cfa` on branch `session/8a5df828`,
+  renamed to `issue-362-adopt-ortho-config-v0-10-0-for-the-chutoro-cli`.
+- Imported upstream guides, resolved from the annotated tag object
+  `33317381aeab22b4639aa1733658b1c23e2baa2a` to commit
+  `00d273c3bf3fa0b8009195c67be354df907c4a41`:
+  - `docs/ortho-config-users-guide.md`, SHA-256
+    `cf9bfb6f8d1b51a6153cca43d1c3b11d1ce9078a62e1163e7d889772bd5e7eaf`.
+  - `docs/ortho-config-v0-12-0-migration-guide.md`, SHA-256
+    `1df1d8a62835f0208af65ea88121fb4c6a8a2c174bfe1e8a679077a9d77447e1`.
+- Roadmap items 0.3.1 (minimal CLI) and 2.1.5 (`--max-bytes` memory guard),
+  plus the new 0.3.5 item recorded by this change.
+- [ADR-0015](../adrs/adr-0015-cli-configuration-layering.md), recorded by this
+  change.
+- Repository instructions: `AGENTS.md`, and the toolchain/build routing in
+  `docs/developers-guide.md`.
+
+## Constraints
+
+- Do not change the CLI surface when no configuration file or configuration
+  environment variable is present. Flags, positional operands, defaults,
+  stdout, stderr routing, help and version exits, and parse-failure exits stay
+  as they are.
+- Keep `path` and `column` as required CLI operands. Keep clustering-domain
+  validation in `chutoro-core`. `--metric` stays CLI-only because its single
+  enum variant makes a configured value indistinguishable from the default.
+- Only `chutoro-cli` may depend on `ortho_config` and `serde`. Do not add either
+  to any reusable crate.
+- Keep OrthoConfig default features enabled; v0.12.0 does not build with
+  `default-features = false`.
+- Declare `rust-version = "1.89.0"` on `chutoro-cli`, the published v0.12.0
+  floor, rather than relying on the workspace's stable pin.
+- Use caret requirements for every new dependency.
+- Tests must not mutate the process environment. Use `MapEnv`, injected file
+  contexts, and isolated child processes.
+- No file exceeds 400 lines. Every module starts with `//!`. Public items carry
+  Rustdoc. Lint findings are fixed in code; any suppression is narrow, uses
+  `#[expect]` with a reason, and is justified in the decision log.
+- Markdown prose wraps at 80 columns and code blocks at 120 columns in
+  en-GB-oxendict spelling. Imported upstream prose keeps its meaning; only link
+  targets change.
+- Run full repository gates through the `scrutineer` subagent, sequentially for
+  this worktree.
+
+## Tolerances (exception triggers)
+
+- If the OrthoConfig derive generates code that trips the workspace's strict
+  lints, prefer a narrowly scoped fix at the integration site. More than two
+  suppression sites, or any workspace-wide lint change, stops the work for a
+  decision.
+- If the imported guides fail spelling or Markdown lint in more than ten
+  distinct ways, record each category once and fix the source text rather than
+  widening `typos.local.toml`; adding more than three local spelling patterns
+  stops the work for a decision.
+- If a subcommand loader cannot accept an injected working directory without
+  reading process state, stop and record the exact call path; do not add a
+  process-environment mutation to tests.
+- If the new dependency graph fails `make deny`, report the offending crate and
+  licence rather than widening the global allow-list. A per-crate exception is
+  acceptable only with a recorded reason.
+- If the full gates cannot run because compile admission is unhealthy, record
+  the exact `build-limits-status` output and carry on with non-compiling work.
+
+## Risks
+
+- The OrthoConfig derive emits hidden structs in the caller's crate. Workspace
+  lints deny missing documentation and `allow` attributes, so generated code
+  may surface warnings that cannot be annotated at the call site. Mitigation:
+  compile the integration early, record the exact diagnostic, and use the
+  smallest module-scoped `#[expect]` that is actually fulfilled.
+- Three independent subcommand loads each read the candidate files. A malformed
+  file fails every command, while a type error inside an unselected section
+  fails only that section. Mitigation: document this, and test that an invalid
+  `[cmds.text]` value does not affect a Parquet run.
+- `max_bytes` must keep its human-readable suffixes in every source. The CLI
+  parser returns `u64`, while file and environment values arrive through Serde.
+  Mitigation: one shared parser behind a `ByteSize` newtype, with unit and
+  binary coverage for `"2G"`, plain integers, and invalid values.
+- Configuration discovery could make tests depend on the developer's home
+  directory. Mitigation: every unit test injects `HOME`, `XDG_CONFIG_HOME`, and
+  `XDG_CONFIG_DIRS`; every binary test uses a child process with an explicit
+  empty environment and working directory.
+- Existing CLI tests construct `Cli` directly and call `run_cli`. A rewrite that
+  requires clap matches would break them. Mitigation: keep those entry points
+  as CLI-only wrappers and add a settings-aware path used by the binary.
+
+## Progress
+
+- [x] 2026-12-05: Renamed the branch, set the Lody session title, and linked the
+  session from issue #362.
+- [x] 2026-12-05: Imported the v0.12.0 guides from the resolved immutable
+  commit and recorded their digests.
+- [x] 2026-12-05: Captured the baseline at `b73b35b6` with rustc 1.99.1 and
+  cargo-nextest 0.9.133.
+- [ ] Record the configuration design in the design document, ADR, and roadmap.
+- [ ] Add the dependency and MSRV declaration; compile the derived types.
+- [ ] Implement precedence resolution with injected sources.
+- [ ] Extend unit tests and add binary-level child-process tests.
+- [ ] Update the users' and developers' guides and the documentation index.
+- [ ] Run formatting, lint, tests, documentation, spelling, and supply-chain
+  gates; clear CodeRabbit findings.
+- [ ] Push, open a draft PR, and shepherd it to a merge.
+
+## Surprises & discoveries
+
+- 2026-12-05: OrthoConfig v0.12.0's subcommand support names configuration
+  sections `[cmds.<command>]` and environment variables
+  `PREFIX_CMDS_<COMMAND>_<FIELD>`. Subcommand file discovery has no config-path
+  selector; it stacks `$HOME/.chutoro.toml`, the XDG `chutoro/config.toml`, and
+  `./.chutoro.toml`, merging every file it finds.
+- 2026-12-05: The `cli_default_as_absent` attribute only works through
+  match-aware loaders, which also require `Default` to agree with the clap
+  defaults. The config type therefore implements `Default` manually rather than
+  deriving it.
+- 2026-12-05: The `CHUTORO_` prefix is safe beside `CHUTORO_LOG_FORMAT` because
+  subcommands read only `CHUTORO_CMDS_*`; the logging variable is never a
+  configuration key.
+
+## Decision log
+
+- 2026-12-05: Configure `min_cluster_size` and `max_bytes` at `[cmds.run]`.
+  These are the two operational tuning knobs already shared by both sources.
+  Keep `path` and `column` CLI-only because they name the data being clustered,
+  and keep `--metric` CLI-only because the single variant makes configuration
+  meaningless today.
+- 2026-12-05: Configure the data-source display name per source at
+  `[cmds.parquet]` and `[cmds.text]`. This is the smallest setting that gives
+  each subcommand a real namespace and preserves the current `--name` meaning.
+- 2026-12-05: Use TOML only, with OrthoConfig's default features. Enable JSON5
+  or YAML only when a user needs them; no such requirement exists.
+- 2026-12-05: Do not add a `--config-path` flag. The subcommand loader offers
+  no such flag, and adding one would change the help surface. Discovery is the
+  documented home, XDG, and project stack.
+- 2026-12-05: Do not offer named profiles. The CLI has no profile selector in
+  its published surface, and adding one now would expand the command language
+  beyond this issue.
+- 2026-12-05: Do not localize the CLI. It is English-only today; adding
+  `ortho_l10n` to a binary would create a translation surface with no source
+  catalogue.
+- 2026-12-05: The binary is `chutoro-cli`, not a `cargo-<name>` subcommand, so
+  the Cargo external-subcommand entry shape does not apply.
+- 2026-12-05: Split the clap DTOs from the configuration types. The DTOs keep
+  the published parser, help, and tests; the configuration types carry the
+  derive and merge policy. `run_cli` and `run_command` remain CLI-only entry
+  points for direct callers, while the binary uses a settings-aware path.
+
+## Context and orientation
+
+`chutoro-cli/src/cli/commands.rs` owns the clap DTOs (`Cli`, `Command`,
+`RunCommand`, `RunSource`, `ParquetArgs`, `TextArgs`), the execution functions,
+and the summary renderer. `chutoro-cli/src/main.rs` parses, runs, and renders.
+`chutoro-cli/src/logging.rs` installs tracing with `CHUTORO_LOG_FORMAT` and
+`RUST_LOG`.
+
+The new `chutoro-cli/src/cli/config.rs` owns the OrthoConfig-derived types, the
+shared byte-size parser, and the resolution entry points. It is application
+code, not domain code. The resolution result is a plain `ResolvedRunSettings`
+value consumed by the execution functions.
+
+The imported guides live beside the project guides:
+`docs/ortho-config-users-guide.md` and
+`docs/ortho-config-v0-12-0-migration-guide.md`. All their relative links point
+at the upstream repository at commit `00d273c3`.
+
+## Plan of work
+
+1. Record the decision in `docs/chutoro-design.md` (subsection 10.5.2),
+   `docs/adrs/adr-0015-cli-configuration-layering.md`, and a new roadmap item
+   0.3.5. Add the guides and ADR to `docs/contents.md`.
+2. Add `ortho_config = "0.12.0"` and `serde` to `chutoro-cli/Cargo.toml`, and
+   declare `rust-version = "1.89.0"`. Compile the derived types before writing
+   behaviour so lint interactions are known early.
+3. Implement `ByteSize`, `RunSettings`, `ParquetSettings`, `TextSettings`, and
+   `ResolvedRunSettings` in `chutoro-cli/src/cli/config.rs`. Implement
+   `resolve_run_settings_with_sources` over
+   `load_and_merge_subcommand_for_with_matches_with_sources_at` with an injected
+   `SubcommandFileContext` and `MapEnv`; provide a process-backed wrapper for
+   the binary.
+4. Thread the resolved settings through `commands.rs` and `main.rs` without
+   changing the CLI-only wrappers. Preserve the existing tracing spans and
+   fields, using the effective values.
+5. Add unit tests for the exhaustive presence matrix, explicit CLI values equal
+   to defaults, discovery order, malformed and invalid sources, unknown keys,
+   and per-source isolation. Add binary-level child-process tests for
+   no-configuration parity, file/environment/CLI precedence, logging, and error
+   streams.
+6. Update the users' guide, developers' guide, design document, ADR, roadmap,
+   contents index, and this plan. Run every gate and clear CodeRabbit findings.
+7. Commit atomically, push the branch, open a draft PR, and shepherd it to
+   equilibrium and a merge.
+
+## Concrete steps
+
+All commands run from the worktree root. Compiler builds wait for the shared
+admission pool; a queued build is not a failure.
+
+1. Add the dependency and compile:
+
+   ```sh
+   cargo check -p chutoro-cli --all-targets --all-features 2>&1 | tee /tmp/check-chutoro-cli-issue-362.out
+   ```
+
+2. Run the focused tests while iterating:
+
+   ```sh
+   cargo nextest run -p chutoro-cli --all-features 2>&1 | tee /tmp/test-chutoro-cli-issue-362.out
+   ```
+
+3. Run the documentation gates:
+
+   ```sh
+   make markdownlint
+   make nixie
+   ```
+
+4. Run the full gates serially through `scrutineer`:
+
+   ```sh
+   make check-fmt
+   make lint
+   make test
+   make deny
+   ```
+
+5. Commit each milestone, then push and open the draft PR with `gh`.
+
+## Validation and acceptance
+
+A reviewer can observe the following.
+
+- With a clean environment and no `.chutoro.toml`, a four-line text input and
+  no flags fails with the existing insufficient-items diagnostic, because the
+  default minimum cluster size is five. Passing `--min-cluster-size 4` succeeds
+  and prints the unchanged summary on stdout.
+- Adding `.chutoro.toml` with `[cmds.run] min_cluster_size = 4` makes the same
+  four-line run succeed. Setting `CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE=5` makes it
+  fail again. Adding `--min-cluster-size 4` makes it succeed. Adding
+  `--min-cluster-size 5` makes it fail even though the file says four.
+- `[cmds.parquet] name = "vectors"` changes the `data source:` line of a
+  Parquet run; `CHUTORO_CMDS_PARQUET_NAME` overrides it; `--name` overrides
+  both.
+- A malformed `.chutoro.toml` exits with status 1, writes a configuration
+  diagnostic to stderr, and writes nothing to stdout.
+- `CHUTORO_LOG_FORMAT=json` still produces JSON diagnostics on stderr while the
+  summary remains plain text on stdout.
+- `chutoro-cli --help` and `chutoro-cli --version` still exit successfully;
+  an unknown flag still exits with clap's parse-failure status.
+
+## Verification plan
+
+The change introduces one invariant over a finite structure: for every
+combination of present sources, the resolved value is the value of the highest
+present source, and an explicit CLI value equal to the default still outranks a
+configured value. The source-presence space has four booleans for the run
+settings and four for each source namespace, so an exhaustive `rstest` matrix
+of the sixteen run-settings combinations covers it; generated-value sampling
+adds no structural coverage and is therefore not used. The value domain does
+not change precedence, so a property test would only re-sample the same finite
+partition.
+
+Acceptance evidence:
+
+- `cli::test_config::precedence_matrix_uses_highest_present_source` enumerates
+  all sixteen presence combinations with distinct values and fails if the order
+  is reversed or a layer is dropped.
+- `cli::test_config::explicit_cli_value_equal_to_default_wins` proves the
+  `cli_default_as_absent` path, the one case a value comparison cannot detect.
+- `cli::test_config::*` cover discovery order, malformed TOML, invalid
+  `max_bytes`, unknown keys, missing optional files, and per-source isolation.
+- `tests/cli_config.rs` child-process cases cover no-configuration parity,
+  file/environment/CLI precedence, stdout/stderr separation, logging formats,
+  exit statuses, and both text and Parquet namespace selection.
+
+Non-vacuity: each matrix row supplies at least two distinct values from
+different tiers, so an implementation that always returned the default, the
+file value, or the environment value would fail at least one row. A negative
+control is included by asserting the explicit-CLI-equals-default case against a
+differently configured file value.
+
+Third-party interfaces are treated as axioms: OrthoConfig's documented
+`[cmds.<name>]` and `PREFIX_CMDS_<NAME>_*` namespaces, and clap's
+`ValueSource::CommandLine` distinction. The repository-owned integration is
+verified against those interfaces through the real loaders rather than a mock.
+
+## Idempotence and recovery
+
+Every step is a normal Cargo, Make, or Git operation and can be re-run. Tests
+write only to temporary directories. If a gate fails, read its captured log,
+fix the cause, and re-run that gate; do not re-run an unrelated gate first. If
+a milestone must be abandoned, revert its commit rather than amending history.
+
+## Artefacts and notes
+
+Baseline: commit `b73b35b6d2663c90b673355ea385ee5c8db55cfa`; cargo 1.99.1
+(5f94df478 2026-08-27); rustc 1.99.1 (58cf8f9c3 2026-10-13); cargo-nextest
+0.9.133 (65e806bd5 2026-04-14).
+
+Imported guide provenance: annotated tag `v0.12.0`, tag object
+`33317381aeab22b4639aa1733658b1c23e2baa2a`, commit
+`00d273c3bf3fa0b8009195c67be354df907c4a41` (tagger date 2026-12-01T19:38:05Z).
+No different resolution was needed.
+
+## Outcomes & retrospective
+
+Pending implementation.
+
+## Revision note
+
+- 2026-12-05: Initial draft, including the design decisions taken before
+  implementation and the verification strategy.

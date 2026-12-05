@@ -44,6 +44,15 @@ open each document.
   Rust documentation tests concise and maintainable.
 - [Rust testing with rstest fixtures](rust-testing-with-rstest-fixtures.md):
   guidance for shared test setup using `rstest`.
+- [Migration notes](migration-notes.md): compatibility changes for upcoming
+  Chutoro releases.
+- [OrthoConfig user's guide](ortho-config-users-guide.md): the imported
+  v0.12.0 guide that defines the CLI configuration surface, discovery,
+  namespaces, and precedence. Links resolve to the pinned upstream commit
+  `00d273c3`.
+- [OrthoConfig v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md):
+  the imported upgrade notes for the release the CLI adopts, pinned to the same
+  commit.
 
 ## Decision records
 
@@ -91,6 +100,10 @@ open each document.
   dependency](adrs/adr-0013-codescene-coverage-gate-boundary.md): accepted
   guidance for keeping coverage publication on the trunk workflow and treating
   hosted coverage gates as owner-managed reporting.
+- [ADR 015: layered CLI configuration through
+  OrthoConfig](adrs/adr-0015-cli-configuration-layering.md): accepted guidance
+  for the application-only dependency, configurable settings, discovery and
+  environment namespaces, precedence, and the deliberate exclusions.
 
 ## Requests for comments
 
@@ -159,6 +172,10 @@ open each document.
   - [Issue 255 tractable Kani coverage for connectivity
     healing](execplans/issue-255-investigate-tractable-kani-coverage-for-connectivityhealer-base-layer-healing.md):
     investigation and proof of the base-layer healing path.
+  - [Issue 362 adopt OrthoConfig for the chutoro
+    CLI](execplans/issue-362-adopt-ortho-config-v0-10-0-for-the-chutoro-cli.md):
+    layered configuration for the existing application with no-configuration
+    parity.
   - [Issue 394 connect formal proofs to production
     code](execplans/issue-394-fv05-connect-formal-proofs-to-production-code.md):
     production-connected entry transitions, bounded checks for the Verus
