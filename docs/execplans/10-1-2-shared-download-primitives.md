@@ -377,8 +377,11 @@ Recorded during planning; extend during implementation.
   deletion targets from the paragraph above are therefore closed on `main`; do
   not delete anything further. M4 is now the only Stage A change that breaks
   any row. Impact: after merging `main`, Stage A's red list shrinks to the
-  `Integrity` field replacement plus the new `DigestSink`/`verify_file` work;
-  do not rewrite #439's parser, error variants, or tests.
+  `Integrity` field replacement plus the new `DigestSink`/`verify_file` work.
+  Do not rewrite #439's parser or error variants. Leave its other tests alone
+  too; the four `checksum`-field assertions in the table, including
+  `source_spec_checksum_accepts_a_parsed_checksum`, are the exceptions that M4
+  must update.
 - Observation: `recipe_error_size_budget_is_respected` already exists on `main`,
   so this layer must not define it again. Evidence: `main`'s #439 (issue #208)
   added the test to `chutoro-bench-datasets/tests/error.rs:145-153`. Issue #209
