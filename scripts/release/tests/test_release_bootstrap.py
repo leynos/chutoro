@@ -155,12 +155,27 @@ def test_a_conflicting_later_crate_stops_the_bootstrap() -> None:
         select_next(_candidate_of(*CRATES), states, CRATES[1])
 
 
-def test_a_completed_release_has_no_next_crate() -> None:
+def test_a_published_requested_crate_is_a_verified_no_op() -> None:
+    """The recovery loop may start again at a crate that already matches."""
+    states = {CRATES[0]: RegistryState.IDENTICAL, CRATES[1]: RegistryState.ABSENT}
+
+    assert select_next(_candidate_of(*CRATES), states, CRATES[0]) == CRATES[0]
+
+
+def test_a_published_requested_crate_cannot_skip_an_absent_predecessor() -> None:
+    """A no-op for a later crate would still leave an earlier hole."""
+    states = {CRATES[0]: RegistryState.ABSENT, CRATES[1]: RegistryState.IDENTICAL}
+
+    with pytest.raises(BootstrapError, match="must already be published"):
+        select_next(_candidate_of(*CRATES), states, CRATES[1])
+
+
+def test_a_completed_release_no_ops_every_requested_crate() -> None:
     """Nothing is left to upload once every crate is published."""
     states = dict.fromkeys(CRATES, RegistryState.IDENTICAL)
 
-    with pytest.raises(BootstrapError, match="already published"):
-        select_next(_candidate_of(*CRATES), states, CRATES[0])
+    for name in CRATES:
+        assert select_next(_candidate_of(*CRATES), states, name) == name
 
 
 def test_the_config_publishes_only_the_selected_crate() -> None:

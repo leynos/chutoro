@@ -159,11 +159,11 @@ def test_the_documented_install_command_must_name_the_release(
 
 def test_registry_resolution_is_accepted_at_the_exact_version() -> None:
     """Every published crate resolves once, from crates.io, at one version."""
-    metadata = _metadata(*(_package(name) for name in PUBLISHED_CRATES))
+    metadata = _metadata(*(_package(name) for name in LIBRARY_CRATES))
 
     evidence = assert_registry(VERSION, metadata, "[workspace]\n")
 
-    assert len(evidence) == len(PUBLISHED_CRATES)
+    assert len(evidence) == len(LIBRARY_CRATES)
 
 
 @pytest.mark.parametrize(
@@ -184,7 +184,7 @@ def test_unclean_registry_resolution_is_refused(
     package: dict[str, object], reason: str
 ) -> None:
     """Missing, duplicated, path, or wrong-version crates fail the evidence."""
-    packages = [_package(name) for name in PUBLISHED_CRATES[1:]]
+    packages = [_package(name) for name in LIBRARY_CRATES[1:]]
     metadata = _metadata(package, *packages)
 
     with pytest.raises(ConsumerError, match=reason):
@@ -194,7 +194,7 @@ def test_unclean_registry_resolution_is_refused(
 def test_a_duplicate_resolution_is_refused() -> None:
     """Two versions of one crate would make the evidence ambiguous."""
     metadata = _metadata(
-        *(_package(name) for name in PUBLISHED_CRATES),
+        *(_package(name) for name in LIBRARY_CRATES),
         _package("chutoro-core"),
     )
 
@@ -205,7 +205,7 @@ def test_a_duplicate_resolution_is_refused() -> None:
 @pytest.mark.parametrize("forbidden", ["path =", "[patch", "[replace"])
 def test_a_manifest_override_is_refused(forbidden: str) -> None:
     """The consumer manifest may not redirect a requirement locally."""
-    metadata = _metadata(*(_package(name) for name in PUBLISHED_CRATES))
+    metadata = _metadata(*(_package(name) for name in LIBRARY_CRATES))
 
     with pytest.raises(ConsumerError, match="contains"):
         assert_registry(VERSION, metadata, f"{forbidden} something\n")

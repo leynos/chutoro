@@ -179,6 +179,7 @@ jobs:
       # published-consumer receipt the release guide asks the maintainer to
       # record.
       - name: Exercise the published release as a consumer
+        shell: bash
         env:
           RELEASE_VERSION: ${{ needs.package.outputs.version }}
         run: >-

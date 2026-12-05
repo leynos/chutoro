@@ -85,6 +85,7 @@ class _Manifest:
     dependency_name: str | None = None
     dependency: str | None = None
     licence: bool = True
+    licence_file: str | None = None
     readme: bool = False
 
 
@@ -96,6 +97,8 @@ def _packaged_manifest(name: str, options: _Manifest = _Manifest()) -> str:
     )
     if options.licence:
         manifest += f'license = "{LICENSE}"\n'
+    if options.licence_file is not None:
+        manifest += f'license-file = "{options.licence_file}"\n'
     if options.readme:
         manifest += 'readme = "README.md"\n'
     if options.dependency_name is not None:
@@ -333,6 +336,57 @@ def test_an_invalid_packaged_sibling_requirement_is_refused(
 
     with pytest.raises(InventoryError, match=reason):
         validate_archives(candidate, packages, _members(tmp_path))
+
+
+def test_a_packaged_manifest_may_declare_a_licence_file(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A licence file is as acceptable as an inline licence."""
+    packages, candidate = _release(tmp_path)
+    _replace_archive(
+        packages,
+        CRATES[0],
+        _packaged_manifest(
+            CRATES[0], _Manifest(licence=False, licence_file="LICENSE")
+        ),
+        extra={f"{CRATES[0]}-{VERSION}/LICENSE": b"ISC"},
+    )
+
+    validate_archives(candidate, packages, _members(tmp_path))
+
+
+def test_an_inherited_renamed_dependency_keeps_its_package_name(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A workspace-inherited rename must not hide a dependency from the order."""
+    _, candidate = _release(tmp_path)
+    root_manifest = (tmp_path / "Cargo.toml").read_text(encoding="utf-8")
+    (tmp_path / "Cargo.toml").write_text(
+        root_manifest
+        + f'\n[workspace.dependencies.alias]\npackage = "{CRATES[0]}"\n'
+        + f'version = "{VERSION}"\n',
+        encoding="utf-8",
+    )
+    (tmp_path / CRATES[1] / "Cargo.toml").write_text(
+        f"[package]\nname = \"{CRATES[1]}\"\nversion.workspace = true\n"
+        f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n\n'
+        "[dependencies.alias]\nworkspace = true\n",
+        encoding="utf-8",
+    )
+
+    validate_workspace(candidate, tmp_path)
+
+    _lading_order(tmp_path, [CRATES[1], CRATES[0]])
+    reversed_candidate = Candidate(
+        COMMIT,
+        f"v{VERSION}",
+        (
+            CrateArchive(CRATES[1], VERSION, "a" * 64),
+            CrateArchive(CRATES[0], VERSION, "b" * 64),
+        ),
+    )
+    with pytest.raises(InventoryError, match="ordered before its dependency"):
+        validate_workspace(reversed_candidate, tmp_path)
 
 
 def test_a_packaged_manifest_without_a_licence_is_refused(

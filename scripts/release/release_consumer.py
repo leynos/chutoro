@@ -417,7 +417,7 @@ def assert_registry(
     """
     _require_manifest_clean(manifest)
     packages = _packages(metadata)
-    return [_evidence(version, packages, name) for name in PUBLISHED_CRATES]
+    return [_evidence(version, packages, name) for name in LIBRARY_CRATES]
 
 
 def _parser() -> argparse.ArgumentParser:

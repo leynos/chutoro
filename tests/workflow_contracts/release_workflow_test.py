@@ -246,6 +246,7 @@ def test_the_registry_consumer_runs_before_the_announcement() -> None:
     ]
     assert positions == sorted(positions)
     consumer = job["steps"][positions[1]]
+    assert consumer["shell"] == "bash", "tee must propagate the script's failure"
     assert 'tee "$RUNNER_TEMP/consumer-evidence.txt"' in consumer["run"]
     evidence = job["steps"][positions[2]]
     assert evidence["with"]["name"] == "consumer-evidence"

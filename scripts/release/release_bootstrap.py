@@ -44,7 +44,9 @@ def select_next(
     A crate may be uploaded only when every earlier crate is already published
     with identical bytes and every later crate is still absent. Selecting a
     later crate would leave a hole the release workflow cannot fill without a
-    second token.
+    second token. A requested crate that already holds identical bytes is a
+    verified no-op, so the documented recovery loop can be rerun from its
+    first iteration.
 
     Raises
     ------
@@ -66,6 +68,11 @@ def select_next(
     """
     order = [crate.name for crate in candidate.crates]
     _require_usable_states(order, states)
+    if states.get(requested) is RegistryState.IDENTICAL:
+        position = order.index(requested)
+        _require_published_prefix(order[:position], states)
+        _require_unpublished_suffix(order[position + 1 :], states)
+        return requested
     selected = _next_absent(order, states)
     _require_requested(requested, selected)
     position = order.index(selected)

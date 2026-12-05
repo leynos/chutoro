@@ -138,7 +138,7 @@ def _validate_archive(
             f"not {crate.name} {crate.version}"
         )
         raise InventoryError(message)
-    if not (package.get("license") or package.get("license_file")):
+    if not (package.get("license") or package.get("license-file")):
         message = f"{crate.filename} declares no licence"
         raise InventoryError(message)
     if not package.get("description"):

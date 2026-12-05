@@ -138,23 +138,22 @@ def _is_publishable(package: dict[str, typ.Any], label: str) -> bool:
     raise InventoryError(message)
 
 
-def _dependency_version(
+def _resolve_workspace_dependency(
     name: str,
     declaration: object,
     workspace_dependencies: dict[str, typ.Any],
-    label: str,
-) -> str | None:
+) -> object:
+    """Return the declaration a member inherits, or the declared one."""
+    if isinstance(declaration, dict) and declaration.get("workspace") is True:
+        return workspace_dependencies.get(name, declaration)
+    return declaration
+
+
+def _dependency_version(name: str, declaration: object, label: str) -> str | None:
     """Resolve one dependency's requirement, or ``None`` when it has none."""
     if isinstance(declaration, str):
         return declaration
     detail = as_table(declaration, f"{label} dependency {name}")
-    if detail.get("workspace") is True:
-        inherited = workspace_dependencies.get(name)
-        return (
-            _dependency_version(name, inherited, {}, f"workspace {label}")
-            if inherited
-            else None
-        )
     version = detail.get("version")
     if version is None:
         return None
@@ -226,9 +225,12 @@ def _dependencies_from_table(
 ) -> typ.Iterator[Dependency]:
     """Yield the dependencies in one table."""
     for name, declaration in table.items():
+        resolved = _resolve_workspace_dependency(
+            name, declaration, workspace_dependencies
+        )
         yield Dependency(
-            dependency_name(name, declaration),
-            _dependency_version(name, declaration, workspace_dependencies, label),
+            dependency_name(name, resolved),
+            _dependency_version(name, resolved, label),
             kind,
         )
 
