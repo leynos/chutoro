@@ -113,7 +113,7 @@ cache keys a recipe writes through `Storage`. The decision above is unchanged:
 cleanup remains a recipe-owned hook, and the driver still performs no automatic
 cache deletion. Recipes now record or derive their own `CacheKey` values and
 remove partial output through their own mechanism. See the
-[migration notes](../migration-notes.md#020).
+[v0.1.0 migration guide](../v0-1-0-migration-guide.md#update-benchmark-dataset-recipes).
 
 ## Related
 

@@ -261,6 +261,9 @@ Cargo rejects a dependency that requests an undeclared feature, so remove
 
 These changes are additive and need no migration:
 
+- `ClusteringSession::refresh` publishes cluster labels for the items
+  appended so far, and `ClusteringSession::labels` returns them as an
+  `Arc<Vec<usize>>`. Existing session code needs no change.
 - `core_distance_from_neighbours` exposes the rule that `run` and sessions use
   to pick a core distance from a sorted neighbour list.
 - `CandidateEdge::canonicalize` is the Oxford spelling of `canonicalise`, which
@@ -287,6 +290,12 @@ recipes written against an earlier snapshot need these changes:
   case and displays the lowercase form.
 - `RecipeError::ChecksumUnsupported` is removed. A malformed checksum returns
   `RecipeError::Integrity`, which boxes an `IntegrityFailure` naming the cause.
+- `PartialState::orphaned_cache_key` is removed. The driver never populated it,
+  so delete any branch that read it; a recipe that must remove partial output
+  records or derives the `CacheKey` values it writes.
+- When a phase and its cleanup both fail, `RecipeError::Cleanup` retains both
+  errors in a `CleanupFailure`. Read them with `RecipeError::cleanup_failure`
+  instead of parsing the display text. Existing matches need no change.
 - The optional `http` feature adds `StagingLock` and its policy types, with
   four new `RecipeError` variants for lock failures. `RecipeError` is
   `#[non_exhaustive]`, so existing matches already have a catch-all arm.

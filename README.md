@@ -156,7 +156,7 @@ ______________________________________________________________________
 - Optional `metrics` and `tracing` instrumentation that never records source
   names or payload data.
 - A preview incremental `ClusteringSession` API that appends points to a live
-  index; refresh and label snapshots are on the [roadmap](docs/roadmap.md).
+  index and refreshes cluster labels on demand.
 - Property tests, Kani harnesses (HNSW, MST, distance, and SIMD invariants),
   and Verus proofs (edge harvest and core distances)
   ([developers' guide](docs/developers-guide.md#verus-proofs)).

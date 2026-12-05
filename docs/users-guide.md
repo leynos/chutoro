@@ -471,8 +471,8 @@ metrics. Table 4 lists them.
 | `MemoryLimitExceeded`   | `CHUTORO_MEMORY_LIMIT_EXCEEDED`    | `run`                           | The memory estimate exceeds the `with_max_bytes` limit. |
 | `DataSource`            | `CHUTORO_DATA_SOURCE_FAILURE`      | `run`, sessions                 | `distance` or `distance_batch` returned an error.       |
 | `CpuHnswFailure`        | `CHUTORO_CPU_HNSW_FAILURE`         | `run`, sessions                 | Index construction or search failed.                    |
-| `CpuMstFailure`         | `CHUTORO_CPU_MST_FAILURE`          | `run`                           | Minimum spanning tree construction failed.              |
-| `CpuHierarchyFailure`   | `CHUTORO_CPU_HIERARCHY_FAILURE`    | `run`                           | Cluster extraction failed.                              |
+| `CpuMstFailure`         | `CHUTORO_CPU_MST_FAILURE`          | `run`, sessions                 | Minimum spanning tree construction failed.              |
+| `CpuHierarchyFailure`   | `CHUTORO_CPU_HIERARCHY_FAILURE`    | `run`, sessions                 | Cluster extraction failed.                              |
 
 _Table 4: `ChutoroError` variants and their stable codes._
 
@@ -600,6 +600,13 @@ ignored, finite negative weights are accepted, and a disconnected graph yields
 a spanning forest rather than an error. In `run`, earlier checks pre-empt most
 of these: a non-finite distance surfaces as the HNSW `NON_FINITE_DISTANCE`
 instead.
+
+A clustering session adds one caller-input case for `INVALID_NODE_ID`.
+`ClusteringSession::refresh` requires the appended item indices to form the
+contiguous prefix `[0, point_count)`. When they do not, the highest appended
+index is an endpoint at or above `node_count`, and `refresh` reports it before
+any Kruskal work runs. It is classified as caller input because it reflects the
+append sequence, not an internal fault.
 
 #### Hierarchy errors
 
@@ -802,13 +809,13 @@ Incremental sessions record their own metrics, listed in
 
 ### Use incremental sessions
 
-`ClusteringSession` is a preview of incremental clustering: it keeps a live
-HNSW index that grows as items are appended. Today a session maintains the
-index and each item's core distance, but it does **not** yet produce cluster
-labels. Refreshing labels from a session is the next step on the roadmap (item
-11.2). Use `Chutoro::run` when labels are needed now.
+`ClusteringSession` is a preview of incremental clustering. It keeps a live
+HNSW index that grows as items are appended, and `refresh()` turns what it has
+gathered into a published set of cluster labels. Use `Chutoro::run` when the
+whole dataset is available at once; use a session when items arrive over time.
 
-Build a session from a shared source with `build_session`:
+Build a session from a shared source with `build_session`, append items, and
+refresh:
 
 <!-- tested-example: guide-session -->
 
@@ -837,6 +844,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let error = session.append(&[99]).expect_err("index 99 is not in the source");
     assert!(matches!(error, ChutoroError::DataSource { .. }));
     assert_eq!(session.point_count(), 4);
+
+    session.append(&[4, 5, 6, 7])?;
+    session.refresh()?;
+    assert_eq!(session.snapshot_version(), 1);
+
+    let labels = session.labels();
+    assert_eq!(labels.len(), 8);
+    assert_eq!(labels[0], labels[1], "pear and pears share a cluster");
     Ok(())
 }
 ```
@@ -859,29 +874,67 @@ at least `min_cluster_size` other items in the session.
 `recompute_core_distances_full()` recomputes every item, matching what a fresh
 batch run would compute, at a higher cost.
 
+#### Refresh labels
+
+`refresh()` recomputes any outstanding core distances, rebuilds the minimum
+spanning tree from the previous tree and the candidate edges gathered by
+`append`, extracts labels, and publishes them. `labels()` returns the published
+labels as an `Arc<Vec<usize>>`, indexed by item, so a reader can keep a
+snapshot while the session appends and refreshes again; a refresh swaps in a new
+`Arc` rather than changing a published one. Labels follow the batch convention
+described in [Read noise labels](#read-noise-labels).
+
+`snapshot_version()` advances by exactly one on every successful refresh, even
+when the labels did not change, so treat it as a refresh counter rather than a
+change signal. It starts at 0, before the first refresh.
+
+A refresh either publishes completely or not at all. On failure, the previous
+labels, version, and gathered candidate edges are kept; correct the cause and
+call `refresh()` again. Errors use the same `ChutoroError` wrappers as `run`:
+the core-distance step can return `DataSource` or `CpuHnswFailure`, and the
+rebuild can return `CpuMstFailure` or `CpuHierarchyFailure`.
+
+Small sessions still make progress. With no items appended, `refresh()`
+publishes an empty snapshot. With fewer items than `min_cluster_size`, it
+publishes labels that are all `0`, because every item is noise, and keeps the
+candidate edges for the first full refresh. Both advance the version. A batch
+`run` returns `EmptySource` or `InsufficientItems` for the same inputs instead.
+
+Append items as the contiguous range `0, 1, 2, …` with no gaps. `append`
+accepts a sequence such as `&[0, 1, 3]`, but `refresh()` then returns
+`ChutoroError::CpuMstFailure` with the inner code `INVALID_NODE_ID`, naming the
+highest appended index. A further
+[worked example](../chutoro-core/docs/session-refresh-example.md) is compiled
+and run by the `chutoro-core` test suite.
+
 Further limits apply to this preview:
 
 - Sessions grow by appending; items cannot be removed or changed in place.
-- `SessionRefreshPolicy::with_refresh_every_n` stores an append threshold, but
-  no refresh runs yet, so it has no effect.
-- `snapshot_version()` stays at 0 until refresh exists.
+- Refresh runs only when `refresh()` is called.
+  `SessionRefreshPolicy::with_refresh_every_n` stores an append threshold, but
+  nothing triggers a refresh from it yet.
+- A refresh can relabel existing items as well as new ones, and cluster
+  numbers are not stable across refreshes until roadmap item 12.3.1 lands.
+- Sessions cannot yet be seeded from a batch run.
 - `with_max_bytes` does not apply to sessions.
-- Cluster identities will not be stable across refreshes until roadmap item
-  12.3.1 lands.
 
 With the `metrics` feature, sessions record the metrics in Table 11.
 
-| Metric                                                         | Kind      | Records                                                                  |
-| -------------------------------------------------------------- | --------- | ------------------------------------------------------------------------ |
-| `chutoro.session.append.errors_total`                          | Counter   | Append failures, labelled `reason` = `out_of_bounds` or `hnsw_failure`.  |
-| `chutoro.session.append.point_seconds`                         | Histogram | Seconds to insert one item.                                              |
-| `chutoro.session.harvested_edges`                              | Counter   | Candidate edges buffered for a future refresh.                           |
-| `chutoro.session.core_distance.queries_total`                  | Counter   | Index searches made while recomputing core distances.                    |
-| `chutoro.session.core_distance.recomputed_existing`            | Counter   | Existing items refreshed because new items landed near them.             |
-| `chutoro.session.core_distance.appends_left_dirty_total`       | Counter   | Recomputes that found items still waiting for a core distance.           |
-| `chutoro.session.core_distance.errors_total`                   | Counter   | Failures, labelled `reason` = `data_source`, `hnsw_failure`, or `other`. |
-| `chutoro.session.core_distance.touched_existing_per_recompute` | Histogram | Existing items touched by one incremental recompute.                     |
-| `chutoro.session.core_distance.recompute_seconds`              | Histogram | Seconds spent in one recompute.                                          |
+| Metric                                                         | Kind      | Records                                                                                                              |
+| -------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
+| `chutoro.session.append.errors_total`                          | Counter   | Append failures, labelled `reason` = `out_of_bounds` or `hnsw_failure`.                                              |
+| `chutoro.session.append.point_seconds`                         | Histogram | Seconds to insert one item.                                                                                          |
+| `chutoro.session.harvested_edges`                              | Counter   | Candidate edges gathered by `append` for the next refresh.                                                           |
+| `chutoro.session.core_distance.queries_total`                  | Counter   | Index searches made while recomputing core distances.                                                                |
+| `chutoro.session.core_distance.recomputed_existing`            | Counter   | Existing items refreshed because new items landed near them.                                                         |
+| `chutoro.session.core_distance.appends_left_dirty_total`       | Counter   | Recomputes that found items still waiting for a core distance.                                                       |
+| `chutoro.session.core_distance.errors_total`                   | Counter   | Failures, labelled `reason` = `data_source`, `hnsw_failure`, or `other`.                                             |
+| `chutoro.session.core_distance.touched_existing_per_recompute` | Histogram | Existing items touched by one incremental recompute.                                                                 |
+| `chutoro.session.core_distance.recompute_seconds`              | Histogram | Seconds spent in one recompute.                                                                                      |
+| `chutoro.session.refresh.seconds`                              | Histogram | Seconds spent in one refresh, including its core-distance recompute.                                                 |
+| `chutoro.session.refresh.candidate_edges`                      | Histogram | Candidate edges merged by one refresh.                                                                               |
+| `chutoro.session.refresh.cluster_count`                        | Histogram | Distinct labels in the snapshot a refresh published.                                                                 |
+| `chutoro.session.refresh.errors_total`                         | Counter   | Refresh failures, labelled `reason` = `data_source`, `hnsw_failure`, `mst_failure`, `hierarchy_failure`, or `other`. |
 
 _Table 11: Session metrics._
 

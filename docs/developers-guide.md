@@ -4142,8 +4142,9 @@ The driver neither tracks `Storage` writes nor supplies cache keys, and the
 `Storage` port has no deletion operation. Recipes that need to remove partial
 output must record the `CacheKey` values they write, or derive them
 deterministically from their inputs, and remove them through their own
-mechanism. The [0.2.0 migration notes](migration-notes.md#020) record the
-removal for downstream callers.
+mechanism. The
+[v0.1.0 migration guide](v0-1-0-migration-guide.md#update-benchmark-dataset-recipes)
+records the removal for downstream callers.
 
 When a phase fails, the driver calls `DatasetRecipe::cleanup` with the
 `PartialState` completed so far. If cleanup succeeds, the original phase error
