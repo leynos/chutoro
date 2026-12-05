@@ -7,13 +7,14 @@ import subprocess
 import typing as typ
 
 import pytest
+from crates_io_transport_support import FakeOpener, FakeResponse, missing_response
 from hypothesis import given
 from hypothesis import strategies as st
-from crates_io_transport_support import FakeOpener, FakeResponse, missing_response
 from release_bootstrap import (
     BootstrapError,
     BootstrapRequest,
     BootstrapUpload,
+    _make_command,
     config_text,
     filtered_digests,
     plan,
@@ -267,6 +268,29 @@ def test_planning_refuses_an_unreadable_registry(tmp_path: pathlib.Path) -> None
             _request(tmp_path, packages, candidate),
             _registry(_absent(), FakeResponse(200, b"[]")),
         )
+
+
+def test_the_upload_command_resolves_a_relative_workspace_root(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Make changes directory, so a relative root must not reach lading."""
+    packages, candidate = _candidate(tmp_path)
+    prepared = _prepared_upload(tmp_path, packages, candidate)
+    monkeypatch.chdir(tmp_path)
+    relative = BootstrapRequest(
+        candidate,
+        packages,
+        pathlib.Path("."),
+        TAGGED,
+        CRATES[0],
+    )
+    upload = BootstrapUpload(relative, prepared.config, prepared.digests)
+
+    command = _make_command(upload, prepared.digests)
+
+    root = str(tmp_path.resolve())
+    assert command[command.index("-C") + 1] == root
+    assert f"WORKSPACE_ROOT={root}" in command
 
 
 def test_the_configuration_is_restored_after_a_successful_upload(

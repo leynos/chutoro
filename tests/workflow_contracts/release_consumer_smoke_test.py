@@ -111,12 +111,13 @@ def _run_smoke(
         bin_directory,
         "cargo",
         log,
-        'case "${1:-}" in\n'
+        'argv=("$@"); if [[ ${argv[0]:-} == +* ]]; then argv=("${argv[@]:1}"); fi\n'
+        'case "${argv[0]:-}" in\n'
         '  run) exit "${FAKE_CARGO_RUN_EXIT:-0}" ;;\n'
         '  metadata) cat "$FAKE_METADATA" ;;\n'
         "  install)\n"
         '    root=""; previous=""\n'
-        '    for argument in "$@"; do\n'
+        '    for argument in "${argv[@]}"; do\n'
         '      if [[ $previous == --root ]]; then root=$argument; fi\n'
         '      previous=$argument\n'
         "    done\n"
@@ -158,7 +159,14 @@ def test_the_smoke_no_longer_reads_a_minimum_rust_version() -> None:
     """The consumer uses the runner's pinned toolchain, not a manifest field."""
     script = SMOKE.read_text(encoding="utf-8")
     assert "rust-version" not in script
-    assert "rustup" not in script
+
+
+def test_the_smoke_pins_the_repository_toolchain() -> None:
+    """Cargo run outside the checkout must use the repository's toolchain."""
+    script = SMOKE.read_text(encoding="utf-8")
+
+    assert 'toolchain=$(cd "$repo_root" && rustup show active-toolchain)' in script
+    assert script.count('cargo "+$toolchain"') == 3
 
 
 def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
@@ -168,13 +176,17 @@ def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
     result = _run_smoke(tmp_path, RELEASE_VERSION)
 
     assert result.status == 0, result.output
-    runs = [call for call in result.calls if call.startswith("cargo run ")]
+    runs = [call for call in result.calls if call.startswith("cargo ") and " run " in call]
     assert len(runs) == len(RUST_EXAMPLES), runs
-    (install,) = [call for call in result.calls if call.startswith("cargo install ")]
+    (install,) = [
+        call
+        for call in result.calls
+        if call.startswith("cargo ") and " install " in call
+    ]
     assert f"--version ={RELEASE_VERSION}" in install
     assert "--locked" in install
     assert install.endswith(" chutoro-cli")
-    assert any(call.startswith("cargo metadata ") for call in result.calls)
+    assert any(call.startswith("cargo ") and " metadata " in call for call in result.calls)
     assert result.output.count("printed the documented output") == 2
     assert "built and ran from crates.io alone" in result.output
 

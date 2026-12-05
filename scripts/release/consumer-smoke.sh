@@ -16,6 +16,10 @@ fi
 version=$1
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 helper="$repo_root/scripts/release/release_consumer.py"
+# The consumer lives outside the checkout, where rustup cannot see the
+# repository's rust-toolchain.toml. Pin the active toolchain explicitly.
+toolchain=$(cd "$repo_root" && rustup show active-toolchain)
+toolchain=${toolchain%% *}
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -31,14 +35,14 @@ run_helper materialize \
 while IFS= read -r example; do
     (
         cd "$consumer"
-        cargo run --quiet --bin "$example"
+        cargo "+$toolchain" run --quiet --bin "$example"
     )
     echo "consumer-smoke: ran $example against crates.io"
 done <"$consumer/bins.txt"
 
 (
     cd "$consumer"
-    cargo metadata --format-version 1
+    cargo "+$toolchain" metadata --format-version 1
 ) >"$work/metadata.json"
 run_helper assert-registry \
     --version "$version" --metadata "$work/metadata.json" \
@@ -46,7 +50,8 @@ run_helper assert-registry \
 
 (
     cd "$work"
-    cargo install --version "=$version" --locked --root "$work/cli" chutoro-cli
+    cargo "+$toolchain" install --version "=$version" --locked \
+        --root "$work/cli" chutoro-cli
 )
 cli="$work/cli/bin/chutoro-cli"
 "$cli" --help >/dev/null

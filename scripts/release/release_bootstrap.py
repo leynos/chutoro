@@ -256,10 +256,14 @@ def _report_unreadable(
             raise BootstrapError(message)
 
 
-def _run_make(upload: BootstrapUpload, digests: pathlib.Path) -> None:
-    """Publish the selected crate with the installed lading tool."""
-    root = upload.request.workspace_root
-    command = [
+def _make_command(upload: BootstrapUpload, digests: pathlib.Path) -> list[str]:
+    """Render the upload command with an absolute workspace root.
+
+    ``make -C`` changes directory before the recipe runs, so a relative root
+    would otherwise reach lading as ``root/root``.
+    """
+    root = upload.request.workspace_root.resolve()
+    return [
         "make",
         "-C",
         str(root),
@@ -268,7 +272,11 @@ def _run_make(upload: BootstrapUpload, digests: pathlib.Path) -> None:
         f"WORKSPACE_ROOT={root}",
         "LADING_DIRTY_FLAG=--no-forbid-dirty",
     ]
-    subprocess.run(command, check=True)
+
+
+def _run_make(upload: BootstrapUpload, digests: pathlib.Path) -> None:
+    """Publish the selected crate with the installed lading tool."""
+    subprocess.run(_make_command(upload, digests), check=True)
 
 
 def _worktree_status(root: pathlib.Path) -> str:

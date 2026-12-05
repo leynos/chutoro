@@ -249,7 +249,8 @@ def test_a_path_only_development_dependency_is_accepted(
     _, candidate = _release(tmp_path)
     manifest = (tmp_path / CRATES[0] / "Cargo.toml").read_text(encoding="utf-8")
     (tmp_path / CRATES[0] / "Cargo.toml").write_text(
-        manifest + "\n[dev-dependencies.hidden]\npath = \"../hidden\"\n",
+        manifest
+        + f"\n[dev-dependencies.{CRATES[1]}]\npath = \"../{CRATES[1]}\"\n",
         encoding="utf-8",
     )
 
