@@ -7,6 +7,8 @@ import subprocess
 import typing as typ
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from crates_io_transport_support import FakeOpener, FakeResponse, missing_response
 from release_bootstrap import (
     BootstrapError,
@@ -168,6 +170,53 @@ def test_a_published_requested_crate_cannot_skip_an_absent_predecessor() -> None
 
     with pytest.raises(BootstrapError, match="must already be published"):
         select_next(_candidate_of(*CRATES), states, CRATES[1])
+
+
+def _expected_selection(
+    states: dict[str, RegistryState], requested: str
+) -> str | None:
+    """Return the crate the registry permits, or ``None`` for a refusal."""
+    if not all(
+        state in {RegistryState.ABSENT, RegistryState.IDENTICAL}
+        for state in states.values()
+    ):
+        return None
+    if states[requested] is RegistryState.IDENTICAL:
+        return _published_prefix_noop(states, requested)
+    absent = [name for name in CRATES if states[name] is RegistryState.ABSENT]
+    if absent[:1] != [requested]:
+        return None
+    return _published_prefix_noop(states, requested)
+
+
+def _published_prefix_noop(
+    states: dict[str, RegistryState], requested: str
+) -> str | None:
+    """Return the request when every earlier crate already matches."""
+    earlier = CRATES[: CRATES.index(requested)]
+    if all(states[name] is RegistryState.IDENTICAL for name in earlier):
+        return requested
+    return None
+
+
+@given(
+    states=st.lists(
+        st.sampled_from(list(RegistryState)), min_size=len(CRATES), max_size=len(CRATES)
+    ),
+    requested=st.sampled_from(CRATES),
+)
+def test_select_next_matches_every_registry_assignment(
+    states: list[RegistryState], requested: str
+) -> None:
+    """Every assignment of states selects the same crate an oracle permits."""
+    named = dict(zip(CRATES, states, strict=True))
+    permitted = _expected_selection(named, requested)
+
+    if permitted is None:
+        with pytest.raises(BootstrapError):
+            select_next(_candidate_of(*CRATES), named, requested)
+    else:
+        assert select_next(_candidate_of(*CRATES), named, requested) == permitted
 
 
 def test_a_completed_release_no_ops_every_requested_crate() -> None:
