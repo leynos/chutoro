@@ -80,11 +80,18 @@ def start_sampler(
         used_kib: int = 300_000,
         free_kib: int = 120_000,
         interval: str = "3600",
+        corrupt: Callable[[Path], None] | None = None,
     ) -> dict[str, str]:
-        """Start a sampler on the requested controlled readings."""
+        """Start a sampler on the requested controlled readings.
+
+        ``corrupt`` runs after the readings are written and before the first
+        sample, so a case can prove that an unusable reading is refused.
+        """
         environment = prepare(
             tmp_path, total_kib=total_kib, used_kib=used_kib, free_kib=free_kib
         )
+        if corrupt is not None:
+            corrupt(tmp_path)
         environment["SAMPLER_INTERVAL_SECONDS"] = interval
         started = run_action("start", environment)
         assert started.returncode == 0, started.stderr

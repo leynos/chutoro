@@ -14,6 +14,7 @@ Run via ``make test-workflow-contracts``.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import signal
 import subprocess
@@ -130,8 +131,9 @@ def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:
 
     assert reported.returncode == 0, reported.stderr
     assert "no samples recorded" in reported.stdout
-    assert not (tmp_path / "summary.md").exists(), (
-        "a report with no samples must not claim a measurement"
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "No samples were recorded; 0 incomplete sample(s)." in summary, (
+        "a report with no samples must say so in the summary, not only the log"
     )
 
 
@@ -145,11 +147,25 @@ def _drop_memavailable(tmp_path: Path) -> None:
     (tmp_path / "meminfo").write_text("MemTotal: 1000000 kB\n", encoding="utf-8")
 
 
+def _invalidate_memavailable(tmp_path: Path) -> None:
+    """Give MemAvailable a value that is not a number."""
+    (tmp_path / "meminfo").write_text(
+        "MemTotal: 1000000 kB\nMemAvailable: invalid kB\n", encoding="utf-8"
+    )
+
+
+def _drop_all_readings(tmp_path: Path) -> None:
+    """Make both the memory and the disk reading unusable."""
+    _drop_memavailable(tmp_path)
+    _drop_disk_line(tmp_path)
+
+
 @pytest.mark.parametrize(
     "corrupt",
     (
         pytest.param(_drop_disk_line, id="disk"),
         pytest.param(_drop_memavailable, id="memory"),
+        pytest.param(_invalidate_memavailable, id="invalid-memory"),
     ),
 )
 def test_a_malformed_reading_keeps_the_stored_peak(
@@ -175,6 +191,39 @@ def test_a_malformed_reading_keeps_the_stored_peak(
     assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
 
 
+def test_a_non_numeric_memory_value_is_not_a_sample(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """`MemAvailable: invalid` must not read as all memory in use.
+
+    awk converts a non-numeric field to zero, so without an explicit digit
+    check this would report a 100% peak from a reading that carries no
+    measurement at all.
+    """
+    environment = start_sampler(corrupt=_invalidate_memavailable)
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| Peak memory used | unavailable |" in summary
+    assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+
+
+def test_every_failed_sample_is_reported_in_the_summary(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """A run that collected nothing must say so in the summary, not only the log."""
+    environment = start_sampler(corrupt=_drop_all_readings)
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "No samples were recorded" in summary
+    assert re.search(r"[1-9][0-9]* incomplete", summary)
+
+
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
     """A sampler that cannot start is missing evidence, not a job failure."""
     blocker = tmp_path / "not-a-directory"
@@ -188,6 +237,8 @@ def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None
     assert started.returncode == 0, started.stderr
     assert reported.returncode == 0, reported.stderr
     assert "no samples recorded" in reported.stdout
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "No samples were recorded" in summary
 
 
 def test_reporting_does_not_mask_a_failed_job(
@@ -238,6 +289,37 @@ def test_start_leaves_a_live_sampler_that_report_stops(tmp_path: Path) -> None:
 
     assert wait_until_gone(pid), "the report must stop the sampler it started"
     assert not pid_file.exists()
+
+
+def test_the_report_leaves_an_unrelated_process_alone(tmp_path: Path) -> None:
+    """A pid reused after the sampler exited must not be signalled.
+
+    The report trusts the pid only after checking the process start time it
+    recorded at start. A mismatched identity is a stale file, not a sampler,
+    and killing it would hit whatever now owns the pid.
+    """
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    (state / "peak-memory-kib").write_text("300000\n", encoding="utf-8")
+    (state / "peak-disk-used-kib").write_text("80000\n", encoding="utf-8")
+    (state / "disk-total-kib").write_text("200000\n", encoding="utf-8")
+    (state / "min-free-kib").write_text("120000\n", encoding="utf-8")
+    (state / "incomplete-samples").write_text("0\n", encoding="utf-8")
+    victim = subprocess.Popen(["sleep", "60"])
+    (state / "sampler.pid").write_text(f"{victim.pid}\n", encoding="utf-8")
+    (state / "sampler-start-ticks").write_text("0\n", encoding="utf-8")
+    try:
+        reported = run_action("report", environment)
+
+        assert reported.returncode == 0, reported.stderr
+        assert "not the sampler this job started" in reported.stderr
+        assert victim.poll() is None, "the report signalled an unrelated process"
+    finally:
+        victim.terminate()
+        victim.wait(timeout=10)
 
 
 def test_one_jobs_report_does_not_stop_another_jobs_sampler(

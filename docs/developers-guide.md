@@ -431,16 +431,23 @@ shape is a sizing decision, and the benchmark jobs must not; the contract in
 sites. A new caller adds the start and report steps and updates that contract.
 
 The peaks are what a right-sizing decision rests on. A job on the critical path
-may move to a smaller shape only if the larger shape is within 1.5 times its
-wall time, and an off-path job only if its peak memory stays under 60 per cent.
-Without a sampled peak, either move is a guess whose only failure signal is the
-job dying, which reads as a flake rather than as a sizing error.
+may move to a smaller shape only when the smaller shape's wall time is no more
+than 1.5 times the larger shape's wall time. An off-path job may move only when
+its peak memory stays under 60 per cent of the smaller shape's memory. Without
+a sampled peak, either move is a guess whose only failure signal is the job
+dying, which reads as a flake rather than as a sizing error.
 
 Three limits are part of the contract rather than defects to chase. Sampling
 starts after the checkout, so a failed checkout reports nothing. The end of the
 measurement is the report step, so a hard cancellation before it loses the
 summary. And a spike between two samples is invisible; the fifteen-second
 interval bounds the miss but does not eliminate it.
+
+A sample where either reading is unusable is counted as incomplete, and the
+count appears in the summary, so a partial measurement is visible rather than
+silent. A run with no complete sample says so explicitly in the summary. The
+stop path checks the sampler's recorded process start time before signalling,
+so a pid reused after the sampler exited cannot hit an unrelated process.
 
 The sampler does not run on the benchmark jobs. It wakes on a timer and shells
 out, which is negligible against a compile but interference in a measurement

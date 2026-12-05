@@ -34,7 +34,9 @@ PEAK_FILE="${JOB_STATE_DIR}/peak-memory-kib"
 PEAK_DISK_FILE="${JOB_STATE_DIR}/peak-disk-used-kib"
 DISK_TOTAL_FILE="${JOB_STATE_DIR}/disk-total-kib"
 FREE_FILE="${JOB_STATE_DIR}/min-free-kib"
+GAPS_FILE="${JOB_STATE_DIR}/incomplete-samples"
 PID_FILE="${JOB_STATE_DIR}/sampler.pid"
+PID_START_FILE="${JOB_STATE_DIR}/sampler-start-ticks"
 LOG_FILE="${JOB_STATE_DIR}/sampler.log"
 MEMINFO="${SAMPLER_MEMINFO:-/proc/meminfo}"
 DF_COMMAND="${SAMPLER_DF:-df}"
@@ -49,19 +51,27 @@ FREE_DISK_SEED_KIB="$((1 << 60))"
 # reclaimable, and counting it as used would report every job as near its
 # limit.
 used_memory_kib() {
+  # A missing field and a non-numeric one are different failures, but awk
+  # converts the second to zero: `MemAvailable: invalid` would otherwise read
+  # as 100 % used. Require both fields to be digits before subtracting.
   awk '
     /^MemTotal:/ { total = $2 }
     /^MemAvailable:/ { available = $2 }
     END {
-      if (total == "" || available == "") exit 1
+      if (total !~ /^[0-9]+$/ || available !~ /^[0-9]+$/) exit 1
       print total - available
     }
   ' "${MEMINFO}"
 }
 
 total_memory_kib() {
-  awk '/^MemTotal:/ { print $2; found = 1 } END { if (!found) exit 1 }' \
-    "${MEMINFO}"
+  awk '
+    /^MemTotal:/ { total = $2 }
+    END {
+      if (total !~ /^[0-9]+$/) exit 1
+      print total
+    }
+  ' "${MEMINFO}"
 }
 
 # One filesystem line, in KiB: capacity, used and available. All three are
@@ -98,31 +108,46 @@ read_number() {
   fi
 }
 
+record_gap() {
+  local gaps
+  gaps="$(read_number "${GAPS_FILE}" 0)"
+  write_atomic "${GAPS_FILE}" "$((gaps + 1))" || true
+}
+
+# Memory and disk are recorded independently. A transient df failure must not
+# hide a valid memory peak, and a missing reading must leave a count in the
+# summary rather than disappearing into the log.
 sample_once() {
-  local used disk total used_disk free previous
+  local used disk total used_disk free previous complete=0
   used="$(used_memory_kib 2>/dev/null || true)"
   disk="$(disk_reading 2>/dev/null || true)"
   read -r total used_disk free <<<"${disk}"
-  if [[ ! "${used}" =~ ^[0-9]+$ ||
-    ! "${total}" =~ ^[0-9]+$ ||
-    ! "${used_disk}" =~ ^[0-9]+$ ||
-    ! "${free}" =~ ^[0-9]+$ ]]; then
+  if [[ "${used}" =~ ^[0-9]+$ ]]; then
+    previous="$(read_number "${PEAK_FILE}" 0)"
+    if ((used > previous)); then
+      write_atomic "${PEAK_FILE}" "${used}"
+    fi
+    complete=$((complete + 1))
+  fi
+  if [[ "${total}" =~ ^[0-9]+$ &&
+    "${used_disk}" =~ ^[0-9]+$ &&
+    "${free}" =~ ^[0-9]+$ ]]; then
+    previous="$(read_number "${PEAK_DISK_FILE}" 0)"
+    if ((used_disk > previous)); then
+      write_atomic "${PEAK_DISK_FILE}" "${used_disk}"
+    fi
+    # Capacity identifies what the peak is a percentage of, so the latest
+    # reading replaces the previous one.
+    write_atomic "${DISK_TOTAL_FILE}" "${total}"
+    previous="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
+    if ((free < previous)); then
+      write_atomic "${FREE_FILE}" "${free}"
+    fi
+    complete=$((complete + 1))
+  fi
+  if ((complete < 2)); then
+    record_gap
     return 1
-  fi
-  previous="$(read_number "${PEAK_FILE}" 0)"
-  if ((used > previous)); then
-    write_atomic "${PEAK_FILE}" "${used}"
-  fi
-  previous="$(read_number "${PEAK_DISK_FILE}" 0)"
-  if ((used_disk > previous)); then
-    write_atomic "${PEAK_DISK_FILE}" "${used_disk}"
-  fi
-  # Capacity identifies what the peak is a percentage of, so the latest
-  # reading replaces the previous one.
-  write_atomic "${DISK_TOTAL_FILE}" "${total}"
-  previous="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
-  if ((free < previous)); then
-    write_atomic "${FREE_FILE}" "${free}"
   fi
 }
 
@@ -150,8 +175,21 @@ sampling_loop() {
   done
 }
 
+# A pid alone is not an identity. Record the process start time from
+# /proc/<pid>/stat and compare it before signalling, so a pid reused after the
+# sampler exited cannot make the report kill an unrelated process.
+process_start_time() {
+  local pid="$1" stat
+  stat="$(cat "/proc/${pid}/stat" 2>/dev/null || true)"
+  [[ -n "${stat}" ]] || return 1
+  # Drop "pid (comm) "; comm may contain spaces and parentheses, so strip
+  # through the final ") ". After that, state is $1 and starttime is $20.
+  stat="${stat##*) }"
+  printf '%s\n' "${stat}" | awk '{ print $20 }'
+}
+
 start_sampler() {
-  local pid
+  local pid start_ticks
   # A second start in one job must not leave two samplers racing the same
   # state files.
   stop_sampler
@@ -159,6 +197,7 @@ start_sampler() {
   printf '0\n' > "${PEAK_FILE}"
   printf '0\n' > "${PEAK_DISK_FILE}"
   printf '0\n' > "${DISK_TOTAL_FILE}"
+  printf '0\n' > "${GAPS_FILE}"
   printf '%s\n' "${FREE_DISK_SEED_KIB}" > "${FREE_FILE}"
   # Take the first reading in the foreground. A job that finishes inside one
   # interval then still reports a real figure rather than the seed values.
@@ -174,6 +213,14 @@ start_sampler() {
     kill "${pid}" 2>/dev/null || true
     return 1
   fi
+  start_ticks="$(process_start_time "${pid}" 2>/dev/null || true)"
+  if [[ ! "${start_ticks}" =~ ^[0-9]+$ ]] ||
+    ! printf '%s\n' "${start_ticks}" > "${PID_START_FILE}"; then
+    printf 'resource sampler: could not record the sampler identity\n' >&2
+    kill "${pid}" 2>/dev/null || true
+    rm -f "${PID_FILE}"
+    return 1
+  fi
   printf 'resource sampler: started, interval %ss, state %s\n' \
     "${INTERVAL}" "${JOB_STATE_DIR}"
 }
@@ -183,10 +230,24 @@ start_sampler() {
 # state file mid-rewrite, read an empty value, and then fail on arithmetic
 # under `set -u`. Waiting is the only way to be sure no writer remains.
 stop_sampler() {
-  local pid waited
+  local pid recorded_start current_start waited
   [[ -f "${PID_FILE}" ]] || return 0
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 0
+  recorded_start="$(cat "${PID_START_FILE}" 2>/dev/null || true)"
+  current_start="$(process_start_time "${pid}" 2>/dev/null || true)"
+  if [[ -z "${current_start}" ]]; then
+    # The process is already gone; its pid may now belong to anything.
+    rm -f "${PID_FILE}" "${PID_START_FILE}"
+    return 0
+  fi
+  if [[ -z "${recorded_start}" || "${recorded_start}" != "${current_start}" ]]; then
+    printf 'resource sampler: pid %s is not the sampler this job started; ' \
+      "${pid}" >&2
+    printf 'leaving it alone\n' >&2
+    rm -f "${PID_FILE}" "${PID_START_FILE}"
+    return 0
+  fi
   kill "${pid}" 2>/dev/null || true
   # `wait` applies only to a child of this shell, which the loop is when
   # `report` runs in the same process as `start`. It is not when they are
@@ -203,62 +264,90 @@ stop_sampler() {
       break
     fi
   done
-  rm -f "${PID_FILE}"
+  rm -f "${PID_FILE}" "${PID_START_FILE}"
+}
+
+publish_summary() {
+  local memory_value="$1" disk_value="$2" free_value="$3" gaps="$4"
+  [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
+  {
+    printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
+    printf '| Measure | Value |\n| --- | --- |\n'
+    printf '| Peak memory used | %s |\n' "${memory_value}"
+    printf '| Peak disk used | %s |\n' "${disk_value}"
+    printf '| Minimum free disk | %s |\n' "${free_value}"
+    printf '| Incomplete samples | %s |\n' "${gaps}"
+  } >>"${GITHUB_STEP_SUMMARY}" ||
+    printf 'resource sampler: could not write the job summary\n' >&2
+}
+
+publish_empty_summary() {
+  local gaps="$1"
+  [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
+  {
+    printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
+    printf 'No samples were recorded; %s incomplete sample(s).\n' "${gaps}"
+  } >>"${GITHUB_STEP_SUMMARY}" ||
+    printf 'resource sampler: could not write the job summary\n' >&2
 }
 
 report_sampler() {
-  local peak_kib peak_disk_kib disk_total_kib free_kib total_kib
-  local peak_mib peak_disk_mib disk_total_mib free_mib total_mib
-  local memory_value disk_value
+  local peak_kib peak_disk_kib disk_total_kib free_kib total_kib gaps
+  local peak_mib peak_disk_mib disk_total_mib total_mib
+  local memory_value disk_value free_value
   stop_sampler
+  gaps="$(read_number "${GAPS_FILE}" 0)"
   if [[ ! -f "${PEAK_FILE}" || ! -f "${FREE_FILE}" ]]; then
-    printf 'resource sampler: no samples recorded\n'
+    printf 'resource sampler: no samples recorded (%s incomplete)\n' "${gaps}"
+    publish_empty_summary "${gaps}"
     return 0
   fi
   # Take one final sample, so a job that finishes inside a single interval
   # still reports a real figure rather than the seed values. No writer remains
   # by this point, so this cannot race.
   sample_once || printf 'resource sampler: the final sample failed\n' >&2
+  gaps="$(read_number "${GAPS_FILE}" 0)"
   peak_kib="$(read_number "${PEAK_FILE}" 0)"
   peak_disk_kib="$(read_number "${PEAK_DISK_FILE}" 0)"
   disk_total_kib="$(read_number "${DISK_TOTAL_FILE}" 0)"
   free_kib="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
   if ((peak_kib == 0 && free_kib == FREE_DISK_SEED_KIB)); then
-    printf 'resource sampler: no samples recorded\n'
+    printf 'resource sampler: no samples recorded (%s incomplete)\n' "${gaps}"
+    publish_empty_summary "${gaps}"
     return 0
   fi
   peak_mib="$((peak_kib / 1024))"
   peak_disk_mib="$((peak_disk_kib / 1024))"
   disk_total_mib="$((disk_total_kib / 1024))"
-  free_mib="$((free_kib / 1024))"
   total_kib="$(total_memory_kib 2>/dev/null || true)"
-  if [[ "${total_kib}" =~ ^[0-9]+$ ]] && ((total_kib > 0)); then
+  if ((peak_kib > 0)) &&
+    [[ "${total_kib}" =~ ^[0-9]+$ ]] &&
+    ((total_kib > 0)); then
     total_mib="$((total_kib / 1024))"
     memory_value="$(printf '%s MiB of %s MiB (%s%%)' \
       "${peak_mib}" "${total_mib}" "$((peak_kib * 100 / total_kib))")"
-  else
+  elif ((peak_kib > 0)); then
     memory_value="$(printf '%s MiB (total unavailable)' "${peak_mib}")"
+  else
+    memory_value="unavailable"
   fi
   if ((disk_total_kib > 0)); then
     disk_value="$(printf '%s MiB of %s MiB (%s%%)' \
       "${peak_disk_mib}" "${disk_total_mib}" \
       "$((peak_disk_kib * 100 / disk_total_kib))")"
   else
-    disk_value="$(printf '%s MiB (capacity unavailable)' "${peak_disk_mib}")"
+    disk_value="unavailable"
+  fi
+  if ((free_kib == FREE_DISK_SEED_KIB)); then
+    free_value="unavailable"
+  else
+    free_value="$(printf '%s MiB' "$((free_kib / 1024))")"
   fi
   printf 'resource sampler: peak memory used %s\n' "${memory_value}"
   printf 'resource sampler: peak disk used %s\n' "${disk_value}"
-  printf 'resource sampler: minimum free disk %s MiB\n' "${free_mib}"
-  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-    {
-      printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
-      printf '| Measure | Value |\n| --- | --- |\n'
-      printf '| Peak memory used | %s |\n' "${memory_value}"
-      printf '| Peak disk used | %s |\n' "${disk_value}"
-      printf '| Minimum free disk | %s MiB |\n' "${free_mib}"
-    } >>"${GITHUB_STEP_SUMMARY}" ||
-      printf 'resource sampler: could not write the job summary\n' >&2
-  fi
+  printf 'resource sampler: minimum free disk %s\n' "${free_value}"
+  printf 'resource sampler: incomplete samples %s\n' "${gaps}"
+  publish_summary "${memory_value}" "${disk_value}" "${free_value}" "${gaps}"
 }
 
 # Neither action may fail the job. A full disk, an unwritable RUNNER_TEMP or a
