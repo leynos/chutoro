@@ -129,9 +129,10 @@ may publish coverage" in the
   no required check depends on it.
 - A misconfigured or unavailable CodeScene project can no longer turn a pull
   request red.
-- Coverage regression protection comes from the local ratchet, which fails a
-  build whose workspace coverage falls more than one percentage point below the
-  baseline written by `coverage-main.yml`, subject to the ratchet floor.
+- Coverage regression protection comes from the local ratchet. It fails a build
+  whose workspace coverage falls below the 85% floor when the baseline is above
+  that floor, or more than one percentage point below the baseline when the
+  baseline is at or below the floor.
 - CodeScene's coverage views and any hosted coverage check remain useful for
   reporting. They are not merge gates.
 - The hosted project configuration remains empty until an owner saves it. The
@@ -140,8 +141,10 @@ may publish coverage" in the
 ## Known risks and limitations
 
 - **Different metrics.** The local ratchet compares the workspace coverage
-  percentage with a repository baseline and tolerates a one-point drop above
-  the ratchet floor. It is not a changed-line or new-code gate, it does not
+  percentage with a repository baseline. A baseline above the 85% floor passes
+  whenever coverage stays at or above the floor, with a warning when it drops
+  more than one point; a baseline at or below the floor must stay within one
+  point of the baseline. It is not a changed-line or new-code gate, it does not
   enforce the hosted overall threshold, and it does not share CodeScene's
   exclusion configuration.
 - **Metric drift.** Changes to coverage instrumentation or the baseline can
