@@ -185,7 +185,7 @@ def _example(examples: dict[str, Example], identifier: str, language: str) -> Ex
     return example
 
 
-def _manifest(version: str) -> str:
+def consumer_manifest(version: str) -> str:
     """Render the consumer manifest with exact registry requirements."""
     requirements = "\n".join(
         f'{name} = "={version}"' for name in LIBRARY_CRATES
@@ -243,7 +243,7 @@ def materialize(
     examples = load_examples(repository_root)
     _check_install_commands(examples, version)
     (destination / "src" / "bin").mkdir(parents=True, exist_ok=True)
-    (destination / "Cargo.toml").write_text(_manifest(version), encoding="utf-8")
+    (destination / "Cargo.toml").write_text(consumer_manifest(version), encoding="utf-8")
     (destination / "bins.txt").write_text(
         "".join(f"{identifier}\n" for identifier in RUST_EXAMPLES), encoding="utf-8"
     )

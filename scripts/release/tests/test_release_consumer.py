@@ -12,6 +12,7 @@ from release_consumer import (
     RUST_EXAMPLES,
     ConsumerError,
     assert_registry,
+    consumer_manifest,
     load_examples,
     main,
     materialize,
@@ -201,9 +202,7 @@ def test_a_manifest_override_is_refused(forbidden: str) -> None:
 @given(version=st.from_regex(r"[0-9]\.[0-9]\.[0-9](-[a-z]+[0-9])?", fullmatch=True))
 def test_the_manifest_pins_every_library_at_one_version(version: str) -> None:
     """Any release version is pinned exactly, and the CLI stays out."""
-    from release_consumer import _manifest
-
-    manifest = _manifest(version)
+    manifest = consumer_manifest(version)
 
     assert manifest.count(f"={version}") == len(LIBRARY_CRATES)
     assert "chutoro-cli" not in manifest
