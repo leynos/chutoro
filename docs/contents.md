@@ -85,6 +85,10 @@ open each document.
   policy](adrs/adr-0012-upper-layer-isolation.md): accepted guidance for
   base-layer reachability, permitted upper-layer isolation after eviction, and
   the search-quality trade-off.
+- [ADR 013: CodeScene coverage gates are not a pull-request
+  dependency](adrs/adr-0013-codescene-coverage-gate-boundary.md): accepted
+  guidance for keeping coverage publication on the trunk workflow and treating
+  hosted coverage gates as owner-managed reporting.
 
 ## Requests for comments
 
