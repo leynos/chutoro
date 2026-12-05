@@ -25,15 +25,23 @@ import typing as typ
 #: Documents whose fenced examples are released as user-facing contracts.
 DOCUMENTS: typ.Final[tuple[str, ...]] = ("README.md", "docs/users-guide.md")
 
-#: Complete ``fn main`` examples that exercise the published libraries. Each
+#: Every complete ``fn main`` example in the README and users' guide. Each
 #: one asserts its own documented outcome.
 RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
     "readme-library-usage",
     "guide-first-run",
+    "guide-min-cluster-size",
     "guide-text-provider",
     "guide-dense-provider",
+    "guide-distance-batch",
+    "guide-quality-score",
+    "guide-error-codes",
+    "guide-memory-limit",
+    "guide-session",
     "guide-cpu-hnsw",
     "guide-mst-hierarchy",
+    "guide-distance-helpers",
+    "guide-core-distance",
 )
 
 #: Text-cluster cases whose corpus, command, and printed output are documented.

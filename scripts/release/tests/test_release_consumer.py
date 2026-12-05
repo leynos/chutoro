@@ -59,6 +59,18 @@ def test_every_selected_rust_example_is_a_plain_rust_fence() -> None:
     assert all(examples[id].language == "rust" for id in RUST_EXAMPLES)
 
 
+def test_every_rust_example_in_the_documents_is_selected() -> None:
+    """Dropping a new Rust example from the consumer is a test failure."""
+    examples = load_examples(REPOSITORY_ROOT)
+    documented = {
+        identifier
+        for identifier, example in examples.items()
+        if example.language == "rust"
+    }
+
+    assert set(RUST_EXAMPLES) == documented
+
+
 def test_malformed_markers_and_unmarked_fences_are_refused() -> None:
     """The loader accepts only the published marker grammar."""
     with pytest.raises(ConsumerError, match="malformed"):

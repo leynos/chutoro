@@ -174,7 +174,7 @@ jobs:
           uv run --no-project --python 3.14
           scripts/release/release_workspace_cli.py verify
           --candidate "$RUNNER_TEMP/release-candidate/candidate.json"
-      # Installs the exact CLI and builds representative documented examples
+      # Installs the exact CLI and builds every complete documented Rust example
       # from crates.io alone. The log, and the retained evidence file, are the
       # published-consumer receipt the release guide asks the maintainer to
       # record.

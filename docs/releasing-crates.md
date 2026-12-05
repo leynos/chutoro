@@ -168,8 +168,8 @@ git merge-base --is-ancestor "$release_commit" origin/main &&
    release therefore accepts an existing version only when the archive itself
    hashes to the candidate, not merely when the index says so.
 4. `verify-crates-io` downloads all four published archives and compares
-   their SHA-256 digests, builds representative README and users'-guide
-   examples against the registry crates, installs the exact CLI beta, replays
+   their SHA-256 digests, builds every complete README and users'-guide Rust
+   example against the registry crates, installs the exact CLI beta, replays
    the documented text-cluster commands, and retains `consumer-evidence.txt`.
    It holds no credential.
 5. `github-release` creates the release last, attaches the four archives and

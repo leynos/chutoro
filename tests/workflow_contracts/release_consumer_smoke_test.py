@@ -22,6 +22,9 @@ from pathlib import Path
 from release_stand_ins import stand_in
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT / "scripts" / "release"))
+from release_consumer import RUST_EXAMPLES  # noqa: E402
+
 SMOKE = REPOSITORY_ROOT / "scripts" / "release" / "consumer-smoke.sh"
 
 
@@ -53,7 +56,6 @@ METADATA = {
 
 def _expected_outputs(directory: Path) -> None:
     """Write the documented text-cluster outputs the fake CLI prints."""
-    sys.path.insert(0, str(REPOSITORY_ROOT / "scripts" / "release"))
     from release_consumer import load_examples
 
     examples = load_examples(REPOSITORY_ROOT)
@@ -167,7 +169,7 @@ def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
 
     assert result.status == 0, result.output
     runs = [call for call in result.calls if call.startswith("cargo run ")]
-    assert len(runs) == 6, runs
+    assert len(runs) == len(RUST_EXAMPLES), runs
     (install,) = [call for call in result.calls if call.startswith("cargo install ")]
     assert f"--version ={RELEASE_VERSION}" in install
     assert "--locked" in install
