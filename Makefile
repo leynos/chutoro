@@ -337,9 +337,17 @@ install-lading: ## Install the locked release tool without running it
 # Cargo can fetch dependencies and run build scripts while the token is
 # present. An upload without the candidate digests is refused before Lading
 # starts.
+#
+# The tagged workflow publishes the checkout it just verified, so the default
+# refuses a dirty tree. A local bootstrap rewrites lading.toml to select one
+# crate; it passes `LADING_DIRTY_FLAG=--no-forbid-dirty` only after proving
+# that file is the sole tracked change and that every archive matches the
+# retained candidate.
+WORKSPACE_ROOT ?= .
+LADING_DIRTY_FLAG ?= --forbid-dirty
 publish-crates: ## Publish the digest-checked workspace to crates.io
 	$(if $(strip $(EXPECTED_DIGESTS)),,$(error publish-crates needs EXPECTED_DIGESTS, the candidate's archive digests))
-	RUSTFLAGS="$(RELEASE_RUSTFLAGS)" $(LADING_INSTALLED) publish --workspace-root . --live --forbid-dirty --skip-preflight --expect-digests "$(EXPECTED_DIGESTS)"
+	RUSTFLAGS="$(RELEASE_RUSTFLAGS)" $(LADING_INSTALLED) publish --workspace-root "$(WORKSPACE_ROOT)" --live $(LADING_DIRTY_FLAG) --skip-preflight --expect-digests "$(EXPECTED_DIGESTS)"
 
 # Python 3.14 matches the release workflow. Doctests run too, so each module's
 # examples stay true.

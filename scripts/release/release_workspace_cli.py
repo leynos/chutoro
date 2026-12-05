@@ -6,6 +6,7 @@
 - ``verify`` downloads the published archives and compares their digests.
 - ``digests`` writes the candidate's digests for lading.
 - ``check-rehearsal`` requires an acceptable lading outcome for each crate.
+- ``bootstrap`` selects the next unpublished crate for a manual first upload.
 
 No command takes a credential: lading publishes, in a step of its own.
 Behavioural coverage lives in
@@ -20,6 +21,8 @@ import sys
 import time
 
 import crates_io_registry_http
+import release_bootstrap
+import release_inventory
 import rehearsal_report
 import verify_crates_io_bytes
 import workspace_candidate
@@ -52,6 +55,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("verify", "compare the published archives with a record"),
         ("digests", "write a record's digests for lading's --expect-digests"),
         ("check-rehearsal", "check lading's archive summary against the candidate"),
+        ("bootstrap", "select the next unpublished crate for a manual upload"),
     ):
         command = commands.add_parser(name, help=summary)
         command.add_argument("--candidate", required=True, type=pathlib.Path)
@@ -61,16 +65,38 @@ def build_parser() -> argparse.ArgumentParser:
             )
             command.add_argument("--commit", required=True)
             command.add_argument("--tag", default="")
-        if name == "record":
+            command.add_argument(
+                "--workspace-root", default=pathlib.Path(), type=pathlib.Path
+            )
+        if name == "bootstrap":
+            command.add_argument(
+                "--package-directory", required=True, type=pathlib.Path
+            )
             command.add_argument(
                 "--workspace-root", default=pathlib.Path(), type=pathlib.Path
             )
         if name == "survey":
             command.add_argument("--github-output", required=True, type=pathlib.Path)
+        if name == "verify":
+            command.add_argument(
+                "--crate",
+                action="append",
+                default=[],
+                help="verify only this crate; repeat for more",
+            )
         if name == "digests":
             command.add_argument("--output", required=True, type=pathlib.Path)
         if name == "check-rehearsal":
             command.add_argument("--report", required=True, type=pathlib.Path)
+        if name == "bootstrap":
+            command.add_argument("--crate", required=True)
+            command.add_argument("--config", required=True, type=pathlib.Path)
+            command.add_argument("--digests", required=True, type=pathlib.Path)
+            command.add_argument(
+                "--upload",
+                action="store_true",
+                help="run the upload, not just write the plan",
+            )
     return parser
 
 
@@ -81,6 +107,9 @@ def _run(arguments: argparse.Namespace, registry: Registry) -> None:
             arguments.workspace_root,
             arguments.package_directory,
             Expectation(arguments.commit, arguments.tag),
+        )
+        release_inventory.validate_candidate(
+            candidate, arguments.workspace_root, arguments.package_directory
         )
         workspace_candidate.retain_archives(
             candidate, arguments.package_directory, arguments.candidate.parent
@@ -94,6 +123,9 @@ def _run(arguments: argparse.Namespace, registry: Registry) -> None:
             arguments.package_directory,
             Expectation(arguments.commit, arguments.tag),
         )
+        release_inventory.validate_candidate(
+            candidate, arguments.workspace_root, arguments.package_directory
+        )
     elif arguments.command == "digests":
         text = workspace_candidate.expected_digests(candidate)
         arguments.output.write_text(text, encoding="utf-8")
@@ -102,10 +134,62 @@ def _run(arguments: argparse.Namespace, registry: Registry) -> None:
         rehearsal_report.check_rehearsal_report(candidate, report)
     elif arguments.command == "survey":
         _run_survey(candidate, registry, arguments.github_output)
+    elif arguments.command == "bootstrap":
+        _run_bootstrap(candidate, arguments, registry)
     else:
         download = functools.partial(observe_download, registry=registry)
-        for crate in verify_published(candidate, download):
+        chosen = _select_crates(candidate, arguments.crate)
+        for crate in verify_published(chosen, download):
             print(f"{crate.filename}: published bytes match {crate.sha256}")
+
+
+def _select_crates(candidate: Candidate, names: list[str]) -> Candidate:
+    """Return the named crates of a candidate, or the whole candidate.
+
+    Raises
+    ------
+    CandidateError
+        If a requested name is not part of the candidate.
+    """
+    if not names:
+        return candidate
+    unknown = sorted(set(names) - {crate.name for crate in candidate.crates})
+    if unknown:
+        message = f"the candidate names no crate {unknown}"
+        raise CandidateError(message)
+    return Candidate(
+        candidate.commit,
+        candidate.tag,
+        tuple(crate for crate in candidate.crates if crate.name in names),
+    )
+
+
+def _run_bootstrap(
+    candidate: Candidate,
+    arguments: argparse.Namespace,
+    registry: Registry,
+) -> None:
+    """Write the next-crate plan, and optionally upload it."""
+    selected, config, digests = release_bootstrap.plan(
+        candidate,
+        arguments.package_directory,
+        arguments.workspace_root,
+        arguments.crate,
+        registry,
+    )
+    arguments.config.write_text(config, encoding="utf-8")
+    arguments.digests.write_text(digests, encoding="utf-8")
+    print(f"bootstrap: next crate is {selected}")
+    if not arguments.upload:
+        return
+    paths = release_bootstrap.BootstrapPaths(
+        candidate=arguments.candidate,
+        package_directory=arguments.package_directory,
+        workspace_root=arguments.workspace_root,
+        config=arguments.config,
+        digests=arguments.digests,
+    )
+    release_bootstrap.upload(paths, candidate, selected, registry=registry)
 
 
 def _report_registry_failures(observed: cabc.Mapping[str, CrateState]) -> None:

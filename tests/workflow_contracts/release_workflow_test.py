@@ -274,8 +274,23 @@ def test_the_upload_runs_the_installed_tool_live() -> None:
         "--forbid-dirty",
         "--skip-preflight",
         '--expect-digests "/candidate/digests"',
+        '--workspace-root "."',
     ):
         assert argument in result.stdout
+
+
+def test_a_one_crate_bootstrap_must_opt_out_of_the_clean_tree_check() -> None:
+    """The upload default stays clean; the bootstrap names the tree it rewrote."""
+    default = _make_dry_run("publish-crates", "EXPECTED_DIGESTS=/candidate/digests")
+    assert "--forbid-dirty" in default.stdout
+    bootstrap = _make_dry_run(
+        "publish-crates",
+        "EXPECTED_DIGESTS=/candidate/digests",
+        "LADING_DIRTY_FLAG=--no-forbid-dirty",
+        "WORKSPACE_ROOT=/candidate/checkout",
+    )
+    assert "--no-forbid-dirty" in bootstrap.stdout
+    assert '--workspace-root "/candidate/checkout"' in bootstrap.stdout
 
 
 def test_an_upload_without_the_candidate_digests_is_refused() -> None:

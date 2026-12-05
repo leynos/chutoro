@@ -238,7 +238,14 @@ def test_the_check_command_refuses_a_rebuilt_archive(release: Release) -> None:
     """The publishing job repeats the check before it asks for a credential."""
     release.record(TAG)
     arguments = ["check", "--candidate", str(release.candidate), "--tag", TAG]
-    arguments += ["--commit", COMMIT, "--package-directory", str(release.packages)]
+    arguments += [
+        "--commit",
+        COMMIT,
+        "--package-directory",
+        str(release.packages),
+        "--workspace-root",
+        str(release.root),
+    ]
     assert main(arguments) == EXIT_OK
     (release.packages / f"{CRATES[0]}-{VERSION}.crate").write_bytes(b"rebuilt")
     assert main(arguments) == EXIT_REFUSED

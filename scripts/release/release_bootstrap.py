@@ -1,0 +1,285 @@
+"""Plan and run a one-crate manual first upload from a retained candidate.
+
+Trusted Publishing cannot create a crate's first version: crates.io only
+offers an OIDC exchange once the crate exists. This module covers that gap
+without a permanent token path. It selects the next crate that crates.io does
+not yet serve, writes a lading configuration restricted to that crate, and
+drives the same digest-checked uploader the tagged workflow uses. The retained
+candidate's digests are what authorize each archive, so a repackaged file that
+differs stops the upload before Cargo runs.
+
+The token is never read, stored, or printed here: the caller supplies it to
+``make publish-crates`` in the environment, and lading redacts diagnostics.
+"""
+
+import dataclasses
+import functools
+import pathlib
+import subprocess
+import typing as typ
+
+import release_inventory
+import release_workspace_registry
+import verify_crates_io_bytes
+import workspace_candidate
+from release_reconcile_crates import RegistryState
+from release_workspace_policy import verify_published
+from workspace_candidate import Candidate, CandidateError
+
+if typ.TYPE_CHECKING:
+    import collections.abc as cabc
+
+#: The publish section the temporary configuration keeps from ``lading.toml``.
+_STAGE_EXCLUDE = '["target", ".uv-cache", ".uv-tools", "tools/lading/.venv"]'
+
+
+class BootstrapError(CandidateError):
+    """Report a bootstrap that cannot safely start or finish."""
+
+
+def select_next(
+    candidate: Candidate,
+    states: cabc.Mapping[str, RegistryState],
+    requested: str,
+) -> str:
+    """Return the crate a manual bootstrap may upload next.
+
+    A crate may be uploaded only when every earlier crate is already published
+    with identical bytes and every later crate is still absent. Selecting a
+    later crate would leave a hole the release workflow cannot fill without a
+    second token.
+
+    Raises
+    ------
+    BootstrapError
+        If the requested crate is not the next one, or no crate is missing.
+
+    Examples
+    --------
+    >>> from workspace_candidate import CrateArchive
+    >>> candidate = Candidate("a" * 40, "", (
+    ...     CrateArchive("core", "1.0.0", "a" * 64),
+    ...     CrateArchive("cli", "1.0.0", "b" * 64),
+    ... ))
+    >>> select_next(candidate, {
+    ...     "core": RegistryState.ABSENT,
+    ...     "cli": RegistryState.ABSENT,
+    ... }, "core")
+    'core'
+    """
+    order = [crate.name for crate in candidate.crates]
+    for name in order:
+        state = states.get(name)
+        if state not in {RegistryState.ABSENT, RegistryState.IDENTICAL}:
+            message = f"{name} is {state.value if state else 'unknown'}, not absent"
+            raise BootstrapError(message)
+    missing = [name for name in order if states.get(name) is RegistryState.ABSENT]
+    if not missing:
+        message = "every crate in the candidate is already published"
+        raise BootstrapError(message)
+    selected = missing[0]
+    if requested != selected:
+        message = f"the next crate to publish is {selected!r}, not {requested!r}"
+        raise BootstrapError(message)
+    position = order.index(selected)
+    for name in order[:position]:
+        if states.get(name) is not RegistryState.IDENTICAL:
+            message = f"{name} must already be published with identical bytes"
+            raise BootstrapError(message)
+    for name in order[position + 1 :]:
+        state = states.get(name)
+        if state not in {RegistryState.ABSENT, RegistryState.IDENTICAL}:
+            message = f"{name} is {state.value if state else 'unknown'}, not absent"
+            raise BootstrapError(message)
+    return selected
+
+
+def config_text(candidate: Candidate, selected: str) -> str:
+    """Render a lading configuration that publishes exactly one crate.
+
+    Examples
+    --------
+    >>> from workspace_candidate import CrateArchive
+    >>> candidate = Candidate("a" * 40, "", (
+    ...     CrateArchive("core", "1.0.0", "a" * 64),
+    ...     CrateArchive("cli", "1.0.0", "b" * 64),
+    ... ))
+    >>> print(config_text(candidate, "core"))
+    [publish]
+    order = ["core"]
+    exclude = ["cli"]
+    strip_patches = "per-crate"
+    stage_exclude = ["target", ".uv-cache", ".uv-tools", "tools/lading/.venv"]
+    <BLANKLINE>
+    [preflight]
+    unit_tests_only = true
+    <BLANKLINE>
+    """
+    others = [crate.name for crate in candidate.crates if crate.name != selected]
+    excluded = ", ".join(f'"{name}"' for name in others)
+    return (
+        "[publish]\n"
+        f'order = ["{selected}"]\n'
+        f"exclude = [{excluded}]\n"
+        'strip_patches = "per-crate"\n'
+        f"stage_exclude = {_STAGE_EXCLUDE}\n"
+        "\n"
+        "[preflight]\n"
+        "unit_tests_only = true\n"
+    )
+
+
+def filtered_digests(candidate: Candidate, selected: str) -> str:
+    """Return the selected crate's digest line for ``--expect-digests``.
+
+    Examples
+    --------
+    >>> from workspace_candidate import CrateArchive
+    >>> crate = CrateArchive("core", "1.0.0", "ab" * 32)
+    >>> print(filtered_digests(Candidate("a" * 40, "", (crate,)), "core"), end="")
+    abababababababababababababababababababababababababababababababab  core-1.0.0.crate
+    """
+    return workspace_candidate.expected_digests(
+        Candidate(
+            candidate.commit,
+            candidate.tag,
+            tuple(crate for crate in candidate.crates if crate.name == selected),
+        )
+    )
+
+
+def plan(
+    candidate: Candidate,
+    package_directory: pathlib.Path,
+    workspace_root: pathlib.Path,
+    requested: str,
+    registry: release_workspace_registry.Registry,
+) -> tuple[str, str, str]:
+    """Verify the candidate, survey crates.io, and render the upload plan.
+
+    Returns
+    -------
+    tuple[str, str, str]
+        The selected crate, its lading configuration, and its digest line.
+
+    Raises
+    ------
+    CandidateError
+        If the retained archives no longer match their record or workspace.
+    BootstrapError
+        If the registry does not permit this crate to go next.
+    """
+    workspace_candidate.check_candidate(
+        candidate,
+        package_directory,
+        workspace_candidate.Expectation(candidate.commit, candidate.tag),
+    )
+    release_inventory.validate_candidate(candidate, workspace_root, package_directory)
+    observed = release_workspace_registry.survey(candidate, registry)
+    for name, crate_state in observed.items():
+        if crate_state.reason:
+            message = f"{name}: {crate_state.reason}"
+            raise BootstrapError(message)
+    selected = select_next(
+        candidate,
+        {name: crate_state.state for name, crate_state in observed.items()},
+        requested,
+    )
+    return selected, config_text(candidate, selected), filtered_digests(
+        candidate, selected
+    )
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class BootstrapPaths:
+    """Name the files and directories one bootstrap touches."""
+
+    candidate: pathlib.Path
+    package_directory: pathlib.Path
+    workspace_root: pathlib.Path
+    config: pathlib.Path
+    digests: pathlib.Path
+
+
+def _run_make(
+    paths: BootstrapPaths, digests: pathlib.Path
+) -> None:
+    """Publish the selected crate with the installed lading tool."""
+    command = [
+        "make",
+        "-C",
+        str(paths.workspace_root),
+        "publish-crates",
+        f"EXPECTED_DIGESTS={digests}",
+        f"WORKSPACE_ROOT={paths.workspace_root}",
+        "LADING_DIRTY_FLAG=--no-forbid-dirty",
+    ]
+    subprocess.run(command, check=True)
+
+
+def _worktree_status(root: pathlib.Path) -> str:
+    """Return the tracked changes in ``root``, if Git can report them."""
+    result = subprocess.run(
+        ["git", "-C", str(root), "status", "--porcelain", "--untracked-files=no"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout
+
+
+def upload(
+    paths: BootstrapPaths,
+    candidate: Candidate,
+    selected: str,
+    *,
+    registry: release_workspace_registry.Registry,
+    status: cabc.Callable[[pathlib.Path], str] = _worktree_status,
+    publish: cabc.Callable[[BootstrapPaths, pathlib.Path], None] = _run_make,
+) -> None:
+    """Install the temporary configuration, upload one crate, and restore it.
+
+    The working tree must be clean before the configuration is replaced, so
+    the only difference lading stages is ``lading.toml``. Every archive still
+    has to match the retained candidate's digest, and the published crate is
+    downloaded and compared before the report succeeds.
+
+    Raises
+    ------
+    BootstrapError
+        If the tree is dirty, the upload fails, or the published bytes differ.
+    """
+    if status(paths.workspace_root).strip():
+        message = "the workspace has tracked changes; commit or discard them first"
+        raise BootstrapError(message)
+    original = paths.workspace_root / "lading.toml"
+    backup = paths.config.with_name("lading.toml.original")
+    backup.write_text(original.read_text(encoding="utf-8"), encoding="utf-8")
+    try:
+        original.write_text(paths.config.read_text(encoding="utf-8"), encoding="utf-8")
+        changed = status(paths.workspace_root).strip()
+        if changed != "M lading.toml":
+            message = f"the only permitted change is lading.toml, saw {changed!r}"
+            raise BootstrapError(message)
+        try:
+            publish(paths, paths.digests)
+        except subprocess.CalledProcessError as error:
+            message = f"the upload failed with exit code {error.returncode}"
+            raise BootstrapError(message) from error
+    finally:
+        original.write_text(backup.read_text(encoding="utf-8"), encoding="utf-8")
+        backup.unlink(missing_ok=True)
+    chosen = Candidate(
+        candidate.commit,
+        candidate.tag,
+        tuple(crate for crate in candidate.crates if crate.name == selected),
+    )
+    download = functools.partial(
+        release_workspace_registry.observe_download, registry=registry
+    )
+    try:
+        for crate in verify_published(chosen, download):
+            print(f"{crate.filename}: published bytes match {crate.sha256}")
+    except verify_crates_io_bytes.VerificationError as error:
+        message = f"the registry does not serve the uploaded bytes: {error}"
+        raise BootstrapError(message) from error
