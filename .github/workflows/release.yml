@@ -66,7 +66,7 @@ jobs:
     needs: [package, require-main]
     if: needs.package.outputs.action == 'publish'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     # crates.io accepts this workflow file and this environment, and nothing
     # else. The environment's reviewers and tag rule are the human gate.
     environment: crates-io
@@ -107,6 +107,13 @@ jobs:
             --workspace-root . \
             --commit "$GITHUB_SHA" \
             --tag "$GITHUB_REF_NAME"
+      # A resumed release accepts an existing version only when the registry
+      # serves the candidate's bytes, not merely when the index claims them.
+      - name: Reconcile already published crates
+        run: >-
+          uv run --no-project --python 3.14
+          scripts/release/release_workspace_cli.py reconcile
+          --candidate "$RUNNER_TEMP/release-candidate/candidate.json"
       # lading compares each staged archive against this list before invoking
       # Cargo's upload, then checks the archive produced by Cargo during upload.
       - name: Write the expected digests

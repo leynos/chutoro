@@ -86,19 +86,22 @@ jobs:
           LADING_SKIP_PREFLIGHT: "true"
         # lading checks the archives it packages against the candidate.
         # Dependent crates can be unverified until the registry serves the
-        # workspace dependencies of this release.
+        # workspace dependencies of this release. The digests and the report
+        # stay beside the archives, so the retained artifact carries all the
+        # evidence of the rehearsal.
         run: |
           set -euo pipefail
           uv run --no-project --python 3.14 \
             scripts/release/release_workspace_cli.py digests \
             --candidate "$RUNNER_TEMP/release-candidate/candidate.json" \
-            --output "$RUNNER_TEMP/expected-digests"
-          make publish-check EXPECTED_DIGESTS="$RUNNER_TEMP/expected-digests" \
-            | tee "$RUNNER_TEMP/lading-rehearsal.txt"
+            --output "$RUNNER_TEMP/release-candidate/expected-digests"
+          make publish-check \
+            EXPECTED_DIGESTS="$RUNNER_TEMP/release-candidate/expected-digests" \
+            | tee "$RUNNER_TEMP/release-candidate/lading-rehearsal.txt"
           uv run --no-project --python 3.14 \
             scripts/release/release_workspace_cli.py check-rehearsal \
             --candidate "$RUNNER_TEMP/release-candidate/candidate.json" \
-            --report "$RUNNER_TEMP/lading-rehearsal.txt"
+            --report "$RUNNER_TEMP/release-candidate/lading-rehearsal.txt"
       - name: Retain the candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

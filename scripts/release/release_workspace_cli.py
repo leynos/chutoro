@@ -3,6 +3,7 @@
 - ``record`` describes the packaged archives, and retains them beside the record.
 - ``check`` requires archives to match a record, before anything is published.
 - ``survey`` asks crates.io about every crate and writes the workflow decision.
+- ``reconcile`` verifies the bytes of every crate already published.
 - ``verify`` downloads the published archives and compares their digests.
 - ``digests`` writes the candidate's digests for lading.
 - ``check-rehearsal`` requires an acceptable lading outcome for each crate.
@@ -24,6 +25,7 @@ import crates_io_registry_http
 import release_bootstrap
 import release_inventory
 import rehearsal_report
+from release_reconcile_crates import RegistryState
 import verify_crates_io_bytes
 import workspace_candidate
 from release_workspace_policy import (
@@ -52,6 +54,7 @@ def build_parser() -> argparse.ArgumentParser:
         ("record", "describe the packaged archives"),
         ("check", "require archives to match a record"),
         ("survey", "check crates.io and write the decision to --github-output"),
+        ("reconcile", "verify crates that are already published"),
         ("verify", "compare the published archives with a record"),
         ("digests", "write a record's digests for lading's --expect-digests"),
         ("check-rehearsal", "check lading's archive summary against the candidate"),
@@ -134,6 +137,8 @@ def _run(arguments: argparse.Namespace, registry: Registry) -> None:
         rehearsal_report.check_rehearsal_report(candidate, report)
     elif arguments.command == "survey":
         _run_survey(candidate, registry, arguments.github_output)
+    elif arguments.command == "reconcile":
+        _run_reconcile(candidate, registry)
     elif arguments.command == "bootstrap":
         _run_bootstrap(candidate, arguments, registry)
     else:
@@ -162,6 +167,36 @@ def _select_crates(candidate: Candidate, names: list[str]) -> Candidate:
         candidate.tag,
         tuple(crate for crate in candidate.crates if crate.name in names),
     )
+
+
+def _run_reconcile(candidate: Candidate, registry: Registry) -> None:
+    """Download and verify every crate the registry already serves.
+
+    A resumed release may not trust the index's checksum alone: the archive
+    must hash to the candidate's digest before publication continues.
+
+    Raises
+    ------
+    SurveyError
+        If a crate conflicts, is yanked, or cannot be observed or downloaded.
+    """
+    observed = survey(candidate, registry)
+    plan_publication({name: state.state for name, state in observed.items()})
+    for crate in candidate.crates:
+        crate_state = observed[crate.name]
+        if crate_state.state is RegistryState.ABSENT:
+            continue
+        if crate_state.reason:
+            message = f"{crate.name}: {crate_state.reason}"
+            raise SurveyError(message)
+        observation = observe_download(crate, registry=registry)
+        verify_crates_io_bytes.verify_observation(
+            observation=observation,
+            crate=crate.name,
+            version=crate.version,
+            expected_sha256=crate.sha256,
+        )
+        print(f"{crate.filename}: already published with matching bytes")
 
 
 def _run_bootstrap(

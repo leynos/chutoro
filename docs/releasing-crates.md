@@ -29,9 +29,10 @@ script reads.
 their workspace dependencies locally. `make publish-check` rehearses them with
 the pinned lading tool. The recording step writes a version- and SHA-bound
 `candidate.json` beside copies of the four archives, and `digests` renders the
-same record for lading's `--expect-digests`. The workflow keeps that directory
-as the `release-candidate` artefact; every later job downloads it and refuses a
-record for another commit or tag.
+same record for lading's `--expect-digests`. The rehearsal writes its report
+and digest file into that directory too, so the `release-candidate` artefact
+carries the archives, the inventory, the digests, and lading's outcome. Every
+later job downloads it and refuses a record for another commit or tag.
 
 `make test-workflow-contracts` holds the workflow boundaries, and
 `make test-release-scripts` covers the candidate, registry, and consumer
@@ -160,9 +161,12 @@ git merge-base --is-ancestor "$release_commit" origin/main &&
 2. `require-main` proves the tag resolves to `GITHUB_SHA`, the commit is an
    ancestor of `origin/main`, and releases are enabled.
 3. `publish-crates-io` downloads the candidate, repackages and proves byte
-   identity on its own runner, writes the expected digests, installs lading,
-   and only then exchanges its GitHub identity for a short-lived token in the
-   protected `crates-io` environment. It publishes in the configured order.
+   identity on its own runner, downloads and verifies every crate the registry
+   already serves, writes the expected digests, installs lading, and only then
+   exchanges its GitHub identity for a short-lived token in the protected
+   `crates-io` environment. It publishes in the configured order. A resumed
+   release therefore accepts an existing version only when the archive itself
+   hashes to the candidate, not merely when the index says so.
 4. `verify-crates-io` downloads all four published archives and compares
    their SHA-256 digests, builds representative README and users'-guide
    examples against the registry crates, installs the exact CLI beta, replays

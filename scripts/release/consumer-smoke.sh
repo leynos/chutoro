@@ -29,17 +29,25 @@ run_helper materialize \
     --version "$version" --repository-root "$repo_root" --destination "$consumer"
 
 while IFS= read -r example; do
-    cargo run --quiet --manifest-path "$consumer/Cargo.toml" --bin "$example"
+    (
+        cd "$consumer"
+        cargo run --quiet --bin "$example"
+    )
     echo "consumer-smoke: ran $example against crates.io"
 done <"$consumer/bins.txt"
 
-cargo metadata --format-version 1 --manifest-path "$consumer/Cargo.toml" \
-    >"$work/metadata.json"
+(
+    cd "$consumer"
+    cargo metadata --format-version 1
+) >"$work/metadata.json"
 run_helper assert-registry \
     --version "$version" --metadata "$work/metadata.json" \
     --manifest "$consumer/Cargo.toml"
 
-cargo install --version "=$version" --locked --root "$work/cli" chutoro-cli
+(
+    cd "$work"
+    cargo install --version "=$version" --locked --root "$work/cli" chutoro-cli
+)
 cli="$work/cli/bin/chutoro-cli"
 "$cli" --help >/dev/null
 echo "consumer-smoke: installed chutoro-cli $version from crates.io"

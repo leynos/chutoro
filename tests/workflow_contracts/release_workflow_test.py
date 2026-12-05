@@ -10,9 +10,7 @@ Run these contracts with ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
-import os
 import re
-import stat
 import subprocess
 import typing as typ
 from pathlib import Path
@@ -25,7 +23,6 @@ WORKFLOWS = REPOSITORY_ROOT / ".github" / "workflows"
 RELEASE = "release.yml"
 PACKAGE = "release-package.yml"
 DRY_RUN = "release-dry-run.yml"
-SCRIPTS = REPOSITORY_ROOT / "scripts" / "release"
 PINNED_ACTION = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}")
 
 
@@ -178,6 +175,7 @@ def test_the_credential_exists_only_around_the_upload() -> None:
         _position(job, fragment)
         for fragment in (
             "release_workspace_cli.py check",
+            "release_workspace_cli.py reconcile",
             "release_workspace_cli.py digests",
             "make install-lading",
             "crates-io-auth-action",
@@ -356,74 +354,20 @@ def test_lading_checks_the_bytes_the_candidate_fixed() -> None:
     assert digests in writer["run"]
     upload = publisher["steps"][_position(publisher, "make publish-crates")]
     assert upload["run"] == f"make publish-crates {passed}"
+    retained = "$RUNNER_TEMP/release-candidate/expected-digests"
     rehearsal = _job(PACKAGE, "package")
     command = rehearsal["steps"][_position(rehearsal, "make publish-check")]["run"]
-    assert command.index("release_workspace_cli.py digests") < command.index(passed)
-    assert digests in command
+    assert command.index("release_workspace_cli.py digests") < command.index(retained)
+    assert f'--output "{retained}"' in command
+    assert f'EXPECTED_DIGESTS="{retained}"' in command
 
 
-class _Gh(typ.NamedTuple):
-    """Describe one scripted ``gh`` and what it recorded."""
-
-    status: int
-    calls: list[str]
-
-
-def _run_github_release(tmp_path: Path, tag: str, view: str) -> _Gh:
-    """Run the release script against a stand-in ``gh``.
-
-    ``view`` is the stand-in's answer to ``gh release view``.
-    """
-    log = tmp_path / "calls"
-    gh = tmp_path / "bin" / "gh"
-    gh.parent.mkdir()
-    gh.write_text(
-        "#!/usr/bin/env bash\n"
-        f'printf "%s\\n" "$*" >>"{log}"\n'
-        f'if [[ "$1 $2" == "release view" ]]; then {view}; fi\n',
-        encoding="utf-8",
-    )
-    gh.chmod(gh.stat().st_mode | stat.S_IXUSR)
-    candidate = tmp_path / "candidate"
-    candidate.mkdir()
-    (candidate / "wireframe-1.0.0.crate").write_bytes(b"crate")
-    completed = subprocess.run(
-        [str(SCRIPTS / "github-release.sh"), tag, str(candidate)],
-        env={"PATH": f"{gh.parent}{os.pathsep}{os.environ['PATH']}"},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return _Gh(completed.returncode, log.read_text(encoding="utf-8").splitlines())
-
-
-@pytest.mark.parametrize(
-    ("tag", "prerelease"), [("v1.0.0", False), ("v1.0.0-alpha1", True)]
-)
-def test_a_new_release_stays_a_draft_until_its_assets_are_attached(
-    tmp_path: Path, tag: str, prerelease: bool
-) -> None:
-    """Create, upload, then publish, marking a pre-release as one."""
-    result = _run_github_release(tmp_path, tag, "exit 1")
-    assert result.status == 0
-    verbs = [" ".join(call.split()[:2]) for call in result.calls]
-    assert verbs == ["release view", "release create", "release upload", "release edit"]
-    create, upload = result.calls[1], result.calls[2]
-    assert "--draft" in create and "--verify-tag" in create
-    assert ("--prerelease" in create) is prerelease
-    assert "wireframe-1.0.0.crate" in upload and "SHA256SUMS" in upload
-    assert result.calls[3] == f"release edit {tag} --draft=false"
-
-
-def test_an_interrupted_draft_is_completed(tmp_path: Path) -> None:
-    """A draft left by a failed run is filled and published, not recreated."""
-    result = _run_github_release(tmp_path, "v1.0.0", "echo true")
-    assert result.status == 0
-    assert [call.split()[1] for call in result.calls] == ["view", "upload", "edit"]
-
-
-def test_a_public_release_is_left_alone(tmp_path: Path) -> None:
-    """Published assets are never replaced."""
-    result = _run_github_release(tmp_path, "v1.0.0", "echo false")
-    assert result.status == 0
-    assert [call.split()[1] for call in result.calls] == ["view"]
+def test_the_rehearsal_evidence_stays_with_the_candidate() -> None:
+    """The retained artifact carries the digests and lading's report."""
+    job = _job(PACKAGE, "package")
+    command = job["steps"][_position(job, "make publish-check")]["run"]
+    for retained in ("expected-digests", "lading-rehearsal.txt"):
+        path = f'$RUNNER_TEMP/release-candidate/{retained}'
+        assert command.count(path) >= 1
+    report = job["steps"][_position(job, "release_workspace_cli.py check-rehearsal")]
+    assert '--report "$RUNNER_TEMP/release-candidate/lading-rehearsal.txt"' in report["run"]

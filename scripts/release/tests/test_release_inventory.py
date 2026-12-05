@@ -7,10 +7,12 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from release_inventory import (
-    InventoryError,
     packaged_manifest,
     validate_archives,
     validate_candidate,
+)
+from release_workspace_manifests import (
+    InventoryError,
     validate_workspace,
     workspace_members,
 )

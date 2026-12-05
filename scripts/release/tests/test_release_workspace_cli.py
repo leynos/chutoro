@@ -71,6 +71,11 @@ class Release(typ.NamedTuple):
         registry = Registry(FakeOpener(*outcomes), lambda _delay: None)
         return main(["verify", "--candidate", str(self.candidate)], registry=registry)
 
+    def reconcile(self, *outcomes: FakeResponse | BaseException) -> int:
+        """Reconcile a partly published release, returning the exit code."""
+        registry = Registry(FakeOpener(*outcomes), lambda _delay: None)
+        return main(["reconcile", "--candidate", str(self.candidate)], registry=registry)
+
 
 @pytest.fixture
 def release(tmp_path: pathlib.Path) -> Release:
@@ -176,6 +181,44 @@ def test_the_plans_agree_except_on_known_version_conflicts(
             assert plan_rehearsal(named) == "skip"
     else:
         assert plan_rehearsal(named) == plan_publication(named)
+
+
+def test_reconcile_downloads_and_verifies_only_published_crates(
+    release: Release,
+) -> None:
+    """A resumed release proves the existing bytes before adding the rest."""
+    release.record(TAG)
+    first = read_candidate(release.candidate).crates[0]
+    archive = FakeResponse(200, (release.packages / first.filename).read_bytes())
+
+    assert release.reconcile(published(first.sha256), absent(), archive) == EXIT_OK
+
+
+def test_reconcile_accepts_a_first_publication_with_nothing_to_download(
+    release: Release,
+) -> None:
+    """When every crate is absent there is no existing byte to verify."""
+    release.record(TAG)
+    assert release.reconcile(absent(), absent()) == EXIT_OK
+
+
+def test_reconcile_refuses_bytes_that_differ_from_the_index(release: Release) -> None:
+    """The index's checksum cannot stand in for the archive itself."""
+    release.record(TAG)
+    first = read_candidate(release.candidate).crates[0]
+
+    result = release.reconcile(
+        published(first.sha256), absent(), FakeResponse(200, b"different")
+    )
+
+    assert result == EXIT_REFUSED
+
+
+def test_reconcile_refuses_a_conflicting_record(release: Release) -> None:
+    """A published version with other bytes stops the release before upload."""
+    release.record(TAG)
+    result = release.reconcile(published("ab" * 32), absent())
+    assert result == EXIT_REFUSED
 
 
 def test_published_bytes_that_match_are_verified(release: Release) -> None:
