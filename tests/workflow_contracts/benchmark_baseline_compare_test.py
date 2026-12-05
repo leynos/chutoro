@@ -138,8 +138,57 @@ def test_every_evidence_pipeline_checks_the_log_writer() -> None:
     """A log-write failure must not let a successful command look complete."""
     text = _script_text()
 
-    assert text.count("PIPESTATUS[1]") >= 6, "each evidence pipeline needs both statuses"
+    assert text.count('statuses=("${PIPESTATUS[@]}")') == 3, (
+        "stage, no-reference, and classify must capture both pipeline statuses"
+    )
     assert "the evidence is incomplete" in text
+    # Assigning status first resets PIPESTATUS, so the array capture must
+    # come before any element assignment.
+    assert "status=${PIPESTATUS[0]}\n          tee_status=${PIPESTATUS[1]}" not in text
+
+
+def test_capturing_pipestatus_before_assigning_observes_both_statuses() -> None:
+    """The array capture is what preserves the log-writer status."""
+    import subprocess
+
+    captured = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'set -o pipefail\n'
+            'false | tee /dev/null\n'
+            'statuses=("${PIPESTATUS[@]}")\n'
+            'printf "%s:%s\\n" "${statuses[0]}" "${statuses[1]}"',
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert captured.stdout == "1:0\n"
+
+    lost = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'set -o pipefail\n'
+            'false | tee /dev/null\n'
+            'status=${PIPESTATUS[0]}\n'
+            'tee_status=${PIPESTATUS[1]}\n'
+            'printf "%s:%s\\n" "$status" "$tee_status"',
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert lost.stdout == "1:\n", "assigning status first loses the tee status"
+
+
+def test_a_recorded_incomplete_verdict_does_not_trigger_the_fallback() -> None:
+    """The helper exits 2 after recording an incomplete verdict."""
+    text = _script_text()
+
+    assert 'failed_stage="$(sed' in text
+    assert 'if [ "${failed_stage}" = "${stage}" ]' in text
 
 
 def test_setup_failures_are_recorded_as_distinct_stages() -> None:

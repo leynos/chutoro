@@ -222,8 +222,9 @@ jobs:
             --threshold "${CHUTORO_BASELINE_THRESHOLD}" \
             --no-reference "${{ steps.reference.outputs.reason }}" \
             2>&1 | tee "${evidence}/classify.log"
-          status=${PIPESTATUS[0]}
-          tee_status=${PIPESTATUS[1]}
+          statuses=("${PIPESTATUS[@]}")
+          status=${statuses[0]}
+          tee_status=${statuses[1]}
           if [ "${tee_status}" -ne 0 ]; then
             echo "::error::could not write the stage log classify.log; the evidence is incomplete"
             exit 2
@@ -333,8 +334,9 @@ jobs:
             --evidence "${evidence}" \
             --filter-output "${evidence}/filter.txt" \
             2>&1 | tee "${evidence}/preflight.log"
-          status=${PIPESTATUS[0]}
-          tee_status=${PIPESTATUS[1]}
+          statuses=("${PIPESTATUS[@]}")
+          status=${statuses[0]}
+          tee_status=${statuses[1]}
           if [ "${tee_status}" -ne 0 ]; then
             echo "::error::could not write the stage log preflight.log; the evidence is incomplete"
             exit 2
@@ -375,7 +377,13 @@ jobs:
             --verdict "${evidence}/verdict.json" \
             --threshold "${CHUTORO_BASELINE_THRESHOLD}" \
             2>&1 | tee "${evidence}/classify.log"
-          status=${PIPESTATUS[0]}
+          statuses=("${PIPESTATUS[@]}")
+          status=${statuses[0]}
+          tee_status=${statuses[1]}
+          if [ "${tee_status}" -ne 0 ]; then
+            echo "::error::could not write the stage log classify.log; the evidence is incomplete"
+            exit 2
+          fi
           set -e
           # The marker stops the failure handler from overwriting a published
           # verdict. It appears only when the verdict names this stage and its
@@ -460,6 +468,11 @@ jobs:
               --failed-stage "${stage}" \
               --failure-reason "stage ${stage} failed; see ${evidence}/${log}" \
               2>&1 | tee -a "${evidence}/classify.log"; then
+            recorded=1
+          fi
+          failed_stage="$(sed -n 's/^[[:space:]]*"failed_stage": "\([a-z_-]*\)",$/\1/p' \
+            "${evidence}/verdict.json" 2>/dev/null | head -1)"
+          if [ "${failed_stage}" = "${stage}" ]; then
             recorded=1
           fi
           if [ "${recorded}" -ne 1 ]; then
