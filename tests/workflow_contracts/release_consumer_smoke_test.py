@@ -196,7 +196,9 @@ def test_the_smoke_fails_when_an_example_does_not_build(tmp_path: Path) -> None:
     result = _run_smoke(tmp_path, RELEASE_VERSION, cargo_run_exit=101)
 
     assert result.status == 101
-    assert not any(call.startswith("cargo install ") for call in result.calls)
+    assert not any(
+        call.startswith("cargo ") and " install " in call for call in result.calls
+    )
     assert "built and ran from crates.io alone" not in result.output
 
 

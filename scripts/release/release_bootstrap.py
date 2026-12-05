@@ -263,12 +263,13 @@ def _make_command(upload: BootstrapUpload, digests: pathlib.Path) -> list[str]:
     would otherwise reach lading as ``root/root``.
     """
     root = upload.request.workspace_root.resolve()
+    digests_path = digests.resolve()
     return [
         "make",
         "-C",
         str(root),
         "publish-crates",
-        f"EXPECTED_DIGESTS={digests}",
+        f"EXPECTED_DIGESTS={digests_path}",
         f"WORKSPACE_ROOT={root}",
         "LADING_DIRTY_FLAG=--no-forbid-dirty",
     ]

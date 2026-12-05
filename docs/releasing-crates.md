@@ -21,9 +21,9 @@ driver checks it against three other facts:
 The driver also opens each packaged `Cargo.toml`. Cargo has resolved workspace
 inheritance and removed path dependencies there, so the check refuses a
 dependency on a private crate, a sibling at another version, an unresolved
-path, or an archive without its licence, description, README, or build input.
-`chutoro-core` must ship `docs/session-refresh-example.md`, which its build
-script reads.
+path, or an archive whose licence, description, declared README, or build input
+is missing. `chutoro-core` must ship `docs/session-refresh-example.md`, which
+its build script reads.
 
 `make package-crates` builds all four archives together, so Cargo can resolve
 their workspace dependencies locally. `make publish-check` rehearses them with

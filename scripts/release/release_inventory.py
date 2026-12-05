@@ -59,7 +59,7 @@ def packaged_manifest(archive: pathlib.Path) -> dict[str, typ.Any]:
     InventoryError
         If the archive is unreadable or carries no readable ``Cargo.toml``.
     """
-    stem = archive.name.removesuffix(".crate")
+    stem = archive.stem
     member = f"{stem}/Cargo.toml"
     try:
         with tarfile.open(archive, "r:gz") as package:
@@ -68,7 +68,13 @@ def packaged_manifest(archive: pathlib.Path) -> dict[str, typ.Any]:
                 message = f"{archive.name} carries no {member}"
                 raise InventoryError(message)
             return tomllib.loads(contents.read().decode("utf-8"))
-    except (OSError, tarfile.TarError, UnicodeError, tomllib.TOMLDecodeError) as error:
+    except (
+        OSError,
+        tarfile.TarError,
+        KeyError,
+        UnicodeError,
+        tomllib.TOMLDecodeError,
+    ) as error:
         message = f"{archive.name} carries no readable manifest: {error}"
         raise InventoryError(message) from error
 
@@ -153,7 +159,11 @@ def _validate_archive(
 def _validate_readme(
     crate: CrateArchive, package: dict[str, typ.Any], contents: frozenset[str]
 ) -> None:
-    """Require a declared README to be inside the archive."""
+    """Require a declared README to be inside the archive.
+
+    ``readme = false`` means Cargo found no README to declare, so the archive
+    is not required to carry one; a declared path must be shipped.
+    """
     readme = package.get("readme")
     if not isinstance(readme, str):
         return
@@ -224,7 +234,8 @@ def _target_dependency_tables(
     manifest: dict[str, typ.Any],
 ) -> typ.Iterator[tuple[str, dict[str, typ.Any]]]:
     """Yield the dependency tables declared under a target."""
-    for target, settings in manifest.get("target", {}).items():
+    targets = as_table(manifest.get("target", {}), "target")
+    for target, settings in targets.items():
         target_table = as_table(settings, f"target {target}")
         for kind in _DEPENDENCY_TABLES:
             table = target_table.get(kind, {})

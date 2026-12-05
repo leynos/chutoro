@@ -226,6 +226,16 @@ def _merge_examples(
 def load_examples(repository_root: pathlib.Path) -> dict[str, Example]:
     """Load every marked example from the user-facing documents.
 
+    Parameters
+    ----------
+    repository_root
+        Checkout holding the README and users' guide.
+
+    Returns
+    -------
+    dict[str, Example]
+        Every example, keyed by its stable identifier.
+
     Raises
     ------
     ConsumerError
@@ -251,7 +261,18 @@ def _example(examples: dict[str, Example], identifier: str, language: str) -> Ex
 
 
 def consumer_manifest(version: str) -> str:
-    """Render the consumer manifest with exact registry requirements."""
+    """Render the consumer manifest with exact registry requirements.
+
+    Parameters
+    ----------
+    version
+        The release version every library requirement pins exactly.
+
+    Returns
+    -------
+    str
+        A standalone consumer manifest with no path or patch entries.
+    """
     requirements = "\n".join(
         f'{name} = "={version}"' for name in LIBRARY_CRATES
     )
@@ -300,6 +321,15 @@ def materialize(
 ) -> None:
     """Write the consumer crate and its replayable CLI cases.
 
+    Parameters
+    ----------
+    version
+        The exact release version to pin.
+    repository_root
+        Checkout holding the documented examples.
+    destination
+        Empty directory that receives the consumer crate and CLI cases.
+
     Raises
     ------
     ConsumerError
@@ -342,12 +372,29 @@ def _write_cli_case(
 
 
 def _packages(metadata: dict[str, typ.Any]) -> list[dict[str, typ.Any]]:
-    """Return the resolved packages from Cargo metadata."""
-    packages = metadata.get("packages")
-    if not isinstance(packages, list):
-        message = "cargo metadata carried no packages"
-        raise ConsumerError(message)
-    return [package for package in packages if isinstance(package, dict)]
+    """Return the resolved packages from Cargo metadata.
+
+    Parameters
+    ----------
+    metadata
+        The decoded ``cargo metadata --format-version 1`` document.
+
+    Returns
+    -------
+    list[dict[str, typ.Any]]
+        Every package entry that is an object.
+
+    Raises
+    ------
+    ConsumerError
+        If the document has no ``packages`` list.
+    """
+    match metadata:
+        case {"packages": list(packages)}:
+            return [package for package in packages if isinstance(package, dict)]
+        case _:
+            message = "cargo metadata carried no packages"
+            raise ConsumerError(message)
 
 
 def _require_manifest_clean(manifest: str) -> None:
@@ -380,11 +427,11 @@ def _require_version(
 
 def _is_crates_io(source: object) -> typ.TypeIs[str]:
     """Return whether ``source`` names the crates.io registry."""
-    return (
-        isinstance(source, str)
-        and source.startswith("registry+")
-        and "crates.io" in source
-    )
+    match source:
+        case str(text) if text.startswith("registry+") and "crates.io" in text:
+            return True
+        case _:
+            return False
 
 
 def _evidence(
@@ -403,7 +450,16 @@ def _evidence(
 def assert_registry(
     version: str, metadata: dict[str, typ.Any], manifest: str
 ) -> list[str]:
-    """Require every published crate to resolve from crates.io at one version.
+    """Require every linked library to resolve from crates.io at one version.
+
+    Parameters
+    ----------
+    version
+        The exact release version each crate must carry.
+    metadata
+        The decoded Cargo metadata for the consumer.
+    manifest
+        The consumer manifest text, checked for local overrides.
 
     Returns
     -------

@@ -1,7 +1,9 @@
 """Specify the checks that bind a candidate to its workspace and archives."""
 
 import dataclasses
+import io
 import pathlib
+import tarfile
 import tempfile
 
 import pytest
@@ -257,6 +259,18 @@ def test_a_path_only_development_dependency_is_accepted(
     validate_workspace(candidate, tmp_path)
 
 
+def test_a_malformed_target_table_is_refused(tmp_path: pathlib.Path) -> None:
+    """A target value that is not a table is a refused manifest, not a crash."""
+    _, candidate = _release(tmp_path)
+    manifest = (tmp_path / CRATES[0] / "Cargo.toml").read_text(encoding="utf-8")
+    (tmp_path / CRATES[0] / "Cargo.toml").write_text(
+        'target = "invalid"\n' + manifest, encoding="utf-8"
+    )
+
+    with pytest.raises(InventoryError, match="must be a table"):
+        validate_workspace(candidate, tmp_path)
+
+
 def test_a_member_pattern_is_refused(tmp_path: pathlib.Path) -> None:
     """A pattern this check cannot expand must not pass silently."""
     write_workspace(tmp_path)
@@ -428,6 +442,18 @@ def test_a_required_build_input_must_be_shipped(tmp_path: pathlib.Path) -> None:
     )
     with pytest.raises(InventoryError, match="build input"):
         validate_archives(candidate, packages, _members(tmp_path))
+
+
+def test_an_archive_without_a_manifest_is_refused(tmp_path: pathlib.Path) -> None:
+    """A damaged archive is a refused candidate, not a traceback."""
+    archive = tmp_path / f"{CRATES[0]}-{VERSION}.crate"
+    member = tarfile.TarInfo(f"{CRATES[0]}-{VERSION}/src/lib.rs")
+    member.size = 1
+    with tarfile.open(archive, "w:gz") as package:
+        package.addfile(member, io.BytesIO(b"x"))
+
+    with pytest.raises(InventoryError, match="carries no"):
+        packaged_manifest(archive)
 
 
 def test_a_packaged_manifest_can_be_read(tmp_path: pathlib.Path) -> None:

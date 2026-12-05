@@ -291,6 +291,7 @@ def test_the_upload_command_resolves_a_relative_workspace_root(
     root = str(tmp_path.resolve())
     assert command[command.index("-C") + 1] == root
     assert f"WORKSPACE_ROOT={root}" in command
+    assert f"EXPECTED_DIGESTS={tmp_path.resolve() / 'expected-digests'}" in command
 
 
 def test_the_configuration_is_restored_after_a_successful_upload(

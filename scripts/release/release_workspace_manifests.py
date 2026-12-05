@@ -204,7 +204,8 @@ def _target_dependencies(
     label: str,
 ) -> typ.Iterator[Dependency]:
     """Yield the dependencies declared under a target."""
-    for target, settings in manifest.get("target", {}).items():
+    targets = as_table(manifest.get("target", {}), f"{label} target")
+    for target, settings in targets.items():
         target_table = as_table(settings, f"{label} target {target}")
         for kind in _DEPENDENCY_TABLES:
             table = target_table.get(kind, {})
