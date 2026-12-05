@@ -12,6 +12,9 @@ use tempfile::TempDir;
 use super::{BaselineManifest, ToolVersions, discover_cases, write_manifest};
 use crate::ci::benchmark_baseline::BaselineError;
 
+/// A complete Criterion 0.5.1 estimates file with zero-valued estimates.
+const ESTIMATES_JSON: &str = "{\"mean\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0},\"median\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0},\"median_abs_dev\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0},\"std_dev\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0}}";
+
 /// Set one file's modification time without sleeping.
 fn set_modified(path: &Path, time: SystemTime) {
     let file = fs::OpenOptions::new()
@@ -67,13 +70,8 @@ fn write_case(root: &Path, baseline: &str, spec: &CaseSpec<'_>) -> PathBuf {
     fs::write(baseline_directory.join("benchmark.json"), benchmark)
         .expect("benchmark.json must be written");
     if required {
-        fs::write(
-            baseline_directory.join("estimates.json"),
-            "{\"mean\":{\"confidence_interval\":{\"confidence_level\":0.95,\
-             \"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\
-             \"standard_error\":0.0}}",
-        )
-        .expect("estimates.json must be written");
+        fs::write(baseline_directory.join("estimates.json"), ESTIMATES_JSON)
+            .expect("estimates.json must be written");
         fs::write(
             baseline_directory.join("sample.json"),
             "{\"sampling_mode\":\"Linear\",\"iters\":[1],\"times\":[1.0]}",

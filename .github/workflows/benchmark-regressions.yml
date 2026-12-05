@@ -169,10 +169,12 @@ jobs:
             "diagnostics": []
           }
           EOF
-          echo "resolve-reference" > "${evidence}/current-stage"
+          echo "checkout" > "${evidence}/current-stage"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           fetch-depth: 2
+      - name: Record setup stage
+        run: echo "setup" > "${RUNNER_TEMP}/bench-evidence/${{ matrix.bench }}/current-stage"
       # No compiler cache here. These jobs have no writer on main, so an
       # installed sccache would start a server against a local directory
       # nothing ever moves, which reports a healthy cache that stores
@@ -221,6 +223,11 @@ jobs:
             --no-reference "${{ steps.reference.outputs.reason }}" \
             2>&1 | tee "${evidence}/classify.log"
           status=${PIPESTATUS[0]}
+          tee_status=${PIPESTATUS[1]}
+          if [ "${tee_status}" -ne 0 ]; then
+            echo "::error::could not write the stage log classify.log; the evidence is incomplete"
+            exit 2
+          fi
           set -e
           stage="$(sed -n 's/^[[:space:]]*"stage": "\([a-z_]*\)",$/\1/p' \
             "${evidence}/verdict.json" 2>/dev/null | head -1)"
@@ -250,6 +257,10 @@ jobs:
             cargo bench --locked -p chutoro-benches --bench "${{ matrix.bench }}" -- \
               --save-baseline ci-reference --noplot --color never \
               2>&1 | tee "${evidence}/reference-save.log"
+              if [ "${PIPESTATUS[1]}" -ne 0 ]; then
+                echo "::error::could not write the stage log reference-save.log; the evidence is incomplete"
+                exit 2
+              fi
           )
       - name: Inventory reference baseline
         if: ${{ steps.reference.outputs.has_reference == 'true' }}
@@ -269,6 +280,10 @@ jobs:
             --bench-argument --color \
             --bench-argument never \
             2>&1 | tee "${evidence}/reference-inventory.log"
+            if [ "${PIPESTATUS[1]}" -ne 0 ]; then
+              echo "::error::could not write the stage log reference-inventory.log; the evidence is incomplete"
+              exit 2
+            fi
       - name: Save current baseline
         if: ${{ steps.reference.outputs.has_reference == 'true' }}
         run: |
@@ -278,6 +293,10 @@ jobs:
           cargo bench --locked -p chutoro-benches --bench "${{ matrix.bench }}" -- \
             --save-baseline ci-current --noplot --color never \
             2>&1 | tee "${evidence}/current-save.log"
+            if [ "${PIPESTATUS[1]}" -ne 0 ]; then
+              echo "::error::could not write the stage log current-save.log; the evidence is incomplete"
+              exit 2
+            fi
       - name: Inventory current baseline
         if: ${{ steps.reference.outputs.has_reference == 'true' }}
         run: |
@@ -295,6 +314,10 @@ jobs:
             --bench-argument --color \
             --bench-argument never \
             2>&1 | tee "${evidence}/current-inventory.log"
+            if [ "${PIPESTATUS[1]}" -ne 0 ]; then
+              echo "::error::could not write the stage log current-inventory.log; the evidence is incomplete"
+              exit 2
+            fi
       - name: Stage reference baselines
         id: stage
         if: ${{ steps.reference.outputs.has_reference == 'true' }}
@@ -311,6 +334,11 @@ jobs:
             --filter-output "${evidence}/filter.txt" \
             2>&1 | tee "${evidence}/preflight.log"
           status=${PIPESTATUS[0]}
+          tee_status=${PIPESTATUS[1]}
+          if [ "${tee_status}" -ne 0 ]; then
+            echo "::error::could not write the stage log preflight.log; the evidence is incomplete"
+            exit 2
+          fi
           set -e
           echo "status=${status}" >> "$GITHUB_OUTPUT"
           if [ "${status}" -eq 2 ]; then
@@ -330,6 +358,10 @@ jobs:
             --load-baseline ci-current --baseline ci-reference \
             --noplot --color never "${filter}" \
             2>&1 | tee "${evidence}/compare.log"
+            if [ "${PIPESTATUS[1]}" -ne 0 ]; then
+              echo "::error::could not write the stage log compare.log; the evidence is incomplete"
+              exit 2
+            fi
       - name: Classify benchmark comparison
         if: ${{ steps.reference.outputs.has_reference == 'true' }}
         run: |
@@ -414,21 +446,26 @@ jobs:
             current-inventory) log="current-inventory.log" ;;
             stage) log="preflight.log" ;;
             compare) log="compare.log" ;;
+            checkout|setup) log="the job setup log" ;;
             *) log="the uploaded evidence" ;;
           esac
-          if command -v cargo >/dev/null 2>&1; then
-            cargo run -p chutoro-test-support --bin benchmark_baseline -- classify \
+          set -o pipefail
+          recorded=0
+          if command -v cargo >/dev/null 2>&1 \
+            && cargo run -p chutoro-test-support --bin benchmark_baseline -- classify \
               --bench "${{ matrix.bench }}" \
               --preflight "${evidence}/preflight.json" \
               --verdict "${evidence}/verdict.json" \
               --threshold "${CHUTORO_BASELINE_THRESHOLD}" \
               --failed-stage "${stage}" \
               --failure-reason "stage ${stage} failed; see ${evidence}/${log}" \
-              2>&1 | tee -a "${evidence}/classify.log" || true
-          else
-            # Checkout or Rust setup failed before the helper could build.
-            # The initial evidence exists, so record the stage with the
-            # interpreter the runner already provides.
+              2>&1 | tee -a "${evidence}/classify.log"; then
+            recorded=1
+          fi
+          if [ "${recorded}" -ne 1 ]; then
+            # Checkout or Rust setup failed, or the helper could not record
+            # the failure. The initial evidence exists, so record the stage
+            # with the interpreter the runner already provides.
             python3 - "${evidence}/verdict.json" "${stage}" "${evidence}/${log}" <<'PY'
           import json
           import sys

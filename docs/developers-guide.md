@@ -3550,15 +3550,18 @@ not a pass. Only `classify` reporting `pass` is.
 #### Reading the evidence
 
 The initial verdict and evidence directory are created before checkout and Rust
-setup, so a failure in either still leaves a record. The failure handler uses
-the helper when Cargo is available and falls back to a runner-provided Python
-interpreter otherwise, recording the failed stage in the same verdict. Each
-matrix job uploads `benchmark-baseline-<bench>` with both manifests, the
-preflight report, `verdict.json`, and every stage log, including
-`reference-save.log`, `current-save.log`, `preflight.log`, `compare.log`, and
-`classify.log`. Staging and compatibility failures also write `preflight.json`,
-so a run that never reached the comparison still says which stage failed and
-why. The full Criterion trees are not uploaded.
+setup. Checkout and Rust setup are recorded as distinct stages; the failure
+handler uses the helper when it can run and otherwise falls back to a
+runner-provided Python interpreter, recording the failed stage in the same
+verdict. Every evidence pipeline checks the log writer as well as the command,
+so an unwritable log fails the lane as an incomplete-evidence defect rather
+than reporting success without evidence. Each matrix job uploads
+`benchmark-baseline-<bench>` with both manifests, the preflight report,
+`verdict.json`, and every stage log, including `reference-save.log`,
+`current-save.log`, `preflight.log`, `compare.log`, and `classify.log`. Staging
+and compatibility failures also write `preflight.json`, so a run that never
+reached the comparison still says which stage failed and why. The full
+Criterion trees are not uploaded.
 
 #### Running the comparison locally
 

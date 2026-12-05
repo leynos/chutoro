@@ -145,6 +145,37 @@ fn injected_copy_failure_preserves_the_destination_byte_for_byte(
 }
 
 #[rstest]
+fn a_later_source_failure_preserves_earlier_destinations(#[from(roots)] roots: (TempDir, TempDir)) {
+    let (reference, current) = roots;
+    write_baseline(reference.path(), "fixture/alpha", "ci-reference", "new");
+    let destination = write_baseline(current.path(), "fixture/alpha", "ci-reference", "previous");
+    let files = ["benchmark.json", "estimates.json", "sample.json"];
+    let before: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| fs::read(destination.join(file)).expect("previous file must be readable"))
+        .collect();
+    let cases = [
+        comparable("fixture/alpha", "fixture/alpha", "fixture/alpha"),
+        comparable("fixture/beta", "fixture/beta", "fixture/beta"),
+    ];
+
+    let error = stage(&StageRequest {
+        reference_root: reference.path(),
+        current_root: current.path(),
+        reference_baseline: "ci-reference",
+        comparable: &cases,
+    })
+    .expect_err("a missing later source must fail staging");
+
+    assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
+    let after: Vec<Vec<u8>> = files
+        .iter()
+        .map(|file| fs::read(destination.join(file)).expect("destination file must remain"))
+        .collect();
+    assert_eq!(before, after);
+}
+
+#[rstest]
 fn missing_source_file_preserves_the_destination(
     #[from(roots)] roots: (TempDir, TempDir),
     #[from(alpha_case)] alpha_case: ComparableCase,

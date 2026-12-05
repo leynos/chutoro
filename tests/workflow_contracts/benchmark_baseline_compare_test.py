@@ -134,6 +134,31 @@ def test_no_reference_marker_requires_status_agreement() -> None:
     assert 'status}" -eq 4' in text, "the marker must require the no-reference status"
 
 
+def test_every_evidence_pipeline_checks_the_log_writer() -> None:
+    """A log-write failure must not let a successful command look complete."""
+    text = _script_text()
+
+    assert text.count("PIPESTATUS[1]") >= 6, "each evidence pipeline needs both statuses"
+    assert "the evidence is incomplete" in text
+
+
+def test_setup_failures_are_recorded_as_distinct_stages() -> None:
+    """Checkout and Rust setup failures must name the stage that failed."""
+    text = _script_text()
+
+    assert '"checkout" >' in text, "the initial evidence must name checkout"
+    assert '"setup" >' in text, "a setup-stage marker must precede Rust setup"
+    assert "checkout|setup" in text, "the failure handler must label both stages"
+
+
+def test_the_independent_fallback_runs_when_the_helper_fails() -> None:
+    """An installed Cargo is not enough; the helper itself must succeed."""
+    text = _script_text()
+
+    assert "recorded=0" in text and "recorded=1" in text, text
+    assert 'if [ "${recorded}" -ne 1 ]' in text, "the fallback must run on helper failure"
+
+
 def test_benchmark_commands_are_locked() -> None:
     """A benchmark run must not update the workspace lockfile."""
     text = re.sub(r"\s+", " ", _script_text())
