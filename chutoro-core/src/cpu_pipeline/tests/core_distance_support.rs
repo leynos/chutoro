@@ -7,24 +7,11 @@
 use std::num::NonZeroUsize;
 
 use proptest::prelude::*;
-use rayon::ThreadPoolBuilder;
 
 use crate::test_utils::NumericTestSource;
 use crate::{CpuHnsw, DataSource, HnswParams, Neighbour};
 
 use super::super::CoreDistanceInputs;
-
-/// Runs `task` inside a Rayon pool with exactly `threads` workers.
-///
-/// Building the pool can fail only for an unusable thread count or an operating
-/// system resource failure, so callers decide how to report that.
-pub(super) fn with_pool<T: Send>(
-    threads: usize,
-    task: impl FnOnce() -> T + Send,
-) -> Result<T, rayon::ThreadPoolBuildError> {
-    let pool = ThreadPoolBuilder::new().num_threads(threads).build()?;
-    Ok(pool.install(task))
-}
 
 /// Builds `count` distinct, evenly spaced fixture values.
 #[expect(

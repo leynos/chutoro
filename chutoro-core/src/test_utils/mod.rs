@@ -12,6 +12,9 @@ use std::sync::{
     atomic::{AtomicUsize, Ordering},
 };
 
+#[cfg(feature = "cpu")]
+pub(crate) mod self_failing_source;
+
 /// Builds a standard proptest configuration from the shared CI profile.
 ///
 /// This keeps property suites aligned on the same `PROGTEST_CASES` and
@@ -28,6 +31,23 @@ pub(crate) fn suite_proptest_config(default_cases: u32) -> ProptestConfig {
         rng_seed: RngSeed::Fixed(PROPTEST_RNG_SEED),
         ..ProptestConfig::default()
     }
+}
+
+/// Runs `task` inside a Rayon pool with exactly `threads` workers.
+///
+/// Building the pool can fail only for an unusable thread count or an operating
+/// system resource failure, so callers decide how to report that. The helper is
+/// shared by the batch and session core-distance parity suites, which must
+/// observe the same values and error identity at every thread count.
+#[cfg(feature = "cpu")]
+pub(crate) fn with_rayon_pool<T: Send>(
+    threads: usize,
+    task: impl FnOnce() -> T + Send,
+) -> Result<T, rayon::ThreadPoolBuildError> {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads)
+        .build()?;
+    Ok(pool.install(task))
 }
 
 /// A small in-memory source for tests that need scalar absolute distances.

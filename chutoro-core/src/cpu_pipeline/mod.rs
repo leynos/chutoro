@@ -21,7 +21,8 @@ use crate::{
     CandidateEdge, ClusterId, CpuHnsw, DataSource, EdgeHarvest, HierarchyConfig, HnswError,
     HnswParams, MinimumSpanningForest, MstError, Result,
     core_distance::core_distance_from_neighbours, error::ChutoroError,
-    mst::parallel_kruskal_from_edges, result::ClusteringResult,
+    mst::parallel_kruskal_from_edges, ordered_results::collect_ordered_results,
+    result::ClusteringResult,
 };
 use tracing::debug;
 
@@ -253,31 +254,6 @@ fn compute_core_distances<D: DataSource + Sync>(
             inputs.min_cluster_size,
         ))
     }))
-}
-
-/// Collects indexed parallel results, returning the first error by index.
-///
-/// The parallel iterator is drained completely before any error is inspected,
-/// so every index runs. Collecting into a `Vec` first, then folding that vector
-/// serially, selects the error at the lowest source index. Collecting directly
-/// into `Result<Vec<_>, _>` would instead return whichever error rayon observes
-/// first, which is not deterministic across thread counts.
-///
-/// Both [`compute_core_distances`] and [`mutual_reachability_edges`] rely on
-/// that rule; it is the shared abstraction for "lowest index wins" in this
-/// module.
-#[cfg(feature = "cpu")]
-fn collect_ordered_results<T, E>(
-    results: impl ParallelIterator<Item = std::result::Result<T, E>>,
-) -> std::result::Result<Vec<T>, E>
-where
-    T: Send,
-    E: Send,
-{
-    results
-        .collect::<Vec<std::result::Result<T, E>>>()
-        .into_iter()
-        .collect()
 }
 
 /// Groups the controls for a single CPU batch core-distance computation.
