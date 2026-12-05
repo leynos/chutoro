@@ -3,45 +3,94 @@
 One version covers the four crates in [lading.toml](../lading.toml). Publish
 core before the dense and text providers, then publish the CLI. The test
 support crate, benchmarks, dataset tools, and compile-contract tests stay in
-the repository.
+the repository. [ADR 0012](adrs/adr-0012-trusted-workspace-publishing.md)
+records why packaging, publication, verification, and the announcement are
+separate jobs.
+
+## The candidate contract
+
+`lading.toml`'s `publish.order` is the one allowlist. On every run the release
+driver checks it against three other facts:
+
+- the workspace's publishable members, so a missing or extra crate stops the
+  run;
+- the dependency order, so no crate is published before a sibling it requires;
+- `target/package`, which must hold exactly the archives for that version and
+  no others.
+
+The driver also opens each packaged `Cargo.toml`. Cargo has resolved workspace
+inheritance and removed path dependencies there, so the check refuses a
+dependency on a private crate, a sibling at another version, an unresolved
+path, or an archive without its licence, description, README, or build input.
+`chutoro-core` must ship `docs/session-refresh-example.md`, which its build
+script reads.
+
+`make package-crates` builds all four archives together, so Cargo can resolve
+their workspace dependencies locally. `make publish-check` rehearses them with
+the pinned lading tool. The recording step writes a version- and SHA-bound
+`candidate.json` beside copies of the four archives, and `digests` renders the
+same record for lading's `--expect-digests`. The workflow keeps that directory
+as the `release-candidate` artefact; every later job downloads it and refuses a
+record for another commit or tag.
+
+`make test-workflow-contracts` holds the workflow boundaries, and
+`make test-release-scripts` covers the candidate, registry, and consumer
+modules. `make test-release-scripts` is part of the blocking `build-test` job.
+
+## Rehearse on a pull request
+
+`release-dry-run.yml` runs the read-only `release-package.yml` for every pull
+request. It packages the workspace, records the candidate for the pull
+request's head commit, surveys crates.io, and—when the version is not yet
+published—runs lading's dry-run rehearsal. The survey is skipped when the
+workspace still carries an already published version, which is most pull
+requests, because Cargo would resolve the sibling crate to that older release.
+`make package-crates` still runs in that case.
+
+A green rehearsal qualifies the machinery at that head. It does not publish
+anything and does not prove that a reader can install the release. Record the
+run link for the proposed release commit in the pull request; the tag run
+records its own candidate at the tagged commit, because Cargo writes that
+commit into every archive.
 
 ## Prepare a release candidate
 
-1. Set the release version in the workspace manifest, each published crate,
-   and their versioned workspace dependency requirements. Refresh `Cargo.lock`
-   and update the release notes.
-2. Run `make check-fmt`, `make lint`, `make test`, and `make test-doc`. Commit
-   the result and run the packaging checks from a clean standalone clone with a
-   `.git` directory. Lading's staging copy retains that directory so Cargo
-   selects the same tracked files and records the same source commit. The
-   staging copy omits build output and tool caches.
-3. Run `make package-crates` and `make publish-check`. The first builds the
-   archives together so Cargo can resolve their workspace dependencies locally.
-   The second uses the pinned lading tool to rehearse publishing to crates.io.
-   On a new version, lading can report a dependent crate as unverified until
-   the registry can serve its prerequisite. The PR workflow checks that the
-   package build succeeded and lading reported an outcome for every crate.
-4. Merge the reviewed release PR. Record its landing commit for the release.
+1. Set the release version in `[workspace.package]`, the published crates'
+   internal dependency requirements, and the release notes. Refresh
+   `Cargo.lock`.
+2. Run `make check-fmt`, `make lint`, `make test`, `make test-doc`,
+   `make markdownlint`, and `make nixie`.
+3. Merge the reviewed release pull request and record the landing commit.
+4. Confirm the rehearsal and every required check ran on that exact commit.
 
-`make publish-check` normally checks the workspace and runs its unit tests. Use
-`LADING_SKIP_PREFLIGHT=1` only if the same commit already passed those checks.
-To update the lading pin, edit
-[its project manifest](../tools/lading/pyproject.toml), run
-`uv lock --project tools/lading`, and commit both files.
+## Configure publishing once
 
-## Configure publishing
+Verify, for **each** of the four crate names:
 
-Set up a GitHub environment named `crates-io` with a required reviewer and a
-deployment rule for version tags. GitHub can create a missing environment
-without protection. Once the environment is set up, set the repository Actions
-variable `CRATES_IO_RELEASE_ENABLED` to `true` to permit the release workflow
-to proceed past its configuration check.
+- the name is registered to the expected owner, and no other account owns it;
+- the maintainer can publish it;
+- whether the registry offers Trusted Publishing for it yet.
 
 [crates.io Trusted Publishing](https://crates.io/docs/trusted-publishing)
-requires an initial token-based upload for a crate that has never been
-published. For the first release, an owner uses an expiring crates.io API token
-from a clean standalone clone of the reviewed release commit. Keep the token
-out of GitHub and run the same digest-checked lading publication used by CI.
+requires an existing crate. A crate that has never been published needs one
+token-based upload first; see
+[Bootstrap the first publication](#bootstrap-the-first-publication). After that
+upload, register a Trusted Publisher for the crate with owner `leynos`,
+repository `chutoro`, workflow `release.yml`, and environment `crates-io`.
+Those three values are the whole scope: a different workflow file or
+environment cannot exchange an OIDC token for that crate.
+
+Create the GitHub environment named `crates-io` with a required reviewer and a
+deployment rule for version tags. Set the repository Actions variable
+`CRATES_IO_RELEASE_ENABLED` to `true` only when the environment is ready; the
+`require-main` job refuses to open the environment without it. The tagged
+workflow has no API-token fallback: if a crate is not registered for Trusted
+Publishing, the OIDC exchange fails rather than silently using a secret.
+
+## Bootstrap the first publication
+
+Build the candidate from the exact commit that will be tagged, from a clean
+standalone clone with a `.git` directory:
 
 ```sh
 set -e
@@ -54,24 +103,50 @@ candidate_dir=$(mktemp -d)
 release_tag=v0.1.0-beta1
 uv run --no-project --python 3.14 scripts/release/release_workspace_cli.py record \
   --candidate "$candidate_dir/candidate.json" --package-directory target/package \
-  --commit "$release_commit" --tag "$release_tag"
-uv run --no-project --python 3.14 scripts/release/release_workspace_cli.py digests \
-  --candidate "$candidate_dir/candidate.json" --output "$candidate_dir/expected-digests"
-make publish-crates EXPECTED_DIGESTS="$candidate_dir/expected-digests"
+  --workspace-root . --commit "$release_commit" --tag "$release_tag"
 ```
 
-Set `CARGO_REGISTRY_TOKEN` only for the final command. Revoke it after
-bootstrap and register a Trusted Publisher for each crate using owner `leynos`,
-repository `chutoro`, workflow `release.yml`, and environment `crates-io`.
+Then publish exactly one crate at a time, in order. The bootstrap command
+verifies the retained archives and the workspace, surveys crates.io, refuses to
+select anything but the next absent crate, writes a temporary lading
+configuration for that crate, proves that `lading.toml` is the only tracked
+change, runs the same digest-checked uploader the tag workflow uses, and
+downloads the published archive to compare its digest.
+
+```sh
+for crate in chutoro-core chutoro-providers-dense chutoro-providers-text chutoro-cli; do
+  CARGO_REGISTRY_TOKEN="$SCOPED_TOKEN" \
+    uv run --no-project --python 3.14 scripts/release/release_workspace_cli.py bootstrap \
+    --candidate "$candidate_dir/candidate.json" \
+    --package-directory "$candidate_dir" \
+    --workspace-root . \
+    --crate "$crate" \
+    --config "$candidate_dir/lading.bootstrap.toml" \
+    --digests "$candidate_dir/expected-digests" \
+    --upload
+done
+```
+
+Use a crates.io token scoped to the four crate names with only `publish-new`
+for this first bootstrap, set to expire. Do not pass it on a command line,
+write it to a file, or add it to GitHub. It reaches only `make publish-crates`
+through `CARGO_REGISTRY_TOKEN`; lading redacts credential values from its
+diagnostics. Revoke the token when the four crates exist, then register the
+Trusted Publishers above.
+
+If a bootstrap run stops partway, rerun the loop. An earlier crate reported as
+already published with identical bytes satisfies the prefix check, and lading
+skips a version whose archive digest matches. A mismatch, a yank, or an
+unexpected name stops the loop and requires a new version.
 
 ## Publish a tagged release
 
-Use the reviewed release commit and its manifest version when creating the
+Use the reviewed landing commit and its manifest version when creating the
 annotated tag. Confirm the commit is on `main` before pushing it.
 
 ```sh
 git fetch origin main
-release_pr=123 # Substitute the number of the merged release PR.
+release_pr=500 # Substitute the number of the merged release PR.
 release_commit=$(gh pr view "$release_pr" --json mergeCommit --jq .mergeCommit.oid)
 release_tag=v0.1.0-beta1
 git merge-base --is-ancestor "$release_commit" origin/main &&
@@ -79,17 +154,60 @@ git merge-base --is-ancestor "$release_commit" origin/main &&
   git push origin "$release_tag"
 ```
 
-The workflow builds a candidate, checks the commit and tag, and surveys
-crates.io. If publication is needed, approve the environment deployment. The
-job reproduces the candidate archives before exchanging its identity for a
-short-lived token. After publication, it downloads each archive and checks its
-SHA-256 digest, builds a core consumer at the declared minimum Rust version,
-and builds and runs the verified CLI archive on the release toolchain. The
-GitHub release comes last and includes the crate archives and a `SHA256SUMS`
-file.
+`release.yml` then runs these jobs in order:
 
-If a run fails, rerun it at the same tag. The workflow can resume after a
-partial upload and skip crates whose published bytes match the candidate. A
-yanked version or a digest mismatch requires a new version. Review the
-[release ADR](adrs/adr-0012-trusted-workspace-publishing.md) for the upload
-boundary and recovery guarantees.
+1. `package` records the candidate for the tag and retains it.
+2. `require-main` proves the tag resolves to `GITHUB_SHA`, the commit is an
+   ancestor of `origin/main`, and releases are enabled.
+3. `publish-crates-io` downloads the candidate, repackages and proves byte
+   identity on its own runner, writes the expected digests, installs lading,
+   and only then exchanges its GitHub identity for a short-lived token in the
+   protected `crates-io` environment. It publishes in the configured order.
+4. `verify-crates-io` downloads all four published archives and compares
+   their SHA-256 digests, builds representative README and users'-guide
+   examples against the registry crates, installs the exact CLI beta, replays
+   the documented text-cluster commands, and retains `consumer-evidence.txt`.
+   It holds no credential.
+5. `github-release` creates the release last, attaches the four archives and
+   `SHA256SUMS`, and marks a hyphenated version as a prerelease.
+
+A packaging pass does not replace the required checks. The publish job skips
+lading's compilation-heavy pre-flight because the commit reached `main` through
+them, and it reproduces the candidate before the token exists.
+
+## Resume a partial publication
+
+Rerun the same tag. The survey accepts a published version only when its bytes
+match the candidate; an absent crate resumes publication. Lading's
+`--expect-digests` skips a version whose archive matches and stops on one that
+differs. A yanked version, a digest mismatch, an unexpected inventory, or a
+commit that is not the tagged one refuses the run and requires a new version. A
+completed release reports `skip` and asks for no credential.
+
+## Post-publication checks
+
+The release is announced only after all of these succeed:
+
+- `release_workspace_cli.py verify` reports a matching digest for every
+  archive;
+- `consumer-smoke.sh` reports every selected example ran, both providers and
+  core resolved exactly once from crates.io, the CLI installed at the exact
+  version, and every documented text run matched its published output;
+- the `consumer-evidence` artefact is attached to the workflow run;
+- the GitHub release lists the four `.crate` files and `SHA256SUMS`, marked as
+  a prerelease.
+
+Keep the publication run, the rehearsal run on the release commit, and the
+consumer-evidence artefact link on the release issue. A green rehearsal
+qualifies the machinery; the published-consumer evidence is what completes
+roadmap 8.2.1. This repository's release tooling lands before the first tag, so
+that evidence is necessarily recorded after the maintainer publishes.
+
+## Negative coverage
+
+The workflow contracts include the failure cases that would otherwise be found
+by a broken release: a tag that names another version, a tag that names another
+commit, a commit that is not on `main`, a missing or extra archive, an
+allowlist that drifts from the workspace, a packaged dependency on a private
+crate or another version, a published digest mismatch, and a partial
+publication that resumes at the next crate.

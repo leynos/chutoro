@@ -336,7 +336,7 @@ def _validate_dependency_order(
         if dependency.name not in publishable:
             continue
         if dependency.version is None:
-            if dependency.kind == "dev":
+            if dependency.kind == "dev-dependencies":
                 continue  # Cargo omits a path-only development dependency.
             message = f"{member.name} requires {dependency.name} without a version"
             raise InventoryError(message)

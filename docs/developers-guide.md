@@ -1198,12 +1198,15 @@ the exact workspace version alongside its `path`. Path dev-dependencies on
 dev-dependencies when packaging, which keeps the unpublished helper crate out
 of the published manifests.
 
-Check that every published crate packages and builds from its packaged sources
-before tagging a release:
-
-```sh
-cargo publish --workspace --dry-run
-```
+Packaging, publication, registry verification, and the announcement are owned
+by the release workflows; do not tag or publish from a development checkout. The
+[release guide](releasing-crates.md) gives the operator procedure.
+`make package-crates` builds all four archives together, and
+`make publish-check` rehearses them with the pinned lading tool.
+`release_workspace_cli.py record` then checks the allowlist against the
+workspace, the dependency order, and every packaged manifest before retaining
+the candidate. `make test-release-scripts` and `make test-workflow-contracts`
+cover the modules and the workflow boundaries.
 
 ## User-facing documentation examples
 

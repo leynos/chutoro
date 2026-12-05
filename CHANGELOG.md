@@ -27,6 +27,9 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
   for the HNSW, MST, and hierarchy subsystem errors ([#427], [#434])
 - Publish `chutoro-core`, both data-source crates, and `chutoro-cli` to
   crates.io ([#410])
+- Rehearse, publish, verify, and announce the four crates through a reusable
+  release workflow that checks the packaged candidate and exercises the
+  documented consumer from crates.io ([#489], [#500])
 - Document the library in a users' guide and a migration guide whose examples
   are all compiled or checked by the test suite ([#411])
 
@@ -50,3 +53,5 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#431]: https://github.com/leynos/chutoro/pull/431
 [#434]: https://github.com/leynos/chutoro/pull/434
 [#473]: https://github.com/leynos/chutoro/pull/473
+[#489]: https://github.com/leynos/chutoro/pull/489
+[#500]: https://github.com/leynos/chutoro/issues/500
