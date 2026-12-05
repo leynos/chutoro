@@ -159,7 +159,8 @@ def job(workflow_name: str, job_name: str) -> dict[str, typ.Any]:
     Raises
     ------
     AssertionError
-        If the workflow has no such job, or the job is not a mapping.
+        If the workflow document or its jobs value is not a mapping, if
+        the workflow has no such job, or if the job is not a mapping.
     OSError
         If the workflow cannot be read.
     UnicodeDecodeError

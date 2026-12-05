@@ -99,7 +99,7 @@ def is_build_step(step: dict[str, typ.Any]) -> bool:
     Returns
     -------
     bool
-        True when the step compiles Rust.
+        True when the step's text names a Rust compilation command.
 
     Examples
     --------
@@ -145,7 +145,7 @@ def is_sccache_cache_step(step: dict[str, typ.Any]) -> bool:
     Returns
     -------
     bool
-        True when the step caches the compiler-cache directory.
+        True when the step's text names the compiler-cache directory.
 
     Examples
     --------
@@ -294,6 +294,9 @@ def wrapper_jobs() -> tuple[JobEntry, ...]:
         If a workflow is not UTF-8 text.
     yaml.YAMLError
         If a workflow is not YAML.
+    AttributeError
+        If a job definition is not a mapping, so its ``env`` cannot be
+        read.
     AssertionError
         If a workflow document or its jobs value is not a mapping.
 
@@ -353,6 +356,9 @@ def wrapper_job_ids() -> list[str]:
         If a workflow is not UTF-8 text.
     yaml.YAMLError
         If a workflow is not YAML.
+    AttributeError
+        If a job definition is not a mapping, so its ``env`` cannot be
+        read.
     AssertionError
         If a workflow document or its jobs value is not a mapping.
 
