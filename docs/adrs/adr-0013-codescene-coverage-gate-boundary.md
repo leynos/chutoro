@@ -150,11 +150,12 @@ may publish coverage" in the
 - **Metric drift.** Changes to coverage instrumentation or the baseline can
   move the ratchet independently of CodeScene's reported coverage.
 - **A missing baseline looks like a pass.** The action restores the baseline
-  from a cache and treats a missing or invalid baseline as 0%. A run whose
-  restore missed therefore passes at any coverage and cannot detect a
-  regression. The ratchet output prints the baseline, and the action emits a
-  `ratchet-cache.restore=<state>` metric; a 0% baseline or a miss is not a
-  clean comparison.
+  from a cache and treats a missing or invalid baseline as 0%. A run with no
+  restored baseline therefore passes at any coverage and cannot detect a
+  regression. The `ratchet-cache.restore=<state>` metric alone cannot
+  distinguish a successful prefix restore (`cache-hit=false`) from no restore;
+  use the cache restore log or matched key together with the printed
+  `Baseline coverage` value, and treat a 0% baseline as no comparison.
 - **Hosted state is invisible to CI.** A future hosted change cannot be caught
   by a pull request because the credential is deliberately unreachable there.
   The owner procedure is the only check on that state.
