@@ -1,0 +1,239 @@
+#!/usr/bin/env bash
+#
+# Sample peak memory use and minimum free disk while a CI job runs.
+#
+# Right-sizing a runner needs two numbers the job does not otherwise report:
+# how much memory it actually used at its peak, and how close it came to
+# filling the volume. Both belong to the shape, not to the workload: Cargo
+# scales parallelism with the processor count, so a peak measured on one shape
+# does not transfer to another. Sample on the shape you intend to use.
+#
+# Usage:
+#   ci-resource-sampler.sh start    # begin sampling in the background
+#   ci-resource-sampler.sh report   # stop, print the peaks, write the summary
+#
+# The sampler wakes every SAMPLER_INTERVAL_SECONDS (default 15) and shells out,
+# which is negligible for a compile job and unacceptable for one whose output
+# is a timing. Do not run it on a benchmark job.
+#
+# `report` runs with `if: always()`, because a job killed by its shape is
+# exactly the job whose peak decides the next move. It writes to the log and
+# to GITHUB_STEP_SUMMARY, and it does not fail the step: a missing measurement
+# is a gap in the evidence, not a defect in the code under test.
+#
+# Test seams: SAMPLER_MEMINFO points the memory reading at another file and
+# SAMPLER_DF names the df command, so a contract test can drive known readings
+# through the real sampler. SAMPLER_STATE_ROOT and GITHUB_JOB isolate one
+# job's state and process from every other job's.
+
+set -euo pipefail
+
+STATE_ROOT="${SAMPLER_STATE_ROOT:-${RUNNER_TEMP:-/tmp}/ci-resource-sampler}"
+JOB_STATE_DIR="${STATE_ROOT}/${GITHUB_JOB:-local}"
+PEAK_FILE="${JOB_STATE_DIR}/peak-memory-kib"
+FREE_FILE="${JOB_STATE_DIR}/min-free-kib"
+PID_FILE="${JOB_STATE_DIR}/sampler.pid"
+LOG_FILE="${JOB_STATE_DIR}/sampler.log"
+MEMINFO="${SAMPLER_MEMINFO:-/proc/meminfo}"
+DF_COMMAND="${SAMPLER_DF:-df}"
+INTERVAL="${SAMPLER_INTERVAL_SECONDS:-15}"
+STOP_TIMEOUT="${SAMPLER_STOP_TIMEOUT_SECONDS:-15}"
+
+# A value no real volume can exceed, so the first sample always wins the
+# minimum.
+FREE_DISK_SEED_KIB="$((1 << 60))"
+
+# Memory in use is total minus available, not total minus free: page cache is
+# reclaimable, and counting it as used would report every job as near its
+# limit.
+used_memory_kib() {
+  awk '
+    /^MemTotal:/ { total = $2 }
+    /^MemAvailable:/ { available = $2 }
+    END {
+      if (total == "" || available == "") exit 1
+      print total - available
+    }
+  ' "${MEMINFO}"
+}
+
+total_memory_kib() {
+  awk '/^MemTotal:/ { print $2; found = 1 } END { if (!found) exit 1 }' \
+    "${MEMINFO}"
+}
+
+free_disk_kib() {
+  "${DF_COMMAND}" -Pk . | awk 'NR == 2 { print $4 }'
+}
+
+# Write through a temporary file and rename, so a reader sees either the old
+# value or the new one and never a truncated file. This is not sufficient on
+# its own, because the update is a read-modify-write, but it removes the
+# empty-file window that `set -u` would turn into a failed report.
+write_atomic() {
+  local path="$1" value="$2"
+  printf '%s\n' "${value}" > "${path}.tmp"
+  mv -f "${path}.tmp" "${path}"
+}
+
+read_number() {
+  local path="$1" fallback="$2" value
+  value="$(cat "${path}" 2>/dev/null || true)"
+  if [[ "${value}" =~ ^[0-9]+$ ]]; then
+    printf '%s\n' "${value}"
+  else
+    printf '%s\n' "${fallback}"
+  fi
+}
+
+sample_once() {
+  local used free previous
+  used="$(used_memory_kib 2>/dev/null || true)"
+  free="$(free_disk_kib 2>/dev/null || true)"
+  if [[ ! "${used}" =~ ^[0-9]+$ || ! "${free}" =~ ^[0-9]+$ ]]; then
+    return 1
+  fi
+  previous="$(read_number "${PEAK_FILE}" 0)"
+  if ((used > previous)); then
+    write_atomic "${PEAK_FILE}" "${used}"
+  fi
+  previous="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
+  if ((free < previous)); then
+    write_atomic "${FREE_FILE}" "${free}"
+  fi
+}
+
+# Reached through the loop's signal trap. Killing the sleep directly keeps a
+# stop from waiting out the rest of the interval.
+stop_sampling_loop() {
+  if [[ -n "${sleep_pid:-}" ]]; then
+    kill "${sleep_pid}" 2>/dev/null || true
+  fi
+  exit 0
+}
+
+sampling_loop() {
+  local sleep_pid=""
+  # A step shell can deliver SIGHUP as it exits; the sampler must outlive the
+  # step that started it. SIGTERM is the deliberate stop and is handled below.
+  trap '' HUP
+  trap 'stop_sampling_loop' INT TERM
+  while :; do
+    sample_once || true
+    sleep "${INTERVAL}" &
+    sleep_pid=$!
+    wait "${sleep_pid}" 2>/dev/null || true
+    sleep_pid=""
+  done
+}
+
+start_sampler() {
+  local pid
+  # A second start in one job must not leave two samplers racing the same
+  # state files.
+  stop_sampler
+  mkdir -p "${JOB_STATE_DIR}"
+  printf '0\n' > "${PEAK_FILE}"
+  printf '%s\n' "${FREE_DISK_SEED_KIB}" > "${FREE_FILE}"
+  # Take the first reading in the foreground. A job that finishes inside one
+  # interval then still reports a real figure rather than the seed values.
+  sample_once || true
+  : > "${LOG_FILE}"
+  # Redirect both streams so the step exits: a background process holding the
+  # step's stdout pipe open makes the runner wait for it.
+  sampling_loop </dev/null >>"${LOG_FILE}" 2>&1 &
+  pid=$!
+  # Without a pid file nothing can stop the loop, so a failed write must stop
+  # it here rather than leave it sampling an unreadable state directory.
+  if ! printf '%s\n' "${pid}" > "${PID_FILE}"; then
+    kill "${pid}" 2>/dev/null || true
+    return 1
+  fi
+  printf 'resource sampler: started, interval %ss, state %s\n' \
+    "${INTERVAL}" "${JOB_STATE_DIR}"
+}
+
+# Stop the background loop and wait for it to go. Killing it and reading
+# immediately races the loop's own read-modify-write: the report can catch a
+# state file mid-rewrite, read an empty value, and then fail on arithmetic
+# under `set -u`. Waiting is the only way to be sure no writer remains.
+stop_sampler() {
+  local pid waited
+  [[ -f "${PID_FILE}" ]] || return 0
+  pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
+  [[ -n "${pid}" ]] || return 0
+  kill "${pid}" 2>/dev/null || true
+  # `wait` applies only to a child of this shell, which the loop is when
+  # `report` runs in the same process as `start`. It is not when they are
+  # separate steps, so poll for the process to disappear as well.
+  wait "${pid}" 2>/dev/null || true
+  waited=0
+  while kill -0 "${pid}" 2>/dev/null; do
+    sleep 1
+    waited=$((waited + 1))
+    if ((waited >= STOP_TIMEOUT)); then
+      printf 'resource sampler: sampler %s did not exit; killing\n' \
+        "${pid}" >&2
+      kill -9 "${pid}" 2>/dev/null || true
+      break
+    fi
+  done
+  rm -f "${PID_FILE}"
+}
+
+report_sampler() {
+  local peak_kib free_kib total_kib peak_mib free_mib total_mib memory_value
+  stop_sampler
+  if [[ ! -f "${PEAK_FILE}" || ! -f "${FREE_FILE}" ]]; then
+    printf 'resource sampler: no samples recorded\n'
+    return 0
+  fi
+  # Take one final sample, so a job that finishes inside a single interval
+  # still reports a real figure rather than the seed values. No writer remains
+  # by this point, so this cannot race.
+  sample_once || printf 'resource sampler: the final sample failed\n' >&2
+  peak_kib="$(read_number "${PEAK_FILE}" 0)"
+  free_kib="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
+  if ((peak_kib == 0 && free_kib == FREE_DISK_SEED_KIB)); then
+    printf 'resource sampler: no samples recorded\n'
+    return 0
+  fi
+  peak_mib="$((peak_kib / 1024))"
+  free_mib="$((free_kib / 1024))"
+  total_kib="$(total_memory_kib 2>/dev/null || true)"
+  if [[ "${total_kib}" =~ ^[0-9]+$ ]] && ((total_kib > 0)); then
+    total_mib="$((total_kib / 1024))"
+    memory_value="$(printf '%s MiB of %s MiB (%s%%)' \
+      "${peak_mib}" "${total_mib}" "$((peak_kib * 100 / total_kib))")"
+  else
+    memory_value="$(printf '%s MiB (total unavailable)' "${peak_mib}")"
+  fi
+  printf 'resource sampler: peak memory used %s\n' "${memory_value}"
+  printf 'resource sampler: minimum free disk %s MiB\n' "${free_mib}"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    {
+      printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
+      printf '| Measure | Value |\n| --- | --- |\n'
+      printf '| Peak memory used | %s |\n' "${memory_value}"
+      printf '| Minimum free disk | %s MiB |\n' "${free_mib}"
+    } >>"${GITHUB_STEP_SUMMARY}" ||
+      printf 'resource sampler: could not write the job summary\n' >&2
+  fi
+}
+
+# Neither action may fail the job. A full disk, an unwritable RUNNER_TEMP or a
+# kernel without MemAvailable leaves a gap in the evidence; it does not mean
+# the code under test is broken. The warning stays in the log for the reader
+# who has to explain the missing row in the summary.
+case "${1:-}" in
+  start)
+    start_sampler || printf 'resource sampler: start failed\n' >&2
+    ;;
+  report)
+    report_sampler || printf 'resource sampler: report failed\n' >&2
+    ;;
+  *)
+    printf 'usage: %s {start|report}\n' "${0##*/}" >&2
+    exit 2
+    ;;
+esac
