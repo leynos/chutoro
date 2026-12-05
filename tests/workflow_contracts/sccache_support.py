@@ -99,7 +99,8 @@ def is_build_step(step: dict[str, typ.Any]) -> bool:
     Returns
     -------
     bool
-        True when the step's text names a Rust compilation command.
+        True when the step's ``run`` text names a Rust compilation
+        command, or its ``uses`` text names a recognized build action.
 
     Examples
     --------
@@ -145,7 +146,8 @@ def is_sccache_cache_step(step: dict[str, typ.Any]) -> bool:
     Returns
     -------
     bool
-        True when the step's text names the compiler-cache directory.
+        True when the step uses an ``actions/cache*`` action and
+        declares :data:`EXPECTED_CACHE_DIR` among its paths.
 
     Examples
     --------
