@@ -17,6 +17,9 @@ use crate::hnsw::{CpuHnsw, error::HnswError};
 /// The resource field shared by invariant poison-recovery warnings.
 const RESOURCE: &str = "hnsw.invariants.graph";
 
+/// The target every poison-recovery warning is emitted on.
+const TARGET: &str = "chutoro::poison_recovery";
+
 /// Poisons the index's graph write lock by panicking while it is held.
 fn poison_graph(index: &CpuHnsw) {
     let poisoned = catch_unwind(AssertUnwindSafe(|| {
@@ -40,6 +43,7 @@ fn recovery_warnings(layer: &RecordingLayer) -> usize {
         .iter()
         .filter(|event| {
             event.level == Level::WARN
+                && event.target == TARGET
                 && event
                     .fields
                     .get("resource")

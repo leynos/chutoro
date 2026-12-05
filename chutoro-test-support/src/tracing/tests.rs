@@ -19,6 +19,9 @@ use super::*;
 /// The fixed message carried by every poison-recovery warning.
 const MESSAGE: &str = "recovered from a poisoned lock";
 
+/// The target every poison-recovery warning is emitted on.
+const TARGET: &str = "chutoro::poison_recovery";
+
 /// Poisons a mutex by panicking while its guard is alive.
 fn poison_lock<T>(mutex: &Mutex<T>) {
     let poisoned = catch_unwind(AssertUnwindSafe(|| {
@@ -33,6 +36,7 @@ fn poison_lock<T>(mutex: &Mutex<T>) {
 fn has_recovery_warning(events: &[EventRecord], resource: &str) -> bool {
     events.iter().any(|event| {
         event.level == Level::WARN
+            && event.target == TARGET
             && event
                 .fields
                 .get("resource")

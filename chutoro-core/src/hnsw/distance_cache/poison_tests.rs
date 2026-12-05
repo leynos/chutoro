@@ -20,6 +20,9 @@ use crate::datasource::MetricDescriptor;
 /// The resource field shared by every poison-recovery warning.
 const RESOURCE: &str = "distance_cache.lru_shard";
 
+/// The target every poison-recovery warning is emitted on.
+const TARGET: &str = "chutoro::poison_recovery";
+
 /// Poisons the single shard's usage lock by panicking while it is held.
 fn poison_first_shard(cache: &DistanceCache) {
     let shard = cache
@@ -54,6 +57,7 @@ fn recovery_warnings(layer: &RecordingLayer) -> usize {
         .iter()
         .filter(|event| {
             event.level == Level::WARN
+                && event.target == TARGET
                 && event
                     .fields
                     .get("resource")

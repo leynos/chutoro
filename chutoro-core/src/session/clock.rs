@@ -140,6 +140,7 @@ mod tests {
         assert!(
             events.iter().any(|event| {
                 event.level == Level::WARN
+                    && event.target == "chutoro::poison_recovery"
                     && event
                         .fields
                         .get("resource")
