@@ -125,8 +125,17 @@ former serial loop. Results keep source-index order regardless of completion
 order, and when several searches fail the reported error belongs to the lowest
 source index at any thread count. Unlike the serial loop, every point is still
 searched after an earlier point fails, so a failing run can perform more work
-before it reports the error. The incremental session path remains serial
-because its searches interleave with session-state writes.
+before it reports the error.
+
+The session core-distance methods use the same caller-pool model.
+`recompute_core_distances` searches dirty new points and then the existing
+points their arrival disturbs. It writes no core distances unless every search
+succeeds, so a failure leaves all of those cells dirty for a retry; the error
+is the lowest failing new point, or the lowest failing existing point when the
+new-point stage succeeds. `recompute_core_distances_full` searches every
+inserted point, applies the successful prefix before the lowest failing index,
+and then reports that error. A failing session pass therefore still searches
+all of its targets, just as the batch stage does.
 
 When the `metrics` feature is enabled, one-shot runs emit bounded batch
 metrics. The `chutoro.batch.runs_total` counter has the labels `backend`,
@@ -289,7 +298,12 @@ point, the fallback core-distance rule can still increase; monotonic
 non-increase only applies after saturation. Call
 `recompute_core_distances_full()` when the session must re-establish parity
 with a from-scratch batch core-distance pass; it searches every inserted point
-and is more expensive than the incremental path.
+and is more expensive than the incremental path. Both methods search on the
+calling thread's Rayon pool. A failed incremental pass writes nothing and
+leaves its dirty cells for a retry; a failed full pass applies the successful
+prefix before the lowest failing index. The
+[running the clustering pipeline](#running-the-clustering-pipeline) section
+states the thread-count and error-identity contract.
 
 Use `append(&[...])` to insert source indices that already exist in the backing
 `DataSource`. The session does not copy or extend source storage; the caller
