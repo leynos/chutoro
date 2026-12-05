@@ -2739,7 +2739,7 @@ metric cannot differ from its default. `max_bytes` accepts the same
 human-readable suffixes in files and environment variables as the flag.
 
 Discovery merges every existing TOML candidate in this order:
-`$HOME/.chutoro.toml`, the XDG `chutoro/config.toml` candidates, and
+`$HOME/.chutoro.toml`, the first existing XDG `chutoro/config.toml`, and
 `./.chutoro.toml`; later candidates override earlier ones. A missing candidate
 is absence, while an unreadable or malformed existing file is a configuration
 failure reported on `stderr` with exit status 1. Environment values use the

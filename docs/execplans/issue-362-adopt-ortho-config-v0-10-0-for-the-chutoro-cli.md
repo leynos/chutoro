@@ -134,7 +134,10 @@ plain values; it never learns about OrthoConfig.
 - [x] 2026-12-05: Ran the seven commit gates sequentially. `make check-fmt`,
   `make lint`, `make test`, `make markdownlint`, `make nixie`,
   `make test-workflow-contracts`, and `make deny` all pass.
-- [ ] Clear CodeRabbit findings.
+- [x] 2026-12-05: Cleared the local CodeRabbit review's four documentation
+  findings: XDG discovery wording in the design and developers' guides, the
+  default `$HOME/.config` location, the migration guide's redaction-example
+  label, and the imported guide's test-provenance sentence.
 - [ ] Push, open a draft PR, and shepherd it to a merge.
 
 ## Surprises & discoveries
@@ -206,6 +209,12 @@ plain values; it never learns about OrthoConfig.
   test now asserts both active exceptions and checks each exception's rationale
   comment above its header. The policy remains an exact list rather than a
   minimum.
+- 2026-12-05: The local CodeRabbit review found four documentation-accuracy
+  issues and no code issues. The design and developers' guides now say only the
+  first existing XDG `chutoro/config.toml` is read; the users' guide names the
+  `$HOME/.config` fallback; the imported migration guide labels the linked
+  example as field redaction; and the imported users' guide attributes its
+  tested examples to the pinned upstream suite rather than to Chutoro tests.
 
 ## Context and orientation
 

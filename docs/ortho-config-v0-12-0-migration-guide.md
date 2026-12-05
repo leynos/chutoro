@@ -306,8 +306,8 @@ Rust code that builds metadata directly has these source changes:
 The
 [cargo-orthohelp API guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/cargo-orthohelp-api-guide.md)
 shows how to build agent context and run the structured-output rule. The
-[profile metadata example](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md#keep-profile-values-out-of-generated-documentation)
-shows how to attach a public list of profile names.
+[profile field-redaction example](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md#keep-profile-values-out-of-generated-documentation)
+shows how to withhold a field's values from generated documentation.
 
 ## Update roff helper calls
 

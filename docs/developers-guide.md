@@ -1360,9 +1360,9 @@ seeds its lowest layer from `Default`. `max_bytes` uses the `ByteSize` newtype
 so the CLI parser, TOML values, and environment strings share one
 human-readable grammar.
 
-File discovery is OrthoConfig's subcommand stack: `$HOME/.chutoro.toml`, the XDG
-`chutoro/config.toml` candidates, and `./.chutoro.toml`, merged in that order
-with later files winning. Environment values use
+File discovery is OrthoConfig's subcommand stack: `$HOME/.chutoro.toml`, the
+first existing XDG `chutoro/config.toml`, and `./.chutoro.toml`, merged in that
+order with later files winning. Environment values use
 `CHUTORO_CMDS_<COMMAND>_<FIELD>`; `CHUTORO_LOG_FORMAT` and `RUST_LOG` are
 outside that prefix and keep their logging meanings.
 

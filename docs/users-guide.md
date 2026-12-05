@@ -163,8 +163,9 @@ The CLI merges every TOML candidate it finds, in this order:
 
 1. `$HOME/.chutoro.toml`;
 2. the first existing `chutoro/config.toml` across the XDG bases:
-   `$XDG_CONFIG_HOME`, then each `$XDG_CONFIG_DIRS` entry, then `/etc/xdg` as
-   the fallback; and
+   `$XDG_CONFIG_HOME` (defaulting to `$HOME/.config` when unset or not
+   absolute), then each `$XDG_CONFIG_DIRS` entry, then `/etc/xdg` as the
+   fallback; and
 3. `./.chutoro.toml` in the directory the command runs from.
 
 Later files override earlier ones, so a project file can refine a user or

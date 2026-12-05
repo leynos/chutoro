@@ -13,8 +13,9 @@ to see one setting travel from Rust to a file, an environment variable, and a
 flag. If the application already uses OrthoConfig, start with the
 [v0.12.0 migration guide](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/v0-12-0-migration-guide.md).
 
-The test suite reads the examples from this guide so that changes to the
-published code, data and command output are checked against the implementation.
+The upstream ortho-config test suite reads the examples from this guide at the
+pinned revision, so changes to the published code, data, and command output are
+checked against the implementation.
 
 ## Find the right section
 
