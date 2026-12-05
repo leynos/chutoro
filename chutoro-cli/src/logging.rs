@@ -102,9 +102,11 @@ pub fn init_logging() -> Result<(), LoggingError> {
 /// Initialization state is tracked by the [`INITIALIZED`] cell, so a poisoned
 /// guard cannot corrupt it. The warning is emitted before the guard is
 /// re-acquired. It repeats on each recovery rather than being reported once:
-/// initialisation is a cold path, and the poison flag is process-global and
+/// initialization is a cold path, and the poison flag is process-global and
 /// never cleared, so a once-only report could be consumed by another caller
-/// before the operator-visible attempt runs.
+/// before the operator-visible attempt runs. A recovery that happens before
+/// the global subscriber exists has no observer; a later attempt reports
+/// again because the poison flag persists.
 fn lock_init_guard() -> MutexGuard<'static, ()> {
     let mutex = INIT_GUARD.get_or_init(|| Mutex::new(()));
     match mutex.lock() {

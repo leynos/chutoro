@@ -3673,7 +3673,9 @@ The exceptions are explicit rather than accidental:
 - **Poison recovery.** The graph and insertion mutexes report
   `HnswError::LockPoisoned`. The LRU usage mutex recovers with
   `PoisonError::into_inner` because each mutation it performs is atomic under
-  the guard, so a panic cannot leave the usage list half-updated.
+  the guard, so a panic cannot leave the usage list half-updated. Every
+  recovery of this kind reports through the warning described in
+  [poison-recovery observability](#poison-recovery-observability).
 - **Search re-entry.** `search` holds the graph read guard across `DataSource`
   callbacks. From a callback, a source must not call `insert` (which needs the
   write guard) or `search` again (which needs a read guard) on the same index.
@@ -3681,6 +3683,85 @@ The exceptions are explicit rather than accidental:
   never get the guard, while the outer search waits for the callback.
 - **LRU then DashMap.** That is the only permitted order. The reverse order is
   what would let a lookup and an eviction deadlock.
+
+### Poison-recovery observability
+
+Every recovery from a poisoned lock emits a `WARN` event on the
+`chutoro::poison_recovery` target. The message is fixed —
+`recovered from a poisoned lock` — and the `resource` field names the lock, so
+consumers can filter on either without parsing free text. No protected value,
+key, or source name is included.
+
+| Site                               | `resource`                            |
+| ---------------------------------- | ------------------------------------- |
+| `DistanceCache` LRU shard          | `distance_cache.lru_shard`            |
+| `HnswInvariantChecker` graph read  | `hnsw.invariants.graph`               |
+| `FixedMonotonicClock` seeded queue | `session.monotonic_clock`             |
+| `init_logging` guard               | `cli.logging.init_guard`              |
+| `RecordingLayer` span store        | `test_support.recording_layer.spans`  |
+| `RecordingLayer` event store       | `test_support.recording_layer.events` |
+
+The poison flag is never cleared. Each long-lived owner therefore reports a
+given lock once: a second report would repeat on every lookup after one panic.
+`init_logging` is the exception; the guard is process-global and initialization
+is a cold path, so every recovery attempt reports, and the attempt that runs
+after the subscriber is installed is the observable one.
+
+A warning is emitted outside the recovered guard. The lock table above forbids
+callbacks while a cache lock is held, and a tracing subscriber is a callback.
+`RecordingLayer` needs one more step: `tracing` suppresses events dispatched
+while a subscriber is already handling one, so a recovery inside `on_close` or
+`on_event` marks the report pending and the `spans` or `events` accessor emits
+it. Do not add a direct `warn!` to those callbacks; it would either disappear
+or recurse if the suppression changed.
+
+The invariant checker is deliberately different from ordinary graph access. A
+poisoned graph read means an earlier writer panicked, but the checker only
+reads, so it recovers and validates the graph it finds. `CpuHnsw::read_graph`,
+`write_graph`, and every search path still report `HnswError::LockPoisoned`;
+only the diagnostic pass reads through the poison. A consequence is that a
+poisoned graph can produce invariants that describe the state left by the
+panicking writer, which is why the warning names the resource rather than
+silently succeeding.
+
+The regression tests deliberately poison each lock and assert recovery. Their
+names carry `poison_recovery`, which is also the substring `make dev-test`
+excludes: the Cranelift development backend cannot unwind a deliberate panic,
+so the stable merge gate is the route that runs them. Keep new poison
+regressions inside that name family, and keep tests that merely observe the
+warnings outside it.
+
+### Bulk HNSW constructor telemetry
+
+`CpuHnsw::build`, `CpuHnsw::build_with_edges`, and `CpuHnsw::with_capacity` run
+through one synchronous wrapper. It records an INFO span named
+`hnsw.constructor` with three fields:
+
+- `operation`: `build`, `build_with_edges`, or `with_capacity`;
+- `outcome`: `ok` or `error`;
+- `duration_seconds`: wall time as an `f64` number of seconds.
+
+The same fields are carried by the INFO completion event
+`HNSW constructor completed` and, when the `metrics` feature is enabled, by one
+sample on `chutoro.hnsw.constructor.duration_seconds`. That histogram is
+labelled by `operation` and `outcome`; both are low-cardinality, fixed values.
+
+Outcome and duration are recorded after the constructor closure returns, so an
+early error — an empty source or zero capacity — is measured and labelled
+`error`. No per-node span and no source, parameter, or distance debug output is
+captured.
+
+`build` and `build_with_edges` reach `with_capacity` through their shared
+`build_initial` setup, so one successful build records a nested `with_capacity`
+span and histogram sample as well as its own. The nesting is visible in the
+span's context; the `operation` label is what lets a consumer select one level
+instead of summing both. `with_capacity` also records its own span when called
+directly.
+
+The span and event are INFO-level. The CLI's default filter is `warn`, so a
+normal run stays quiet; `RUST_LOG=info` opts in. The tests are named
+`constructor_telemetry` and are selected by the stable and Cranelift routes
+alike because they never induce a panic.
 
 ### How the scheduling contract is checked
 

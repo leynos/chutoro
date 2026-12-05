@@ -211,6 +211,17 @@ directive falls back to the `warn` default rather than failing the run. Set
 `CHUTORO_LOG_FORMAT=json` to receive the same diagnostics as structured JSON
 records.
 
+A bulk HNSW build emits one INFO span named `hnsw.constructor` per public
+constructor, carrying `operation`, `outcome`, and `duration_seconds`. `build`
+and `build_with_edges` nest a `with_capacity` span because they allocate
+through that constructor. The spans are opt-in at `info`; the default `warn`
+filter hides them.
+
+A panic that poisons an internal lock is recovered rather than fatal. Each
+recovery emits a `WARN` event on the `chutoro::poison_recovery` target with a
+fixed `resource` field naming the lock. No cached value, distance, or source
+data is included.
+
 ### Choosing a text metric
 
 `--metric` accepts `levenshtein` and defaults to it, because it is the only
@@ -777,6 +788,13 @@ batch size for each non-empty batch, including a batch that fails during
 scoring, and `chutoro.hnsw.trim.duration_seconds` records one wall-time sample
 per non-empty batch, including failed batches, on the thread holding the
 insertion mutex. Neither carries labels, so their cardinality is fixed.
+
+The bulk HNSW constructors emit one histogram,
+`chutoro.hnsw.constructor.duration_seconds`, labelled by `operation` (`build`,
+`build_with_edges`, or `with_capacity`) and `outcome` (`ok` or `error`). Its
+unit is seconds. A successful `build` or `build_with_edges` also records a
+nested `with_capacity` sample because it allocates the index through that
+constructor; select one `operation` rather than summing both.
 
 Choose an `ExecutionStrategy` that matches the compiled features. Allowing
 `Auto` keeps behaviour stable across builds while seamlessly adopting GPU
