@@ -212,6 +212,11 @@ def all_jobs() -> tuple[JobEntry, ...]:
     )
 
 
+def _job_ids(entries: tuple[JobEntry, ...]) -> list[str]:
+    """Return ``"<workflow>:<job>"`` identifiers for the supplied entries."""
+    return [f"{workflow}:{name}" for workflow, name, _ in entries]
+
+
 def all_job_ids() -> list[str]:
     """Return stable identifiers for the whole-estate parametrization.
 
@@ -222,17 +227,17 @@ def all_job_ids() -> list[str]:
     Returns
     -------
     list[str]
-        One identifier per job in every workflow.
+        One identifier for every job in every workflow.
 
     Examples
     --------
     >>> identifiers = all_job_ids()
     >>> len(identifiers) == len(all_jobs())
     True
-    >>> all(":" in identifier for identifier in identifiers)
+    >>> sum(":" in identifier for identifier in identifiers) == len(identifiers)
     True
     """
-    return [f"{workflow}:{name}" for workflow, name, _ in all_jobs()]
+    return _job_ids(all_jobs())
 
 
 @functools.cache
@@ -295,17 +300,16 @@ def wrapper_job_ids() -> list[str]:
     Returns
     -------
     list[str]
-        One identifier per job that names a compiler wrapper.
+        One identifier for each job whose ``env`` names
+        ``RUSTC_WRAPPER``.
 
     Examples
     --------
-    >>> identifiers = wrapper_job_ids()
-    >>> len(identifiers) == len(wrapper_jobs())
-    True
-    >>> all(":" in identifier for identifier in identifiers)
+    >>> expected = {f"{workflow}:{name}" for workflow, name in WRAPPER_REQUIRED}
+    >>> expected <= set(wrapper_job_ids())
     True
     """
-    return [f"{workflow}:{name}" for workflow, name, _ in wrapper_jobs()]
+    return _job_ids(wrapper_jobs())
 
 
 def step_index(
