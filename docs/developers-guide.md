@@ -1801,16 +1801,19 @@ which is also why an example that cannot be made to pass belongs in prose
 rather than in a docstring.
 
 Reading the workflow files happens at one boundary,
-`workflow_support.all_workflow_documents`, and the derivations above it take
-their documents as a parameter. That is what lets a case this repository does
-not have be described at all: a job running the coverage action twice, a
-workflow directory that is absent, a file that is not YAML. It also gives the
-failures one type. A missing directory, a file that cannot be read, bytes that
-do not decode and text that is not YAML all arrive as `WorkflowReadError`,
-naming the path, because a contract cannot say anything about a workflow it
-never saw, and `Path.glob` yields nothing for a missing directory rather than
-complaining about it: without the guard, every assertion passed having read no
-workflow at all.
+`workflow_reading.all_workflow_documents` (re-exported as
+`workflow_support.all_workflow_documents`), and the derivations above it take
+their documents as a parameter. The reading functions resolve
+`workflow_reading.WORKFLOW_DIR`; redirect a reading by reassigning that
+attribute, not the re-export in `workflow_support`. That is what lets a case
+this repository does not have be described at all: a job running the coverage
+action twice, a workflow directory that is absent, a file that is not YAML. It
+also gives the failures one type. A missing directory, a file that cannot be
+read, bytes that do not decode and text that is not YAML all arrive as
+`WorkflowReadError`, naming the path, because a contract cannot say anything
+about a workflow it never saw, and `Path.glob` yields nothing for a missing
+directory rather than complaining about it: without the guard, every assertion
+passed having read no workflow at all.
 
 ### Fixture lockfiles
 
@@ -2645,9 +2648,10 @@ Keep the path-aware readers and channel validation within
 and workflow contract readers share duplicate-key rejection through
 `StrictYamlLoader` in `tests/workflow_contracts/strict_yaml.py`. The Dependabot
 contract uses that loader directly in `dependabot_config_test.py`. Workflow
-text is parsed by `parse_workflow_text`: `workflow_support.py` uses it when
-reading workflow documents. Keep shared workflow document reads behind
-`workflow_support.py`, and do not use this loader as an application YAML API.
+text is parsed by `parse_workflow_text`: `workflow_reading.py` uses it when
+reading workflow documents, and `workflow_support.py` re-exports those reads.
+Keep shared workflow document reads behind `workflow_reading.py`, and do not
+use this loader as an application YAML API.
 
 ### Arrow and Parquet family updates
 
