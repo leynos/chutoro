@@ -12,7 +12,7 @@ owner-managed reporting rather than a merge gate.
 
 ## Context and problem statement
 
-On 2026-12-05, the `build-test` job for PR #282 failed at the "Check coverage
+On 2026-09-23, the `build-test` job for PR #282 failed at the "Check coverage
 against CodeScene gates" step. The step reported that the project configuration
 returned by the coverage service lacked a `gates` section; it did not report a
 coverage-threshold violation. The pull request changed Dependabot configuration
@@ -37,10 +37,10 @@ gates configuration.
 CodeScene configures coverage gates in its user interface at two levels: an
 organization-wide default and a per-project override. The repository has no
 configuration-as-code file for coverage gates. The checked-in
-`.codescene/custom-quality-gates.json` configures Code Health gates only, and
-the public CodeScene REST API exposes no write endpoint for coverage-gate
-settings. Restoring the hosted document therefore belongs to the CodeScene
-project owner, operating in the CodeScene UI.
+`.codescene/code-health-rules.json` configures Code Health rule overrides, not
+coverage gates, and the public CodeScene REST API exposes no write endpoint for
+coverage-gate settings. Restoring the hosted document therefore belongs to the
+CodeScene project owner, operating in the CodeScene UI.
 
 The repository had already removed the failing step. CV-005, adopted in #274,
 deleted the `cs-coverage check` step from `ci.yml`, the pull-request workflow,

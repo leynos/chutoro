@@ -3096,10 +3096,10 @@ step that uses the merge base argues for it.
 ### Restoring the hosted coverage gates
 
 The CodeScene coverage gates are configured in the CodeScene UI, not in this
-repository. `.codescene/custom-quality-gates.json` configures Code Health gates
-only, and the public REST API exposes no write endpoint for coverage-gate
-settings. A project that inherits the organization defaults returns a
-zero-length project-config document:
+repository. `.codescene/code-health-rules.json` configures Code Health rule
+overrides, not coverage gates, and the public REST API exposes no write
+endpoint for coverage-gate settings. Project 71838 returns a zero-length
+project-config document:
 
 ```sh
 curl -fsS -H "Authorization: Bearer ${CS_ACCESS_TOKEN}" \
@@ -3113,15 +3113,30 @@ HTTP call succeeded, but the received project-config isn't valid. Lacks the
 gates configuration.
 ```
 
-An owner restores the gates by opening the project's **Configuration > Coverage
-Gates** page, choosing a project-specific override, enabling at least New and
-Changed Code, setting its threshold, and saving. Saving a project-specific
-override materializes the `gates` array that the CLI requires. Choosing the
-organization defaults can leave the project's own document empty, which is the
-state that produced the fault, so the owner should rerun the diagnostic request
-and confirm that the response includes a `gates` array. A `gates` array whose
-entries are all `enabled: false` satisfies the CLI's shape check but enables no
-gate, so it cannot produce a threshold verdict.
+Recover the approved gate policy and thresholds from the project owner or an
+authoritative prior configuration; do not invent a threshold when the policy is
+unavailable, and record the gap for the owner instead. An owner restores the
+gates by opening the project's **Configuration > Coverage Gates** page,
+choosing a project-specific override, enabling at least New and Changed Code,
+setting the recovered threshold, and saving. Saving a project-specific override
+materializes the `gates` array that the CLI requires. Selecting the
+organization defaults may leave the project's own document empty; because
+project 71838 currently returns an empty document, the owner should rerun the
+diagnostic request after saving and confirm that the response includes a
+`gates` array.
+
+After saving, run a supported coverage check in an authorized environment with
+the recovered thresholds and a coverage report:
+
+```sh
+CS_PROJECT_URL=https://api.codescene.io/v2/projects/71838 \
+  cs-coverage check --coverage-files /path/to/lcov.info
+```
+
+Both commands read `CS_ACCESS_TOKEN` from the environment. Record the actual
+pass or threshold-failure verdict. A `gates` array whose entries are all
+`enabled: false` satisfies the CLI's shape check but enables no gate, so it
+cannot produce a verdict; a `gates` array alone does not establish one either.
 
 The repair affects CodeScene's own reporting and any hosted coverage check. It
 does not restore a required check in this repository: the live ruleset requires
