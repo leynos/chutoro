@@ -412,9 +412,24 @@ No different resolution was needed.
 
 ## Outcomes & retrospective
 
-Pending implementation.
+The CLI resolves `[cmds.run]`, `[cmds.parquet]`, and `[cmds.text]` TOML
+settings and `CHUTORO_CMDS_*` environment variables through OrthoConfig
+v0.12.0, with defaults below files, files below the environment, and the
+environment below explicit command-line arguments. The published clap parser,
+help, summary, diagnostics, streams, and exit statuses are unchanged without
+configuration. The functional candidate passed 109 focused CLI tests, the full
+local gate set, and 1,932 workspace nextest cases; the post-rebase
+documentation gates and hosted CodeScene also pass.
+
+The main lessons were that `anyhow`'s plain `Display` hides the configuration
+cause, that strict workspace lints need tightly scoped exclusions for ambient
+test fixtures, and that rebasing onto current `main` required renumbering the
+CLI configuration ADR from 0013 to 0014. Remaining work is the CodeRabbit
+review, the assessment conversations, and the merge.
 
 ## Revision note
 
 - 2026-12-05: Initial draft, including the design decisions taken before
   implementation and the verification strategy.
+- 2026-12-06: Recorded the rebase onto `a9efe097`, the ADR-0014 renumber, the
+  CodeScene refactor, and the CodeRabbit pre-merge documentation fixes.
