@@ -1386,18 +1386,18 @@ evidence and a rationale comment beside the setting.
 ### `dylint.toml` exclusions
 
 Per-lint configuration lives in the root `dylint.toml`. `no_std_fs_operations`
-carries two exclusion lists, and both are boundary-specific rather than
-crate-wide opt-outs:
+carries two exclusion lists:
 
-- `excluded_paths` names modules: the CLI's ambient input boundary, the
-  CLI's file-backed test fixtures, the dense provider's parquet-path adapter,
-  benchmark report writers, Linux `/proc` sampling, and MNIST cache staging.
-- `excluded_crates` names the separately compiled CI gate binaries and their
-  integration test crates, which read workflow-provided ambient runner paths by
-  design.
+- `excluded_paths` names individual boundary modules: the CLI's ambient
+  input boundary, the CLI's file-backed test fixtures, the dense provider's
+  parquet-path adapter, benchmark report writers, Linux `/proc` sampling, and
+  MNIST cache staging.
+- `excluded_crates` excludes the separately compiled CI gate binaries and
+  their integration test crates outright, because they read workflow-provided
+  ambient runner paths by design.
 
 Every exclusion is annotated with a rationale comment explaining why the
-boundary is ambient. Keep the rest of each workspace crate under
+boundary is ambient. Keep every other workspace crate under
 `no_std_fs_operations` enforcement, and prefer a capability-preserving route
 before adding an exception: when `cap-std` lacks an operation, borrow the
 descriptor it already owns (`AsFd`) rather than recovering an ambient
