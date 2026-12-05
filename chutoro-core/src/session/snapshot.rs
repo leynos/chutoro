@@ -67,7 +67,7 @@ impl ClusteringSnapshot {
     ///
     /// # Examples
     ///
-    /// ```rust,no_run
+    /// ```rust
     /// # use std::sync::Arc;
     /// # use chutoro_core::{
     /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
@@ -113,7 +113,7 @@ impl ClusteringSnapshot {
     ///
     /// # Examples
     ///
-    /// ```rust,no_run
+    /// ```rust
     /// # use std::sync::Arc;
     /// # use chutoro_core::{
     /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
@@ -154,7 +154,7 @@ impl ClusteringSnapshot {
     ///
     /// # Examples
     ///
-    /// ```rust,no_run
+    /// ```rust
     /// # use std::sync::Arc;
     /// # use chutoro_core::{
     /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,

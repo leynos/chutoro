@@ -364,7 +364,8 @@ let handle = std::thread::spawn(move || {
     let snapshot = worker.snapshot();
     (snapshot.version(), snapshot.label_slice().len())
 });
-// The writer needs no lock and never waits for the worker.
+// The writer never waits for refresh computation or for the worker's own
+// code. Publishing may briefly wait for an in-progress snapshot clone.
 session.append(&[4, 5])?;
 session.refresh()?;
 let observed = handle.join().expect("the worker must finish");

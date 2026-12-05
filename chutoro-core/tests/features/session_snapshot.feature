@@ -68,7 +68,7 @@ Feature: Reading clustering session snapshots
     And I refresh the session
     And I append source indices "2"
     And the source starts failing
-    And I refresh the session
+    And I attempt a refresh
     Then the refresh is rejected
     And the reader sees version 1 with 2 labels
 
