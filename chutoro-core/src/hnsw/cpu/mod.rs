@@ -16,7 +16,7 @@ use std::{
     num::NonZeroUsize,
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     },
 };
 
@@ -66,6 +66,12 @@ pub struct CpuHnsw {
     next_sequence: AtomicU64,
     /// Number of nodes currently committed to the graph.
     len: AtomicUsize,
+    /// Whether a diagnostic invariant pass has reported a poisoned graph lock.
+    ///
+    /// Invariant checks recover from a poisoned graph rather than returning
+    /// [`HnswError::LockPoisoned`]; the flag keeps that recovery to one
+    /// warning per index because the poison flag is never cleared.
+    pub(super) graph_poison_reported: AtomicBool,
 }
 
 impl CpuHnsw {
@@ -334,6 +340,9 @@ impl CpuHnsw {
 
 #[cfg(test)]
 mod collector_tests;
+
+#[cfg(test)]
+mod construction_tests;
 
 #[cfg(test)]
 mod trim_tests;

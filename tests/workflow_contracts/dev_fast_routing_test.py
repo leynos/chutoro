@@ -49,13 +49,14 @@ __all__ = ["POISONED_LOCK_TEST"]
 
 
 def test_development_test_excludes_only_the_poisoned_lock_regression() -> None:
-    """The Cranelift route gives up the one case its backend cannot run.
+    """The Cranelift route gives up the cases its backend cannot run.
 
     Cranelift aborts on a panic it cannot unwind
-    (`fatal runtime error: failed to initiate panic, error 5`), and the
-    regression in `hnsw::cpu::test_helpers::tests` poisons a lock by panicking
-    under `catch_unwind`. Excluding it keeps `dev-test` usable. The exclusion
-    is written once, through `POISONED_LOCK_TEST`, so a renamed test is a
+    (`fatal runtime error: failed to initiate panic, error 5`), and every
+    poison-recovery regression poisons a lock by panicking under
+    `catch_unwind`. Excluding the exact graph-helper path and the
+    `poison_recovery` name family keeps `dev-test` usable. The exact path is
+    written once, through `POISONED_LOCK_TEST`, so a renamed test is a
     one-line Makefile edit and the stable gate can keep running it.
     """
     output = _make_output("dev-test", overrides=("DEV_FAST_HOST_OS=Linux",))
@@ -95,7 +96,8 @@ def test_a_wider_exclusion_in_the_recipe_is_rejected(
     makefile = _mutated_makefile(
         tmp_path,
         "DEV_TEST_FILTER = not kind(bench) & not "
-        "(package(chutoro-core) & test(=$(POISONED_LOCK_TEST)))",
+        "((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | "
+        "test(poison_recovery))",
         f"DEV_TEST_FILTER = {expression}",
     )
     output = _make_output(
@@ -259,7 +261,8 @@ def test_test_flag_assertion_rejects_a_missing_development_exclusion(
     makefile = _mutated_makefile(
         tmp_path,
         "DEV_TEST_FILTER = not kind(bench) & not "
-        "(package(chutoro-core) & test(=$(POISONED_LOCK_TEST)))",
+        "((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | "
+        "test(poison_recovery))",
         "DEV_TEST_FILTER = not kind(bench)",
     )
     output = _make_output(
@@ -270,6 +273,31 @@ def test_test_flag_assertion_rejects_a_missing_development_exclusion(
         "the mutation must actually drop the exclusion, or the test proves nothing"
     )
     with pytest.raises(AssertionError, match="must exclude the poisoned-lock"):
+        assert_development_exclusion(expression)
+
+
+def test_marker_clause_cannot_be_dropped_from_the_recipe(tmp_path: Path) -> None:
+    """Dropping the substring clause would run the newer regressions.
+
+    The exact case is still excluded, so only the marker clause is missing;
+    the recipe's own output must be rejected rather than a hand-built string.
+    """
+    makefile = _mutated_makefile(
+        tmp_path,
+        "DEV_TEST_FILTER = not kind(bench) & not "
+        "((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | "
+        "test(poison_recovery))",
+        "DEV_TEST_FILTER = not kind(bench) & not "
+        "(package(chutoro-core) & test(=$(POISONED_LOCK_TEST)))",
+    )
+    output = _make_output(
+        "dev-test", makefile=makefile, overrides=("DEV_FAST_HOST_OS=Linux",)
+    )
+    expression = _nextest_filter_expression(output)
+    assert "poison_recovery" not in expression, (
+        "the mutation must actually drop the marker clause, or the test proves nothing"
+    )
+    with pytest.raises(AssertionError, match="exclude the poison-recovery family"):
         assert_development_exclusion(expression)
 
 
@@ -324,9 +352,11 @@ def test_exclusion_assertion_rejects_an_unclosed_filter_group(
     makefile = _mutated_makefile(
         tmp_path,
         "DEV_TEST_FILTER = not kind(bench) & not "
-        "(package(chutoro-core) & test(=$(POISONED_LOCK_TEST)))",
+        "((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | "
+        "test(poison_recovery))",
         "DEV_TEST_FILTER = not kind(bench) & not "
-        "(package(chutoro-core) & test(=$(POISONED_LOCK_TEST))",
+        "((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | "
+        "test(poison_recovery)",
     )
     output = _make_output(
         "dev-test", makefile=makefile, overrides=("DEV_FAST_HOST_OS=Linux",)
@@ -349,9 +379,11 @@ def test_exclusion_assertion_rejects_an_inverted_filter_group(
     makefile = _mutated_makefile(
         tmp_path,
         "DEV_TEST_FILTER = not kind(bench) & not "
-        "(package(chutoro-core) & test(=$(POISONED_LOCK_TEST)))",
+        "((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | "
+        "test(poison_recovery))",
         "DEV_TEST_FILTER = not kind(bench) & not "
-        "(package(chutoro-core) & not test(=$(POISONED_LOCK_TEST)))",
+        "((package(chutoro-core) & not test(=$(POISONED_LOCK_TEST))) | "
+        "test(poison_recovery))",
     )
     output = _make_output(
         "dev-test", makefile=makefile, overrides=("DEV_FAST_HOST_OS=Linux",)

@@ -19,7 +19,8 @@ use crate::hnsw::{CpuHnsw, graph::Graph, params::HnswParams};
 
 use self::{
     bidirectional::check_bidirectional, degree_bounds::check_degree_bounds,
-    layer_consistency::check_layer_consistency, reachability::check_reachability,
+    helpers::read_graph_for_diagnostics, layer_consistency::check_layer_consistency,
+    reachability::check_reachability,
 };
 
 #[cfg(kani)]
@@ -324,13 +325,9 @@ impl<'index> HnswInvariantChecker<'index> {
         &self,
         f: impl FnOnce(GraphContext<'_>) -> Result<R, HnswInvariantViolation>,
     ) -> Result<R, HnswInvariantViolation> {
-        // Recover from a poisoned lock: invariant checks only read the
-        // graph, so a poisoned writer cannot corrupt this validation pass.
-        let guard = self
-            .index
-            .graph
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Invariant checks only read the graph, so they recover from a
+        // poisoned writer rather than reporting it.
+        let guard = read_graph_for_diagnostics(self.index);
         let ctx = GraphContext {
             graph: &guard,
             params: &self.index.params,

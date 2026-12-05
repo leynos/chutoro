@@ -5,9 +5,37 @@
 //! the `kani` configuration, additional predicates are exposed for use in
 //! formal verification harnesses.
 
-use crate::hnsw::{graph::Graph, node::Node};
+use std::sync::{RwLockReadGuard, atomic::Ordering};
+
+use crate::hnsw::{CpuHnsw, graph::Graph, node::Node};
 
 use super::{HnswInvariantViolation, LayerConsistencyDetail};
+
+/// Acquire the graph read lock for a diagnostic invariant pass.
+///
+/// Invariant checks only read the graph, so a poisoned writer cannot corrupt
+/// this pass and the checker recovers instead of returning
+/// `HnswError::LockPoisoned`. The warning is emitted outside the guard and
+/// once per index, because the poison flag survives recovery.
+pub(super) fn read_graph_for_diagnostics(index: &CpuHnsw) -> RwLockReadGuard<'_, Graph> {
+    match index.graph.read() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            drop(poisoned.into_inner());
+            if !index.graph_poison_reported.swap(true, Ordering::Relaxed) {
+                tracing::warn!(
+                    target: "chutoro::poison_recovery",
+                    resource = "hnsw.invariants.graph",
+                    "recovered from a poisoned lock"
+                );
+            }
+            index
+                .graph
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+    }
+}
 
 /// Visit every directed edge and propagate the first visitor violation.
 pub(super) fn for_each_edge(

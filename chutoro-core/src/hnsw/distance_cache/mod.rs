@@ -8,8 +8,11 @@ use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     num::NonZeroUsize,
-    sync::Mutex,
-    time::{Duration, Instant},
+    sync::{
+        Mutex, MutexGuard,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
 };
 
 use dashmap::DashMap;
@@ -18,83 +21,10 @@ use tracing::instrument;
 
 use crate::{datasource::MetricDescriptor, hnsw::error::HnswError};
 
+mod config;
 mod metric_hooks;
 
-/// Configuration parameters for the distance cache used by [`crate::CpuHnsw`].
-///
-/// # Examples
-/// ```
-/// use chutoro_core::DistanceCacheConfig;
-/// use std::num::NonZeroUsize;
-///
-/// let config = DistanceCacheConfig::new(NonZeroUsize::new(1024).unwrap())
-///     .with_ttl(None);
-/// assert_eq!(config.max_entries().get(), 1024);
-/// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DistanceCacheConfig {
-    /// Maximum number of distances retained across all shards.
-    max_entries: NonZeroUsize,
-    /// Optional age after which a cache entry expires.
-    ttl: Option<Duration>,
-}
-
-impl DistanceCacheConfig {
-    /// Default maximum number of cached distances retained before eviction.
-    pub const DEFAULT_MAX_ENTRIES: usize = 1_048_576;
-
-    /// Builds a configuration with the provided maximum capacity.
-    #[must_use]
-    pub const fn new(max_entries: NonZeroUsize) -> Self {
-        Self {
-            max_entries,
-            ttl: None,
-        }
-    }
-
-    /// Sets an optional time-to-live applied to cached entries.
-    #[must_use]
-    pub const fn with_ttl(mut self, ttl: Option<Duration>) -> Self {
-        self.ttl = ttl;
-        self
-    }
-
-    /// Updates the maximum number of cached entries retained before eviction.
-    ///
-    /// # Examples
-    /// ```rust
-    /// use chutoro_core::DistanceCacheConfig;
-    /// use std::num::NonZeroUsize;
-    ///
-    /// let config = DistanceCacheConfig::default()
-    ///     .with_max_entries(NonZeroUsize::new(2).unwrap());
-    /// assert_eq!(config.max_entries().get(), 2);
-    /// ```
-    #[must_use]
-    pub const fn with_max_entries(mut self, max: NonZeroUsize) -> Self {
-        self.max_entries = max;
-        self
-    }
-
-    /// Returns the maximum number of cached distances retained before eviction.
-    #[must_use]
-    pub const fn max_entries(&self) -> NonZeroUsize {
-        self.max_entries
-    }
-
-    /// Returns the configured time-to-live, if any.
-    #[must_use]
-    pub const fn ttl(&self) -> Option<Duration> {
-        self.ttl
-    }
-}
-
-impl Default for DistanceCacheConfig {
-    fn default() -> Self {
-        let max_entries = NonZeroUsize::new(Self::DEFAULT_MAX_ENTRIES).unwrap_or(NonZeroUsize::MIN);
-        Self::new(max_entries)
-    }
-}
+pub use self::config::DistanceCacheConfig;
 
 /// Canonical cache key for an unordered pair of nodes and a metric.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -180,6 +110,11 @@ pub(crate) struct DistanceCache {
     shards: Vec<LruShard>,
     /// Capacity and expiry policy applied to this cache.
     config: DistanceCacheConfig,
+    /// Whether a poisoned LRU shard has already emitted its recovery warning.
+    ///
+    /// The poison flag is never cleared, so a per-cache report avoids warning
+    /// again on every lookup once a panic has poisoned one shard.
+    poison_reported: AtomicBool,
 }
 
 impl DistanceCache {
@@ -210,6 +145,7 @@ impl DistanceCache {
             entries: DashMap::with_capacity(cap_usize),
             shards,
             config,
+            poison_reported: AtomicBool::new(false),
         }
     }
 
@@ -303,10 +239,16 @@ impl DistanceCache {
     }
 
     /// Mark a cache key as recently used and evict an LRU key when needed.
+    ///
+    /// `LruCache::push` returns the previous pair when the key is already
+    /// present as well as a genuinely evicted pair. Only the latter names a
+    /// different key; treating the update as an eviction removed every hit
+    /// from the value map.
     fn touch(&self, key: &DistanceKey) {
         self.update_usage(key, |_, usage, usage_key| {
             usage
                 .push(usage_key.clone(), ())
+                .filter(|(replaced, ())| replaced != usage_key)
                 .map(|(evicted, ())| evicted)
         });
     }
@@ -324,15 +266,41 @@ impl DistanceCache {
         let Some(shard) = self.shard_for_key(key) else {
             return;
         };
-        // Recover from a poisoned lock: the LRU usage list stays coherent
-        // because each mutation below is applied atomically under the guard.
-        let mut usage = shard
-            .usage
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut usage = self.lock_usage_shard(shard);
         if let Some(evicted) = operation(self, &mut usage, key) {
             self.entries.remove(&evicted);
             metric_hooks::record_eviction();
+        }
+    }
+
+    /// Acquire one shard's usage lock, recovering from poisoning.
+    ///
+    /// The LRU usage list stays coherent because each mutation is applied
+    /// atomically under the guard, so recovery cannot expose a torn list. The
+    /// warning is emitted before the guard is re-acquired: the lock and
+    /// scheduling contract forbids callbacks while this lock is held, and a
+    /// tracing subscriber is a callback. One report per cache is enough
+    /// because the poison flag survives recovery.
+    fn lock_usage_shard<'a>(
+        &self,
+        shard: &'a LruShard,
+    ) -> MutexGuard<'a, LruCache<DistanceKey, ()>> {
+        match shard.usage.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                drop(poisoned.into_inner());
+                if !self.poison_reported.swap(true, Ordering::Relaxed) {
+                    tracing::warn!(
+                        target: "chutoro::poison_recovery",
+                        resource = "distance_cache.lru_shard",
+                        "recovered from a poisoned lock"
+                    );
+                }
+                shard
+                    .usage
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            }
         }
     }
 
@@ -398,3 +366,6 @@ fn lru_shard_capacities(total_capacity: usize) -> Vec<NonZeroUsize> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod poison_tests;

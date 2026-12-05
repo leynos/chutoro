@@ -6,7 +6,7 @@
 use mockable::{DefaultEnv, Env};
 use std::{
     env,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, MutexGuard, OnceLock},
 };
 use thiserror::Error;
 use tracing::subscriber::SetGlobalDefaultError;
@@ -72,12 +72,7 @@ pub enum LoggingError {
 /// failures (for example, when another global logger is already registered)
 /// are reported to `stderr` but do not cause this function to return an error.
 pub fn init_logging() -> Result<(), LoggingError> {
-    // Recover from a poisoned lock: initialization state is tracked by the
-    // `INITIALIZED` cell, so a poisoned guard cannot corrupt it.
-    let guard = INIT_GUARD
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let guard = lock_init_guard();
 
     if INITIALIZED.get().is_some() {
         return Ok(());
@@ -100,6 +95,34 @@ pub fn init_logging() -> Result<(), LoggingError> {
     }
 
     Ok(())
+}
+
+/// Acquire the logging-initialization guard, recovering from poisoning.
+///
+/// Initialization state is tracked by the [`INITIALIZED`] cell, so a poisoned
+/// guard cannot corrupt it. The warning is emitted before the guard is
+/// re-acquired. It repeats on each recovery rather than being reported once:
+/// initialization is a cold path, and the poison flag is process-global and
+/// never cleared, so a once-only report could be consumed by another caller
+/// before the operator-visible attempt runs. A recovery that happens before
+/// the global subscriber exists has no observer; a later attempt reports
+/// again because the poison flag persists.
+fn lock_init_guard() -> MutexGuard<'static, ()> {
+    let mutex = INIT_GUARD.get_or_init(|| Mutex::new(()));
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => {
+            drop(poisoned.into_inner());
+            tracing::warn!(
+                target: "chutoro::poison_recovery",
+                resource = "cli.logging.init_guard",
+                "recovered from a poisoned lock"
+            );
+            mutex
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        }
+    }
 }
 
 /// Record that logging initialization has completed.
@@ -329,5 +352,48 @@ mod tests {
         let error = install_subscriber_with_env(&env)
             .expect_err("installing over an existing dispatcher must fail");
         assert!(matches!(error, LoggingError::InstallFailed { .. }));
+    }
+
+    #[test]
+    fn init_logging_poison_recovery_still_initializes() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+
+        use chutoro_test_support::tracing::{RecordingLayer, pin_callsite_interest};
+        use tracing::Level;
+
+        let mutex = INIT_GUARD.get_or_init(|| Mutex::new(()));
+        let poisoned = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = mutex.lock().expect("fresh init guard must be available");
+            panic!("poison the logging init guard for this test");
+        }));
+        assert!(poisoned.is_err(), "the poisoning panic must unwind");
+        assert!(
+            mutex.is_poisoned(),
+            "the fixture must actually poison the init guard"
+        );
+
+        let _pin = pin_callsite_interest();
+        let layer = RecordingLayer::default();
+        let subscriber = tracing_subscriber::registry().with(layer.clone());
+        tracing::subscriber::with_default(subscriber, || {
+            init_logging().expect("poison recovery must still initialize logging");
+        });
+
+        let events = layer.events();
+        assert!(
+            events.iter().any(|event| {
+                event.level == Level::WARN
+                    && event.target == "chutoro::poison_recovery"
+                    && event
+                        .fields
+                        .get("resource")
+                        .is_some_and(|value| value == "cli.logging.init_guard")
+                    && event
+                        .fields
+                        .get("message")
+                        .is_some_and(|value| value == "recovered from a poisoned lock")
+            }),
+            "the init-guard recovery must be observable; events: {events:?}"
+        );
     }
 }
