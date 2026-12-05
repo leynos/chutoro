@@ -246,6 +246,16 @@ def _wait_until_gone(pid: int, *, timeout: float = 5) -> bool:
     return not _is_alive(pid)
 
 
+def _wait_for_value(path: Path, expected: str, *, timeout: float = 10) -> bool:
+    """Wait for a state file to hold ``expected``, reporting whether it did."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if path.is_file() and path.read_text(encoding="utf-8").strip() == expected:
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def test_peaks_and_percentage_match_controlled_readings(tmp_path: Path) -> None:
     """The summary reports the worst reading and its share of total memory.
 
@@ -273,6 +283,48 @@ def test_peaks_and_percentage_match_controlled_readings(tmp_path: Path) -> None:
     assert "### Resource sampler (contract-job)" in summary
     assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
     assert "| Minimum free disk | 117 MiB |" in summary
+
+
+def test_the_background_loop_records_intermediate_extrema(tmp_path: Path) -> None:
+    """A loop that never samples cannot pass this test.
+
+    Every other runtime test uses a long interval, so the foreground readings
+    make them pass whether or not the background loop ever wakes. Here the
+    loop is given a short interval, driven past the starting readings, and
+    then the starting readings are restored before the report. Only the loop
+    can have recorded the extrema the report must retain.
+    """
+    environment = _prepare(
+        tmp_path, total_kib=1_000_000, used_kib=100_000, free_kib=150_000
+    )
+    environment["SAMPLER_INTERVAL_SECONDS"] = "0.1"
+    started = _run("start", environment)
+    assert started.returncode == 0, started.stderr
+    state = tmp_path / "state" / "contract-job"
+    try:
+        _write_meminfo(
+            tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000
+        )
+        _write_disk_reading(tmp_path / "df-readings", free_kib=90_000)
+        assert _wait_for_value(state / "peak-memory-kib", "400000"), (
+            "the background loop never recorded the higher memory reading"
+        )
+        assert _wait_for_value(state / "min-free-kib", "90000"), (
+            "the background loop never recorded the lower free-disk reading"
+        )
+        _write_meminfo(
+            tmp_path / "meminfo", total_kib=1_000_000, available_kib=900_000
+        )
+        _write_disk_reading(tmp_path / "df-readings", free_kib=150_000)
+
+        reported = _run("report", environment)
+        assert reported.returncode == 0, reported.stderr
+    finally:
+        _run("report", environment)
+
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| Peak memory used | 390 MiB of 976 MiB (40%) |" in summary
+    assert "| Minimum free disk | 87 MiB |" in summary
 
 
 def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:

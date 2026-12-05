@@ -69,10 +69,13 @@ free_disk_kib() {
 # Write through a temporary file and rename, so a reader sees either the old
 # value or the new one and never a truncated file. This is not sufficient on
 # its own, because the update is a read-modify-write, but it removes the
-# empty-file window that `set -u` would turn into a failed report.
+# empty-file window that `set -u` would turn into a failed report. The OR-list
+# callers suppress `errexit` inside this function, so a failed write has to
+# return before the rename: a full disk would otherwise move the empty file
+# the failed write left behind over the valid measurement.
 write_atomic() {
   local path="$1" value="$2"
-  printf '%s\n' "${value}" > "${path}.tmp"
+  printf '%s\n' "${value}" > "${path}.tmp" || return 1
   mv -f "${path}.tmp" "${path}"
 }
 
