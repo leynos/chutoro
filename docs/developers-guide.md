@@ -1208,6 +1208,13 @@ workspace, the dependency order, and every packaged manifest before retaining
 the candidate. `make test-release-scripts` and `make test-workflow-contracts`
 cover the modules and the workflow boundaries.
 
+The release driver runs on Python 3.14 through `uv`. `make install-lading`
+syncs the locked project under `tools/lading`; `make test-release-scripts` runs
+the module tests and doctests with `uv run --no-project --python 3.14`; and
+each release workflow installs uv through the pinned setup action before
+invoking either. A host without that interpreter cannot run the release driver,
+so provision it with `uv` rather than a distribution package.
+
 ## User-facing documentation examples
 
 Every fenced example in `README.md`, `docs/users-guide.md`, and
