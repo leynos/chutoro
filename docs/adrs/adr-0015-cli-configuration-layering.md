@@ -106,11 +106,11 @@ Adopt Option A with the following contract.
 - The format is TOML. OrthoConfig's default features are enabled; JSON5 and
   YAML stay disabled until a requirement exists.
 - The candidate locations on Unix-like systems are, in merge order:
-  `$HOME/.chutoro.toml`; the first existing `config.toml` under each XDG
-  configuration base (`$XDG_CONFIG_HOME/chutoro/config.toml`, each entry of
-  `$XDG_CONFIG_DIRS/chutoro/config.toml`, and `/etc/xdg/chutoro/config.toml`);
-  and `./.chutoro.toml` in the working directory. Every existing candidate is
-  merged, with later locations overriding earlier ones.
+  `$HOME/.chutoro.toml`; the first existing `chutoro/config.toml` across the
+  XDG configuration bases (`$XDG_CONFIG_HOME`, then each entry of
+  `$XDG_CONFIG_DIRS`, then `/etc/xdg` as the fallback); and `./.chutoro.toml`
+  in the working directory. Every existing candidate is merged, with later
+  locations overriding earlier ones.
 - On Windows, the equivalent home, application-data, and project candidates
   apply.
 - There is no `--config-path` flag. Adding one would change the help surface,
@@ -134,7 +134,7 @@ Adopt Option A with the following contract.
 Values resolve lowest to highest as built-in defaults, configuration files in
 their merge order, environment variables, and explicit command-line arguments.
 A command-line value equal to the built-in default still outranks a configured
-value; Omitting the flag leaves the lower layers in charge.
+value; omitting the flag leaves the lower layers in charge.
 
 ### Deliberate exclusions
 

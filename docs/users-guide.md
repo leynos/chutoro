@@ -126,6 +126,78 @@ exit with status 2; either way the cause is reported on standard error.
 Diagnostics stay quiet by default; set `RUST_LOG=info` to see a trace of each
 stage, and `CHUTORO_LOG_FORMAT=json` for machine-readable logs.
 
+### Layered configuration
+
+The CLI reads run settings from a TOML configuration file and from
+`CHUTORO_CMDS_*` environment variables. An invocation with no such file and no
+such variable behaves exactly as before: the flags, defaults, summary,
+diagnostics, streams, and exit statuses are unchanged.
+
+Configuration is split by subcommand. Shared run settings live under
+`[cmds.run]`, and the optional data-source name lives under the selected
+source's table:
+
+```toml
+[cmds.run]
+min_cluster_size = 8
+max_bytes = "2G"
+
+[cmds.text]
+name = "words"
+
+[cmds.parquet]
+name = "feature-vectors"
+```
+
+`max_bytes` accepts the same suffixes as the flag: `K`, `M`, `G`, `T`, and their
+`KB`/`KiB`, `MB`/`MiB`, `GB`/`GiB`, and `TB`/`TiB` forms, in any case. A plain
+integer is a byte count.
+
+The positional input path, `--column`, and `--metric` remain command-line
+options because they identify the data being clustered. The text metric has
+only one supported value, so configuring it would not change the run.
+
+#### Configuration file discovery
+
+The CLI merges every TOML candidate it finds, in this order:
+
+1. `$HOME/.chutoro.toml`;
+2. the first existing `chutoro/config.toml` across the XDG bases:
+   `$XDG_CONFIG_HOME`, then each `$XDG_CONFIG_DIRS` entry, then `/etc/xdg` as
+   the fallback; and
+3. `./.chutoro.toml` in the directory the command runs from.
+
+Later files override earlier ones, so a project file can refine a user or
+system default. A missing candidate is not an error. An existing but unreadable
+or malformed file is a configuration error.
+
+#### Environment variables
+
+The equivalent environment variables are:
+
+- `CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`
+- `CHUTORO_CMDS_RUN_MAX_BYTES`
+- `CHUTORO_CMDS_TEXT_NAME`
+- `CHUTORO_CMDS_PARQUET_NAME`
+
+`CHUTORO_LOG_FORMAT` and `RUST_LOG` keep their existing meanings and are not
+part of the configuration layer.
+
+#### Precedence and errors
+
+Values resolve from lowest to highest as built-in defaults, configuration files
+in discovery order, environment variables, and explicit command-line arguments.
+An explicit flag still wins when it restates the built-in default:
+
+```sh
+# The file says 8, but this run uses 5.
+chutoro-cli run --min-cluster-size 5 text words.txt
+```
+
+A malformed file or invalid environment value exits with status 1, writes an
+actionable diagnostic to `stderr`, and writes no summary to `stdout`. A
+command-line parse failure keeps clap's exit status and streams.
+
 ### Cluster from Rust
 
 Add `chutoro-core` to `Cargo.toml`:

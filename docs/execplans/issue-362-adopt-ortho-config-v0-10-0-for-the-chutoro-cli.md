@@ -120,14 +120,21 @@ plain values; it never learns about OrthoConfig.
 - [x] 2026-12-05: Imported the v0.12.0 guides from the resolved immutable
   commit and recorded their digests.
 - [x] 2026-12-05: Captured the baseline at `b73b35b6` with rustc 1.99.1 and
-  cargo-nextest 0.9.133.
-- [ ] Record the configuration design in the design document, ADR, and roadmap.
-- [ ] Add the dependency and MSRV declaration; compile the derived types.
-- [ ] Implement precedence resolution with injected sources.
-- [ ] Extend unit tests and add binary-level child-process tests.
-- [ ] Update the users' and developers' guides and the documentation index.
-- [ ] Run formatting, lint, tests, documentation, spelling, and supply-chain
-  gates; clear CodeRabbit findings.
+  cargo-nextest 0.9.133; 61 focused CLI tests passed.
+- [x] 2026-12-05: Recorded the configuration design in design section 10.5.2,
+  ADR-0013, roadmap 0.3.5, and the documentation index.
+- [x] 2026-12-05: Added `ortho_config = "0.12.0"`, `serde`, and
+  `rust-version = "1.89.0"` to `chutoro-cli`; the derived types compile.
+- [x] 2026-12-05: Implemented precedence resolution with injected sources and
+  the process-backed binary wrapper.
+- [x] 2026-12-05: Added exhaustive unit tests and binary-level child-process
+  tests; 109 focused CLI tests pass.
+- [x] 2026-12-05: Updated the users' and developers' guides and the
+  documentation index.
+- [x] 2026-12-05: Ran the seven commit gates sequentially. `make check-fmt`,
+  `make lint`, `make test`, `make markdownlint`, `make nixie`,
+  `make test-workflow-contracts`, and `make deny` all pass.
+- [ ] Clear CodeRabbit findings.
 - [ ] Push, open a draft PR, and shepherd it to a merge.
 
 ## Surprises & discoveries
@@ -144,6 +151,23 @@ plain values; it never learns about OrthoConfig.
 - 2026-12-05: The `CHUTORO_` prefix is safe beside `CHUTORO_LOG_FORMAT` because
   subcommands read only `CHUTORO_CMDS_*`; the logging variable is never a
   configuration key.
+- 2026-12-05: `anyhow::Error`'s plain `Display` prints only the outermost
+  context, so a configuration failure logged as `%err` hid the file or value
+  that failed. The binary now logs `format!("{err:#}")`, which preserves the
+  cause chain.
+- 2026-12-05: The CLI has no `--version` flag to preserve. Help remains a
+  successful display request; an unknown `--version` keeps clap's parse failure.
+- 2026-12-05: Adding the settings-aware documentation and the new error
+  variants pushed `commands.rs` past the 400-line limit. The byte-size grammar
+  moved to `byte_size.rs` and the summary renderer to `summary.rs`; both remain
+  re-exported from `cli` so the public paths do not change.
+- 2026-12-05: Whitaker's `no_std_fs_operations` rejects `std::fs` in the new
+  test harnesses. The process-level configuration test is an ambient-boundary
+  fixture by design, and the resolved-configuration unit tests stage real TOML
+  files, so both are added to the lint's scoped exclusions with a rationale.
+  The logging test did not need to create its HOME/XDG directories at all;
+  missing candidates are absence, so those calls were removed rather than
+  excluded.
 
 ## Decision log
 
@@ -172,6 +196,16 @@ plain values; it never learns about OrthoConfig.
   the published parser, help, and tests; the configuration types carry the
   derive and merge policy. `run_cli` and `run_command` remain CLI-only entry
   points for direct callers, while the binary uses a settings-aware path.
+- 2026-12-05: The existing process-level logging tests now spawn the binary
+  with `env_clear`, a temporary `HOME`, and a temporary XDG tree. Configuration
+  discovery makes the inherited environment part of the test input, so this
+  isolation is the design change those tests accept; their assertions are
+  otherwise unchanged.
+- 2026-12-05: `deny_gate_test.py` pins the exact licence-exception list, so
+  adding the `option-ext`/MPL-2.0 exception correctly failed that contract. The
+  test now asserts both active exceptions and checks each exception's rationale
+  comment above its header. The policy remains an exact list rather than a
+  minimum.
 
 ## Context and orientation
 
@@ -272,8 +306,21 @@ A reviewer can observe the following.
   diagnostic to stderr, and writes nothing to stdout.
 - `CHUTORO_LOG_FORMAT=json` still produces JSON diagnostics on stderr while the
   summary remains plain text on stdout.
-- `chutoro-cli --help` and `chutoro-cli --version` still exit successfully;
-  an unknown flag still exits with clap's parse-failure status.
+- `chutoro-cli --help` still exits successfully; an unknown flag still exits
+  with clap's parse-failure status.
+
+Gate evidence on the final tree:
+
+- `make check-fmt`: 80 files left unchanged.
+- `make lint`: interrogate 100%, rustdoc, workspace Clippy, Whitaker, yamllint,
+  and actionlint all pass.
+- `make test`: nextest reports `1932 tests run: 1932 passed, 1 skipped`; all
+  workspace doctests pass.
+- `make markdownlint`: 80 files, 0 issues; spelling unchanged.
+- `make nixie`: all diagrams validated.
+- `make test-workflow-contracts`: `1473 passed, 2 skipped`.
+- `make deny` with a clean Git environment:
+  `advisories ok, bans ok, licenses ok`.
 
 ## Verification plan
 
