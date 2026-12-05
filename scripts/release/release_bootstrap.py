@@ -12,11 +12,11 @@ The token is never read, stored, or printed here: the caller supplies it to
 ``make publish-crates`` in the environment, and lading redacts diagnostics.
 """
 
+import collections.abc as cabc
 import dataclasses
 import functools
 import pathlib
 import subprocess
-import typing as typ
 
 import release_inventory
 import release_workspace_registry
@@ -25,9 +25,6 @@ import workspace_candidate
 from release_reconcile_crates import RegistryState
 from release_workspace_policy import verify_published
 from workspace_candidate import Candidate, CandidateError
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 #: The publish section the temporary configuration keeps from ``lading.toml``.
 _STAGE_EXCLUDE = '["target", ".uv-cache", ".uv-tools", "tools/lading/.venv"]'

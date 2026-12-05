@@ -23,7 +23,7 @@ from release_stand_ins import stand_in
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "scripts" / "release"))
-from release_consumer import RUST_EXAMPLES  # noqa: E402
+from release_consumer import RUST_EXAMPLES
 
 SMOKE = REPOSITORY_ROOT / "scripts" / "release" / "consumer-smoke.sh"
 

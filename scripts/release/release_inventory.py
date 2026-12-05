@@ -18,6 +18,7 @@ Behavioural coverage lives in
 ``scripts/release/tests/test_release_inventory.py``.
 """
 
+import collections.abc as cabc
 import pathlib
 import tarfile
 import tomllib
@@ -33,9 +34,6 @@ from release_workspace_manifests import (
     validate_workspace,
 )
 from workspace_candidate import Candidate, CrateArchive
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 #: Build inputs a packaged crate must carry, by crate. The core build script
 #: reads the users' guide's worked example from inside its own package, so an
@@ -235,4 +233,4 @@ def validate_candidate(
     validate_archives(candidate, package_directory, members_by_name(workspace_root))
 
 
-__all__ = ["validate_candidate", "validate_archives", "packaged_manifest"]
+__all__ = ["packaged_manifest", "validate_archives", "validate_candidate"]

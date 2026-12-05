@@ -2,12 +2,9 @@
 
 import io
 import json
+import pathlib
 import tarfile
 import tomllib
-import typing as typ
-
-if typ.TYPE_CHECKING:
-    import pathlib
 
 COMMIT = "0123456789abcdef0123456789abcdef01234567"
 OTHER_COMMIT = "f" * 40

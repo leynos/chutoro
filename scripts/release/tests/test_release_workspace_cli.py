@@ -3,6 +3,7 @@
 import hashlib
 import itertools
 import json
+import pathlib
 import typing as typ
 import urllib.error
 
@@ -25,9 +26,6 @@ from verify_crates_io_bytes import (
 )
 from workspace_candidate import CrateArchive, read_candidate
 from workspace_candidate_support import COMMIT, CRATES, VERSION, write_release
-
-if typ.TYPE_CHECKING:
-    import pathlib
 
 TAG = f"v{VERSION}"
 REFUSED_STATES = (

@@ -21,7 +21,6 @@ from pathlib import Path
 
 import pytest
 import yaml
-
 from release_stand_ins import stand_in
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
