@@ -3114,19 +3114,24 @@ gates configuration.
 ```
 
 Recover the approved gate policy and thresholds from the project owner or an
-authoritative prior configuration; do not invent a threshold when the policy is
-unavailable, and record the gap for the owner instead. An owner restores the
-gates by opening the project's **Configuration > Coverage Gates** page,
-choosing a project-specific override, enabling at least New and Changed Code,
-setting the recovered threshold, and saving. Saving a project-specific override
-materializes the `gates` array that the CLI requires. Selecting the
-organization defaults may leave the project's own document empty; because
-project 71838 currently returns an empty document, the owner should rerun the
-diagnostic request after saving and confirm that the response includes a
-`gates` array.
+authoritative prior configuration; do not invent a gate, a threshold, or an
+enabled state when the policy is unavailable, and record the gap for the owner
+instead. An owner restores the gates by opening the project's **Configuration >
+Coverage Gates** page, choosing a project-specific override, applying the
+recovered policy (the gates it enables and their thresholds), and saving.
+CodeScene's default enables New and Changed Code, but the recovered policy is
+the authority when it differs. Saving a project-specific override materializes
+the `gates` array that the CLI requires. Selecting the organization defaults
+may leave the project's own document empty; because project 71838 currently
+returns an empty document, the owner should rerun the diagnostic request after
+saving and confirm that the response includes a `gates` array.
 
 After saving, run a supported coverage check in an authorized environment with
-the recovered thresholds and a coverage report:
+the recovered policy and a coverage report. Use a full-history checkout with
+the target branch fetched, because the New and Changed Code gate compares the
+checked-out commit with the target branch's merge base. A CI checkout uses
+`fetch-depth: 0` and fetches the target branch, for example
+`git fetch origin main:refs/remotes/origin/main`.
 
 ```sh
 CS_PROJECT_URL=https://api.codescene.io/v2/projects/71838 \
@@ -3137,6 +3142,8 @@ Both commands read `CS_ACCESS_TOKEN` from the environment. Record the actual
 pass or threshold-failure verdict. A `gates` array whose entries are all
 `enabled: false` satisfies the CLI's shape check but enables no gate, so it
 cannot produce a verdict; a `gates` array alone does not establish one either.
+Keep this check outside the pull-request workflow; it is an operator
+verification, not a substitute for CV-005.
 
 The repair affects CodeScene's own reporting and any hosted coverage check. It
 does not restore a required check in this repository: the live ruleset requires
