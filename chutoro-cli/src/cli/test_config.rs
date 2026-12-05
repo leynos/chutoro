@@ -75,6 +75,12 @@ fn text_args(cli_size: bool) -> Vec<&'static str> {
     args
 }
 
+/// Return the highest-precedence present value, or `fallback` when none is
+/// present.
+fn highest_present<T>(file: Option<T>, env: Option<T>, cli: Option<T>, fallback: T) -> T {
+    cli.or(env).or(file).unwrap_or(fallback)
+}
+
 #[rstest]
 fn precedence_matrix_uses_highest_present_source(
     #[from(project_dir)] dir_result: io::Result<TempDir>,
@@ -94,24 +100,18 @@ fn precedence_matrix_uses_highest_present_source(
     }
 
     let settings = resolve(&text_args(cli_present), &dir, env).expect("layers must merge");
-    let expected_min = if cli_present {
-        8
-    } else if env_present {
-        7
-    } else if file_present {
-        6
-    } else {
-        5
-    };
-    let expected_max = if cli_present {
-        Some(8 * 1024)
-    } else if env_present {
-        Some(7 * 1024)
-    } else if file_present {
-        Some(6 * 1024)
-    } else {
-        None
-    };
+    let expected_min = highest_present(
+        file_present.then_some(6_usize),
+        env_present.then_some(7_usize),
+        cli_present.then_some(8_usize),
+        5,
+    );
+    let expected_max = highest_present(
+        file_present.then_some(Some(6_u64 * 1024)),
+        env_present.then_some(Some(7_u64 * 1024)),
+        cli_present.then_some(Some(8_u64 * 1024)),
+        None::<u64>,
+    );
 
     assert_eq!(settings.min_cluster_size, expected_min);
     assert_eq!(settings.max_bytes, expected_max);

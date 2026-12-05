@@ -138,7 +138,12 @@ plain values; it never learns about OrthoConfig.
   findings: XDG discovery wording in the design and developers' guides, the
   default `$HOME/.config` location, the migration guide's redaction-example
   label, and the imported guide's test-provenance sentence.
-- [ ] Push, open a draft PR, and shepherd it to a merge.
+- [x] 2026-12-05: Pushed the branch and opened draft PR #506. Hosted CI passed
+  except CodeScene, which reported a Complex Method in the precedence matrix
+  test; the test now uses a `highest_present` helper and `cs check` reports
+  10.00 code health.
+- [ ] Push the CodeScene refactor, clear assessments and CodeRabbit review, and
+  merge PR #506.
 
 ## Surprises & discoveries
 
@@ -171,6 +176,10 @@ plain values; it never learns about OrthoConfig.
   The logging test did not need to create its HOME/XDG directories at all;
   missing candidates are absence, so those calls were removed rather than
   excluded.
+- 2026-12-05: CodeScene flagged the precedence matrix test's two `if`/`else if`
+  expectation chains as a Complex Method at the threshold. Extracting the
+  `highest_present` helper removes the branching from the test; `cs check`
+  reports 10.00 and `cs delta` against the base reports no new issues.
 
 ## Decision log
 
@@ -215,6 +224,9 @@ plain values; it never learns about OrthoConfig.
   `$HOME/.config` fallback; the imported migration guide labels the linked
   example as field redaction; and the imported users' guide attributes its
   tested examples to the pinned upstream suite rather than to Chutoro tests.
+- 2026-12-05: The CodeScene Complex Method finding is repaired by extracting
+  `highest_present` rather than suppressing the rule. The helper is test-only,
+  generic over the value type, and documents the precedence it encodes.
 
 ## Context and orientation
 
