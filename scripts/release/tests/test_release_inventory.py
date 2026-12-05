@@ -1,5 +1,6 @@
 """Specify the checks that bind a candidate to its workspace and archives."""
 
+import dataclasses
 import pathlib
 import tempfile
 
@@ -16,18 +17,14 @@ from release_workspace_manifests import (
     validate_workspace,
     workspace_members,
 )
-from workspace_candidate import (
-    Candidate,
-    CrateArchive,
-    Expectation,
-    record_candidate,
-)
+from workspace_candidate import Candidate, CrateArchive, Expectation, record_candidate
 from workspace_candidate_support import (
     COMMIT,
     CRATES,
     DESCRIPTION,
     LICENSE,
     VERSION,
+    Packaged,
     write_archive,
     write_member,
     write_workspace,
@@ -56,9 +53,77 @@ def _release(
             else {}
         )
         write_archive(
-            packages, name, {"sha1": COMMIT}, dependencies=edges, extra=extra
+            packages,
+            name,
+            {"sha1": COMMIT},
+            Packaged(dependencies=edges, extra=extra),
         )
     return packages, record_candidate(root, packages, TAGGED)
+
+
+def _lading_order(root: pathlib.Path, order: list[str] | tuple[str, ...]) -> None:
+    """Write a publish order to the fixture workspace."""
+    rendered = ", ".join(f'"{name}"' for name in order)
+    (root / "lading.toml").write_text(f"[publish]\norder = [{rendered}]\n")
+
+
+def _member_manifest(*, dependency: str | None = None) -> str:
+    """Render one member manifest, optionally with one dependency requirement."""
+    manifest = (
+        f"[package]\nname = \"{CRATES[1]}\"\nversion.workspace = true\n"
+        f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n'
+    )
+    if dependency is not None:
+        manifest += f"\n[dependencies.{CRATES[0]}]\n{dependency}\n"
+    return manifest
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Manifest:
+    """Describe the optional fields of a fixture packaged manifest."""
+
+    dependency_name: str | None = None
+    dependency: str | None = None
+    licence: bool = True
+    readme: bool = False
+
+
+def _packaged_manifest(name: str, options: _Manifest = _Manifest()) -> str:
+    """Render a normalized manifest for a fixture archive."""
+    manifest = (
+        f"[package]\nname = \"{name}\"\nversion = \"{VERSION}\"\n"
+        f'description = "{DESCRIPTION}"\n'
+    )
+    if options.licence:
+        manifest += f'license = "{LICENSE}"\n'
+    if options.readme:
+        manifest += 'readme = "README.md"\n'
+    if options.dependency_name is not None:
+        manifest += (
+            f"\n[dependencies.{options.dependency_name}]\n{options.dependency}\n"
+        )
+    return manifest
+
+
+def _replace_archive(
+    packages: pathlib.Path,
+    name: str,
+    manifest: str,
+    *,
+    extra: dict[str, bytes] | None = None,
+) -> None:
+    """Replace one fixture archive with a manifest-driven archive."""
+    write_archive(
+        packages,
+        name,
+        {"sha1": COMMIT},
+        Packaged(manifest=manifest, extra=extra),
+    )
+
+
+def _members(root: pathlib.Path) -> dict[str, object]:
+    """Index the fixture workspace members by name."""
+    return {member.name: member for member in workspace_members(root)}
 
 
 def test_a_candidate_that_matches_its_workspace_and_archives_is_accepted(
@@ -90,9 +155,7 @@ def test_the_candidate_must_match_the_current_allowlist(
 ) -> None:
     """A manifest edited after packaging no longer describes this candidate."""
     _, candidate = _release(tmp_path)
-    (tmp_path / "lading.toml").write_text(
-        '[publish]\norder = ["wireframe", "wireframe_testing", "ghost"]\n'
-    )
+    _lading_order(tmp_path, [*CRATES, "ghost"])
 
     with pytest.raises(InventoryError, match="lading.toml disagree"):
         validate_workspace(candidate, tmp_path)
@@ -101,9 +164,7 @@ def test_the_candidate_must_match_the_current_allowlist(
 def test_an_extra_allowlisted_crate_is_refused(tmp_path: pathlib.Path) -> None:
     """A crate the workspace never declares cannot be published."""
     _, candidate = _release(tmp_path)
-    (tmp_path / "lading.toml").write_text(
-        '[publish]\norder = ["wireframe", "wireframe_testing", "ghost"]\n'
-    )
+    _lading_order(tmp_path, [*CRATES, "ghost"])
     with_ghost = Candidate(
         candidate.commit,
         candidate.tag,
@@ -122,9 +183,7 @@ def test_a_private_crate_in_the_allowlist_is_refused(tmp_path: pathlib.Path) -> 
         f"[package]\nname = \"hidden\"\nversion = \"{VERSION}\"\n"
         f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\npublish = false\n'
     )
-    (tmp_path / "lading.toml").write_text(
-        '[publish]\norder = ["wireframe", "hidden", "wireframe_testing"]\n'
-    )
+    _lading_order(tmp_path, [CRATES[0], "hidden", CRATES[1]])
     with_hidden = Candidate(
         candidate.commit,
         candidate.tag,
@@ -143,10 +202,8 @@ def test_a_crate_ordered_before_its_dependency_is_refused(
     tmp_path: pathlib.Path,
 ) -> None:
     """Publishing a dependant first would make Cargo resolve an older crate."""
-    _, _candidate = _release(tmp_path)
-    (tmp_path / "lading.toml").write_text(
-        f'[publish]\norder = ["{CRATES[1]}", "{CRATES[0]}"]\n'
-    )
+    _release(tmp_path)
+    _lading_order(tmp_path, [CRATES[1], CRATES[0]])
     reversed_candidate = Candidate(
         COMMIT,
         f"v{VERSION}",
@@ -160,18 +217,25 @@ def test_a_crate_ordered_before_its_dependency_is_refused(
         validate_workspace(reversed_candidate, tmp_path)
 
 
-def test_an_internal_requirement_for_another_version_is_refused(
-    tmp_path: pathlib.Path,
+@pytest.mark.parametrize(
+    ("dependency", "reason"),
+    [
+        pytest.param('version = "9.9.9"', "not version", id="another-version"),
+        pytest.param(
+            f'path = "../{CRATES[0]}"', "without a version", id="path-only"
+        ),
+    ],
+)
+def test_an_invalid_internal_requirement_is_refused(
+    tmp_path: pathlib.Path, dependency: str, reason: str
 ) -> None:
     """Every internal edge must name the one release version."""
     _, candidate = _release(tmp_path)
     (tmp_path / CRATES[1] / "Cargo.toml").write_text(
-        f"[package]\nname = \"{CRATES[1]}\"\nversion.workspace = true\n"
-        f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n\n'
-        f"[dependencies.{CRATES[0]}]\nversion = \"9.9.9\"\n"
+        _member_manifest(dependency=dependency), encoding="utf-8"
     )
 
-    with pytest.raises(InventoryError, match="not version"):
+    with pytest.raises(InventoryError, match=reason):
         validate_workspace(candidate, tmp_path)
 
 
@@ -187,22 +251,6 @@ def test_a_path_only_development_dependency_is_accepted(
     )
 
     validate_workspace(candidate, tmp_path)
-
-
-def test_a_path_only_published_dependency_is_refused(
-    tmp_path: pathlib.Path,
-) -> None:
-    """An ordinary path dependency would leave no registry requirement."""
-    _, candidate = _release(tmp_path)
-    (tmp_path / CRATES[1] / "Cargo.toml").write_text(
-        f"[package]\nname = \"{CRATES[1]}\"\nversion.workspace = true\n"
-        f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n\n'
-        f"[dependencies.{CRATES[0]}]\npath = \"../{CRATES[0]}\"\n",
-        encoding="utf-8",
-    )
-
-    with pytest.raises(InventoryError, match="without a version"):
-        validate_workspace(candidate, tmp_path)
 
 
 def test_a_member_pattern_is_refused(tmp_path: pathlib.Path) -> None:
@@ -248,14 +296,12 @@ def test_a_packaged_dependency_on_a_private_crate_is_refused(
         f"[package]\nname = \"hidden\"\nversion = \"{VERSION}\"\n"
         f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\npublish = false\n'
     )
-    write_archive(
+    _replace_archive(
         packages,
         CRATES[0],
-        {"sha1": COMMIT},
-        manifest=(
-            f"[package]\nname = \"{CRATES[0]}\"\nversion = \"{VERSION}\"\n"
-            f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n\n'
-            '[dependencies.hidden]\nversion = "1.0.0"\n'
+        _packaged_manifest(
+            CRATES[0],
+            _Manifest(dependency_name="hidden", dependency='version = "1.0.0"'),
         ),
     )
 
@@ -263,41 +309,29 @@ def test_a_packaged_dependency_on_a_private_crate_is_refused(
         validate_archives(candidate, packages, _members(tmp_path))
 
 
-def test_a_packaged_path_dependency_is_refused(tmp_path: pathlib.Path) -> None:
-    """Cargo must have normalized every path before an upload."""
-    packages, candidate = _release(tmp_path)
-    write_archive(
-        packages,
-        CRATES[1],
-        {"sha1": COMMIT},
-        manifest=(
-            f"[package]\nname = \"{CRATES[1]}\"\nversion = \"{VERSION}\"\n"
-            f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n\n'
-            f"[dependencies.{CRATES[0]}]\nversion = \"{VERSION}\"\npath = \"../x\"\n"
+@pytest.mark.parametrize(
+    ("dependency", "reason"),
+    [
+        pytest.param(
+            f'version = "{VERSION}"\npath = "../x"', "unresolved path", id="path"
         ),
-    )
-
-    with pytest.raises(InventoryError, match="unresolved path"):
-        validate_archives(candidate, packages, _members(tmp_path))
-
-
-def test_a_packaged_dependency_on_another_version_is_refused(
-    tmp_path: pathlib.Path,
+        pytest.param('version = "9.9.9"', "not version", id="another-version"),
+    ],
+)
+def test_an_invalid_packaged_sibling_requirement_is_refused(
+    tmp_path: pathlib.Path, dependency: str, reason: str
 ) -> None:
-    """The packaged manifest must name the release version of each sibling."""
+    """The packaged manifest must name the release with no path left behind."""
     packages, candidate = _release(tmp_path)
-    write_archive(
+    _replace_archive(
         packages,
         CRATES[1],
-        {"sha1": COMMIT},
-        manifest=(
-            f"[package]\nname = \"{CRATES[1]}\"\nversion = \"{VERSION}\"\n"
-            f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n\n'
-            f"[dependencies.{CRATES[0]}]\nversion = \"9.9.9\"\n"
+        _packaged_manifest(
+            CRATES[1], _Manifest(dependency_name=CRATES[0], dependency=dependency)
         ),
     )
 
-    with pytest.raises(InventoryError, match="not version"):
+    with pytest.raises(InventoryError, match=reason):
         validate_archives(candidate, packages, _members(tmp_path))
 
 
@@ -306,14 +340,8 @@ def test_a_packaged_manifest_without_a_licence_is_refused(
 ) -> None:
     """crates.io refuses a version with neither licence nor licence file."""
     packages, candidate = _release(tmp_path)
-    write_archive(
-        packages,
-        CRATES[0],
-        {"sha1": COMMIT},
-        manifest=(
-            f"[package]\nname = \"{CRATES[0]}\"\n"
-            f'version = "{VERSION}"\ndescription = "{DESCRIPTION}"\n'
-        ),
+    _replace_archive(
+        packages, CRATES[0], _packaged_manifest(CRATES[0], _Manifest(licence=False))
     )
 
     with pytest.raises(InventoryError, match="no licence"):
@@ -323,15 +351,8 @@ def test_a_packaged_manifest_without_a_licence_is_refused(
 def test_a_declared_readme_must_be_shipped(tmp_path: pathlib.Path) -> None:
     """A readme path that is not in the archive renders as nothing."""
     packages, candidate = _release(tmp_path)
-    write_archive(
-        packages,
-        CRATES[0],
-        {"sha1": COMMIT},
-        manifest=(
-            f"[package]\nname = \"{CRATES[0]}\"\nversion = \"{VERSION}\"\n"
-            f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n'
-            'readme = "README.md"\n'
-        ),
+    _replace_archive(
+        packages, CRATES[0], _packaged_manifest(CRATES[0], _Manifest(readme=True))
     )
 
     with pytest.raises(InventoryError, match="does not ship it"):
@@ -344,15 +365,11 @@ def test_a_required_build_input_must_be_shipped(tmp_path: pathlib.Path) -> None:
     packages, candidate = _release(tmp_path, (crate,))
     validate_archives(candidate, packages, _members(tmp_path))
 
-    write_archive(
+    _replace_archive(
         packages,
         crate,
-        {"sha1": COMMIT},
+        _packaged_manifest(crate),
         extra={"x": b"y"},
-        manifest=(
-            f"[package]\nname = \"{crate}\"\nversion = \"{VERSION}\"\n"
-            f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n'
-        ),
     )
     with pytest.raises(InventoryError, match="build input"):
         validate_archives(candidate, packages, _members(tmp_path))
@@ -373,11 +390,7 @@ def test_only_a_dependency_order_is_accepted(order: list[str]) -> None:
     with tempfile.TemporaryDirectory() as directory:
         root = pathlib.Path(directory)
         _release(root)
-        (root / "lading.toml").write_text(
-            "[publish]\norder = ["
-            + ", ".join(f'"{name}"' for name in order)
-            + "]\n"
-        )
+        _lading_order(root, order)
         candidate = Candidate(
             COMMIT,
             f"v{VERSION}",
@@ -388,8 +401,3 @@ def test_only_a_dependency_order_is_accepted(order: list[str]) -> None:
         else:
             with pytest.raises(InventoryError):
                 validate_workspace(candidate, root)
-
-
-def _members(root: pathlib.Path) -> dict[str, object]:
-    """Index the fixture workspace members by name."""
-    return {member.name: member for member in workspace_members(root)}

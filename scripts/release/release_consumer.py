@@ -114,47 +114,113 @@ def parse_document(source: str, contents: str) -> tuple[Example, ...]:
     while index < len(lines):
         identifier = _marker(lines[index])
         if identifier is None:
-            if _fence(lines[index]) is not None:
-                message = f"{source}:{index + 1} fence is missing a tested-example marker"
-                raise ConsumerError(message)
-            index += 1
+            index = _plain_line(source, lines, index)
             continue
-        if not identifier:
-            message = f"{source}:{index + 1} tested-example identifier is empty"
-            raise ConsumerError(message)
-        if identifier in seen:
-            message = f"{source}:{index + 1} duplicate tested-example {identifier!r}"
-            raise ConsumerError(message)
+        _require_new_identifier(source, identifier, seen, index)
         seen.add(identifier)
         example, index = _read_example(source, identifier, lines, index + 1)
         examples.append(example)
     return tuple(examples)
 
 
+def _plain_line(source: str, lines: list[str], index: int) -> int:
+    """Return the next line after one ordinary line, refusing an unmarked fence."""
+    if _fence(lines[index]) is not None:
+        message = f"{source}:{index + 1} fence is missing a tested-example marker"
+        raise ConsumerError(message)
+    return index + 1
+
+
+def _require_new_identifier(
+    source: str, identifier: str, seen: set[str], index: int
+) -> None:
+    """Refuse an empty or repeated marker identifier."""
+    if not identifier:
+        message = f"{source}:{index + 1} tested-example identifier is empty"
+        raise ConsumerError(message)
+    if identifier in seen:
+        message = f"{source}:{index + 1} duplicate tested-example {identifier!r}"
+        raise ConsumerError(message)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Fence:
+    """Name a marked fence's document and opening."""
+
+    source: str
+    identifier: str
+    opening: tuple[str, int, str]
+
+
 def _read_example(
     source: str, identifier: str, lines: list[str], index: int
 ) -> tuple[Example, int]:
     """Read the fence a marker announces, returning it and the next line."""
+    index = _next_content(source, identifier, lines, index)
+    opening = _opening(source, identifier, lines, index)
+    fence = Fence(source, identifier, opening)
+    return _collect_fence(lines, index + 1, fence)
+
+
+def _next_content(source: str, identifier: str, lines: list[str], index: int) -> int:
+    """Skip blank lines after a marker and return the fence's line."""
     while index < len(lines) and not lines[index]:
         index += 1
     if index == len(lines):
         message = f"{source} marker {identifier!r} has no fence"
         raise ConsumerError(message)
+    return index
+
+
+def _opening(
+    source: str, identifier: str, lines: list[str], index: int
+) -> tuple[str, int, str]:
+    """Return the fence opening at ``index``, requiring a language."""
     opening = _fence(lines[index])
     if opening is None or not opening[2]:
         message = f"{source}:{index + 1} expected a language after marker {identifier!r}"
         raise ConsumerError(message)
-    delimiter, run, language = opening
-    index += 1
+    return opening
+
+
+def _collect_fence(
+    lines: list[str], index: int, fence: Fence
+) -> tuple[Example, int]:
+    """Collect the body up to the matching closing fence."""
+    delimiter, run, language = fence.opening
     body: list[str] = []
     while index < len(lines):
         closing = lines[index].rstrip()
         if len(closing) >= run and set(closing) == {delimiter}:
-            return Example(identifier, source, language, "\n".join(body) + "\n"), index + 1
+            rendered = "\n".join(body) + "\n"
+            return Example(fence.identifier, fence.source, language, rendered), index + 1
         body.append(lines[index])
         index += 1
-    message = f"{source} fence for {identifier!r} is not terminated"
+    message = f"{fence.source} fence for {fence.identifier!r} is not terminated"
     raise ConsumerError(message)
+
+
+def _document_examples(
+    repository_root: pathlib.Path, document: str
+) -> tuple[Example, ...]:
+    """Read one document and parse its marked fences."""
+    try:
+        contents = (repository_root / document).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        message = f"{document} is not a readable document: {error}"
+        raise ConsumerError(message) from error
+    return parse_document(document, contents)
+
+
+def _merge_examples(
+    examples: dict[str, Example], document: tuple[Example, ...]
+) -> None:
+    """Add one document's examples, refusing an identifier used elsewhere."""
+    for example in document:
+        if example.id in examples:
+            message = f"duplicate tested-example {example.id!r}"
+            raise ConsumerError(message)
+        examples[example.id] = example
 
 
 def load_examples(repository_root: pathlib.Path) -> dict[str, Example]:
@@ -167,16 +233,7 @@ def load_examples(repository_root: pathlib.Path) -> dict[str, Example]:
     """
     examples: dict[str, Example] = {}
     for document in DOCUMENTS:
-        try:
-            contents = (repository_root / document).read_text(encoding="utf-8")
-        except (OSError, UnicodeError) as error:
-            message = f"{document} is not a readable document: {error}"
-            raise ConsumerError(message) from error
-        for example in parse_document(document, contents):
-            if example.id in examples:
-                message = f"duplicate tested-example {example.id!r}"
-                raise ConsumerError(message)
-            examples[example.id] = example
+        _merge_examples(examples, _document_examples(repository_root, document))
     return examples
 
 
@@ -293,6 +350,56 @@ def _packages(metadata: dict[str, typ.Any]) -> list[dict[str, typ.Any]]:
     return [package for package in packages if isinstance(package, dict)]
 
 
+def _require_manifest_clean(manifest: str) -> None:
+    """Refuse a consumer manifest that redirects a requirement locally."""
+    for forbidden in ("path =", "[patch", "[replace"):
+        if forbidden in manifest:
+            message = f"the consumer manifest contains {forbidden!r}"
+            raise ConsumerError(message)
+
+
+def _only_package(
+    packages: list[dict[str, typ.Any]], name: str
+) -> dict[str, typ.Any]:
+    """Return the single resolved package with ``name``."""
+    matches = [package for package in packages if package.get("name") == name]
+    if len(matches) != 1:
+        message = f"expected one {name}, found {len(matches)}"
+        raise ConsumerError(message)
+    return matches[0]
+
+
+def _require_version(
+    package: dict[str, typ.Any], name: str, version: str
+) -> None:
+    """Require a resolved package to carry the release version."""
+    if package.get("version") != version:
+        message = f"{name} resolved as {package.get('version')}, not {version}"
+        raise ConsumerError(message)
+
+
+def _is_crates_io(source: object) -> typ.TypeIs[str]:
+    """Return whether ``source`` names the crates.io registry."""
+    return (
+        isinstance(source, str)
+        and source.startswith("registry+")
+        and "crates.io" in source
+    )
+
+
+def _evidence(
+    version: str, packages: list[dict[str, typ.Any]], name: str
+) -> str:
+    """Require one crate's resolution and render its evidence line."""
+    package = _only_package(packages, name)
+    _require_version(package, name, version)
+    source = package.get("source")
+    if not _is_crates_io(source):
+        message = f"{name} did not resolve from crates.io: {source!r}"
+        raise ConsumerError(message)
+    return f"{name} {version} from {source}"
+
+
 def assert_registry(
     version: str, metadata: dict[str, typ.Any], manifest: str
 ) -> list[str]:
@@ -308,31 +415,9 @@ def assert_registry(
     ConsumerError
         If a crate is missing, repeated, at another version, or from a path.
     """
-    for forbidden in ("path =", "[patch", "[replace"):
-        if forbidden in manifest:
-            message = f"the consumer manifest contains {forbidden!r}"
-            raise ConsumerError(message)
+    _require_manifest_clean(manifest)
     packages = _packages(metadata)
-    evidence = []
-    for name in PUBLISHED_CRATES:
-        matches = [package for package in packages if package.get("name") == name]
-        if len(matches) != 1:
-            message = f"expected one {name}, found {len(matches)}"
-            raise ConsumerError(message)
-        package = matches[0]
-        if package.get("version") != version:
-            message = f"{name} resolved as {package.get('version')}, not {version}"
-            raise ConsumerError(message)
-        source = package.get("source")
-        if not (
-            isinstance(source, str)
-            and source.startswith("registry+")
-            and "crates.io" in source
-        ):
-            message = f"{name} did not resolve from crates.io: {source!r}"
-            raise ConsumerError(message)
-        evidence.append(f"{name} {version} from {source}")
-    return evidence
+    return [_evidence(version, packages, name) for name in PUBLISHED_CRATES]
 
 
 def _parser() -> argparse.ArgumentParser:

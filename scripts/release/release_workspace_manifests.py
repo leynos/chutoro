@@ -91,17 +91,27 @@ def _workspace_version(root: dict[str, typ.Any], label: str) -> str:
 def _member_paths(root: dict[str, typ.Any]) -> tuple[str, ...]:
     """Return the literal member paths, refusing unresolvable patterns."""
     workspace = as_table(root.get("workspace"), "workspace")
-    members = workspace.get("members")
+    members = _member_list(workspace.get("members"))
+    for path in members:
+        _require_literal_member(path)
+    return tuple(members)
+
+
+def _member_list(members: object) -> list[str]:
+    """Require ``workspace.members`` to be a list of paths."""
     if not isinstance(members, list) or not all(
         isinstance(path, str) for path in members
     ):
         message = "Cargo.toml must declare workspace.members as a list of paths"
         raise InventoryError(message)
-    for path in members:
-        if any(character in path for character in "*?[]"):
-            message = f"workspace member pattern {path!r} cannot be checked"
-            raise InventoryError(message)
-    return tuple(members)
+    return members
+
+
+def _require_literal_member(path: str) -> None:
+    """Refuse a member pattern this check cannot expand."""
+    if any(character in path for character in "*?[]"):
+        message = f"workspace member pattern {path!r} cannot be checked"
+        raise InventoryError(message)
 
 
 def _package_version(package: dict[str, typ.Any], root: str, label: str) -> str:
@@ -167,32 +177,45 @@ def _dependencies(
     label: str,
 ) -> tuple[Dependency, ...]:
     """Collect dependencies from every table a member may declare."""
-    dependencies = []
+    dependencies = list(_table_dependencies(manifest, workspace_dependencies, label))
+    dependencies.extend(_target_dependencies(manifest, workspace_dependencies, label))
+    return tuple(dependencies)
+
+
+def _table_dependencies(
+    manifest: dict[str, typ.Any],
+    workspace_dependencies: dict[str, typ.Any],
+    label: str,
+) -> typ.Iterator[Dependency]:
+    """Yield the dependencies in a manifest's own tables."""
     for kind in _DEPENDENCY_TABLES:
         table = manifest.get(kind, {})
         if table:
-            dependencies.extend(
-                _dependencies_from_table(
-                    as_table(table, f"{label} {kind}"),
-                    workspace_dependencies,
-                    kind,
-                    f"{label} {kind}",
-                )
+            yield from _dependencies_from_table(
+                as_table(table, f"{label} {kind}"),
+                workspace_dependencies,
+                kind,
+                f"{label} {kind}",
             )
+
+
+def _target_dependencies(
+    manifest: dict[str, typ.Any],
+    workspace_dependencies: dict[str, typ.Any],
+    label: str,
+) -> typ.Iterator[Dependency]:
+    """Yield the dependencies declared under a target."""
     for target, settings in manifest.get("target", {}).items():
         target_table = as_table(settings, f"{label} target {target}")
         for kind in _DEPENDENCY_TABLES:
             table = target_table.get(kind, {})
             if table:
-                dependencies.extend(
-                    _dependencies_from_table(
-                        as_table(table, f"{label} target {target} {kind}"),
-                        workspace_dependencies,
-                        kind,
-                        f"{label} target {target} {kind}",
-                    )
+                yield from _dependencies_from_table(
+                    as_table(table, f"{label} target {target} {kind}"),
+                    workspace_dependencies,
+                    kind,
+                    f"{label} target {target} {kind}",
                 )
-    return tuple(dependencies)
 
 
 def _dependencies_from_table(
@@ -297,6 +320,15 @@ def validate_workspace(candidate: Candidate, workspace_root: pathlib.Path) -> No
         member.name for member in members.values() if member.publishable
     )
     allowlist = workspace_candidate.publish_order(workspace_root)
+    order = _require_candidate_order(candidate, allowlist)
+    _require_allowlist(allowlist, publishable)
+    _validate_member_order(members, order, set(publishable), candidate.version)
+
+
+def _require_candidate_order(
+    candidate: Candidate, allowlist: tuple[str, ...]
+) -> tuple[str, ...]:
+    """Require the candidate to name the allowlist once, in order."""
     order = tuple(crate.name for crate in candidate.crates)
     if len(order) != len(set(order)):
         message = "the candidate names a crate more than once"
@@ -307,19 +339,33 @@ def validate_workspace(candidate: Candidate, workspace_root: pathlib.Path) -> No
             f"{list(order)} and {list(allowlist)}"
         )
         raise InventoryError(message)
+    return order
+
+
+def _require_allowlist(
+    allowlist: tuple[str, ...], publishable: tuple[str, ...]
+) -> None:
+    """Require the allowlist and the workspace's publishable set to agree."""
     missing = sorted(set(publishable) - set(allowlist))
     extra = sorted(set(allowlist) - set(publishable))
     if missing or extra:
         message = f"the publish allowlist and workspace disagree: missing {missing}, extra {extra}"
         raise InventoryError(message)
+
+
+def _validate_member_order(
+    members: dict[str, Member],
+    order: tuple[str, ...],
+    publishable: set[str],
+    version: str,
+) -> None:
+    """Require each member's version and dependency order to agree."""
     for position, name in enumerate(order):
         member = members[name]
-        if member.version != candidate.version:
-            message = f"{name} declares version {member.version}, not {candidate.version}"
+        if member.version != version:
+            message = f"{name} declares version {member.version}, not {version}"
             raise InventoryError(message)
-        _validate_dependency_order(
-            member, order[:position], set(publishable), candidate.version
-        )
+        _validate_dependency_order(member, order[:position], publishable, version)
 
 
 def _validate_dependency_order(
@@ -330,19 +376,34 @@ def _validate_dependency_order(
 ) -> None:
     """Require an internal dependency to be published earlier at this version."""
     for dependency in member.dependencies:
-        if dependency.name not in publishable:
-            continue
-        if dependency.version is None:
-            if dependency.kind == "dev-dependencies":
-                continue  # Cargo omits a path-only development dependency.
-            message = f"{member.name} requires {dependency.name} without a version"
-            raise InventoryError(message)
-        if not requirement_names_version(dependency.version, version):
-            message = (
-                f"{member.name} requires {dependency.name} "
-                f"{dependency.version!r}, not version {version}"
-            )
-            raise InventoryError(message)
-        if dependency.name != member.name and dependency.name not in earlier:
-            message = f"{member.name} is ordered before its dependency {dependency.name}"
-            raise InventoryError(message)
+        if dependency.name in publishable:
+            _validate_dependency(member, dependency, earlier, version)
+
+
+def _validate_dependency(
+    member: Member,
+    dependency: Dependency,
+    earlier: tuple[str, ...],
+    version: str,
+) -> None:
+    """Check one internal dependency's version and position."""
+    if dependency.version is None:
+        _require_versioned_dependency(member, dependency)
+        return
+    if not requirement_names_version(dependency.version, version):
+        message = (
+            f"{member.name} requires {dependency.name} "
+            f"{dependency.version!r}, not version {version}"
+        )
+        raise InventoryError(message)
+    if dependency.name != member.name and dependency.name not in earlier:
+        message = f"{member.name} is ordered before its dependency {dependency.name}"
+        raise InventoryError(message)
+
+
+def _require_versioned_dependency(member: Member, dependency: Dependency) -> None:
+    """Allow a path-only development dependency, which Cargo omits."""
+    if dependency.kind == "dev-dependencies":
+        return
+    message = f"{member.name} requires {dependency.name} without a version"
+    raise InventoryError(message)

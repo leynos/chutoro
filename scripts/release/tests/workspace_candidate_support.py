@@ -1,5 +1,6 @@
 """Build workspaces and packaged archives for the candidate tests."""
 
+import dataclasses
 import io
 import json
 import pathlib
@@ -87,37 +88,46 @@ def _packaged_manifest(name: str, dependencies: dict[str, str]) -> str:
     )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class Packaged:
+    """Describe the mutable contents of one fixture archive."""
+
+    payload: bytes = b"source"
+    dependencies: dict[str, str] | None = None
+    extra: dict[str, bytes] | None = None
+    manifest: str | None = None
+
+
 def write_archive(
     directory: pathlib.Path,
     name: str,
     git: dict[str, object] | None = None,
-    *,
-    payload: bytes = b"source",
-    dependencies: dict[str, str] | None = None,
-    extra: dict[str, bytes] | None = None,
-    manifest: str | None = None,
+    contents: Packaged = Packaged(),
 ) -> pathlib.Path:
     """Write one ``.crate`` whose recorded Git facts are ``git``.
 
     ``None`` omits the record, as Cargo does outside a repository.
     """
     stem = f"{name}-{VERSION}"
-    rendered = manifest or _packaged_manifest(
-        name, dependencies if dependencies is not None else _default_dependencies(name)
+    rendered = contents.manifest or _packaged_manifest(
+        name,
+        contents.dependencies
+        if contents.dependencies is not None
+        else _default_dependencies(name),
     )
     files = {
         f"{stem}/Cargo.toml": rendered.encode(),
-        f"{stem}/src/lib.rs": payload,
+        f"{stem}/src/lib.rs": contents.payload,
     }
-    files.update(extra or {})
+    files.update(contents.extra or {})
     if git is not None:
         files[f"{stem}/.cargo_vcs_info.json"] = json.dumps({"git": git}).encode()
     archive = directory / f"{stem}.crate"
     with tarfile.open(archive, "w:gz") as package:
-        for path, contents in files.items():
+        for path, body in files.items():
             member = tarfile.TarInfo(path)
-            member.size = len(contents)
-            package.addfile(member, io.BytesIO(contents))
+            member.size = len(body)
+            package.addfile(member, io.BytesIO(body))
     return archive
 
 
@@ -133,5 +143,7 @@ def write_release(root: pathlib.Path) -> pathlib.Path:
     packages = root / "package"
     packages.mkdir()
     for name in CRATES:
-        write_archive(packages, name, {"sha1": COMMIT}, payload=name.encode())
+        write_archive(
+            packages, name, {"sha1": COMMIT}, Packaged(payload=name.encode())
+        )
     return packages

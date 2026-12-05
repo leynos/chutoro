@@ -65,30 +65,68 @@ def select_next(
     'core'
     """
     order = [crate.name for crate in candidate.crates]
+    _require_usable_states(order, states)
+    selected = _next_absent(order, states)
+    _require_requested(requested, selected)
+    position = order.index(selected)
+    _require_published_prefix(order[:position], states)
+    _require_unpublished_suffix(order[position + 1 :], states)
+    return selected
+
+
+def _require_usable_states(
+    order: list[str], states: cabc.Mapping[str, RegistryState]
+) -> None:
+    """Refuse any state that is neither absent nor identical."""
     for name in order:
         state = states.get(name)
         if state not in {RegistryState.ABSENT, RegistryState.IDENTICAL}:
-            message = f"{name} is {state.value if state else 'unknown'}, not absent"
+            message = f"{name} is {_state_name(state)}, not absent"
             raise BootstrapError(message)
+
+
+def _state_name(state: RegistryState | None) -> str:
+    """Name a state for a refusal message."""
+    return state.value if state else "unknown"
+
+
+def _next_absent(
+    order: list[str], states: cabc.Mapping[str, RegistryState]
+) -> str:
+    """Return the first crate the registry does not hold."""
     missing = [name for name in order if states.get(name) is RegistryState.ABSENT]
     if not missing:
         message = "every crate in the candidate is already published"
         raise BootstrapError(message)
-    selected = missing[0]
+    return missing[0]
+
+
+def _require_requested(requested: str, selected: str) -> None:
+    """Refuse an explicit selection that skips the next crate."""
     if requested != selected:
         message = f"the next crate to publish is {selected!r}, not {requested!r}"
         raise BootstrapError(message)
-    position = order.index(selected)
-    for name in order[:position]:
+
+
+def _require_published_prefix(
+    earlier: list[str], states: cabc.Mapping[str, RegistryState]
+) -> None:
+    """Require every earlier crate to hold identical bytes."""
+    for name in earlier:
         if states.get(name) is not RegistryState.IDENTICAL:
             message = f"{name} must already be published with identical bytes"
             raise BootstrapError(message)
-    for name in order[position + 1 :]:
+
+
+def _require_unpublished_suffix(
+    later: list[str], states: cabc.Mapping[str, RegistryState]
+) -> None:
+    """Require every later crate to be absent or identical."""
+    for name in later:
         state = states.get(name)
         if state not in {RegistryState.ABSENT, RegistryState.IDENTICAL}:
-            message = f"{name} is {state.value if state else 'unknown'}, not absent"
+            message = f"{name} is {_state_name(state)}, not absent"
             raise BootstrapError(message)
-    return selected
 
 
 def config_text(candidate: Candidate, selected: str) -> str:
@@ -145,13 +183,28 @@ def filtered_digests(candidate: Candidate, selected: str) -> str:
     )
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class BootstrapRequest:
+    """Name the candidate, the intended release, and the crate to upload."""
+
+    candidate: Candidate
+    package_directory: pathlib.Path
+    workspace_root: pathlib.Path
+    expectation: workspace_candidate.Expectation
+    requested: str
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class BootstrapUpload:
+    """Carry a planned bootstrap and its two output files."""
+
+    request: BootstrapRequest
+    config: pathlib.Path
+    digests: pathlib.Path
+
+
 def plan(
-    candidate: Candidate,
-    package_directory: pathlib.Path,
-    workspace_root: pathlib.Path,
-    requested: str,
-    registry: release_workspace_registry.Registry,
-    expectation: workspace_candidate.Expectation,
+    request: BootstrapRequest, registry: release_workspace_registry.Registry
 ) -> tuple[str, str, str]:
     """Verify the candidate, survey crates.io, and render the upload plan.
 
@@ -167,45 +220,45 @@ def plan(
     BootstrapError
         If the registry does not permit this crate to go next.
     """
-    workspace_candidate.check_candidate(candidate, package_directory, expectation)
-    release_inventory.validate_candidate(candidate, workspace_root, package_directory)
+    candidate = request.candidate
+    workspace_candidate.check_candidate(
+        candidate, request.package_directory, request.expectation
+    )
+    release_inventory.validate_candidate(
+        candidate, request.workspace_root, request.package_directory
+    )
     observed = release_workspace_registry.survey(candidate, registry)
-    for name, crate_state in observed.items():
-        if crate_state.reason:
-            message = f"{name}: {crate_state.reason}"
-            raise BootstrapError(message)
+    _report_unreadable(observed)
     selected = select_next(
         candidate,
         {name: crate_state.state for name, crate_state in observed.items()},
-        requested,
+        request.requested,
     )
     return selected, config_text(candidate, selected), filtered_digests(
         candidate, selected
     )
 
 
-@dataclasses.dataclass(frozen=True, slots=True)
-class BootstrapPaths:
-    """Name the files and directories one bootstrap touches."""
-
-    candidate: pathlib.Path
-    package_directory: pathlib.Path
-    workspace_root: pathlib.Path
-    config: pathlib.Path
-    digests: pathlib.Path
-
-
-def _run_make(
-    paths: BootstrapPaths, digests: pathlib.Path
+def _report_unreadable(
+    observed: cabc.Mapping[str, release_workspace_registry.CrateState],
 ) -> None:
+    """Refuse a survey that could not read a crate's state."""
+    for name, crate_state in observed.items():
+        if crate_state.reason:
+            message = f"{name}: {crate_state.reason}"
+            raise BootstrapError(message)
+
+
+def _run_make(upload: BootstrapUpload, digests: pathlib.Path) -> None:
     """Publish the selected crate with the installed lading tool."""
+    root = upload.request.workspace_root
     command = [
         "make",
         "-C",
-        str(paths.workspace_root),
+        str(root),
         "publish-crates",
         f"EXPECTED_DIGESTS={digests}",
-        f"WORKSPACE_ROOT={paths.workspace_root}",
+        f"WORKSPACE_ROOT={root}",
         "LADING_DIRTY_FLAG=--no-forbid-dirty",
     ]
     subprocess.run(command, check=True)
@@ -233,13 +286,11 @@ def _worktree_status(root: pathlib.Path) -> str:
 
 
 def upload(
-    paths: BootstrapPaths,
-    candidate: Candidate,
-    selected: str,
+    upload: BootstrapUpload,
     *,
     registry: release_workspace_registry.Registry,
     status: cabc.Callable[[pathlib.Path], str] = _worktree_status,
-    publish: cabc.Callable[[BootstrapPaths, pathlib.Path], None] = _run_make,
+    publish: cabc.Callable[[BootstrapUpload, pathlib.Path], None] = _run_make,
 ) -> None:
     """Install the temporary configuration, upload one crate, and restore it.
 
@@ -253,30 +304,66 @@ def upload(
     BootstrapError
         If the tree is dirty, the upload fails, or the published bytes differ.
     """
-    if status(paths.workspace_root).strip():
-        message = "the workspace has tracked changes; commit or discard them first"
-        raise BootstrapError(message)
-    original = paths.workspace_root / "lading.toml"
-    backup = paths.config.with_name("lading.toml.original")
+    _require_clean(upload.request.workspace_root, status)
+    original = upload.request.workspace_root / "lading.toml"
+    backup = upload.config.with_name("lading.toml.original")
     backup.write_text(original.read_text(encoding="utf-8"), encoding="utf-8")
     try:
-        original.write_text(paths.config.read_text(encoding="utf-8"), encoding="utf-8")
-        changed = status(paths.workspace_root).strip()
-        if changed != "M lading.toml":
-            message = f"the only permitted change is lading.toml, saw {changed!r}"
-            raise BootstrapError(message)
-        try:
-            publish(paths, paths.digests)
-        except subprocess.CalledProcessError as error:
-            message = f"the upload failed with exit code {error.returncode}"
-            raise BootstrapError(message) from error
+        _install_config(upload, original, status)
+        _run_upload(upload, publish)
     finally:
         original.write_text(backup.read_text(encoding="utf-8"), encoding="utf-8")
         backup.unlink(missing_ok=True)
+    _verify_upload(upload, registry)
+
+
+def _require_clean(
+    root: pathlib.Path, status: cabc.Callable[[pathlib.Path], str]
+) -> None:
+    """Require the workspace to have no tracked changes."""
+    if status(root).strip():
+        message = "the workspace has tracked changes; commit or discard them first"
+        raise BootstrapError(message)
+
+
+def _install_config(
+    upload: BootstrapUpload,
+    original: pathlib.Path,
+    status: cabc.Callable[[pathlib.Path], str],
+) -> None:
+    """Replace ``lading.toml`` and prove it is the only tracked change."""
+    original.write_text(upload.config.read_text(encoding="utf-8"), encoding="utf-8")
+    changed = status(upload.request.workspace_root).strip()
+    if changed != "M lading.toml":
+        message = f"the only permitted change is lading.toml, saw {changed!r}"
+        raise BootstrapError(message)
+
+
+def _run_upload(
+    upload: BootstrapUpload,
+    publish: cabc.Callable[[BootstrapUpload, pathlib.Path], None],
+) -> None:
+    """Run the uploader, reporting its exit status without command output."""
+    try:
+        publish(upload, upload.digests)
+    except subprocess.CalledProcessError as error:
+        message = f"the upload failed with exit code {error.returncode}"
+        raise BootstrapError(message) from error
+
+
+def _verify_upload(
+    upload: BootstrapUpload, registry: release_workspace_registry.Registry
+) -> None:
+    """Download the uploaded crate and compare its digest."""
+    candidate = upload.request.candidate
     chosen = Candidate(
         candidate.commit,
         candidate.tag,
-        tuple(crate for crate in candidate.crates if crate.name == selected),
+        tuple(
+            crate
+            for crate in candidate.crates
+            if crate.name == upload.request.requested
+        ),
     )
     download = functools.partial(
         release_workspace_registry.observe_download, registry=registry

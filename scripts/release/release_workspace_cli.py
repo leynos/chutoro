@@ -20,14 +20,15 @@ import functools
 import pathlib
 import sys
 import time
+import typing as typ
 
 import crates_io_registry_http
+import rehearsal_report
 import release_bootstrap
 import release_inventory
-import rehearsal_report
-from release_reconcile_crates import RegistryState
 import verify_crates_io_bytes
 import workspace_candidate
+from release_reconcile_crates import RegistryState
 from release_workspace_policy import (
     SurveyError,
     plan_publication,
@@ -46,108 +47,158 @@ def _live_registry() -> Registry:
     return Registry(crates_io_registry_http.default_opener, time.sleep)
 
 
+def _add_package_arguments(command: argparse.ArgumentParser) -> None:
+    """Add the packaged-candidate arguments shared by record and check."""
+    command.add_argument("--package-directory", required=True, type=pathlib.Path)
+    command.add_argument("--commit", required=True)
+    command.add_argument("--tag", default="")
+    command.add_argument("--workspace-root", default=pathlib.Path(), type=pathlib.Path)
+
+
+def _add_survey_arguments(command: argparse.ArgumentParser) -> None:
+    """Add the survey output path."""
+    command.add_argument("--github-output", required=True, type=pathlib.Path)
+
+
+def _add_verify_arguments(command: argparse.ArgumentParser) -> None:
+    """Add the optional crate filter for verification."""
+    command.add_argument(
+        "--crate",
+        action="append",
+        default=[],
+        help="verify only this crate; repeat for more",
+    )
+
+
+def _add_digests_arguments(command: argparse.ArgumentParser) -> None:
+    """Add the digest output path."""
+    command.add_argument("--output", required=True, type=pathlib.Path)
+
+
+def _add_rehearsal_arguments(command: argparse.ArgumentParser) -> None:
+    """Add lading's report path."""
+    command.add_argument("--report", required=True, type=pathlib.Path)
+
+
+def _add_bootstrap_arguments(command: argparse.ArgumentParser) -> None:
+    """Add the one-crate bootstrap selection and outputs."""
+    _add_package_arguments(command)
+    command.add_argument("--crate", required=True)
+    command.add_argument("--config", required=True, type=pathlib.Path)
+    command.add_argument("--digests", required=True, type=pathlib.Path)
+    command.add_argument(
+        "--upload", action="store_true", help="run the upload, not just write the plan"
+    )
+
+
+def _add_no_arguments(_command: argparse.ArgumentParser) -> None:
+    """Add nothing for a command that takes only the candidate."""
+
+
+#: Every command, its help, and the arguments it adds beyond ``--candidate``.
+_COMMANDS: typ.Final[tuple[tuple[str, str, cabc.Callable[[argparse.ArgumentParser], None]], ...]] = (
+    ("record", "describe the packaged archives", _add_package_arguments),
+    ("check", "require archives to match a record", _add_package_arguments),
+    ("survey", "check crates.io and write the decision to --github-output", _add_survey_arguments),
+    ("reconcile", "verify crates that are already published", _add_no_arguments),
+    ("verify", "compare the published archives with a record", _add_verify_arguments),
+    ("digests", "write a record's digests for lading's --expect-digests", _add_digests_arguments),
+    ("check-rehearsal", "check lading's archive summary against the candidate", _add_rehearsal_arguments),
+    ("bootstrap", "select the next unpublished crate for a manual upload", _add_bootstrap_arguments),
+)
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Build the parser for the workspace release commands."""
     parser = argparse.ArgumentParser(prog="release_workspace_cli")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name, summary in (
-        ("record", "describe the packaged archives"),
-        ("check", "require archives to match a record"),
-        ("survey", "check crates.io and write the decision to --github-output"),
-        ("reconcile", "verify crates that are already published"),
-        ("verify", "compare the published archives with a record"),
-        ("digests", "write a record's digests for lading's --expect-digests"),
-        ("check-rehearsal", "check lading's archive summary against the candidate"),
-        ("bootstrap", "select the next unpublished crate for a manual upload"),
-    ):
+    for name, summary, add_arguments in _COMMANDS:
         command = commands.add_parser(name, help=summary)
         command.add_argument("--candidate", required=True, type=pathlib.Path)
-        if name in {"record", "check"}:
-            command.add_argument(
-                "--package-directory", required=True, type=pathlib.Path
-            )
-            command.add_argument("--commit", required=True)
-            command.add_argument("--tag", default="")
-            command.add_argument(
-                "--workspace-root", default=pathlib.Path(), type=pathlib.Path
-            )
-        if name == "bootstrap":
-            command.add_argument(
-                "--package-directory", required=True, type=pathlib.Path
-            )
-            command.add_argument(
-                "--workspace-root", default=pathlib.Path(), type=pathlib.Path
-            )
-            command.add_argument("--commit", required=True)
-            command.add_argument("--tag", default="")
-        if name == "survey":
-            command.add_argument("--github-output", required=True, type=pathlib.Path)
-        if name == "verify":
-            command.add_argument(
-                "--crate",
-                action="append",
-                default=[],
-                help="verify only this crate; repeat for more",
-            )
-        if name == "digests":
-            command.add_argument("--output", required=True, type=pathlib.Path)
-        if name == "check-rehearsal":
-            command.add_argument("--report", required=True, type=pathlib.Path)
-        if name == "bootstrap":
-            command.add_argument("--crate", required=True)
-            command.add_argument("--config", required=True, type=pathlib.Path)
-            command.add_argument("--digests", required=True, type=pathlib.Path)
-            command.add_argument(
-                "--upload",
-                action="store_true",
-                help="run the upload, not just write the plan",
-            )
+        add_arguments(command)
     return parser
+
+
+Handler = cabc.Callable[[Candidate, argparse.Namespace, "Registry"], None]
 
 
 def _run(arguments: argparse.Namespace, registry: Registry) -> None:
     """Run one parsed command."""
     if arguments.command == "record":
-        candidate = workspace_candidate.record_candidate(
-            arguments.workspace_root,
-            arguments.package_directory,
-            Expectation(arguments.commit, arguments.tag),
-        )
-        release_inventory.validate_candidate(
-            candidate, arguments.workspace_root, arguments.package_directory
-        )
-        workspace_candidate.retain_archives(
-            candidate, arguments.package_directory, arguments.candidate.parent
-        )
-        workspace_candidate.write_candidate(candidate, arguments.candidate)
+        _record(arguments)
         return
     candidate = workspace_candidate.read_candidate(arguments.candidate)
-    if arguments.command == "check":
-        workspace_candidate.check_candidate(
-            candidate,
-            arguments.package_directory,
-            Expectation(arguments.commit, arguments.tag),
-        )
-        release_inventory.validate_candidate(
-            candidate, arguments.workspace_root, arguments.package_directory
-        )
-    elif arguments.command == "digests":
-        text = workspace_candidate.expected_digests(candidate)
-        arguments.output.write_text(text, encoding="utf-8")
-    elif arguments.command == "check-rehearsal":
-        report = arguments.report.read_text(encoding="utf-8")
-        rehearsal_report.check_rehearsal_report(candidate, report)
-    elif arguments.command == "survey":
-        _run_survey(candidate, registry, arguments.github_output)
-    elif arguments.command == "reconcile":
-        _run_reconcile(candidate, registry)
-    elif arguments.command == "bootstrap":
-        _run_bootstrap(candidate, arguments, registry)
-    else:
-        download = functools.partial(observe_download, registry=registry)
-        chosen = _select_crates(candidate, arguments.crate)
-        for crate in verify_published(chosen, download):
-            print(f"{crate.filename}: published bytes match {crate.sha256}")
+    _HANDLERS[arguments.command](candidate, arguments, registry)
+
+
+def _record(arguments: argparse.Namespace) -> None:
+    """Record and retain the packaged candidate."""
+    candidate = workspace_candidate.record_candidate(
+        arguments.workspace_root,
+        arguments.package_directory,
+        Expectation(arguments.commit, arguments.tag),
+    )
+    release_inventory.validate_candidate(
+        candidate, arguments.workspace_root, arguments.package_directory
+    )
+    workspace_candidate.retain_archives(
+        candidate, arguments.package_directory, arguments.candidate.parent
+    )
+    workspace_candidate.write_candidate(candidate, arguments.candidate)
+
+
+def _check(
+    candidate: Candidate, arguments: argparse.Namespace, _registry: Registry
+) -> None:
+    """Require the archives and workspace to match the record."""
+    workspace_candidate.check_candidate(
+        candidate,
+        arguments.package_directory,
+        Expectation(arguments.commit, arguments.tag),
+    )
+    release_inventory.validate_candidate(
+        candidate, arguments.workspace_root, arguments.package_directory
+    )
+
+
+def _digests(
+    candidate: Candidate, arguments: argparse.Namespace, _registry: Registry
+) -> None:
+    """Write the candidate's digests for lading."""
+    text = workspace_candidate.expected_digests(candidate)
+    arguments.output.write_text(text, encoding="utf-8")
+
+
+def _check_rehearsal(
+    candidate: Candidate, arguments: argparse.Namespace, _registry: Registry
+) -> None:
+    """Check lading's archive summary against the candidate."""
+    report = arguments.report.read_text(encoding="utf-8")
+    rehearsal_report.check_rehearsal_report(candidate, report)
+
+
+def _survey(
+    candidate: Candidate, arguments: argparse.Namespace, registry: Registry
+) -> None:
+    """Survey crates.io and write the workflow decision."""
+    _run_survey(candidate, registry, arguments.github_output)
+
+
+def _reconcile(
+    candidate: Candidate, _arguments: argparse.Namespace, registry: Registry
+) -> None:
+    """Verify every crate the registry already serves."""
+    _run_reconcile(candidate, registry)
+
+
+def _verify(
+    candidate: Candidate, arguments: argparse.Namespace, registry: Registry
+) -> None:
+    """Download and compare the published archives."""
+    download = functools.partial(observe_download, registry=registry)
+    chosen = _select_crates(candidate, arguments.crate)
+    for crate in verify_published(chosen, download):
+        print(f"{crate.filename}: published bytes match {crate.sha256}")
 
 
 def _select_crates(candidate: Candidate, names: list[str]) -> Candidate:
@@ -201,33 +252,37 @@ def _run_reconcile(candidate: Candidate, registry: Registry) -> None:
         print(f"{crate.filename}: already published with matching bytes")
 
 
-def _run_bootstrap(
-    candidate: Candidate,
-    arguments: argparse.Namespace,
-    registry: Registry,
+def _bootstrap(
+    candidate: Candidate, arguments: argparse.Namespace, registry: Registry
 ) -> None:
     """Write the next-crate plan, and optionally upload it."""
-    selected, config, digests = release_bootstrap.plan(
-        candidate,
-        arguments.package_directory,
-        arguments.workspace_root,
-        arguments.crate,
-        registry,
-        Expectation(arguments.commit, arguments.tag),
+    request = release_bootstrap.BootstrapRequest(
+        candidate=candidate,
+        package_directory=arguments.package_directory,
+        workspace_root=arguments.workspace_root,
+        expectation=Expectation(arguments.commit, arguments.tag),
+        requested=arguments.crate,
     )
+    selected, config, digests = release_bootstrap.plan(request, registry)
     arguments.config.write_text(config, encoding="utf-8")
     arguments.digests.write_text(digests, encoding="utf-8")
     print(f"bootstrap: next crate is {selected}")
-    if not arguments.upload:
-        return
-    paths = release_bootstrap.BootstrapPaths(
-        candidate=arguments.candidate,
-        package_directory=arguments.package_directory,
-        workspace_root=arguments.workspace_root,
-        config=arguments.config,
-        digests=arguments.digests,
-    )
-    release_bootstrap.upload(paths, candidate, selected, registry=registry)
+    if arguments.upload:
+        upload = release_bootstrap.BootstrapUpload(
+            request, arguments.config, arguments.digests
+        )
+        release_bootstrap.upload(upload, registry=registry)
+
+
+_HANDLERS: typ.Final[dict[str, Handler]] = {
+    "check": _check,
+    "digests": _digests,
+    "check-rehearsal": _check_rehearsal,
+    "survey": _survey,
+    "reconcile": _reconcile,
+    "bootstrap": _bootstrap,
+    "verify": _verify,
+}
 
 
 def _report_registry_failures(observed: cabc.Mapping[str, CrateState]) -> None:

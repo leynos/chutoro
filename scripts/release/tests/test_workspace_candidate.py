@@ -1,5 +1,6 @@
 """Specify how a release candidate is recorded, checked, and refused."""
 
+import collections.abc as cabc
 import dataclasses
 import gzip
 import hashlib
@@ -9,7 +10,6 @@ import pathlib
 import string
 import tarfile
 import tempfile
-import typing as typ
 
 import pytest
 from hypothesis import given
@@ -34,13 +34,11 @@ from workspace_candidate_support import (
     CRATES,
     OTHER_COMMIT,
     VERSION,
+    Packaged,
     write_archive,
     write_release,
     write_workspace,
 )
-
-if typ.TYPE_CHECKING:
-    import collections.abc as cabc
 
 TAGGED = Expectation(COMMIT, f"v{VERSION}")
 REHEARSAL = Expectation(COMMIT, "")
@@ -141,7 +139,7 @@ def test_changed_bytes_are_refused(tmp_path: pathlib.Path) -> None:
     """A rebuilt archive that differs is not the candidate."""
     packages = write_release(tmp_path)
     candidate = record_candidate(tmp_path, packages, TAGGED)
-    write_archive(packages, CRATES[1], {"sha1": COMMIT}, payload=b"changed")
+    write_archive(packages, CRATES[1], {"sha1": COMMIT}, Packaged(payload=b"changed"))
 
     with pytest.raises(CandidateError, match="not the recorded"):
         check_candidate(candidate, packages, TAGGED)

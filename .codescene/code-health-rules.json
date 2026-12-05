@@ -48,6 +48,13 @@
         { "name": "Complex Method", "weight": 0.0 },
         { "name": "Large Method", "weight": 0.0 }
       ]
+    },
+    {
+      "matching_content_path": "chutoro-compile-contracts/tests/documentation_examples/**",
+      "matching_content_path_doc": "The documented-example harness mirrors the published Markdown: file names, fence languages, and command lines are the data under test, so newtyping them would obscure the one-to-one correspondence with the documents. The example bodies are compiled and run by the workspace doctests, which type-check the values these helpers carry.",
+      "rules": [
+        { "name": "String Heavy Function Arguments", "weight": 0.0 }
+      ]
     }
   ]
 }

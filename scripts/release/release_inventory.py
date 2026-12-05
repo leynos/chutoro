@@ -19,6 +19,7 @@ Behavioural coverage lives in
 """
 
 import collections.abc as cabc
+import dataclasses
 import pathlib
 import tarfile
 import tomllib
@@ -96,21 +97,30 @@ def validate_archives(
         is unexpected, or a packaged manifest names a private crate, another
         version, an unresolved path, or omits a build input.
     """
-    expected = {crate.filename: crate for crate in candidate.crates}
+    expected = {crate.filename for crate in candidate.crates}
+    _require_inventory(candidate, package_directory, expected)
+    for crate in candidate.crates:
+        _validate_archive(crate, package_directory / crate.filename, members or {})
+
+
+def _require_inventory(
+    candidate: Candidate,
+    package_directory: pathlib.Path,
+    expected: set[str],
+) -> None:
+    """Require the directory to hold this version's archives and no more."""
     on_disk = {path.name for path in package_directory.glob("*.crate")}
-    missing = sorted(set(expected) - on_disk)
+    missing = sorted(expected - on_disk)
     if missing:
         message = f"packaged archives are missing: {missing}"
         raise InventoryError(message)
     at_version = {
         name for name in on_disk if name.endswith(f"-{candidate.version}.crate")
     }
-    unexpected = sorted(at_version - set(expected))
+    unexpected = sorted(at_version - expected)
     if unexpected:
         message = f"unexpected archives for {candidate.version}: {unexpected}"
         raise InventoryError(message)
-    for crate in candidate.crates:
-        _validate_archive(crate, package_directory / crate.filename, members or {})
 
 
 def _validate_archive(
@@ -153,31 +163,67 @@ def _validate_readme(
         raise InventoryError(message)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class WorkspaceDependencies:
+    """Split the workspace's members into private and published names."""
+
+    private: frozenset[str]
+    published: frozenset[str]
+
+
+def _workspace_dependencies(
+    members: cabc.Mapping[str, Member],
+) -> WorkspaceDependencies:
+    """Index the members by whether a reader can depend on them."""
+    return WorkspaceDependencies(
+        private=frozenset(
+            name for name, member in members.items() if not member.publishable
+        ),
+        published=frozenset(
+            name for name, member in members.items() if member.publishable
+        ),
+    )
+
+
 def _validate_manifest_dependencies(
     crate: CrateArchive,
     manifest: dict[str, typ.Any],
     members: cabc.Mapping[str, Member],
 ) -> None:
     """Refuse a packaged dependency on a private crate or another version."""
-    private = {name for name, member in members.items() if not member.publishable}
-    published = {name for name, member in members.items() if member.publishable}
+    workspace = _workspace_dependencies(members)
     for kind, table_name in _packaged_dependency_tables(manifest):
         for declared, declaration in table_name.items():
-            actual = dependency_name(declared, declaration)
-            label = f"{crate.filename} {kind} {declared}"
-            _validate_packaged_dependency(
-                crate, actual, declaration, private, published, label
+            dependency = PackagedDependency(
+                dependency_name(declared, declaration),
+                declaration,
+                f"{crate.filename} {kind} {declared}",
             )
+            _validate_packaged_dependency(crate, dependency, workspace)
 
 
 def _packaged_dependency_tables(
     manifest: dict[str, typ.Any],
 ) -> typ.Iterator[tuple[str, dict[str, typ.Any]]]:
     """Yield each dependency table in a normalized manifest."""
+    yield from _direct_dependency_tables(manifest)
+    yield from _target_dependency_tables(manifest)
+
+
+def _direct_dependency_tables(
+    manifest: dict[str, typ.Any],
+) -> typ.Iterator[tuple[str, dict[str, typ.Any]]]:
+    """Yield the manifest's own dependency tables."""
     for kind in _DEPENDENCY_TABLES:
         table = manifest.get(kind, {})
         if table:
             yield kind, as_table(table, kind)
+
+
+def _target_dependency_tables(
+    manifest: dict[str, typ.Any],
+) -> typ.Iterator[tuple[str, dict[str, typ.Any]]]:
+    """Yield the dependency tables declared under a target."""
     for target, settings in manifest.get("target", {}).items():
         target_table = as_table(settings, f"target {target}")
         for kind in _DEPENDENCY_TABLES:
@@ -186,31 +232,58 @@ def _packaged_dependency_tables(
                 yield f"target {target} {kind}", as_table(table, kind)
 
 
+@dataclasses.dataclass(frozen=True, slots=True)
+class PackagedDependency:
+    """Name one declared dependency, its declaration, and its context."""
+
+    name: str
+    declaration: object
+    label: str
+
+
 def _validate_packaged_dependency(
     crate: CrateArchive,
-    name: str,
-    declaration: object,
-    private: set[str],
-    published: set[str],
-    label: str,
+    dependency: PackagedDependency,
+    workspace: WorkspaceDependencies,
 ) -> None:
     """Refuse one packaged dependency that a reader could not resolve."""
-    if name in private:
-        message = f"{label} requires the private crate {name}"
+    if dependency.name in workspace.private:
+        message = f"{dependency.label} requires the private crate {dependency.name}"
         raise InventoryError(message)
-    if name not in published:
-        return
-    if isinstance(declaration, dict) and "path" in declaration:
-        message = f"{label} keeps an unresolved path"
+    if dependency.name in workspace.published:
+        _validate_published_dependency(crate, dependency)
+
+
+def _validate_published_dependency(
+    crate: CrateArchive, dependency: PackagedDependency
+) -> None:
+    """Require a published sibling to keep a resolved, matching requirement."""
+    detail = _normalized_dependency(dependency)
+    _require_dependency_version(crate, dependency, detail)
+
+
+def _normalized_dependency(dependency: PackagedDependency) -> dict[str, typ.Any]:
+    """Require a normalized dependency table, with no path left behind."""
+    if not isinstance(dependency.declaration, dict):
+        message = f"{dependency.label} has no normalized version"
         raise InventoryError(message)
-    if not isinstance(declaration, dict):
-        message = f"{label} has no normalized version"
+    if "path" in dependency.declaration:
+        message = f"{dependency.label} keeps an unresolved path"
         raise InventoryError(message)
-    version = declaration.get("version")
+    return dependency.declaration
+
+
+def _require_dependency_version(
+    crate: CrateArchive,
+    dependency: PackagedDependency,
+    detail: dict[str, typ.Any],
+) -> None:
+    """Require the sibling requirement to name the release version."""
+    version = detail.get("version")
     if not isinstance(version, str) or not requirement_names_version(
         version, crate.version
     ):
-        message = f"{label} requires {version!r}, not version {crate.version}"
+        message = f"{dependency.label} requires {version!r}, not version {crate.version}"
         raise InventoryError(message)
 
 

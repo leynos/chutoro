@@ -10,7 +10,8 @@ import pytest
 from crates_io_transport_support import FakeOpener, FakeResponse, missing_response
 from release_bootstrap import (
     BootstrapError,
-    BootstrapPaths,
+    BootstrapRequest,
+    BootstrapUpload,
     config_text,
     filtered_digests,
     plan,
@@ -25,8 +26,16 @@ from workspace_candidate_support import COMMIT, CRATES, VERSION, write_release
 
 TAGGED = Expectation(COMMIT, f"v{VERSION}")
 TAG = f"v{VERSION}"
-STATES = [RegistryState.ABSENT for _ in CRATES]
-ALL_ABSENT = dict(zip(CRATES, STATES, strict=True))
+ALL_ABSENT = dict.fromkeys(CRATES, RegistryState.ABSENT)
+
+
+def _candidate_of(*names: str) -> Candidate:
+    """Return a candidate whose archives are named by ``names``."""
+    return Candidate(
+        COMMIT,
+        "",
+        tuple(CrateArchive(name, VERSION, "a" * 64) for name in names),
+    )
 
 
 def _candidate(root: pathlib.Path) -> tuple[pathlib.Path, Candidate]:
@@ -50,63 +59,113 @@ def _absent() -> BaseException:
     return missing_response("https://crates.io/api/v1/crates/wireframe/1", b"{}")
 
 
-def test_the_first_absent_crate_is_next(tmp_path: pathlib.Path) -> None:
+def _request(
+    root: pathlib.Path,
+    packages: pathlib.Path,
+    candidate: Candidate,
+    requested: str = CRATES[0],
+) -> BootstrapRequest:
+    """Return the request one fixture bootstrap acts on."""
+    return BootstrapRequest(candidate, packages, root, TAGGED, requested)
+
+
+def _prepared_upload(
+    root: pathlib.Path,
+    packages: pathlib.Path,
+    candidate: Candidate,
+    requested: str = CRATES[0],
+) -> BootstrapUpload:
+    """Write a plan's two files and return the upload that consumes them."""
+    request = _request(root, packages, candidate, requested)
+    config = root / "lading.bootstrap.toml"
+    digests = root / "expected-digests"
+    config.write_text(config_text(candidate, requested), encoding="utf-8")
+    digests.write_text(filtered_digests(candidate, requested), encoding="utf-8")
+    return BootstrapUpload(request, config, digests)
+
+
+def _record_file(root: pathlib.Path, candidate: Candidate) -> pathlib.Path:
+    """Write a retained candidate record and return its path."""
+    record = root / "retained" / "candidate.json"
+    record.parent.mkdir()
+    record.write_text(
+        json.dumps(
+            {
+                "commit": candidate.commit,
+                "tag": candidate.tag,
+                "crates": [dataclasses.asdict(crate) for crate in candidate.crates],
+            }
+        ),
+        encoding="utf-8",
+    )
+    return record
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class _Invocation:
+    """Describe one bootstrap command-line invocation."""
+
+    record: pathlib.Path
+    packages: pathlib.Path
+    root: pathlib.Path
+    crate: str = CRATES[0]
+    commit: str = COMMIT
+    tag: str = TAG
+    name: str = "config"
+
+
+def _bootstrap_args(invocation: _Invocation) -> list[str]:
+    """Build the arguments the bootstrap command takes."""
+    return [
+        "bootstrap",
+        "--candidate", str(invocation.record),
+        "--package-directory", str(invocation.packages),
+        "--workspace-root", str(invocation.root),
+        "--commit", invocation.commit,
+        "--tag", invocation.tag,
+        "--crate", invocation.crate,
+        "--config", str(invocation.root / f"{invocation.name}-config"),
+        "--digests", str(invocation.root / f"{invocation.name}-digests"),
+    ]
+
+
+def test_the_first_absent_crate_is_next() -> None:
     """A first publication starts at the first crate in order."""
-    assert select_next(Candidate(COMMIT, "", (
-        CrateArchive(CRATES[0], VERSION, "a" * 64),
-        CrateArchive(CRATES[1], VERSION, "b" * 64),
-    )), ALL_ABSENT, CRATES[0]) == CRATES[0]
+    assert select_next(_candidate_of(*CRATES), ALL_ABSENT, CRATES[0]) == CRATES[0]
 
 
 def test_a_later_crate_cannot_skip_an_absent_dependency() -> None:
     """Selecting a dependant first would leave a hole in the release."""
-    candidate = Candidate(COMMIT, "", tuple(
-        CrateArchive(name, VERSION, "a" * 64) for name in CRATES
-    ))
-
     with pytest.raises(BootstrapError, match="next crate"):
-        select_next(candidate, ALL_ABSENT, CRATES[1])
+        select_next(_candidate_of(*CRATES), ALL_ABSENT, CRATES[1])
 
 
 def test_an_interrupted_bootstrap_resumes_at_the_next_crate() -> None:
     """A published first crate lets the second go next."""
-    candidate = Candidate(COMMIT, "", tuple(
-        CrateArchive(name, VERSION, "a" * 64) for name in CRATES
-    ))
     states = {CRATES[0]: RegistryState.IDENTICAL, CRATES[1]: RegistryState.ABSENT}
 
-    assert select_next(candidate, states, CRATES[1]) == CRATES[1]
+    assert select_next(_candidate_of(*CRATES), states, CRATES[1]) == CRATES[1]
 
 
 def test_a_conflicting_later_crate_stops_the_bootstrap() -> None:
     """A crate with other bytes must never be skipped as if it were fine."""
-    candidate = Candidate(COMMIT, "", tuple(
-        CrateArchive(name, VERSION, "a" * 64) for name in CRATES
-    ))
     states = {CRATES[0]: RegistryState.IDENTICAL, CRATES[1]: RegistryState.CONFLICT}
 
     with pytest.raises(BootstrapError, match="not absent"):
-        select_next(candidate, states, CRATES[1])
+        select_next(_candidate_of(*CRATES), states, CRATES[1])
 
 
 def test_a_completed_release_has_no_next_crate() -> None:
     """Nothing is left to upload once every crate is published."""
-    candidate = Candidate(COMMIT, "", tuple(
-        CrateArchive(name, VERSION, "a" * 64) for name in CRATES
-    ))
     states = dict.fromkeys(CRATES, RegistryState.IDENTICAL)
 
     with pytest.raises(BootstrapError, match="already published"):
-        select_next(candidate, states, CRATES[0])
+        select_next(_candidate_of(*CRATES), states, CRATES[0])
 
 
 def test_the_config_publishes_only_the_selected_crate() -> None:
     """The temporary configuration excludes every sibling."""
-    candidate = Candidate(COMMIT, "", tuple(
-        CrateArchive(name, VERSION, "a" * 64) for name in CRATES
-    ))
-
-    rendered = config_text(candidate, CRATES[0])
+    rendered = config_text(_candidate_of(*CRATES), CRATES[0])
 
     assert 'order = ["wireframe"]' in rendered
     assert 'exclude = ["wireframe_testing"]' in rendered
@@ -114,12 +173,7 @@ def test_the_config_publishes_only_the_selected_crate() -> None:
 
 def test_the_digests_name_only_the_selected_crate() -> None:
     """lading refuses a file that does not cover exactly its publish set."""
-    candidate = Candidate(COMMIT, "", (
-        CrateArchive(CRATES[0], VERSION, "a" * 64),
-        CrateArchive(CRATES[1], VERSION, "b" * 64),
-    ))
-
-    lines = filtered_digests(candidate, CRATES[0]).splitlines()
+    lines = filtered_digests(_candidate_of(*CRATES), CRATES[0]).splitlines()
 
     assert lines == [f"{'a' * 64}  {CRATES[0]}-{VERSION}.crate"]
 
@@ -131,12 +185,8 @@ def test_planning_selects_the_next_crate_and_its_files(
     packages, candidate = _candidate(tmp_path)
 
     selected, config, digests = plan(
-        candidate,
-        packages,
-        tmp_path,
-        CRATES[0],
+        _request(tmp_path, packages, candidate),
         _registry(_absent(), _absent()),
-        TAGGED,
     )
 
     assert selected == CRATES[0]
@@ -150,12 +200,8 @@ def test_planning_refuses_an_unreadable_registry(tmp_path: pathlib.Path) -> None
 
     with pytest.raises(BootstrapError, match="unreadable"):
         plan(
-            candidate,
-            packages,
-            tmp_path,
-            CRATES[0],
+            _request(tmp_path, packages, candidate),
             _registry(_absent(), FakeResponse(200, b"[]")),
-            TAGGED,
         )
 
 
@@ -165,20 +211,15 @@ def test_the_configuration_is_restored_after_a_successful_upload(
     """A bootstrap leaves the reviewed lading.toml exactly as it found it."""
     packages, candidate = _candidate(tmp_path)
     original = (tmp_path / "lading.toml").read_text(encoding="utf-8")
-    paths = _paths(tmp_path, packages)
-    paths.config.write_text(config_text(candidate, CRATES[0]), encoding="utf-8")
-    paths.digests.write_text(filtered_digests(candidate, CRATES[0]), encoding="utf-8")
+    prepared = _prepared_upload(tmp_path, packages, candidate)
     seen: list[str] = []
 
-    def publish(actual: BootstrapPaths, digest_file: pathlib.Path) -> None:
+    def publish(actual: BootstrapUpload, _digests: pathlib.Path) -> None:
         """Record the configuration lading would have read."""
-        del digest_file
-        seen.append((actual.workspace_root / "lading.toml").read_text())
+        seen.append((actual.request.workspace_root / "lading.toml").read_text())
 
     upload(
-        paths,
-        candidate,
-        CRATES[0],
+        prepared,
         registry=_registry(_published(candidate.crates[0], packages)),
         status=_status_reader(tmp_path),
         publish=publish,
@@ -194,17 +235,14 @@ def test_a_dirty_workspace_stops_before_the_configuration_changes(
     """Unreviewed changes must not become part of a staged release."""
     packages, candidate = _candidate(tmp_path)
     original = (tmp_path / "lading.toml").read_text(encoding="utf-8")
-    paths = _paths(tmp_path, packages)
-    paths.config.write_text(config_text(candidate, CRATES[0]), encoding="utf-8")
+    prepared = _prepared_upload(tmp_path, packages, candidate)
 
     with pytest.raises(BootstrapError, match="tracked changes"):
         upload(
-            paths,
-            candidate,
-            CRATES[0],
+            prepared,
             registry=_registry(),
             status=lambda _root: " M src/lib.rs\n",
-            publish=lambda _paths, _digests: None,
+            publish=lambda _upload, _digests: None,
         )
 
     assert (tmp_path / "lading.toml").read_text(encoding="utf-8") == original
@@ -216,18 +254,15 @@ def test_a_failed_upload_restores_the_configuration_and_reports_the_failure(
     """A rejected upload is reported without leaking command output."""
     packages, candidate = _candidate(tmp_path)
     original = (tmp_path / "lading.toml").read_text(encoding="utf-8")
-    paths = _paths(tmp_path, packages)
-    paths.config.write_text(config_text(candidate, CRATES[0]), encoding="utf-8")
+    prepared = _prepared_upload(tmp_path, packages, candidate)
 
-    def publish(_paths: BootstrapPaths, _digests: pathlib.Path) -> None:
+    def publish(_upload: BootstrapUpload, _digests: pathlib.Path) -> None:
         """Fail as a rejected registry upload would."""
         raise subprocess.CalledProcessError(7, ["make"])
 
     with pytest.raises(BootstrapError, match="exit code 7"):
         upload(
-            paths,
-            candidate,
-            CRATES[0],
+            prepared,
             registry=_registry(),
             status=_status_reader(tmp_path),
             publish=publish,
@@ -241,17 +276,14 @@ def test_bytes_that_differ_after_upload_fail_the_bootstrap(
 ) -> None:
     """A successful command is not enough: the registry must serve the bytes."""
     packages, candidate = _candidate(tmp_path)
-    paths = _paths(tmp_path, packages)
-    paths.config.write_text(config_text(candidate, CRATES[0]), encoding="utf-8")
+    prepared = _prepared_upload(tmp_path, packages, candidate)
 
-    def publish(_paths: BootstrapPaths, _digests: pathlib.Path) -> None:
+    def publish(_upload: BootstrapUpload, _digests: pathlib.Path) -> None:
         """Succeed, leaving the registry's response to decide."""
 
     with pytest.raises(BootstrapError, match="does not serve"):
         upload(
-            paths,
-            candidate,
-            CRATES[0],
+            prepared,
             registry=_registry(FakeResponse(200, b"different")),
             status=_status_reader(tmp_path),
             publish=publish,
@@ -263,42 +295,19 @@ def test_the_bootstrap_command_writes_a_plan_without_a_token(
 ) -> None:
     """Planning is read-only apart from its two output files."""
     packages, candidate = _candidate(tmp_path)
-    record = tmp_path / "retained" / "candidate.json"
-    record.parent.mkdir()
-    record.write_text(json.dumps({
-        "commit": candidate.commit,
-        "tag": candidate.tag,
-        "crates": [dataclasses.asdict(crate) for crate in candidate.crates],
-    }), encoding="utf-8")
-    config = tmp_path / "lading.bootstrap.toml"
-    digests = tmp_path / "expected-digests"
+    record = _record_file(tmp_path, candidate)
 
     result = main(
-        [
-            "bootstrap",
-            "--candidate",
-            str(record),
-            "--package-directory",
-            str(packages),
-            "--workspace-root",
-            str(tmp_path),
-            "--commit",
-            COMMIT,
-            "--tag",
-            TAG,
-            "--crate",
-            CRATES[0],
-            "--config",
-            str(config),
-            "--digests",
-            str(digests),
-        ],
+        _bootstrap_args(_Invocation(record, packages, tmp_path)),
         registry=_registry(_absent(), _absent()),
     )
 
     assert result == EXIT_OK
-    assert f'order = ["{CRATES[0]}"]' in config.read_text()
-    assert digests.read_text().startswith(candidate.crates[0].sha256)
+    config = (tmp_path / "config-config").read_text()
+    assert f'order = ["{CRATES[0]}"]' in config
+    assert (tmp_path / "config-digests").read_text().startswith(
+        candidate.crates[0].sha256
+    )
 
 
 def test_the_bootstrap_command_refuses_another_commit(
@@ -306,37 +315,15 @@ def test_the_bootstrap_command_refuses_another_commit(
 ) -> None:
     """A retained candidate must belong to the commit being bootstrapped."""
     packages, candidate = _candidate(tmp_path)
-    record = tmp_path / "retained" / "candidate.json"
-    record.parent.mkdir()
-    record.write_text(json.dumps({
-        "commit": candidate.commit,
-        "tag": candidate.tag,
-        "crates": [dataclasses.asdict(crate) for crate in candidate.crates],
-    }), encoding="utf-8")
+    record = _record_file(tmp_path, candidate)
 
     result = main(
-        [
-            "bootstrap",
-            "--candidate",
-            str(record),
-            "--package-directory",
-            str(packages),
-            "--workspace-root",
-            str(tmp_path),
-            "--commit",
-            "f" * 40,
-            "--crate",
-            CRATES[0],
-            "--config",
-            str(tmp_path / "config"),
-            "--digests",
-            str(tmp_path / "digests"),
-        ],
+        _bootstrap_args(_Invocation(record, packages, tmp_path, commit="f" * 40)),
         registry=_registry(),
     )
 
     assert result == EXIT_REFUSED
-    assert not (tmp_path / "config").exists()
+    assert not (tmp_path / "config-config").exists()
 
 
 def test_the_bootstrap_command_refuses_a_later_crate(
@@ -344,50 +331,15 @@ def test_the_bootstrap_command_refuses_a_later_crate(
 ) -> None:
     """An explicit selection that skips a crate is refused."""
     packages, candidate = _candidate(tmp_path)
-    record = tmp_path / "retained" / "candidate.json"
-    record.parent.mkdir()
-    record.write_text(json.dumps({
-        "commit": candidate.commit,
-        "tag": candidate.tag,
-        "crates": [dataclasses.asdict(crate) for crate in candidate.crates],
-    }), encoding="utf-8")
+    record = _record_file(tmp_path, candidate)
 
     result = main(
-        [
-            "bootstrap",
-            "--candidate",
-            str(record),
-            "--package-directory",
-            str(packages),
-            "--workspace-root",
-            str(tmp_path),
-            "--commit",
-            COMMIT,
-            "--tag",
-            TAG,
-            "--crate",
-            CRATES[1],
-            "--config",
-            str(tmp_path / "config"),
-            "--digests",
-            str(tmp_path / "digests"),
-        ],
+        _bootstrap_args(_Invocation(record, packages, tmp_path, crate=CRATES[1])),
         registry=_registry(_absent(), _absent()),
     )
 
     assert result == EXIT_REFUSED
-    assert not (tmp_path / "config").exists()
-
-
-def _paths(root: pathlib.Path, packages: pathlib.Path) -> BootstrapPaths:
-    """Return the paths one bootstrap touches."""
-    return BootstrapPaths(
-        candidate=root / "candidate.json",
-        package_directory=packages,
-        workspace_root=root,
-        config=root / "lading.bootstrap.toml",
-        digests=root / "expected-digests",
-    )
+    assert not (tmp_path / "config-config").exists()
 
 
 def _status_reader(root: pathlib.Path) -> typ.Callable[[pathlib.Path], str]:
