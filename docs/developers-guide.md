@@ -3128,10 +3128,12 @@ saving and confirm that the response includes a `gates` array.
 
 After saving, run a supported coverage check in an authorized environment with
 the recovered policy and a coverage report. Use a full-history checkout with
-the target branch fetched, because the New and Changed Code gate compares the
-checked-out commit with the target branch's merge base. A CI checkout uses
-`fetch-depth: 0` and fetches the target branch, for example
-`git fetch origin main:refs/remotes/origin/main`.
+the target branch fetched; a CI checkout uses `fetch-depth: 0` and fetches the
+target branch, for example `git fetch origin main:refs/remotes/origin/main`.
+Outside a pull-request context, the New and Changed Code gate treats the last
+commit as the changed code, so a build-context verdict covers only that commit.
+The merge-base comparison applies only in a pull-request context, which CV-005
+does not permit here.
 
 ```sh
 CS_PROJECT_URL=https://api.codescene.io/v2/projects/71838 \
