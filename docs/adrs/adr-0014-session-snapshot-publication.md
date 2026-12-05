@@ -1,7 +1,7 @@
 # Architectural decision record (ADR) 0014: session snapshot publication
 
-Renumbered from 0012 on 2026-12-03 (duplicate number).
-Renumbered from 0013 on 2026-12-06 (duplicate number).
+Renumbered from 0012 on 2026-12-03 (duplicate number). Renumbered from 0013 on
+2026-12-06 (duplicate number).
 
 ## Status
 

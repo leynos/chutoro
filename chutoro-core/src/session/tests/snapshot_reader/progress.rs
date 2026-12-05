@@ -243,10 +243,6 @@ fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder
         .send(())
         .expect("the reader thread must be waiting");
     let completed = done_rx.recv_timeout(PUBLISH_DEADLINE);
-    writer.join().expect("the writer thread must not panic");
-    reader_thread
-        .join()
-        .expect("the reader thread must not panic");
 
     assert!(
         matches!(blocked, Err(mpsc::RecvTimeoutError::Timeout)),
@@ -256,4 +252,9 @@ fn shared_session_lock_blocks_the_writer_while_a_reader_holds_it(session_builder
         matches!(completed, Ok(Ok(()))),
         "the writer must complete once the read guard is released: {completed:?}"
     );
+
+    writer.join().expect("the writer thread must not panic");
+    reader_thread
+        .join()
+        .expect("the reader thread must not panic");
 }

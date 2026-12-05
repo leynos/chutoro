@@ -145,14 +145,15 @@ It does not authorize:
 
 ## Tolerances (exception triggers)
 
-Comparison base: the required base of the delivered PR, `main` at `afbc1a11`.
-The plan's original planning base was `028c976`; it remains in the
-reconnaissance records below as history, and the comparisons taken against it
-are historical measurements, not the delivery count. Counting command, run from
-the repository root:
+Comparison base: the required base of the delivered PR, `main` at `a9efe097`.
+Earlier bases `afbc1a11` and `028c976` appear below only as history, and the
+measurements taken against them are historical. The plan's original planning
+base was `028c976`; it remains in the reconnaissance records below as history,
+and the comparisons taken against it are historical measurements, not the
+delivery count. Counting command, run from the repository root:
 
 ```bash
-git diff --numstat afbc1a11 -- . ':(exclude)docs/execplans/*'
+git diff --numstat a9efe097 -- . ':(exclude)docs/execplans/*'
 ```
 
 Classification is whole-file, except where noted:
@@ -207,12 +208,13 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
 `-D warnings`, the 400-line cap and compile contracts add files late.
 
 Escalation record (2026-12-03): the delivered change exceeds two limits,
-measured against the required base `afbc1a11`. It changes 38 non-ExecPlan files
-(limit 28) for +2,572 net code lines (limit +1,300), including the six changed
-code lines in the executable example fence; documentation is +355 (limit +600)
-and configuration is exactly the one approved `[[test]]` block (+6). The
-earlier record against `20777aab` showed 37 files and +2,314 code lines. The
-causes are structural rather than added scope:
+measured against the required base `a9efe097`. It changes 39 non-ExecPlan files
+(limit 28) for +2,643 net code lines (limit +1,300), including the six changed
+code lines in the executable example fence; documentation is +360 (limit +600)
+and configuration is exactly the one approved `[[test]]` block (+6). Earlier
+measurements were 38 files and +2,572 code lines at `dde95bac` (against
+`afbc1a11`), and 37 files and +2,314 code lines against `20777aab`. The causes
+are structural rather than added scope:
 
 - the 400-line cap splits the new code into `snapshot.rs`,
   `snapshot_reader.rs` and `snapshot_impl.rs`, and the test suites into the
@@ -224,7 +226,7 @@ causes are structural rather than added scope:
 
 The public interface is exactly the authorized set, and the two fixture splits
 and the local behavioural source are recorded as `D16` and `D17`. The current
-delivery count uses the `afbc1a11` comparison base and command in `Tolerances`;
+delivery count uses the `a9efe097` comparison base and command in `Tolerances`;
 the `028c976` reconnaissance and its measurements are historical.
 
 On 2026-12-03 the user explicitly authorized the agent to decide this overage
@@ -244,9 +246,11 @@ The decision reopens if the user reverses the authorization (`D21`).
   states the precise guarantee and updates §12.6, ADR-0010 (by amendment
   banner), the roadmap wording and the users' guide to match. The guarantee is
   that publication never waits for a refresh, for reader code, or for a held
-  snapshot. It can wait only for another thread's single pointer copy, and that
-  wait is longer only if the scheduler preempts (interrupts) the thread holding
-  the lock. ADR-0014 records the lock-free alternative and the evidence that
+  snapshot. It can wait only for another thread's single pointer copy. A wait
+  is short while the holder stays in its critical section, but no strict bound
+  holds: the scheduler and lock fairness can delay it, and readers may acquire
+  the lock before a waiting writer, so this design does not prevent writer
+  starvation. ADR-0014 records the lock-free alternative and the evidence that
   would justify it later.
 - Risk: a later roadmap item adds a second publication path, for example
   count-triggered refresh inside `append` (11.2.3), `refresh_full` (11.2.4),
@@ -382,9 +386,9 @@ The decision reopens if the user reverses the authorization (`D21`).
   is now COMPLETE, answering the Developer Documentation warning.
 - [x] (2026-12-03) Tolerance decision. On 2026-12-03 the user authorized the
   agent to decide the overage for PR #482. The overage is accepted under that
-  authorization, recorded in `Tolerances` and `D21`.
-  a refresh". A test-only `RefreshPause` rendezvous now holds a refresh after
-  its rebuild and before publication, and
+  authorization, recorded in `Tolerances` and `D21`. a refresh". A test-only
+  `RefreshPause` rendezvous now holds a refresh after its rebuild and before
+  publication, and
   `reader_loads_complete_while_a_refresh_is_paused_mid_computation` proves both
   `snapshot()` and `snapshot_version()` return the previous publication while
   the writer is paused, then observes the next version after release (`D18`).
@@ -398,8 +402,8 @@ The decision reopens if the user reverses the authorization (`D21`).
   ADR-0012 (upper-layer isolation policy) at `afbc1a11` and ADR-0013 (CodeScene
   coverage gate boundary) at `a9efe097`, each colliding with this item's ADR.
   The rebased history makes `main`'s records the first appearance, so this
-  item's ADR moved 0012→0013→0014 with the style guide's duplicate-number
-  notes and every inbound link updated (`D19`).
+  item's ADR moved 0012→0013→0014 with the style guide's duplicate-number notes
+  and every inbound link updated (`D19`).
 - [x] (2026-12-03) ExecPlan completeness-assessment repair. The assessment
   found that the coverage classifier credited `HoldSnapshot` when no reader
   existed, and that the four model negative controls had no run records. The
@@ -710,7 +714,7 @@ The decision reopens if the user reverses the authorization (`D21`).
   record moved 0013→0014 on 2026-12-06. Rationale: the rebased history places
   `main`'s records first, so the documentation style guide's duplicate-number
   rule assigns those numbers to `main` and requires this branch's later record
-  to take the next free number, with both "Renumbered from ..." lines under its
+  to take the next free number, with both "Renumbered from …" lines under its
   title and every inbound link updated. The alternative, renaming the
   already-published `main` records, would rewrite published history for an
   unmerged feature. Date/Author: 2026-12-03, 2026-12-06, rebase.
@@ -725,12 +729,13 @@ The decision reopens if the user reverses the authorization (`D21`).
   assessment response.
 - D21. Decision: accept the tolerance overage. On 2026-12-03 the user
   explicitly authorized the agent to decide the tolerance overage for PR #482.
-  The delivered size is 38 non-ExecPlan files and +2,572 net code lines against
-  the plan's 28-file and +1,300-line limits, with documentation at +355 and
-  configuration at the approved `[[test]]` block. Rationale: the public
-  interface is exactly the authorized set, every quality gate passes, and the
-  growth is structural—400-line-cap splits, mandatory Rustdoc examples and
-  required test volume. Date/Author: 2026-12-03, user authorization.
+  The delivered size at the final head is 39 non-ExecPlan files and +2,643 net
+  code lines against the plan's 28-file and +1,300-line limits, with
+  documentation at +358 and configuration at the approved `[[test]]` block.
+  Rationale: the public interface is exactly the authorized set, every quality
+  gate passes, and the growth is structural—400-line-cap splits, mandatory
+  Rustdoc examples and required test volume. Date/Author: 2026-12-03, user
+  authorization.
 - D22. Decision: add poison-recovery coverage and make the session examples
   executable. `poisoned_publication_lock_recovers_for_readers_and_writer`
   poisons the publication cell and requires both reader accessors and the next
@@ -761,13 +766,14 @@ The decision reopens if the user reverses the authorization (`D21`).
   that a trybuild `compile_fail` file emits only the first resolution failure,
   and that the shared host's compile queue makes the nextest setup-script
   budgets, not the test bodies, the binding constraint on a local `make test`.
-- Budget outcome: 38 non-ExecPlan files and +2,572 net code lines against
-  the required base `afbc1a11`, over the plan's 28-file and +1,300-line limits
-  (the earlier `20777aab` measurement was 37 files and +2,314 lines). The
-  interface stayed within the authorized set; the growth is the file splits,
-  required Rustdoc examples and test volume recorded in the escalation record.
-  Future plans for similarly test-heavy items should budget code lines per
-  required example and per 400-line split.
+- Budget outcome: 39 non-ExecPlan files and +2,643 net code lines against
+  the required base `a9efe097`, over the plan's 28-file and +1,300-line limits
+  (earlier measurements were 38 files and +2,572 lines at `dde95bac` against
+  `afbc1a11`, and 37 files and +2,314 lines against `20777aab`). The interface
+  stayed within the authorized set; the growth is the file splits, required
+  Rustdoc examples and test volume recorded in the escalation record. Future
+  plans for similarly test-heavy items should budget code lines per required
+  example and per 400-line split.
 
 ## Context and orientation
 
@@ -1191,8 +1197,9 @@ malformed input is impossible.
     `source_file: Some(file!())`.
   - Each case returns the coverage classes that a pure `classify(&[Op])`
     assigns to it, pushed into a `RefCell<Vec<_>>`.
-  - After `run`, the suite asserts that the collected count equals the case
-    count.
+  - The runner enforces the configured number of new successes; saved
+    counterexample replays can add observations, so the suite makes no exact
+    observation-count assertion.
   - It also asserts that each class appeared at least once:
     - a reader created before two or more successful refreshes;
     - a snapshot held across a refresh;
@@ -1325,10 +1332,13 @@ malformed input is impossible.
   reader's held snapshot must be unchanged, and a fresh load after release must
   return the new version. Contrast test: the parked reader instead holds a read
   guard on `Arc<RwLock<ClusteringSession>>`, which is the pattern this item
-  replaces. The harness must observe a timeout after 200 ms. Then the guard is
-  released and the writer is joined. The contrast test is deterministic,
-  because a held read guard always blocks a writer. It proves the harness can
-  detect blocking. Artefacts:
+  replaces. The writer signals immediately before its write attempt, and the
+  harness must observe a timeout after 200 ms from that signal. The test then
+  releases the reader, waits for the writer's bounded completion, asserts both
+  observed outcomes (the blocked attempt and the successful completion), and
+  only then joins the writer and reader threads. The contrast test is
+  deterministic, because a held read guard always blocks a writer. It proves
+  the harness can detect blocking. Artefacts:
   `writer_publishes_while_a_reader_holds_a_snapshot` and
   `shared_session_lock_blocks_the_writer_while_a_reader_holds_it` in
   `session/tests/snapshot_reader.rs`, together with

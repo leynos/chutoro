@@ -1072,8 +1072,9 @@ let handle = std::thread::spawn(move || {
     let snapshot = worker.snapshot();
     (snapshot.version(), snapshot.label_slice().len())
 });
-// The writer never waits for refresh computation or for the worker's own
-// code. Publishing may briefly wait for an in-progress snapshot clone.
+// Readers never wait for refresh computation. The writer computes on its
+// own thread before publication and never waits for the worker's code, but
+// publishing may briefly wait for an in-progress snapshot clone.
 session.append(&[4, 5])?;
 session.refresh()?;
 let observed = handle.join().expect("the worker must finish");
