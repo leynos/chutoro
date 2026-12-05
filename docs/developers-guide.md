@@ -1372,8 +1372,9 @@ renamed that branch to `main`.
 The commit pin, rather than a moving tag or `releases/latest`, is what makes a
 new installer a reviewed change. Two workflow contracts hold the rest of the
 flow in place: `tests/workflow_contracts/tool_install_test.py` requires every
-workflow that runs `make lint` to install Whitaker first and requires all
-workflows to agree on one action pin, and
+workflow whose lint step invokes the literal `make lint` command to install
+Whitaker first, and requires all workflows to agree on one action pin; its
+ordering match does not recognize a reordered form such as `make -j lint`.
 `tests/workflow_contracts/whitaker_isolation_test.py` holds the literal
 `RUSTFLAGS` boundary in `make lint-whitaker`.
 
