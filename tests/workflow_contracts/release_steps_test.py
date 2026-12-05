@@ -3,8 +3,8 @@
 The workflow contracts pin which step runs where. These tests execute the
 steps themselves, so a step that always succeeds, or checks the wrong thing,
 fails here rather than on release day: the ancestry check against a real
-repository, the consumer smoke build against stand-in ``rustup`` and ``cargo``,
-and the tool installation through ``make --dry-run``.
+repository, the consumer smoke build against stand-in ``cargo`` and a fake
+installed CLI, and the tool installation through ``make --dry-run``.
 
 Run these tests with ``make test-workflow-contracts``.
 """
@@ -17,6 +17,7 @@ import shlex
 import shutil
 import stat
 import subprocess
+import sys
 import typing as typ
 from pathlib import Path
 
@@ -34,11 +35,21 @@ GIT_IDENTITY = {
 }
 
 
+def _step_command(name: str) -> str:
+    """Return the command of one named ``require-main`` step."""
+    job = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))["jobs"]["require-main"]
+    (command,) = [step["run"] for step in job["steps"] if step.get("name") == name]
+    return command
+
+
 def _ancestry_command() -> str:
     """Return the command the ``require-main`` job runs."""
-    job = yaml.safe_load(RELEASE.read_text(encoding="utf-8"))["jobs"]["require-main"]
-    (command,) = [step["run"] for step in job["steps"] if step.get("name") == "Require a commit that is on main"]
-    return command
+    return _step_command("Require a commit that is on main")
+
+
+def _tag_command() -> str:
+    """Return the command that checks the tag's commit."""
+    return _step_command("Require the tag to name this commit")
 
 
 def _git(cwd: Path, *arguments: str) -> str:
@@ -102,13 +113,58 @@ def test_the_ancestry_step_accepts_only_a_commit_on_main(
     assert completed.returncode == expected, completed.stderr
 
 
+@pytest.mark.parametrize(
+    ("tag", "commit", "expected"),
+    [
+        pytest.param("v1.0.0", "on_main", 0, id="tag-names-commit"),
+        pytest.param("v1.0.0", "off_main", 1, id="tag-names-another-commit"),
+        pytest.param("v2.0.0", "on_main", 1, id="missing-tag"),
+    ],
+)
+def test_the_tag_step_accepts_only_a_tag_that_names_the_release_commit(
+    clone: _Clone, tag: str, commit: str, expected: int
+) -> None:
+    """The step succeeds for the tag's own commit and fails for any other."""
+    _git(clone.path, "tag", "v1.0.0", clone.on_main)
+    completed = subprocess.run(
+        ["bash", "-c", _tag_command()],
+        cwd=clone.path,
+        env={
+            "PATH": os.environ["PATH"],
+            "GITHUB_SHA": getattr(clone, commit),
+            "GITHUB_REF_NAME": tag,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == expected, completed.stderr
+
+
 class _Smoke(typ.NamedTuple):
     """The outcome of one smoke run and the stand-in calls it made."""
 
     status: int
     output: str
     calls: list[str]
-    manifest: str
+
+
+RELEASE_VERSION = "0.1.0-beta1"
+METADATA = {
+    "packages": [
+        {
+            "name": name,
+            "version": RELEASE_VERSION,
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+        }
+        for name in (
+            "chutoro-core",
+            "chutoro-providers-dense",
+            "chutoro-providers-text",
+            "chutoro-cli",
+        )
+    ]
+}
 
 
 def _stand_in(directory: Path, name: str, log: Path, body: str = "") -> None:
@@ -123,29 +179,88 @@ def _stand_in(directory: Path, name: str, log: Path, body: str = "") -> None:
     script.chmod(script.stat().st_mode | stat.S_IXUSR)
 
 
-def _run_smoke(
-    tmp_path: Path, manifest: str, *arguments: str, cargo_exit: int = 0
-) -> _Smoke:
-    """Run a copy of the smoke script beside ``manifest``, with stand-ins.
+def _expected_outputs(directory: Path) -> None:
+    """Write the documented text-cluster outputs the fake CLI prints."""
+    sys.path.insert(0, str(REPOSITORY_ROOT / "scripts" / "release"))
+    from release_consumer import load_examples
 
-    The script finds ``Cargo.toml`` two directories above itself, so it is
-    copied into a throwaway repository layout. The ``cargo`` stand-in saves the
-    consumer manifest it is asked to check, then exits with ``cargo_exit``.
+    examples = load_examples(REPOSITORY_ROOT)
+    (directory / "words.txt").write_text(
+        examples["readme-cli-output"].body, encoding="utf-8"
+    )
+    (directory / "fruit.txt").write_text(
+        examples["guide-cli-text-output"].body, encoding="utf-8"
+    )
+
+
+def _fake_cli(directory: Path) -> Path:
+    """Write a stand-in chutoro-cli that replays the documented output."""
+    cli = directory / "fake-cli"
+    cli.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ ${1:-} == --help ]]; then echo usage; exit 0; fi\n'
+        'if [[ ${FAKE_CLI_MISMATCH:-0} == 1 ]]; then echo wrong; exit 0; fi\n'
+        'cat "$EXPECTED_DIR/$(basename "${!#}")"\n',
+        encoding="utf-8",
+    )
+    cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
+    return cli
+
+
+def _run_smoke(
+    tmp_path: Path,
+    *arguments: str,
+    cargo_run_exit: int = 0,
+    cli_mismatch: bool = False,
+) -> _Smoke:
+    """Run the smoke script with stand-ins for cargo and the installed CLI.
+
+    ``uv`` delegates to the real tool so the consumer helper runs, while
+    ``cargo`` records its calls, serves synthetic metadata, and installs the
+    stand-in CLI. The fake CLI prints the documented output for the input file
+    it is given.
     """
-    root = tmp_path / "repository"
-    (root / "scripts" / "release").mkdir(parents=True)
-    shutil.copy2(SMOKE, root / "scripts" / "release" / SMOKE.name)
-    (root / "Cargo.toml").write_text(manifest, encoding="utf-8")
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir()
     log = tmp_path / "calls"
     log.touch()
-    saved = tmp_path / "consumer.toml"
-    _stand_in(bin_directory, "rustup", log)
-    _stand_in(bin_directory, "cargo", log, f'cp Cargo.toml "{saved}"; exit {cargo_exit}')
+    expected = tmp_path / "expected"
+    expected.mkdir()
+    _expected_outputs(expected)
+    cli = _fake_cli(tmp_path)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps(METADATA), encoding="utf-8")
+    uv = shutil.which("uv")
+    assert uv is not None, "running this workflow contract requires uv"
+    _stand_in(bin_directory, "uv", log, f'exec {shlex.quote(uv)} "$@"')
+    _stand_in(
+        bin_directory,
+        "cargo",
+        log,
+        'case "${1:-}" in\n'
+        '  run) exit "${FAKE_CARGO_RUN_EXIT:-0}" ;;\n'
+        '  metadata) cat "$FAKE_METADATA" ;;\n'
+        "  install)\n"
+        '    root=""; previous=""\n'
+        '    for argument in "$@"; do\n'
+        '      if [[ $previous == --root ]]; then root=$argument; fi\n'
+        '      previous=$argument\n'
+        "    done\n"
+        '    mkdir -p "$root/bin" && cp "$FAKE_CLI" "$root/bin/chutoro-cli"\n'
+        '    chmod +x "$root/bin/chutoro-cli" ;;\n'
+        "esac",
+    )
     completed = subprocess.run(
-        [str(root / "scripts" / "release" / SMOKE.name), *arguments],
-        env={"PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}"},
+        [str(SMOKE), *arguments],
+        env={
+            **os.environ,
+            "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}",
+            "EXPECTED_DIR": str(expected),
+            "FAKE_CLI": str(cli),
+            "FAKE_METADATA": str(metadata),
+            "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
+            "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
+        },
         capture_output=True,
         text=True,
         check=False,
@@ -154,53 +269,57 @@ def _run_smoke(
         completed.returncode,
         completed.stdout + completed.stderr,
         log.read_text(encoding="utf-8").splitlines(),
-        saved.read_text(encoding="utf-8") if saved.exists() else "",
     )
-
-
-WITH_MSRV = '[package]\nname = "wireframe"\nrust-version = "1.85"\n'
 
 
 def test_the_smoke_needs_exactly_one_version(tmp_path: Path) -> None:
     """A missing version is a usage error, before any toolchain is touched."""
-    result = _run_smoke(tmp_path, WITH_MSRV)
+    result = _run_smoke(tmp_path)
     assert result.status == 2
     assert "usage" in result.output
     assert result.calls == []
 
 
-def test_the_smoke_refuses_a_workspace_without_a_minimum_rust_version(
-    tmp_path: Path,
-) -> None:
-    """Without a declared MSRV the script fails before installing anything."""
-    result = _run_smoke(tmp_path, '[package]\nname = "wireframe"\n', "1.0.0")
-    assert result.status == 1
-    assert "rust-version" in result.output
-    assert result.calls == []
+def test_the_smoke_no_longer_reads_a_minimum_rust_version() -> None:
+    """The consumer uses the runner's pinned toolchain, not a manifest field."""
+    script = SMOKE.read_text(encoding="utf-8")
+    assert "rust-version" not in script
+    assert "rustup" not in script
 
 
-def test_the_smoke_checks_the_exact_release_on_the_minimum_rust_version(
+def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
     tmp_path: Path,
 ) -> None:
-    """The consumer pins the core crate exactly and builds on the MSRV."""
-    result = _run_smoke(tmp_path, WITH_MSRV, "1.0.0-alpha1")
+    """Every selected example runs, and the CLI is installed from crates.io."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION)
+
     assert result.status == 0, result.output
-    assert result.calls == [
-        "rustup toolchain install 1.85 --profile minimal --no-self-update",
-        "cargo +1.85 check",
-    ]
-    for dependency in (
-        'chutoro-core = "=1.0.0-alpha1"',
-        'rust-version = "1.85"',
-    ):
-        assert dependency in result.manifest
+    runs = [call for call in result.calls if call.startswith("cargo run ")]
+    assert len(runs) == 6, runs
+    (install,) = [call for call in result.calls if call.startswith("cargo install ")]
+    assert f"--version ={RELEASE_VERSION}" in install
+    assert "--locked" in install
+    assert install.endswith(" chutoro-cli")
+    assert any(call.startswith("cargo metadata ") for call in result.calls)
+    assert result.output.count("printed the documented output") == 2
+    assert "built and ran from crates.io alone" in result.output
 
 
-def test_the_smoke_fails_when_the_consumer_does_not_build(tmp_path: Path) -> None:
-    """A failing ``cargo check`` fails the smoke instead of reporting success."""
-    result = _run_smoke(tmp_path, WITH_MSRV, "1.0.0", cargo_exit=101)
+def test_the_smoke_fails_when_an_example_does_not_build(tmp_path: Path) -> None:
+    """A failing consumer build fails the smoke before the CLI is installed."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION, cargo_run_exit=101)
+
     assert result.status == 101
-    assert "consumer smoke: wireframe" not in result.output
+    assert not any(call.startswith("cargo install ") for call in result.calls)
+    assert "built and ran from crates.io alone" not in result.output
+
+
+def test_the_smoke_fails_when_the_cli_output_differs(tmp_path: Path) -> None:
+    """Documented output is compared, not merely printed."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION, cli_mismatch=True)
+
+    assert result.status != 0
+    assert "printed the documented output" not in result.output
 
 
 def _dry_run(target: str, *variables: str) -> str:

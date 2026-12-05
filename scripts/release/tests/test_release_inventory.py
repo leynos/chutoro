@@ -173,6 +173,36 @@ def test_an_internal_requirement_for_another_version_is_refused(
         validate_workspace(candidate, tmp_path)
 
 
+def test_a_path_only_development_dependency_is_accepted(
+    tmp_path: pathlib.Path,
+) -> None:
+    """Cargo omits a path-only dev dependency, so it cannot break a reader."""
+    _, candidate = _release(tmp_path)
+    manifest = (tmp_path / CRATES[0] / "Cargo.toml").read_text(encoding="utf-8")
+    (tmp_path / CRATES[0] / "Cargo.toml").write_text(
+        manifest + "\n[dev-dependencies.hidden]\npath = \"../hidden\"\n",
+        encoding="utf-8",
+    )
+
+    validate_workspace(candidate, tmp_path)
+
+
+def test_a_path_only_published_dependency_is_refused(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An ordinary path dependency would leave no registry requirement."""
+    _, candidate = _release(tmp_path)
+    (tmp_path / CRATES[1] / "Cargo.toml").write_text(
+        f"[package]\nname = \"{CRATES[1]}\"\nversion.workspace = true\n"
+        f'description = "{DESCRIPTION}"\nlicense = "{LICENSE}"\n\n'
+        f"[dependencies.{CRATES[0]}]\npath = \"../{CRATES[0]}\"\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(InventoryError, match="without a version"):
+        validate_workspace(candidate, tmp_path)
+
+
 def test_a_member_pattern_is_refused(tmp_path: pathlib.Path) -> None:
     """A pattern this check cannot expand must not pass silently."""
     write_workspace(tmp_path)

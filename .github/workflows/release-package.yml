@@ -63,6 +63,7 @@ jobs:
           scripts/release/release_workspace_cli.py record
           --candidate "$RUNNER_TEMP/release-candidate/candidate.json"
           --package-directory target/package
+          --workspace-root .
           --commit "$GITHUB_SHA"
           --tag "$RELEASE_TAG"
       # Fails a tagged run whose version is already published with other bytes,

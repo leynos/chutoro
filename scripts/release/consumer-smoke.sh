@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Build a throwaway consumer of a published release, from crates.io alone.
+# Exercise a published release as a reader would, from crates.io alone.
 #
-# The consumer lives outside the repository, so it sees none of its Cargo
-# configuration and no path dependency, exactly as a reader of the docs would.
+# The consumer crate lives outside the repository, so it sees none of its
+# Cargo configuration and no path dependency. Representative README and
+# users'-guide examples are compiled and run against the exact published
+# libraries, the exact CLI is installed from the registry, and the documented
+# text-cluster commands are replayed against that binary.
 
 set -euo pipefail
 
@@ -12,38 +15,45 @@ if [[ $# -ne 1 ]]; then
 fi
 version=$1
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
-
-# The minimum Rust version users are promised, rather than the pinned nightly.
-msrv=$(sed -n 's/^rust-version *= *"\(.*\)"$/\1/p' "$repo_root/Cargo.toml")
-if [[ -z $msrv ]]; then
-    echo "consumer smoke: Cargo.toml declares no rust-version" >&2
-    exit 1
-fi
-rustup toolchain install "$msrv" --profile minimal --no-self-update
+helper="$repo_root/scripts/release/release_consumer.py"
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-mkdir "$work/src"
-cat >"$work/Cargo.toml" <<MANIFEST
-[package]
-name = "release-consumer"
-version = "0.0.0"
-edition = "2024"
-rust-version = "$msrv"
-publish = false
+consumer="$work/consumer"
 
-[dependencies]
-chutoro-core = "=$version"
+run_helper() {
+    uv run --no-project --python 3.14 "$helper" "$@"
+}
 
-[workspace]
-MANIFEST
-cat >"$work/src/lib.rs" <<'SOURCE'
-//! Throwaway consumer of a published release.
+run_helper materialize \
+    --version "$version" --repository-root "$repo_root" --destination "$consumer"
 
-pub use chutoro_core;
-SOURCE
-(
-    cd "$work"
-    cargo "+$msrv" check
-)
-echo "consumer smoke: chutoro-core $version builds on Rust $msrv"
+while IFS= read -r example; do
+    cargo run --quiet --manifest-path "$consumer/Cargo.toml" --bin "$example"
+    echo "consumer-smoke: ran $example against crates.io"
+done <"$consumer/bins.txt"
+
+cargo metadata --format-version 1 --manifest-path "$consumer/Cargo.toml" \
+    >"$work/metadata.json"
+run_helper assert-registry \
+    --version "$version" --metadata "$work/metadata.json" \
+    --manifest "$consumer/Cargo.toml"
+
+cargo install --version "=$version" --locked --root "$work/cli" chutoro-cli
+cli="$work/cli/bin/chutoro-cli"
+"$cli" --help >/dev/null
+echo "consumer-smoke: installed chutoro-cli $version from crates.io"
+
+for case_dir in "$consumer"/cli/*; do
+    name=$(basename "$case_dir")
+    (
+        cd "$work"
+        cp "$case_dir/corpus.txt" "$(cat "$case_dir/file.txt")"
+        mapfile -t arguments <"$case_dir/arguments.txt"
+        "$cli" "${arguments[@]}" >"$work/actual.txt"
+        diff -u "$case_dir/expected.txt" "$work/actual.txt"
+    )
+    echo "consumer-smoke: $name printed the documented output"
+done
+
+echo "consumer-smoke: chutoro $version built and ran from crates.io alone"

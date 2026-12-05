@@ -43,6 +43,12 @@ jobs:
           # The whole history, to find the commit on `main`.
           fetch-depth: 0
           persist-credentials: false
+      # The tag is what a reader resolves; a tag pushed to one commit while
+      # the workflow runs at another would publish bytes the tag does not name.
+      - name: Require the tag to name this commit
+        run: >-
+          test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")"
+          = "$GITHUB_SHA"
       # `main` accepts only commits that passed the required checks. That is
       # what makes skipping lading's pre-flight in `publish-crates-io` safe.
       - name: Require a commit that is on main
@@ -98,6 +104,7 @@ jobs:
             scripts/release/release_workspace_cli.py check \
             --candidate "$RUNNER_TEMP/release-candidate/candidate.json" \
             --package-directory target/package \
+            --workspace-root . \
             --commit "$GITHUB_SHA" \
             --tag "$GITHUB_REF_NAME"
       # lading compares each staged archive against this list before invoking
@@ -132,7 +139,7 @@ jobs:
       (needs.publish-crates-io.result == 'skipped' &&
       needs.package.outputs.action == 'skip'))
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     # Every byte read here is public, so this job holds no credential.
     permissions:
       contents: read
@@ -160,10 +167,22 @@ jobs:
           uv run --no-project --python 3.14
           scripts/release/release_workspace_cli.py verify
           --candidate "$RUNNER_TEMP/release-candidate/candidate.json"
-      - name: Build a consumer from crates.io
+      # Installs the exact CLI and builds representative documented examples
+      # from crates.io alone. The log, and the retained evidence file, are the
+      # published-consumer receipt the release guide asks the maintainer to
+      # record.
+      - name: Exercise the published release as a consumer
         env:
           RELEASE_VERSION: ${{ needs.package.outputs.version }}
-        run: scripts/release/consumer-smoke.sh "$RELEASE_VERSION"
+        run: >-
+          scripts/release/consumer-smoke.sh "$RELEASE_VERSION"
+          | tee "$RUNNER_TEMP/consumer-evidence.txt"
+      - name: Retain the consumer evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: consumer-evidence
+          path: ${{ runner.temp }}/consumer-evidence.txt
+          if-no-files-found: error
       - name: Build and exercise the verified CLI archive
         env:
           RELEASE_VERSION: ${{ needs.package.outputs.version }}

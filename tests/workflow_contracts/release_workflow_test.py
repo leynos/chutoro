@@ -140,6 +140,19 @@ def test_the_publishing_job_is_gated_and_declared_here() -> None:
     assert job["if"] == "needs.package.outputs.action == 'publish'"
 
 
+def test_the_release_tag_must_resolve_to_the_release_commit() -> None:
+    """A tag pointing elsewhere stops the release before any job needs it."""
+    job = _job(RELEASE, "require-main")
+    tag = _position(job, 'refs/tags/$GITHUB_REF_NAME')
+    ancestor = _position(job, "git merge-base --is-ancestor")
+    assert tag < ancestor, "the tag check must run with the ancestry check"
+    command = " ".join(job["steps"][tag]["run"].split())
+    assert command == (
+        'test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")"'
+        ' = "$GITHUB_SHA"'
+    )
+
+
 def test_every_irreversible_job_requires_a_commit_on_main() -> None:
     """The ancestry check runs unconditionally, before publication or verification.
 
@@ -184,7 +197,11 @@ def test_the_publishing_job_reproduces_the_candidate_it_was_given() -> None:
     job = _job(RELEASE, "publish-crates-io")
     command = job["steps"][_position(job, "release_workspace_cli.py check")]["run"]
     assert command.index("make package-crates") < command.index("release_workspace_cli")
-    for argument in ('--commit "$GITHUB_SHA"', '--tag "$GITHUB_REF_NAME"'):
+    for argument in (
+        '--commit "$GITHUB_SHA"',
+        '--tag "$GITHUB_REF_NAME"',
+        "--workspace-root .",
+    ):
         assert argument in command
     assert command.startswith("set -euo pipefail")
 
@@ -218,6 +235,26 @@ def test_verification_follows_publication_or_a_completed_one() -> None:
     _position(job, "scripts/release/consumer-smoke.sh")
 
 
+def test_the_registry_consumer_runs_before_the_announcement() -> None:
+    """The published consumer receipt is produced and retained after verification."""
+    job = _job(RELEASE, "verify-crates-io")
+    positions = [
+        _position(job, fragment)
+        for fragment in (
+            "release_workspace_cli.py verify",
+            "scripts/release/consumer-smoke.sh",
+            "actions/upload-artifact",
+        )
+    ]
+    assert positions == sorted(positions)
+    consumer = job["steps"][positions[1]]
+    assert 'tee "$RUNNER_TEMP/consumer-evidence.txt"' in consumer["run"]
+    evidence = job["steps"][positions[2]]
+    assert evidence["with"]["name"] == "consumer-evidence"
+    assert evidence["with"]["if-no-files-found"] == "error"
+    assert job["permissions"] == {"contents": "read"}
+
+
 def test_the_announcement_comes_last() -> None:
     """The GitHub release is created only once crates.io is verified."""
     job = _job(RELEASE, "github-release")
@@ -242,6 +279,9 @@ def test_the_packaging_workflow_surveys_before_it_rehearses() -> None:
     rehearsal = job["steps"][ordered[3]]
     assert rehearsal["if"] == "steps.survey.outputs.action == 'publish'"
     assert rehearsal["env"] == {"LADING_SKIP_PREFLIGHT": "true"}
+    record = job["steps"][ordered[1]]
+    for argument in ("--workspace-root .", '--commit "$GITHUB_SHA"'):
+        assert argument in record["run"]
     assert not any(step.get("continue-on-error") for step in job["steps"])
 
 
