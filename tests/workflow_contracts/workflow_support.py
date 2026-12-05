@@ -5,7 +5,10 @@ parse the same workflow files, so the small vocabulary they share (what
 counts as a GitHub-hosted label, which shared action owns which cache
 path) lives here rather than being restated in each module. The
 filesystem and YAML boundary lives in ``workflow_reading``, whose public
-names are re-exported here so callers keep one import site.
+names are re-exported here so callers keep one import site. The reading
+functions resolve ``workflow_reading.WORKFLOW_DIR``; a test that
+redirects a reading must reassign that attribute rather than this
+module's re-export.
 """
 
 from __future__ import annotations
@@ -15,16 +18,19 @@ import typing as typ
 
 from workflow_reading import (
     ACTIONLINT_CONFIG,
+    Path,
     ROOT,
     WORKFLOW_DIR,
     WORKFLOW_SUFFIXES,
     WorkflowReadError,
     all_workflow_documents,
     load_workflow,
+    parse_workflow_text,
     read_workflow_document,
     read_workflow_text,
     workflow_names,
     workflow_paths,
+    yaml,
 )
 
 #: actions/cache v6.1.0. Ubicloud's transparent cache proxy is confirmed to
@@ -136,7 +142,7 @@ def jobs(workflow: dict[str, typ.Any]) -> dict[str, dict[str, typ.Any]]:
 
 
 def job(workflow_name: str, job_name: str) -> dict[str, typ.Any]:
-    """Load one named job from a workflow.
+    r"""Load one named job from a workflow.
 
     Parameters
     ----------
@@ -156,14 +162,19 @@ def job(workflow_name: str, job_name: str) -> dict[str, typ.Any]:
         If the workflow has no such job, or the job is not a mapping.
     OSError
         If the workflow cannot be read.
+    UnicodeDecodeError
+        If the workflow is not UTF-8 text.
     yaml.YAMLError
         If the workflow is not YAML.
 
     Examples
     --------
-    >>> definition = job("ci.yml", "build-test")
-    >>> isinstance(definition, dict)
-    True
+    >>> from workflow_reading import _temporary_workflow_directory
+    >>> with _temporary_workflow_directory(
+    ...     {"ci.yml": "jobs:\n  build: {}\n"}
+    ... ):
+    ...     job("ci.yml", "build")
+    {}
     """
     found = jobs(load_workflow(workflow_name)).get(job_name)
     if not isinstance(found, dict):

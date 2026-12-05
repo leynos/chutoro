@@ -9,6 +9,8 @@ re-exports these names so callers keep a single import site.
 
 from __future__ import annotations
 
+import contextlib
+import tempfile
 import typing as typ
 from pathlib import Path
 
@@ -40,7 +42,7 @@ class WorkflowReadError(OSError):
 
 
 def workflow_paths() -> list[Path]:
-    """Return every workflow file, sorted for stable test identifiers.
+    r"""Return every workflow file, sorted for stable test identifiers.
 
     Both workflow suffixes are read, because GitHub accepts either and a
     contract that saw only one would let the other file escape every
@@ -55,13 +57,11 @@ def workflow_paths() -> list[Path]:
 
     Examples
     --------
-    >>> paths = workflow_paths()
-    >>> paths == sorted(paths)
-    True
-    >>> all(path.parent == WORKFLOW_DIR for path in paths)
-    True
-    >>> all(path.suffix in {".yml", ".yaml"} for path in paths)
-    True
+    >>> with _temporary_workflow_directory(
+    ...     {"ci.yml": "name: CI\n", "release.yaml": "name: Release\n"}
+    ... ) as root:
+    ...     sorted(path.name for path in workflow_paths())
+    ['ci.yml', 'release.yaml']
     """
     return sorted(
         path for suffix in WORKFLOW_SUFFIXES for path in WORKFLOW_DIR.glob(suffix)
@@ -69,7 +69,7 @@ def workflow_paths() -> list[Path]:
 
 
 def read_workflow_text(path: Path) -> str:
-    """Return one workflow file's raw text, or raise `WorkflowReadError`.
+    r"""Return one workflow file's raw text, or raise `WorkflowReadError`.
 
     Use this when a contract must see what the parser drops, such as a
     rule named only in a comment. The read and the decode both fail at
@@ -94,13 +94,14 @@ def read_workflow_text(path: Path) -> str:
 
     Examples
     --------
-    >>> text = read_workflow_text(workflow_paths()[0])
-    >>> isinstance(text, str) and bool(text)
-    True
-    >>> try:
-    ...     read_workflow_text(WORKFLOW_DIR / "missing.yml")
-    ... except WorkflowReadError:
-    ...     print("unreadable")
+    >>> with _temporary_workflow_directory({"ci.yml": "name: CI\n"}) as root:
+    ...     read_workflow_text(root / "ci.yml").strip()
+    'name: CI'
+    >>> with _temporary_workflow_directory({}) as root:
+    ...     try:
+    ...         read_workflow_text(root)
+    ...     except WorkflowReadError:
+    ...         print("unreadable")
     unreadable
     """
     # The failures are converted here rather than left to the caller: a
@@ -117,7 +118,7 @@ def read_workflow_text(path: Path) -> str:
 
 
 def read_workflow_document(path: Path) -> object:
-    """Return one workflow file's parsed document, or raise.
+    r"""Return one workflow file's parsed document, or raise.
 
     The text is read first through :func:`read_workflow_text`, so a
     missing or undecodable file fails as :class:`WorkflowReadError`
@@ -143,9 +144,11 @@ def read_workflow_document(path: Path) -> object:
 
     Examples
     --------
-    >>> document = read_workflow_document(workflow_paths()[0])
-    >>> isinstance(document, dict)
-    True
+    >>> with _temporary_workflow_directory(
+    ...     {"ci.yml": "jobs:\n  build: {}\n"}
+    ... ) as root:
+    ...     read_workflow_document(root / "ci.yml")
+    {'jobs': {'build': {}}}
     """
     text = read_workflow_text(path)
     try:
@@ -158,7 +161,7 @@ def read_workflow_document(path: Path) -> object:
 def all_workflow_documents(
     directory: Path = WORKFLOW_DIR,
 ) -> dict[str, dict[str, typ.Any]]:
-    """Return every workflow document in a directory, keyed by file name.
+    r"""Return every workflow document in a directory, keyed by file name.
 
     The directory is checked before it is read. ``Path.glob`` yields
     nothing for a missing path and for a path that is not a directory, so
@@ -185,13 +188,16 @@ def all_workflow_documents(
 
     Examples
     --------
-    >>> documents = all_workflow_documents()
-    >>> set(documents) == set(workflow_names())
-    True
-    >>> try:
-    ...     all_workflow_documents(WORKFLOW_DIR / "missing")
-    ... except WorkflowReadError:
-    ...     print("no directory")
+    >>> with _temporary_workflow_directory(
+    ...     {"ci.yml": "jobs: {}\n", "release.yaml": "jobs: {}\n"}
+    ... ) as root:
+    ...     sorted(all_workflow_documents(root))
+    ['ci.yml', 'release.yaml']
+    >>> with _temporary_workflow_directory({}) as root:
+    ...     try:
+    ...         all_workflow_documents(root / "missing")
+    ...     except WorkflowReadError:
+    ...         print("no directory")
     no directory
     """
     # `Path.glob` yields nothing for a missing path and for a path that
@@ -213,7 +219,7 @@ def all_workflow_documents(
 
 
 def workflow_names() -> list[str]:
-    """Return every workflow file name, for parametrization.
+    r"""Return every workflow file name, for parametrization.
 
     The names follow the order of :func:`workflow_paths`, so they are
     stable between runs. Parametrizing over this list is what makes a
@@ -226,17 +232,15 @@ def workflow_names() -> list[str]:
 
     Examples
     --------
-    >>> names = workflow_names()
-    >>> names == sorted(names)
-    True
-    >>> all(name.endswith((".yml", ".yaml")) for name in names)
-    True
+    >>> with _temporary_workflow_directory({"ci.yml": "name: CI\n"}):
+    ...     workflow_names()
+    ['ci.yml']
     """
     return [path.name for path in workflow_paths()]
 
 
 def load_workflow(name: str) -> dict[str, typ.Any]:
-    """Parse one workflow file into a mapping.
+    r"""Parse one workflow file into a mapping.
 
     The file is read from :data:`WORKFLOW_DIR` by name. The top level
     must be a mapping, because every contract below this one reads jobs
@@ -260,6 +264,8 @@ def load_workflow(name: str) -> dict[str, typ.Any]:
     ------
     OSError
         If the file cannot be read.
+    UnicodeDecodeError
+        If the file's bytes are not UTF-8 text.
     yaml.YAMLError
         If the text is not YAML.
     AssertionError
@@ -267,12 +273,59 @@ def load_workflow(name: str) -> dict[str, typ.Any]:
 
     Examples
     --------
-    >>> workflow = load_workflow(workflow_names()[0])
-    >>> isinstance(workflow, dict)
-    True
+    >>> with _temporary_workflow_directory(
+    ...     {"ci.yml": "jobs:\n  build: {}\n"}
+    ... ):
+    ...     load_workflow("ci.yml")
+    {'jobs': {'build': {}}}
     """
     workflow = parse_workflow_text((WORKFLOW_DIR / name).read_text(encoding="utf-8"))
     if not isinstance(workflow, dict):
         msg = f"{name} must parse to a mapping"
         raise AssertionError(msg)
     return workflow
+
+
+@contextlib.contextmanager
+def _temporary_workflow_directory(
+    documents: dict[str, str],
+) -> typ.Iterator[Path]:
+    r"""Redirect workflow reading to a temporary directory for one example.
+
+    :data:`WORKFLOW_DIR` is saved, replaced with a temporary directory
+    holding ``documents``, and restored afterwards. The readers resolve
+    ``WORKFLOW_DIR`` from this module, so a doctest can exercise them
+    against isolated input without touching the repository's workflows.
+    The helper is private to the support-module doctests; contract tests
+    use their own ``tmp_path`` fixtures.
+
+    Parameters
+    ----------
+    documents : dict[str, str]
+        Workflow file names and their text, written into the temporary
+        directory.
+
+    Yields
+    ------
+    pathlib.Path
+        The temporary directory.
+
+    Examples
+    --------
+    >>> with _temporary_workflow_directory(
+    ...     {"ci.yml": "name: CI\n"}
+    ... ) as root:
+    ...     sorted(path.name for path in workflow_paths())
+    ['ci.yml']
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        for name, text in documents.items():
+            (root / name).write_text(text, encoding="utf-8")
+        global WORKFLOW_DIR
+        original = WORKFLOW_DIR
+        WORKFLOW_DIR = root
+        try:
+            yield root
+        finally:
+            WORKFLOW_DIR = original

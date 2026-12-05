@@ -80,14 +80,16 @@ SETUP_RUST = "/actions/setup-rust@"
 
 
 def is_build_step(step: dict[str, typ.Any]) -> bool:
-    """Report whether a step compiles Rust.
+    """Report whether a step's text names a Rust compilation command.
 
-    A step counts as a build when its ``run`` script invokes ``cargo``
-    with ``nextest``, ``test``, ``build``, ``clippy``, or ``llvm-cov``,
-    or when it calls a shared action that compiles on the caller's
-    behalf. The reading exists to order the cache reset, the build, and
-    the statistics report, so it must include compilations hidden
-    inside actions.
+    A step counts as a build when its ``run`` text contains ``cargo``
+    followed by ``nextest``, ``test``, ``build``, ``clippy``, or
+    ``llvm-cov``, or when its ``uses`` text names a shared action that
+    compiles on the caller's behalf. This is a textual reading, not a
+    parse of the shell: ``echo cargo build`` matches even though it
+    compiles nothing. The reading exists to order the cache reset, the
+    build, and the statistics report, so it must include compilations
+    hidden inside actions.
 
     Parameters
     ----------
@@ -112,6 +114,8 @@ def is_build_step(step: dict[str, typ.Any]) -> bool:
     ...     }
     ... )
     True
+    >>> is_build_step({"run": "echo cargo build"})
+    True
     >>> is_build_step({"run": "cargo fmt --check"})
     False
     """
@@ -122,12 +126,16 @@ def is_build_step(step: dict[str, typ.Any]) -> bool:
 
 
 def is_sccache_cache_step(step: dict[str, typ.Any]) -> bool:
-    """Report whether a step restores or saves the compiler-cache directory.
+    """Report whether a step's text caches the compiler-cache directory.
 
-    The step must use ``actions/cache`` or one of its split halves, and
-    must name :data:`EXPECTED_CACHE_DIR` among its declared paths. A
-    cache step for any other directory is not the compiler cache, and a
-    script that mentions the directory is not a cache step at all.
+    The step's ``uses`` value must begin with ``actions/cache``, which
+    also matches ``actions/cache/restore`` and ``actions/cache/save``,
+    and its declared ``path`` values must include
+    :data:`EXPECTED_CACHE_DIR`. The ``uses`` test is a prefix match, not
+    a name comparison, so a reference such as
+    ``actions/cache-other@v1`` also matches. A cache step for any other
+    directory is not the compiler cache, and a script that mentions the
+    directory is not a cache step at all.
 
     Parameters
     ----------
@@ -166,7 +174,7 @@ JobEntry = tuple[str, str, dict[str, typ.Any]]
 
 @functools.cache
 def all_jobs() -> tuple[JobEntry, ...]:
-    """Return every job in every workflow.
+    r"""Return every job in every workflow.
 
     The result is cached and is a tuple rather than a list. The
     parametrization decorators in both contract modules call this at
@@ -184,6 +192,8 @@ def all_jobs() -> tuple[JobEntry, ...]:
     ------
     OSError
         If a workflow cannot be read.
+    UnicodeDecodeError
+        If a workflow is not UTF-8 text.
     yaml.YAMLError
         If a workflow is not YAML.
     AssertionError
@@ -199,11 +209,15 @@ def all_jobs() -> tuple[JobEntry, ...]:
 
     Examples
     --------
-    >>> entries = all_jobs()
-    >>> all(isinstance(definition, dict) for _, _, definition in entries)
-    True
-    >>> all_jobs() is entries
-    True
+    >>> from workflow_reading import _temporary_workflow_directory
+    >>> all_jobs.cache_clear()
+    >>> with _temporary_workflow_directory(
+    ...     {"ci.yml": "jobs:\n  build: {}\n"}
+    ... ):
+    ...     entries = all_jobs()
+    >>> all_jobs.cache_clear()
+    >>> entries
+    (('ci.yml', 'build', {}),)
     """
     return tuple(
         (workflow_name, job_name, definition)
@@ -218,7 +232,7 @@ def _job_ids(entries: tuple[JobEntry, ...]) -> list[str]:
 
 
 def all_job_ids() -> list[str]:
-    """Return stable identifiers for the whole-estate parametrization.
+    r"""Return stable identifiers for the whole-estate parametrization.
 
     Each identifier is ``"<workflow>:<job>"``, matching the order of
     :func:`all_jobs`. The list is built fresh on every call and is safe
@@ -229,20 +243,38 @@ def all_job_ids() -> list[str]:
     list[str]
         One identifier for every job in every workflow.
 
+    Raises
+    ------
+    OSError
+        If a workflow cannot be read.
+    UnicodeDecodeError
+        If a workflow is not UTF-8 text.
+    yaml.YAMLError
+        If a workflow is not YAML.
+    AssertionError
+        If a workflow document or its jobs value is not a mapping.
+
     Examples
     --------
-    >>> identifiers = all_job_ids()
-    >>> len(identifiers) == len(all_jobs())
-    True
-    >>> sum(":" in identifier for identifier in identifiers) == len(identifiers)
-    True
+    >>> from workflow_reading import _temporary_workflow_directory
+    >>> all_jobs.cache_clear()
+    >>> with _temporary_workflow_directory(
+    ...     {
+    ...         "ci.yml": "jobs:\n  build: {}\n",
+    ...         "release.yaml": "jobs:\n  test: {}\n",
+    ...     }
+    ... ):
+    ...     identifiers = all_job_ids()
+    >>> all_jobs.cache_clear()
+    >>> identifiers
+    ['ci.yml:build', 'release.yaml:test']
     """
     return _job_ids(all_jobs())
 
 
 @functools.cache
 def wrapper_jobs() -> tuple[JobEntry, ...]:
-    """Return every job that names a compiler wrapper.
+    r"""Return every job that names a compiler wrapper.
 
     A job qualifies when its ``env`` mapping names ``RUSTC_WRAPPER``.
     The value is not checked here; the wiring contracts test that it is
@@ -258,6 +290,8 @@ def wrapper_jobs() -> tuple[JobEntry, ...]:
     ------
     OSError
         If a workflow cannot be read.
+    UnicodeDecodeError
+        If a workflow is not UTF-8 text.
     yaml.YAMLError
         If a workflow is not YAML.
     AssertionError
@@ -274,14 +308,22 @@ def wrapper_jobs() -> tuple[JobEntry, ...]:
 
     Examples
     --------
-    >>> entries = wrapper_jobs()
-    >>> all(
-    ...     "RUSTC_WRAPPER" in definition["env"]
-    ...     for _, _, definition in entries
-    ... )
-    True
-    >>> wrapper_jobs() is entries
-    True
+    >>> from workflow_reading import _temporary_workflow_directory
+    >>> all_jobs.cache_clear()
+    >>> wrapper_jobs.cache_clear()
+    >>> with _temporary_workflow_directory(
+    ...     {
+    ...         "ci.yml": (
+    ...             "jobs:\n  build:\n    env:\n"
+    ...             "      RUSTC_WRAPPER: sccache\n"
+    ...         )
+    ...     }
+    ... ):
+    ...     entries = wrapper_jobs()
+    >>> wrapper_jobs.cache_clear()
+    >>> all_jobs.cache_clear()
+    >>> entries
+    (('ci.yml', 'build', {'env': {'RUSTC_WRAPPER': 'sccache'}}),)
     """
     return tuple(
         (workflow_name, job_name, definition)
@@ -292,7 +334,7 @@ def wrapper_jobs() -> tuple[JobEntry, ...]:
 
 
 def wrapper_job_ids() -> list[str]:
-    """Return stable identifiers for the wrapper-job parametrization.
+    r"""Return stable identifiers for the wrapper-job parametrization.
 
     Each identifier is ``"<workflow>:<job>"``, matching the order of
     :func:`wrapper_jobs`. The list is built fresh on every call.
@@ -303,11 +345,35 @@ def wrapper_job_ids() -> list[str]:
         One identifier for each job whose ``env`` names
         ``RUSTC_WRAPPER``.
 
+    Raises
+    ------
+    OSError
+        If a workflow cannot be read.
+    UnicodeDecodeError
+        If a workflow is not UTF-8 text.
+    yaml.YAMLError
+        If a workflow is not YAML.
+    AssertionError
+        If a workflow document or its jobs value is not a mapping.
+
     Examples
     --------
-    >>> expected = {f"{workflow}:{name}" for workflow, name in WRAPPER_REQUIRED}
-    >>> expected <= set(wrapper_job_ids())
-    True
+    >>> from workflow_reading import _temporary_workflow_directory
+    >>> all_jobs.cache_clear()
+    >>> wrapper_jobs.cache_clear()
+    >>> with _temporary_workflow_directory(
+    ...     {
+    ...         "ci.yml": "jobs:\n  build:\n    env:\n"
+    ...         "      RUSTC_WRAPPER: sccache\n",
+    ...         "release.yaml": "jobs:\n  package:\n    env:\n"
+    ...         "      RUSTC_WRAPPER: sccache\n",
+    ...     }
+    ... ):
+    ...     identifiers = wrapper_job_ids()
+    >>> wrapper_jobs.cache_clear()
+    >>> all_jobs.cache_clear()
+    >>> identifiers
+    ['ci.yml:build', 'release.yaml:package']
     """
     return _job_ids(wrapper_jobs())
 
