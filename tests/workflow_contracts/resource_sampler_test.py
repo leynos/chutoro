@@ -28,7 +28,14 @@ from resource_sampler_support import (
     START_STEP,
     SAMPLED_JOBS,
 )
-from workflow_support import job, jobs, load_workflow, run_script, steps
+from workflow_support import (
+    job,
+    jobs,
+    load_workflow,
+    run_script,
+    steps,
+    workflow_names,
+)
 
 
 def _step_index(definition: dict[str, object], name: str) -> int:
@@ -123,6 +130,23 @@ def test_the_report_is_last_and_runs_after_a_failure(
     )
     assert "scripts/ci-resource-sampler.sh report" in run_script(report), (
         f"{workflow_name}:{job_name} must report through the repository sampler"
+    )
+
+
+def test_only_the_named_jobs_call_the_sampler() -> None:
+    """The guide names the permitted call sites; hold every workflow to it."""
+    allowed = set(SAMPLED_JOBS)
+    callers = {
+        (workflow_name, job_name)
+        for workflow_name in workflow_names()
+        for job_name, definition in jobs(load_workflow(workflow_name)).items()
+        if any(
+            "ci-resource-sampler" in run_script(step) for step in steps(definition)
+        )
+    }
+    assert callers == allowed, (
+        "the sampler's callers must be exactly the jobs the guide names; "
+        f"found {sorted(callers)}, expected {sorted(allowed)}"
     )
 
 

@@ -34,18 +34,16 @@ from resource_sampler_support import (
 )
 
 
-def test_peaks_and_percentage_match_controlled_readings(tmp_path: Path) -> None:
+def test_peaks_and_percentage_match_controlled_readings(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
     """The summary reports the worst reading and its share of capacity.
 
     The two readings move in opposite directions after the first sample, so a
     report that merely echoed the final state would show a lower peak and a
     higher low-water mark than the run actually reached.
     """
-    environment = prepare(
-        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
-    )
-    started = run_action("start", environment)
-    assert started.returncode == 0, started.stderr
+    environment = start_sampler()
 
     write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=750_000)
     write_disk_reading(tmp_path / "df-readings", free_kib=150_000)
@@ -63,17 +61,15 @@ def test_peaks_and_percentage_match_controlled_readings(tmp_path: Path) -> None:
     assert "| Minimum free disk | 117 MiB |" in summary
 
 
-def test_the_report_takes_a_final_reading(tmp_path: Path) -> None:
+def test_the_report_takes_a_final_reading(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
     """A job that ends between intervals still records its last state.
 
     The loop is stopped before the readings worsen, so only the report's own
     final sample can have produced the figures the summary carries.
     """
-    environment = prepare(
-        tmp_path, total_kib=1_000_000, used_kib=100_000, free_kib=150_000
-    )
-    started = run_action("start", environment)
-    assert started.returncode == 0, started.stderr
+    environment = start_sampler(used_kib=100_000, free_kib=150_000)
     pid = int(
         (tmp_path / "state" / "contract-job" / "sampler.pid")
         .read_text(encoding="utf-8")
@@ -93,7 +89,9 @@ def test_the_report_takes_a_final_reading(tmp_path: Path) -> None:
     assert "| Minimum free disk | 87 MiB |" in summary
 
 
-def test_the_background_loop_records_intermediate_extrema(tmp_path: Path) -> None:
+def test_the_background_loop_records_intermediate_extrema(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
     """A loop that never samples cannot pass this test.
 
     Every other runtime test uses a long interval, so the foreground readings
@@ -102,33 +100,21 @@ def test_the_background_loop_records_intermediate_extrema(tmp_path: Path) -> Non
     then the starting readings are restored before the report. Only the loop
     can have recorded the extrema the report must retain.
     """
-    environment = prepare(
-        tmp_path, total_kib=1_000_000, used_kib=100_000, free_kib=150_000
-    )
-    environment["SAMPLER_INTERVAL_SECONDS"] = "0.1"
-    started = run_action("start", environment)
-    assert started.returncode == 0, started.stderr
+    environment = start_sampler(used_kib=100_000, free_kib=150_000, interval="0.1")
     state = tmp_path / "state" / "contract-job"
-    try:
-        write_meminfo(
-            tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000
-        )
-        write_disk_reading(tmp_path / "df-readings", free_kib=90_000)
-        assert wait_for_value(state / "peak-memory-kib", "400000"), (
-            "the background loop never recorded the higher memory reading"
-        )
-        assert wait_for_value(state / "min-free-kib", "90000"), (
-            "the background loop never recorded the lower free-disk reading"
-        )
-        write_meminfo(
-            tmp_path / "meminfo", total_kib=1_000_000, available_kib=900_000
-        )
-        write_disk_reading(tmp_path / "df-readings", free_kib=150_000)
+    write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000)
+    write_disk_reading(tmp_path / "df-readings", free_kib=90_000)
+    assert wait_for_value(state / "peak-memory-kib", "400000"), (
+        "the background loop never recorded the higher memory reading"
+    )
+    assert wait_for_value(state / "min-free-kib", "90000"), (
+        "the background loop never recorded the lower free-disk reading"
+    )
+    write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=900_000)
+    write_disk_reading(tmp_path / "df-readings", free_kib=150_000)
 
-        reported = run_action("report", environment)
-        assert reported.returncode == 0, reported.stderr
-    finally:
-        run_action("report", environment)
+    reported = run_action("report", environment)
+    assert reported.returncode == 0, reported.stderr
 
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "| Peak memory used | 390 MiB of 976 MiB (40%) |" in summary
@@ -167,7 +153,9 @@ def _drop_memavailable(tmp_path: Path) -> None:
     ),
 )
 def test_a_malformed_reading_keeps_the_stored_peak(
-    tmp_path: Path, corrupt: typ.Callable[[Path], None]
+    tmp_path: Path,
+    corrupt: typ.Callable[[Path], None],
+    start_sampler: typ.Callable[..., dict[str, str]],
 ) -> None:
     """A malformed reading must not discard the measurement already taken.
 
@@ -175,11 +163,7 @@ def test_a_malformed_reading_keeps_the_stored_peak(
     the last good sample, so a full disk or an old kernel leaves a gap in the
     log rather than a missing or failing summary.
     """
-    environment = prepare(
-        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
-    )
-    started = run_action("start", environment)
-    assert started.returncode == 0, started.stderr
+    environment = start_sampler()
     corrupt(tmp_path)
 
     reported = run_action("report", environment)
@@ -206,13 +190,12 @@ def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None
     assert "no samples recorded" in reported.stdout
 
 
-def test_reporting_does_not_mask_a_failed_job(tmp_path: Path) -> None:
+def test_reporting_does_not_mask_a_failed_job(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
     """The report follows a failing step and must leave its status alone."""
-    environment = prepare(
-        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
-    )
+    environment = start_sampler()
     command = (
-        f"{shlex.quote(str(SCRIPT))} start; "
         "(exit 7); job_status=$?; "
         f"{shlex.quote(str(SCRIPT))} report; report_status=$?; "
         "printf 'report_status=%s\\n' \"$report_status\"; "
