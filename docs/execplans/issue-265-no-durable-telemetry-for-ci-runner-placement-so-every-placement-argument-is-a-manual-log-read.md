@@ -266,7 +266,9 @@ overage is recorded here rather than treated as silent scope growth.
   code and reported the 520-line workflow against the 400-line limit. Evidence:
   the Codex code review on `d90466e4`. Impact: the three programs moved to
   `scripts/ci-telemetry-*.sh`, the workflow is 158 lines, and the contracts
-  scan both the workflow and the scripts.
+  scan both the workflow and the scripts. The expanded contract passed 400
+  lines, so the command scan moved to
+  `tests/workflow_contracts/ci_telemetry_shell_reading.py`.
 - Observation: resolving `..` before following a symlink let two output paths
   name one destination while the collision check passed, so the health write
   could overwrite the normalized rows. Evidence: the Codex code review on

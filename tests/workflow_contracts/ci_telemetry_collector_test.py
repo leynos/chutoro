@@ -13,9 +13,13 @@ Run via ``make test-workflow-contracts``.
 from __future__ import annotations
 
 import os
-import re
-import typing as typ
 
+from ci_telemetry_shell_reading import (
+    INTERPRETER_COMMANDS,
+    TRUSTED_INTERPRETER_SCRIPTS,
+    command_words,
+    script_lines,
+)
 from ci_telemetry_support import (
     COLLECT_SCRIPT_PATH,
     COLLECTOR_NAME,
@@ -36,99 +40,6 @@ from workflow_support import (
     triggers,
     uses_reference,
 )
-
-#: Words that would execute downloaded content if handed a file to run.
-INTERPRETER_COMMANDS = frozenset(
-    {
-        ".",
-        "bash",
-        "dash",
-        "eval",
-        "exec",
-        "ksh",
-        "node",
-        "perl",
-        "pwsh",
-        "python",
-        "python3",
-        "ruby",
-        "sh",
-        "source",
-        "zsh",
-    }
-)
-
-#: Shell keywords that may precede the executable in a compound command.
-SHELL_KEYWORDS = frozenset(
-    {"do", "done", "elif", "else", "fi", "for", "if", "then", "until", "while"}
-)
-
-#: Scripts the collector may run through an interpreter on purpose.
-TRUSTED_INTERPRETER_SCRIPTS = frozenset({"scripts/ci-telemetry-extract.py"})
-
-
-def _is_assignment(token: str) -> bool:
-    """Return whether a token is a leading shell variable assignment."""
-    return "=" in token and not token.startswith(("$", "("))
-
-
-def _is_prefix_token(token: str) -> bool:
-    """Return whether a token is a shell keyword or an assignment."""
-    return token in SHELL_KEYWORDS or _is_assignment(token)
-
-
-def _skip_prefix_tokens(tokens: list[str]) -> list[str]:
-    """Drop shell keywords and environment assignments before the command."""
-    index = 0
-    while index < len(tokens):
-        if not _is_prefix_token(tokens[index]):
-            return tokens[index:]
-        index += 1
-    return []
-
-
-def _command_pair(tokens: list[str]) -> tuple[str, str]:
-    """Return the command word and its first argument."""
-    command = tokens[0].strip("'\"").removeprefix("./")
-    argument = tokens[1].strip("'\"") if len(tokens) > 1 else ""
-    return command, argument
-
-
-def _command_words(line: str) -> list[tuple[str, str]]:
-    """Return the first word and argument of each simple command on a line.
-
-    The split treats command substitutions as their own command position, so
-    an interpreter hidden inside ``$(...)`` is still seen. Words in an echo
-    message are not command positions and are not returned.
-    """
-    words = []
-    for segment in re.split(r"\|\||&&|[|;]|\$\(", line):
-        tokens = segment.strip(" \t()").split()
-        if not tokens or tokens[0].startswith("#"):
-            continue
-        tokens = _skip_prefix_tokens(tokens)
-        if tokens:
-            words.append(_command_pair(tokens))
-    return words
-
-
-def _script_lines(workflow: dict[str, typ.Any]) -> list[tuple[str, object, str]]:
-    """Return every (job, step name, line) the collector executes.
-
-    The workflow delegates its collection and publication programs to
-    ``scripts/ci-telemetry-*.sh``, so the scan must follow those files as
-    well as the inline steps. Otherwise moving a command out of the workflow
-    would silently remove it from the downloaded-content check.
-    """
-    lines = []
-    for name, definition in jobs(workflow).items():
-        for step in steps(definition):
-            for line in run_script(step).splitlines():
-                lines.append((name, step.get("name"), line))
-    for path in COLLECTOR_SCRIPT_PATHS:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            lines.append((path.name, path.name, line))
-    return lines
 
 
 def test_collector_triggers_and_workflow_names() -> None:
@@ -409,8 +320,8 @@ def test_the_collector_downloads_artifacts_without_executing_them() -> None:
     assert "gh run download" not in scripts, (
         "gh run download extracts without an expanded-size bound"
     )
-    for name, step_name, line in _script_lines(workflow):
-        for command, argument in _command_words(line):
+    for name, step_name, line in script_lines(workflow):
+        for command, argument in command_words(line):
             if command not in INTERPRETER_COMMANDS:
                 continue
             assert argument in TRUSTED_INTERPRETER_SCRIPTS, (
