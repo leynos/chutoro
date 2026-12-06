@@ -453,9 +453,10 @@ sample shows a zero. The count is exact while the sampler can persist it; if
 the state directory cannot be written when the loop stops, the summary labels
 the count a lower bound. If the state directory cannot be created or trusted,
 the report publishes a `No measurement` note when the job summary is writable.
-The stop path checks the sampler's recorded process start time before
-signalling, and again before a forced kill, so a pid reused after the sampler
-exited cannot hit an unrelated process.
+The report stops the loop through a per-job FIFO and waits for its stopped
+marker; no signal is sent to a pid, and the final sample is taken only after a
+clean shutdown. If the loop does not stop in time, the final sample is skipped
+and the count is qualified rather than racing a live writer.
 
 The sampler does not run on the benchmark jobs. It wakes on a timer and shells
 out, which is negligible against a compile but interference in a measurement

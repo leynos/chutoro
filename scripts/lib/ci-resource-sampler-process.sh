@@ -3,31 +3,25 @@
 # Process lifecycle for the CI resource sampler.
 #
 # This file is sourced by `scripts/ci-resource-sampler.sh`; it owns the
-# background loop, its signal traps, readiness, identity-checked stop and the
-# escalation path. The entrypoint owns the state layout and dispatch.
+# background loop, its readiness marker, the per-job stop pipe and the
+# shutdown handshake. The entrypoint owns the state layout and dispatch.
 
 sampling_loop() {
-  local sleep_pid="" stopping=0
-  # A step shell can deliver SIGHUP as it exits; the sampler must outlive the
-  # step that started it. SIGTERM is the deliberate stop.
-  trap '' HUP
-  # The trap only asks the loop to stop and interrupts its sleep. Flushing
-  # from inside the trap could re-enter an in-progress read-modify-write and
-  # count the same pending gaps twice; the loop does the bookkeeping once,
-  # outside the trap, after its foreground work has finished.
-  trap 'stopping=1; if [[ -n "${sleep_pid:-}" ]]; then kill "${sleep_pid}" 2>/dev/null || true; fi' INT TERM
-  # The parent waits for this marker, so a report cannot send TERM before the
-  # stop trap is installed.
+  local stop_fd
+  # The loop ignores termination signals: the report stops it through its own
+  # pipe, which cannot reach a reused pid like a signal can.
+  trap '' HUP INT TERM
   : > "${READY_FILE}"
+  # Open the pipe read-write so the report's write cannot block, and keep it
+  # open for the loop's lifetime.
+  exec {stop_fd}<>"${STOP_PIPE}"
   while :; do
-    if ((stopping)); then break; fi
     sample_once || true
-    if ((stopping)); then break; fi
-    sleep "${INTERVAL}" &
-    sleep_pid=$!
-    wait "${sleep_pid}" 2>/dev/null || true
-    sleep_pid=""
+    if read -r -t "${INTERVAL}" -u "${stop_fd}" _; then
+      break
+    fi
   done
+  exec {stop_fd}>&-
   flush_pending_gaps || true
   # The job directory may still be unwritable. Try the state root, which is
   # a separate directory and may have recovered; the report adds this count
@@ -35,24 +29,12 @@ sampling_loop() {
   # report that the loop shut down cleanly and the persisted count is exact.
   # The write is atomic so a failed write leaves no empty transfer behind.
   write_atomic "${PENDING_TRANSFER_FILE}" "${PENDING_GAPS}" || true
+  : > "${STOPPED_FILE}"
   exit 0
 }
 
-# A pid alone is not an identity. Record the process start time from
-# /proc/<pid>/stat and compare it before signalling, so a pid reused after the
-# sampler exited cannot make the report kill an unrelated process.
-process_start_time() {
-  local pid="$1" stat
-  stat="$(cat "${PROC_ROOT}/${pid}/stat" 2>/dev/null || true)"
-  [[ -n "${stat}" ]] || return 1
-  # Drop "pid (comm) "; comm may contain spaces and parentheses, so strip
-  # through the final ") ". After that, state is $1 and starttime is $20.
-  stat="${stat##*) }"
-  printf '%s\n' "${stat}" | awk '{ print $20 }'
-}
-
 start_sampler() {
-  local pid start_ticks waited
+  local pid waited
   ensure_state_dir "${STATE_ROOT}" || return 1
   # A second start in one job must not leave two samplers racing the same
   # state files.
@@ -62,6 +44,11 @@ start_sampler() {
   # leaving a mark behind would exclude the first gaps of this run.
   rm -f "${PENDING_TRANSFER_FILE}" "${TRANSFER_CONSUMED_FILE}" \
     "${LOWER_BOUND_FILE}" || true
+  rm -f "${READY_FILE}" "${STOPPED_FILE}" "${STOP_PIPE}" || true
+  if ! mkfifo -m 600 "${STOP_PIPE}"; then
+    printf 'resource sampler: cannot create the stop pipe\n' >&2
+    return 1
+  fi
   printf '0\n' > "${PEAK_FILE}"
   printf '0 0\n' > "${DISK_PEAK_FILE}"
   printf '0\n' > "${GAPS_FILE}"
@@ -70,24 +57,15 @@ start_sampler() {
   # Take the first reading in the foreground. A job that finishes inside one
   # interval then still reports a real figure rather than the seed values.
   sample_once || true
-  rm -f "${READY_FILE}" || true
   : > "${LOG_FILE}"
   # Redirect both streams so the step exits: a background process holding the
   # step's stdout pipe open makes the runner wait for it.
   sampling_loop </dev/null >>"${LOG_FILE}" 2>&1 &
   pid=$!
-  # Without a pid file nothing can stop the loop, so a failed write must stop
-  # it here rather than leave it sampling an unreadable state directory.
+  # Without a pid file nothing can report when the loop has stopped, so a
+  # failed write must stop it here rather than leave it unreadable.
   if ! printf '%s\n' "${pid}" > "${PID_FILE}"; then
     kill "${pid}" 2>/dev/null || true
-    return 1
-  fi
-  start_ticks="$(process_start_time "${pid}" 2>/dev/null || true)"
-  if [[ ! "${start_ticks}" =~ ^[0-9]+$ ]] ||
-    ! printf '%s\n' "${start_ticks}" > "${PID_START_FILE}"; then
-    printf 'resource sampler: could not record the sampler identity\n' >&2
-    kill "${pid}" 2>/dev/null || true
-    rm -f "${PID_FILE}"
     return 1
   fi
   waited=0
@@ -97,7 +75,7 @@ start_sampler() {
     if ((waited >= 50)); then
       printf 'resource sampler: the loop did not become ready\n' >&2
       kill "${pid}" 2>/dev/null || true
-      rm -f "${PID_FILE}" "${PID_START_FILE}"
+      rm -f "${PID_FILE}"
       return 1
     fi
   done
@@ -105,60 +83,47 @@ start_sampler() {
     "${INTERVAL}" "${JOB_STATE_DIR}"
 }
 
-# Stop the background loop and wait for it to go. Killing it and reading
-# immediately races the loop's own read-modify-write: the report can catch a
-# state file mid-rewrite, read an empty value, and then fail on arithmetic
-# under `set -u`. Waiting is the only way to be sure no writer remains.
+# Ask the loop to stop through its own pipe and wait for its stopped marker.
+# A pid alone is not trusted: the liveness probe only decides whether to keep
+# waiting, and no signal is ever sent to the pid. A timeout returns non-zero
+# so the report can skip the final sample rather than race a live writer.
 stop_sampler() {
-  local pid recorded_start current_start waited
+  local pid waited
   [[ -d "${JOB_STATE_DIR}" ]] || return 0
-  ensure_state_dir "${JOB_STATE_DIR}" || return 1
+  # 2 means the state itself is untrusted, which the report must refuse; 1 is
+  # a sampler that did not stop in time.
+  ensure_state_dir "${JOB_STATE_DIR}" || return 2
   [[ -f "${PID_FILE}" ]] || return 0
   # Read by collect_gaps in the readings library.
   # shellcheck disable=SC2034
   STOPPED_SAMPLER=1
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 0
-  recorded_start="$(cat "${PID_START_FILE}" 2>/dev/null || true)"
-  current_start="$(process_start_time "${pid}" 2>/dev/null || true)"
-  if [[ -z "${current_start}" ]]; then
-    # The process is already gone; its pid may now belong to anything.
-    rm -f "${PID_FILE}" "${PID_START_FILE}" || true
-    return 0
+  if [[ ! -f "${STOPPED_FILE}" && -p "${STOP_PIPE}" ]]; then
+    # A detached, bounded writer: the report must never block on the pipe,
+    # even when the loop is gone and the pid in the file has been reused. The
+    # child's streams go to /dev/null so it cannot hold the caller's pipes
+    # open after the report exits.
+    # shellcheck disable=SC2016
+    (timeout 5 bash -c 'printf "stop\n" > "$1"' _ "${STOP_PIPE}") \
+      >/dev/null 2>&1 &
   fi
-  if [[ -z "${recorded_start}" || "${recorded_start}" != "${current_start}" ]]; then
-    printf 'resource sampler: pid %s is not the sampler this job started; ' \
-      "${pid}" >&2
-    printf 'leaving it alone\n' >&2
-    rm -f "${PID_FILE}" "${PID_START_FILE}" || true
-    return 0
-  fi
-  kill "${pid}" 2>/dev/null || true
-  # `wait` applies only to a child of this shell, which the loop is when
-  # `report` runs in the same process as `start`. It is not when they are
-  # separate steps, so poll for the process to disappear as well.
-  wait "${pid}" 2>/dev/null || true
   waited=0
-  while kill -0 "${pid}" 2>/dev/null; do
+  while [[ ! -f "${STOPPED_FILE}" ]]; do
+    if ! kill -0 "${pid}" 2>/dev/null; then
+      # The process is gone; no writer remains.
+      rm -f "${PID_FILE}" || true
+      return 0
+    fi
     sleep 1
     waited=$((waited + 1))
     if ((waited >= STOP_TIMEOUT)); then
-      # The pid may have been reused while this loop waited. Re-check the
-      # identity before escalating; a mismatch is not our sampler.
-      current_start="$(process_start_time "${pid}" 2>/dev/null || true)"
-      if [[ -n "${current_start}" && "${recorded_start}" == "${current_start}" ]]; then
-        printf 'resource sampler: sampler %s did not exit; killing\n' \
-          "${pid}" >&2
-        kill -9 "${pid}" 2>/dev/null || true
-      else
-        printf 'resource sampler: pid %s no longer belongs to the sampler; ' \
-          "${pid}" >&2
-        printf 'not escalating\n' >&2
-      fi
-      break
+      printf 'resource sampler: sampler %s did not stop within %ss\n' \
+        "${pid}" "${STOP_TIMEOUT}" >&2
+      rm -f "${PID_FILE}" || true
+      return 1
     fi
   done
-  # A read-only state directory must not turn a successful stop into a
-  # failure that the report mistakes for an untrusted directory.
-  rm -f "${PID_FILE}" "${PID_START_FILE}" || true
+  rm -f "${PID_FILE}" || true
+  return 0
 }

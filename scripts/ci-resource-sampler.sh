@@ -30,9 +30,8 @@
 # Test seams: SAMPLER_MEMINFO points the memory reading at another file and
 # SAMPLER_DF names the df command, so a contract test can drive known readings
 # through the real sampler. SAMPLER_STATE_ROOT and GITHUB_JOB isolate one
-# job's state and process from every other job's. SAMPLER_PROC_ROOT points the
-# process-identity read at a controlled tree, and SAMPLER_GAP_MARKER asks the
-# loop to mark each failed sample for a test.
+# job's state and process from every other job's, and SAMPLER_GAP_MARKER asks
+# the loop to mark each failed sample for a test.
 
 set -euo pipefail
 
@@ -55,16 +54,16 @@ LOWER_BOUND_FILE="${JOB_STATE_DIR}/incomplete-lower-bound"
 TRANSFER_CONSUMED_FILE="${JOB_STATE_DIR}/incomplete-transfer-consumed"
 PENDING_TRANSFER_FILE="${STATE_ROOT}/incomplete-pending-${GITHUB_JOB:-local}"
 PID_FILE="${JOB_STATE_DIR}/sampler.pid"
-PID_START_FILE="${JOB_STATE_DIR}/sampler-start-ticks"
+STOP_PIPE="${JOB_STATE_DIR}/sampler.stop"
+STOPPED_FILE="${JOB_STATE_DIR}/sampler.stopped"
 READY_FILE="${JOB_STATE_DIR}/sampler.ready"
 LOG_FILE="${JOB_STATE_DIR}/sampler.log"
 MEMINFO="${SAMPLER_MEMINFO:-/proc/meminfo}"
 DF_COMMAND="${SAMPLER_DF:-df}"
 INTERVAL="${SAMPLER_INTERVAL_SECONDS:-15}"
 STOP_TIMEOUT="${SAMPLER_STOP_TIMEOUT_SECONDS:-15}"
-# Test seams: a contract can point the identity read at a controlled tree,
-# and can ask for a marker when a background sample records a gap.
-PROC_ROOT="${SAMPLER_PROC_ROOT:-/proc}"
+# Test seam: a contract can ask for a marker when a background sample
+# records a gap.
 GAP_MARKER="${SAMPLER_GAP_MARKER:-}"
 
 # A value no real volume can exceed, so the first sample always wins the

@@ -263,30 +263,28 @@ publish_unavailable_summary() {
 report_sampler() {
   local peak_kib peak_disk_kib disk_total_kib free_kib total_kib
   local peak_mib peak_disk_mib disk_total_mib total_mib complete_samples
-  local memory_value disk_value free_value
+  local memory_value disk_value free_value stop_status=0
   if ! ensure_state_dir "${STATE_ROOT}"; then
     printf 'resource sampler: refusing to report from an untrusted state\n' >&2
     publish_unavailable_summary "the state directory cannot be created"
     return 0
   fi
-  if ! stop_sampler; then
+  stop_sampler || stop_status=$?
+  if ((stop_status == 2)); then
     printf 'resource sampler: refusing to report from an untrusted state\n' >&2
     publish_unavailable_summary "the state directory is untrusted"
     return 0
   fi
-  if [[ ! -f "${PEAK_FILE}" || ! -f "${FREE_FILE}" ]]; then
-    collect_gaps
-    complete_samples="$(read_number "${COMPLETE_FILE}" 0)"
-    printf 'resource sampler: no samples recorded (%s complete, %s incomplete%s)\n' \
-      "${complete_samples}" "${GAPS}" \
-      "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
-    publish_empty_summary "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}"
-    return 0
+  if ((stop_status == 0)); then
+    # Take one final sample, so a job that finishes inside a single interval
+    # still reports a real figure rather than the seed values. Also covers the
+    # case where start could not persist its seeds but the volume has since
+    # recovered. No writer remains, so this cannot race.
+    sample_once || printf 'resource sampler: the final sample failed\n' >&2
+  else
+    printf 'resource sampler: final sample skipped; the sampler did not stop\n' \
+      >&2
   fi
-  # Take one final sample, so a job that finishes inside a single interval
-  # still reports a real figure rather than the seed values. No writer remains
-  # by this point, so this cannot race.
-  sample_once || printf 'resource sampler: the final sample failed\n' >&2
   collect_gaps
   complete_samples="$(read_number "${COMPLETE_FILE}" 0)"
   peak_kib="$(read_number "${PEAK_FILE}" 0)"
