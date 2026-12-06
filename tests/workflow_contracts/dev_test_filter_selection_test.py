@@ -83,17 +83,23 @@ def _cases(report: dict[str, Any]) -> dict[tuple[str, str], tuple[str, bool, str
     }
 
 
-def test_development_filter_selects_exactly_the_intended_cases() -> None:
-    """Nextest must select the suite minus benchmarks and the poison family.
+CaseMap = dict[tuple[str, str], tuple[str, bool, str]]
 
-    The baseline is unfiltered so the exclusions cannot pass because the cases
-    were absent: a renamed regression, a removed benchmark, or a marker that
-    matches nothing fails the precondition assertions instead of silently
-    satisfying the exclusion.
+
+def _case_status(selected: CaseMap, key: tuple[str, str]) -> str:
+    """Return the filter status nextest reported for one listed case."""
+    return selected.get(key, ("", False, "absent"))[2]
+
+
+def _list_baseline_and_selection(expression: str) -> tuple[CaseMap, CaseMap]:
+    """Build both listings, requiring the workspace build to succeed.
+
+    The baseline is unfiltered so an exclusion cannot pass because the case was
+    absent: a renamed regression or a removed benchmark fails an assertion here
+    rather than silently satisfying the filter. The filtered listing is the
+    same workspace, target and feature selection the development route runs, so
+    the filter is evaluated against the real test set rather than a sample.
     """
-    output = _make_output("dev-test", overrides=("DEV_FAST_HOST_OS=Linux",))
-    expression = _nextest_filter_expression(output)
-
     listings = {
         "unfiltered": _run_nextest_list_build(None),
         "filtered": _run_nextest_list_build(expression),
@@ -115,30 +121,51 @@ def test_development_filter_selects_exactly_the_intended_cases() -> None:
     assert set(selected) <= set(baseline), (
         "the filter must not invent cases the unfiltered listing does not have"
     )
+    return baseline, selected
 
+
+def _excluded_keys(baseline: CaseMap) -> set[tuple[str, str]]:
+    """Return every case the development filter must reject.
+
+    The baseline must contain the exact regression once and at least one marker
+    case. A renamed or misspelled exclusion otherwise matches nothing, and
+    `make dev-test` would run the aborting regressions while this contract
+    stayed green.
+    """
     poisoned = [key for key in baseline if key[1] == POISONED_LOCK_TEST]
     assert len(poisoned) == 1, (
         f"the baseline must contain {POISONED_LOCK_TEST} exactly once: {poisoned!r}"
     )
-    poisoned_key = poisoned[0]
-    poisoned_status = selected.get(poisoned_key, ("", False, "absent"))[2]
-    assert poisoned_status == "mismatch", (
-        "the development filter must reject the poisoned-lock regression, "
-        f"got {poisoned_status!r}"
-    )
-
-    marker_cases = {
-        key for key in baseline if POISON_RECOVERY_MARKER in key[1]
-    }
+    marker_cases = {key for key in baseline if POISON_RECOVERY_MARKER in key[1]}
     assert marker_cases, (
         "the baseline must contain the poison-recovery regressions; without "
         "them the marker clause excludes nothing"
     )
-    for key in marker_cases:
-        status = selected.get(key, ("", False, "absent"))[2]
+    return {poisoned[0]} | marker_cases
+
+
+def _assert_rejected(selected: CaseMap, excluded: set[tuple[str, str]]) -> None:
+    """Require the development filter to reject every excluded case."""
+    for key in excluded:
+        status = _case_status(selected, key)
         assert status == "mismatch", (
             f"the development filter must reject {key!r}, got {status!r}"
         )
+
+
+def test_development_filter_selects_exactly_the_intended_cases() -> None:
+    """Nextest must select the suite minus benchmarks and the poison family.
+
+    The baseline is unfiltered so the exclusions cannot pass because the cases
+    were absent: a renamed regression, a removed benchmark, or a marker that
+    matches nothing fails a precondition instead of silently satisfying the
+    exclusion.
+    """
+    output = _make_output("dev-test", overrides=("DEV_FAST_HOST_OS=Linux",))
+    expression = _nextest_filter_expression(output)
+    baseline, selected = _list_baseline_and_selection(expression)
+    excluded = _excluded_keys(baseline)
+    _assert_rejected(selected, excluded)
 
     benchmarks = {key for key, (kind, _, _) in baseline.items() if kind == "bench"}
     assert benchmarks, "the baseline must contain benchmark cases"
@@ -152,6 +179,6 @@ def test_development_filter_selects_exactly_the_intended_cases() -> None:
         for key, (kind, ignored, _) in baseline.items()
         if kind != "bench" and not ignored
     }
-    assert matched == runnable - {poisoned_key} - marker_cases, (
+    assert matched == runnable - excluded, (
         "the development route must select every other runnable case"
     )

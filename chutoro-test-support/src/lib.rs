@@ -180,38 +180,36 @@ pub mod tracing {
 
         /// Acquire the span store, recovering from poisoning.
         ///
-        /// A poisoned store is recovered rather than propagated: refusing to
-        /// report diagnostics because an earlier panic poisoned the lock
-        /// would hide the failure. The warning cannot be emitted here when
-        /// this runs inside a layer callback, because `tracing` suppresses
-        /// nested dispatch; the pending flag defers it to [`Self::spans`].
+        /// See [`lock_store`] for why the report is deferred.
         fn lock_spans(&self) -> MutexGuard<'_, Vec<SpanRecord>> {
-            match self.spans.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => {
-                    drop(poisoned.into_inner());
-                    self.spans_poison_pending.store(true, Ordering::Relaxed);
-                    self.spans
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                }
-            }
+            lock_store(&self.spans, &self.spans_poison_pending)
         }
 
         /// Acquire the event store, recovering from poisoning.
         ///
-        /// See [`Self::lock_spans`] for why the report is deferred and why
-        /// the guard is re-acquired only after the poison guard is dropped.
+        /// See [`lock_store`] for why the report is deferred.
         fn lock_events(&self) -> MutexGuard<'_, Vec<EventRecord>> {
-            match self.events.lock() {
-                Ok(guard) => guard,
-                Err(poisoned) => {
-                    drop(poisoned.into_inner());
-                    self.events_poison_pending.store(true, Ordering::Relaxed);
-                    self.events
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                }
+            lock_store(&self.events, &self.events_poison_pending)
+        }
+    }
+
+    /// Acquire a recording store, recovering from poisoning.
+    ///
+    /// A poisoned store is recovered rather than propagated: refusing to
+    /// report diagnostics because an earlier panic poisoned the lock would
+    /// hide the failure. The warning cannot be emitted here when this runs
+    /// inside a layer callback, because `tracing` suppresses nested dispatch;
+    /// the pending flag lets the accessor emit it later. The guard is
+    /// re-acquired only after the poison guard is dropped.
+    fn lock_store<'a, T>(store: &'a Mutex<Vec<T>>, pending: &AtomicBool) -> MutexGuard<'a, Vec<T>> {
+        match store.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => {
+                drop(poisoned.into_inner());
+                pending.store(true, Ordering::Relaxed);
+                store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
             }
         }
     }
