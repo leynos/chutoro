@@ -551,11 +551,13 @@ which is authoritative for them.
 Publication is idempotent per attempt: `runs/<run_id>/<attempt>.jsonl`,
 `health/<run_id>-<attempt>.json`, and `health/latest.json` are written to the
 orphan `ci-telemetry` branch, and a file is committed only when its content
-changed. A push that loses a race is retried five times, resetting to the
-latest remote head before re-copying the deterministic files. Reconciliation
-reads a bounded window shorter than the seven-day artefact retention, merges
-any recovered lanes into the published per-attempt file, and fails after
-publishing when a started lane still has no valid record.
+changed. The publish step regenerates a merged attempt's health summary with
+`health-write`; the read-only `health` query, including `--fail-on-missing`, is
+the verdict the final gate evaluates. A push that loses a race is retried five
+times, resetting to the latest remote head before re-copying the deterministic
+files. Reconciliation reads a bounded window shorter than the seven-day
+artefact retention, merges any recovered lanes into the published per-attempt
+file, and fails after publishing when a started lane still has no valid record.
 
 #### Reading the series
 

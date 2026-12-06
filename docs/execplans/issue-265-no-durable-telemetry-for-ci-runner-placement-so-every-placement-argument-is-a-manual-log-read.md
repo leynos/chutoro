@@ -98,11 +98,14 @@ The observable acceptance is:
 
 ### Recorded escalation
 
-The implementation passed the Files, Code, and Configuration triggers: 47
-non-ExecPlan files, 8,699 net Rust, shell, and Python test lines, and 751 net
-workflow/configuration lines. The work continued because the task explicitly
-authorized this feature and every gate stayed green after each repair. The
-overage is recorded here rather than treated as silent scope growth.
+The implementation passed the Files and Code triggers: 47 non-ExecPlan files
+and 8,699 net Rust, shell, and Python test lines at first delivery. The
+pre-merge review then required the adapter split and behavioural tests, taking
+the change to 74 non-ExecPlan files, 10,460 net code lines, 508 net workflow
+and configuration lines, and 359 net documentation lines. The work continued
+because the task explicitly authorized this feature and every gate stayed green
+after each repair. The overage is recorded here rather than treated as silent
+scope growth.
 
 ## Risks
 
@@ -198,6 +201,14 @@ overage is recorded here rather than treated as silent scope growth.
   inventory identifier, silently dropping the lane. The workflow contracts now
   pin every inventoried job's display name to its lane identifier (43 focused
   contract tests pass; CodeScene scores the file 10.0).
+- [x] (2026-12-06 22:33Z) Pre-merge checks on `4de63445`: resolved the two
+  errors. The binary is split into dispatch, output-path identity, rendering,
+  and clock-seam units with an injected clock and a separate `health-write`
+  writer, and the select, collect, and publish scripts now have behavioural
+  tests that execute them with stubs. Property tests cover the calendar oracle,
+  next-day arithmetic, window parsing, and series selection; hard-link,
+  unrepresentable-matrix, and partial-record regressions were added. The Domain
+  Architecture warnings are dispositioned in D24.
 - [ ] Delivery: validate the final commit with the full gates and hosted CI,
   complete the formal review, and merge at equilibrium.
 
@@ -283,7 +294,14 @@ overage is recorded here rather than treated as silent scope growth.
   identifier, so adding a job display `name:` would drop that lane from the
   series without a missing-record alarm. Evidence: the original-issue
   assessment on `1b4a8240`. Impact: the workflow contracts now reject a display
-  name that differs from the lane identifier for every lane.
+  name that differs from the lane identifier for every lane, a static matrix
+  name, and a second matrix axis.
+- Observation: the saved pre-merge checks were blocking on the adapter shape
+  and on untested shell behaviour, not only on documentation. Evidence: the
+  CodeRabbit walkthrough on `4de63445`. Impact: the binary was split by
+  responsibility, the clock is injected, `health` no longer writes, and the
+  collector scripts are executed by behavioural tests with stubbed `gh`, `git`,
+  and binary adapters.
 
 ## Decision log
 
@@ -381,7 +399,35 @@ overage is recorded here rather than treated as silent scope growth.
   `name:` when it declares one, and the matcher intentionally compares that
   REST prefix with the inventory identifier. A renamed lane is a workflow
   change the contract should reject; an absent or `if`-skipped REST job is
-  already a legitimate runtime case that the matcher handles separately.
+  already a legitimate runtime case that the matcher handles separately. A
+  matrix job's custom name must interpolate its axis, and a lane may declare
+  only the inventory axis, because the join rejects a comma-joined value.
+- D20. Decision: accept `tempfile` as a test-only dependency. Rationale: it is
+  already in the workspace lockfile and used by five sibling crates as a
+  dev-dependency; this branch only declares it for the new unit and CLI tests.
+  No runtime dependency was added beyond the authorized `serde_json`.
+- D21. Decision: split the collector binary into dispatch, output-path
+  identity, rendering, and clock-seam units, and split the read-only `health`
+  query from `health-write`. Rationale: CodeRabbit's Unit Architecture check
+  identified four adapter responsibilities and a hard-coded clock on the query
+  path; the split makes each unit testable and makes the one writing subcommand
+  explicit. The clock is injected from `main`, and the default series path is
+  covered by unit tests with a fixed clock.
+- D22. Decision: keep a recognised matrix lane with an unrepresentable value
+  as an invalid observation instead of dropping it. Rationale: dropping the
+  instance made a started lane disappear from the series; marking it invalid
+  makes health fail and names the reason.
+- D23. Decision: compare existing output destinations by device and inode
+  before falling back to canonical paths. Rationale: two hard links have
+  different canonical paths, so the previous check could let the health write
+  replace the observation file.
+- D24. Decision: keep the collector's merge, rollout, and lane-finalisation
+  rules in the shell adapter, and cover them with behavioural tests. Rationale:
+  the lane scripts run before the binary is built, and the collector shell is
+  the adapter that owns `gh`, Git, and `GITHUB_OUTPUT`; the domain validates
+  every record it receives, and the new behaviour tests execute the merge,
+  enforcement, and publication paths. The runner-shape taxonomy moved into the
+  domain, so the policy list has one owner.
 
 ## Outcomes & retrospective
 
