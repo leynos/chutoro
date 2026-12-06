@@ -2592,8 +2592,8 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linu
     --no-default-features --features simd_neon -- partial_final_blocks
 ```
 
-The runtime step deliberately omits `-Clink-arg=-fuse-ld=mold`: mold is a host
-linker, Ubuntu's cross GCC cannot resolve it with `-fuse-ld=mold`, and the
+The runtime step deliberately omits `-Clink-arg=-fuse-ld=mold`: `mold` is a
+host linker, Ubuntu's cross GCC cannot resolve it with `-fuse-ld=mold`, and the
 cross toolchain's own linker is the supported route.
 `direct_cargo_steps_contract.rs` records that single exception. The step's
 second command runs the parity property with the filter
@@ -4522,7 +4522,7 @@ steps, the property suite, and the `Dense stable SIMD gating`,
 deny, judged one step at a time, and the number of such steps is pinned so a
 renamed step cannot leave the check reading nothing. Every step but the
 cross-linked runtime one must also carry the linker flag; that step is linked
-by the target cross toolchain, so mold is not the supported linker there and
+by the target cross toolchain, so `mold` is not the supported linker there and
 the single exemption is pinned by name. The three dense steps must assign the
 same value in both workflows, because the compiler cache entry that
 `coverage-main.yml` warms is keyed on it.
