@@ -62,15 +62,10 @@ def test_reporting_does_not_mask_a_failed_job(
 
 
 def test_report_stops_its_own_sampler_through_the_job_pipe(
-    tmp_path: Path,
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
 ) -> None:
     """The sampler outlives its step, and the stop is a pipe write, not a signal."""
-    environment = prepare(
-        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
-    )
-
-    started = run_action("start", environment, timeout=10)
-    assert started.returncode == 0, started.stdout + started.stderr
+    environment = start_sampler()
     state = tmp_path / "state" / "contract-job"
     pid = _pid(state)
     assert is_alive(pid), "the sampler must survive the step that started it"

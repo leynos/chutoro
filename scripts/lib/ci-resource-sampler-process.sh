@@ -65,7 +65,8 @@ start_sampler() {
   # Without a pid file nothing can report when the loop has stopped, so a
   # failed write must stop it here rather than leave it unreadable.
   if ! printf '%s\n' "${pid}" > "${PID_FILE}"; then
-    kill "${pid}" 2>/dev/null || true
+    # The loop ignores TERM, so startup cleanup must be SIGKILL.
+    kill -9 "${pid}" 2>/dev/null || true
     return 1
   fi
   waited=0
@@ -74,7 +75,7 @@ start_sampler() {
     waited=$((waited + 1))
     if ((waited >= 50)); then
       printf 'resource sampler: the loop did not become ready\n' >&2
-      kill "${pid}" 2>/dev/null || true
+      kill -9 "${pid}" 2>/dev/null || true
       rm -f "${PID_FILE}"
       return 1
     fi
@@ -120,7 +121,8 @@ stop_sampler() {
     if ((waited >= STOP_TIMEOUT)); then
       printf 'resource sampler: sampler %s did not stop within %ss\n' \
         "${pid}" "${STOP_TIMEOUT}" >&2
-      rm -f "${PID_FILE}" || true
+      # Keep the pid file; a later report or start must retry the shutdown
+      # rather than treat the still-running loop as absent.
       return 1
     fi
   done
