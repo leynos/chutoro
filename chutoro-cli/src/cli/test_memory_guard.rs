@@ -7,6 +7,8 @@ use std::io;
 
 use chutoro_core::ChutoroError;
 use clap::Parser;
+use proptest::prelude::*;
+use proptest::sample::select;
 use rstest::rstest;
 use tempfile::TempDir;
 
@@ -60,6 +62,78 @@ fn parse_byte_size_rejects_invalid_input(#[case] input: &str) {
 fn parse_byte_size_rejects_overflow() {
     // 18446744073709551615 TiB would overflow u64.
     assert!(parse_byte_size("18446744073709551615T").is_err());
+}
+
+/// Every suffix the parser accepts and the number of bytes it means.
+const SUFFIXES: &[(&str, u64)] = &[
+    ("", 1),
+    ("K", 1024),
+    ("KB", 1024),
+    ("KiB", 1024),
+    ("M", 1024 * 1024),
+    ("MB", 1024 * 1024),
+    ("MiB", 1024 * 1024),
+    ("G", 1024 * 1024 * 1024),
+    ("GB", 1024 * 1024 * 1024),
+    ("GiB", 1024 * 1024 * 1024),
+    ("T", 1024_u64 * 1024 * 1024 * 1024),
+    ("TB", 1024_u64 * 1024 * 1024 * 1024),
+    ("TiB", 1024_u64 * 1024 * 1024 * 1024),
+];
+
+proptest! {
+    /// For any count and suffix, the parser returns the checked product and
+    /// rejects exactly the overflowing products.
+    #[test]
+    fn parse_byte_size_matches_the_checked_multiplier(
+        count: u64,
+        entry in select(SUFFIXES.to_vec()),
+    ) {
+        let (suffix, multiplier) = entry;
+        let input = format!("{count}{suffix}");
+        match count.checked_mul(multiplier) {
+            Some(expected) => prop_assert_eq!(parse_byte_size(&input), Ok(expected)),
+            None => prop_assert!(parse_byte_size(&input).is_err()),
+        }
+    }
+
+    /// Arbitrary text is rejected without panicking.
+    #[test]
+    fn parse_byte_size_never_panics(input in any::<String>()) {
+        drop(parse_byte_size(&input));
+    }
+
+    /// Surrounding whitespace never changes an accepted value.
+    #[test]
+    fn parse_byte_size_ignores_surrounding_whitespace(
+        count: u64,
+        entry in select(SUFFIXES.to_vec()),
+        pad in "[ \t]{0,4}",
+    ) {
+        let (suffix, _) = entry;
+        let padded = format!("{pad}{count}{suffix}{pad}");
+        prop_assert_eq!(parse_byte_size(&padded), parse_byte_size(&format!("{count}{suffix}")));
+    }
+}
+
+/// Each multiplier accepts its largest multiple and rejects one more.
+#[rstest]
+fn parse_byte_size_boundaries_match_each_multiplier() {
+    for &(suffix, multiplier) in SUFFIXES {
+        let largest = u64::MAX.checked_div(multiplier).unwrap_or_default();
+        assert_eq!(
+            parse_byte_size(&format!("{largest}{suffix}")),
+            Ok(largest * multiplier),
+            "the largest accepted {suffix} value must parse"
+        );
+        if multiplier > 1 {
+            let rejected = largest + 1;
+            assert!(
+                parse_byte_size(&format!("{rejected}{suffix}")).is_err(),
+                "the first overflowing {suffix} value must be rejected"
+            );
+        }
+    }
 }
 
 // -- CLI memory guard: integration ------------------------------------------

@@ -7,12 +7,15 @@ keeps operational guidance in one place.
 ## Rust toolchain and build routing
 
 The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares no
-minimum supported Rust version: no job tests a floor, so neither the workspace
-nor a published crate states a `rust-version`. The AVX-512 kernels need Rust
-1.89 or newer. Every standard Cargo gate runs on that stable pin and reads
-`.cargo/config.toml`, which supplies the documentation-warning flags and, on
-Linux, the `mold` linker. [The build standard](#the-build-standard) describes
-those recipes and the contract tests that hold them.
+`rust-version`. `chutoro-cli` is the exception: it declares
+`rust-version = "1.89.0"`, the OrthoConfig v0.12.0 floor, as recorded in
+[the CLI configuration boundary](#cli-configuration-boundary). The other
+published crates declare no floor, and no job tests one for them. The AVX-512
+kernels need Rust 1.89 or newer. Every standard Cargo gate runs on that stable
+pin and reads `.cargo/config.toml`, which supplies the documentation-warning
+flags and, on Linux, the `mold` linker.
+[The build standard](#the-build-standard) describes those recipes and the
+contract tests that hold them.
 
 Kani and Verus sit outside that statement: each verifier runs on the toolchain
 its own release requires. Provisioning is delegated to the pinned
@@ -1186,8 +1189,11 @@ Four crates are published to crates.io: `chutoro-core`,
 `chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`. Every
 other workspace member sets `publish = false`. Each published crate inherits
 `version`, `edition`, `license`, and `repository` from `[workspace.package]`
-and declares its own `description`, `keywords`, and `categories`. None declares
-a `rust-version`, because no job tests a minimum supported Rust version.
+and declares its own `description`, `keywords`, and `categories`.
+`chutoro-core` and the two provider crates declare no `rust-version`, because
+no job tests a minimum supported Rust version for them. `chutoro-cli` declares
+`rust-version = "1.89.0"` for its OrthoConfig dependency, as
+[the CLI configuration boundary](#cli-configuration-boundary) records.
 `chutoro-core` ships the repository `README.md` as its crates.io page.
 
 The workspace carries a single version. During a prerelease series it is a

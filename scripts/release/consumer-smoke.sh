@@ -54,7 +54,28 @@ run_helper assert-registry \
         --registry crates-io --root "$work/cli" chutoro-cli
 )
 cli="$work/cli/bin/chutoro-cli"
-"$cli" --help >/dev/null
+
+# Isolate configuration discovery from the runner. The CLI reads
+# `$HOME/.chutoro.toml`, the XDG configuration tree, `./.chutoro.toml`, and
+# `CHUTORO_CMDS_*`; a runner or caller with any of those set could change the
+# documented output. The remaining environment is inherited so the command
+# still sees its normal inputs.
+cli_home="$work/home"
+cli_xdg="$work/xdg"
+cli_xdg_dirs="$work/xdg-dirs"
+mkdir -p "$cli_home" "$cli_xdg" "$cli_xdg_dirs"
+run_cli() {
+    env -u CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE \
+        -u CHUTORO_CMDS_RUN_MAX_BYTES \
+        -u CHUTORO_CMDS_TEXT_NAME \
+        -u CHUTORO_CMDS_PARQUET_NAME \
+        HOME="$cli_home" \
+        XDG_CONFIG_HOME="$cli_xdg" \
+        XDG_CONFIG_DIRS="$cli_xdg_dirs" \
+        "$cli" "$@"
+}
+
+run_cli --help >/dev/null
 echo "consumer-smoke: installed chutoro-cli $version from crates.io"
 
 for case_dir in "$consumer"/cli/*; do
@@ -63,7 +84,7 @@ for case_dir in "$consumer"/cli/*; do
         cd "$work"
         cp "$case_dir/corpus.txt" "$(cat "$case_dir/file.txt")"
         mapfile -t arguments <"$case_dir/arguments.txt"
-        "$cli" "${arguments[@]}" >"$work/actual.txt"
+        run_cli "${arguments[@]}" >"$work/actual.txt"
         diff -u "$case_dir/expected.txt" "$work/actual.txt"
     )
     echo "consumer-smoke: $name printed the documented output"

@@ -533,6 +533,7 @@ dependencies = [
  "mockable",
  "ortho_config",
  "parquet",
+ "proptest",
  "rstest",
  "serde",
  "tempfile",

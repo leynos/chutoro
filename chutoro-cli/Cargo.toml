@@ -38,6 +38,7 @@ arrow-array = { workspace = true }
 arrow-schema = { workspace = true }
 mockable = { workspace = true, features = ["mock"] }
 parquet = { workspace = true, features = ["arrow"] }
+proptest = "1.8.0"
 rstest = "0.28"
 tempfile = "3.10"
 

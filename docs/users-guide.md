@@ -31,8 +31,10 @@ before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 ### Choose the crates
 
 Chutoro is published as four crates. Every crate in the series shares the
-version `0.1.0-beta1`. The workspace is tested on Rust 1.99.1 and declares no
-minimum supported Rust version; the AVX-512 kernels need Rust 1.89 or later.
+version `0.1.0-beta1`. The workspace is tested on Rust 1.99.1. `chutoro-cli`
+declares a minimum supported Rust version of 1.89.0 for its OrthoConfig
+dependency; the library and provider crates declare none. The AVX-512 kernels
+need Rust 1.89 or later.
 
 | Crate                     | Use it to                                              |
 | ------------------------- | ------------------------------------------------------ |

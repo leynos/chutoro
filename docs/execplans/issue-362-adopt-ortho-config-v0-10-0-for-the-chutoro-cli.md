@@ -183,6 +183,17 @@ plain values; it never learns about OrthoConfig.
   `tests/cli_config/main.rs`. The structured-name cases merged into the existing
   `NameCase` table, and `cs check` reports 10.00 for every changed file. The
   full gates re-ran green with the same 1,990 nextest tests.
+- [x] 2026-12-06: Addressed the refreshed pre-merge warnings: corrected the
+  stale MSRV statements in the developers' and users' guides, added `proptest`
+  invariants plus per-multiplier boundary cases for `parse_byte_size`, and
+  relabelled the gate evidence with the final revision
+  (`make test-workflow-contracts`: 1,642 passed, 2 skipped; `make deny` ok).
+- [x] 2026-12-06: Corrected the consumer-smoke claim and completed the caller
+  search. `scripts/release/consumer-smoke.sh` now isolates the CLI's `HOME`,
+  XDG tree, and four `CHUTORO_CMDS_*` variables, with a workflow contract that
+  proves leaked values do not reach the CLI. A search of all 114 locally cloned
+  sibling repositories' `HEAD` trees found no non-documentation invocation. The
+  final gate run recorded 1,994 nextest cases and 1,643 workflow-contract tests.
 
 ## Surprises & discoveries
 
@@ -249,6 +260,11 @@ plain values; it never learns about OrthoConfig.
   warnings under `-D warnings`. The three process-level configuration targets
   are now submodules of one `tests/cli_config/` target, which removes the
   warning without a lint suppression.
+- 2026-12-06: The release consumer smoke runs in a temporary directory but
+  inherits the caller's environment. Configuration discovery makes `HOME`, XDG,
+  and `CHUTORO_CMDS_*` inputs part of the documented CLI's behaviour, so the
+  script now clears the four configuration variables and pins `HOME`,
+  `XDG_CONFIG_HOME`, and `XDG_CONFIG_DIRS` for every CLI invocation.
 
 ## Decision log
 
@@ -358,11 +374,18 @@ At `b73b35b6` the command surface was:
   base `551705bc`: `.github/workflows/release.yml` runs
   `target/debug/chutoro-cli --help` on the unpacked release crate, and
   `scripts/release/consumer-smoke.sh` installs the released CLI and runs
-  `--help` plus the documented CLI cases. Both are configuration-neutral:
-  `--help` exits during clap parsing, and the smoke cases run in a temporary
-  directory with no `.chutoro.toml`. The search covered this repository's
-  workflows, Makefile, scripts, tests, and documentation only; no other
-  repositories were searched.
+  `--help` plus the documented CLI cases. `--help` exits during clap parsing.
+  The smoke cases inherit the caller's environment, so the script now isolates
+  the CLI's `HOME`, `XDG_CONFIG_HOME`, `XDG_CONFIG_DIRS`, and four
+  `CHUTORO_CMDS_*` variables before each invocation; a workflow contract
+  asserts that a leaked configuration variable does not reach the CLI.
+- Cross-repository caller search: all 114 locally cloned sibling repositories
+  were searched at their `HEAD` trees for `chutoro-cli` in non-Markdown,
+  non-lock, and non-JSON files; none invokes the binary. The search covers
+  committed tree content only, excludes documentation references, and cannot
+  cover repositories that are not cloned locally or whose remotes are
+  inaccessible. The in-repository search covers workflows, the Makefile,
+  scripts, tests, and documentation.
 - Baseline test inventory: `cargo nextest run -p chutoro-cli --all-features`
   selected 61 cases from five targets. The 33 test declarations were 12 in
   `cli::tests`, 7 in `cli::test_memory_guard`, 9 in `logging`, 1 in
@@ -453,18 +476,23 @@ A reviewer can observe the following.
 - `chutoro-cli --help` still exits successfully; an unknown flag still exits
   with clap's parse-failure status.
 
-Gate evidence on the final tree:
+Gate evidence on the repaired candidate (the commit that carries these changes):
 
-- `make check-fmt`: 80 files left unchanged.
+- `make check-fmt`: 85 files left unchanged.
 - `make lint`: interrogate 100%, rustdoc, workspace Clippy, Whitaker, yamllint,
   and actionlint all pass.
-- `make test`: nextest reports `1932 tests run: 1932 passed, 1 skipped`; all
+- `make test`: nextest reports `1994 tests run: 1994 passed, 1 skipped`; all
   workspace doctests pass.
-- `make markdownlint`: 80 files, 0 issues; spelling unchanged.
+- `make markdownlint`: 85 files, 0 issues; spelling unchanged.
 - `make nixie`: all diagrams validated.
-- `make test-workflow-contracts`: `1473 passed, 2 skipped`.
-- `make deny` with a clean Git environment:
-  `advisories ok, bans ok, licenses ok`.
+- `make test-workflow-contracts`: `1643 passed, 2 skipped`.
+- `make deny` with a clean Git environment (including `GIT_EXEC_PATH`
+  unset): `advisories ok, bans ok, licenses ok`. The pre-existing unmatched
+  `libbz2-rs-sys` licence-exception warning remains non-fatal.
+
+An earlier candidate, `b0a7f4a`, passed the same gates with 1,932 nextest
+cases. That result is historical evidence for that revision only; the counts
+above are the final-candidate results and replace it.
 
 ## Verification plan
 
@@ -551,7 +579,7 @@ environment below explicit command-line arguments. The published clap parser,
 help, summary, diagnostics, streams, and exit statuses are unchanged without
 configuration. Source names are read verbatim, so values containing brackets,
 quotes, or surrounding spaces survive. The functional candidate passed 143
-focused CLI tests, the full local gate set, and 1,990 workspace nextest cases;
+focused CLI tests, the full local gate set, and 1,994 workspace nextest cases;
 the post-rebase documentation gates and hosted CodeScene also pass.
 
 The main lessons were that `anyhow`'s plain `Display` hides the configuration
@@ -575,3 +603,7 @@ work is the CodeRabbit review, the assessment conversations, and the merge.
   names via a filtered scan, competing-layer and effective-limit process tests,
   mixed-field coverage, the consolidated `tests/cli_config/` target, and the
   corrected baseline test and caller inventories.
+- 2026-12-06: Recorded the pre-merge warning repairs: the MSRV statements, the
+  `parse_byte_size` property and boundary tests, the consumer-smoke isolation,
+  the cross-repository caller search, the final-revision gate evidence, and the
+  historical 1,932-case result's revision.

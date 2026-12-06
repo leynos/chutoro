@@ -72,6 +72,17 @@ def _fake_cli(directory: Path) -> Path:
     cli = directory / "fake-cli"
     cli.write_text(
         "#!/usr/bin/env bash\n"
+        'if [[ -n ${ENV_LOG:-} ]]; then\n'
+        '  {\n'
+        '    echo "HOME=${HOME:-}"\n'
+        '    echo "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-}"\n'
+        '    echo "XDG_CONFIG_DIRS=${XDG_CONFIG_DIRS:-}"\n'
+        '    echo "CHUTORO_CMDS_TEXT_NAME=${CHUTORO_CMDS_TEXT_NAME:-}"\n'
+        '    echo "CHUTORO_CMDS_PARQUET_NAME=${CHUTORO_CMDS_PARQUET_NAME:-}"\n'
+        '    echo "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE=${CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE:-}"\n'
+        '    echo "CHUTORO_CMDS_RUN_MAX_BYTES=${CHUTORO_CMDS_RUN_MAX_BYTES:-}"\n'
+        '  } >>"$ENV_LOG"\n'
+        'fi\n'
         'if [[ ${1:-} == --help ]]; then echo usage; exit 0; fi\n'
         'if [[ ${FAKE_CLI_MISMATCH:-0} == 1 ]]; then echo wrong; exit 0; fi\n'
         'cat "$EXPECTED_DIR/$(basename "${!#}")"\n',
@@ -135,6 +146,11 @@ def _run_smoke(
             "FAKE_METADATA": str(metadata),
             "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
             "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
+            "ENV_LOG": str(tmp_path / "cli-env.log"),
+            "CHUTORO_CMDS_TEXT_NAME": "leaked-text",
+            "CHUTORO_CMDS_PARQUET_NAME": "leaked-parquet",
+            "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE": "99",
+            "CHUTORO_CMDS_RUN_MAX_BYTES": "99G",
         },
         capture_output=True,
         text=True,
@@ -211,3 +227,25 @@ def test_the_smoke_fails_when_the_cli_output_differs(tmp_path: Path) -> None:
     assert "printed the documented output" not in result.output
 
 
+
+
+def test_the_smoke_isolates_cli_configuration_from_the_runner(
+    tmp_path: Path,
+) -> None:
+    """The released CLI sees none of the caller's configuration inputs."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION)
+
+    assert result.status == 0, result.output
+    log = (tmp_path / "cli-env.log").read_text(encoding="utf-8")
+    values = dict(line.split("=", 1) for line in log.splitlines() if "=" in line)
+    assert values, "the fake CLI must record its environment"
+    for key in (
+        "CHUTORO_CMDS_TEXT_NAME",
+        "CHUTORO_CMDS_PARQUET_NAME",
+        "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE",
+        "CHUTORO_CMDS_RUN_MAX_BYTES",
+    ):
+        assert values[key] == "", f"{key} must be unset for the CLI"
+    assert values["HOME"] != os.environ.get("HOME", "")
+    assert values["XDG_CONFIG_HOME"]
+    assert values["XDG_CONFIG_DIRS"]
