@@ -249,8 +249,9 @@ fn series_text(observations: &[&Observation]) -> String {
 /// Return whether two output paths name the same filesystem destination.
 ///
 /// Existing files are compared after resolving symlinks. Paths that do not
-/// exist yet are made absolute and lexically normalised, so `results.jsonl`
-/// and `nested/../results.jsonl` compare equal.
+/// exist yet are resolved component by component, so `results.jsonl` and
+/// `nested/../results.jsonl` compare equal while `link/../results.jsonl`
+/// follows the directory `link` really names.
 fn same_destination(left: &str, right: &str) -> Result<bool, CliError> {
     let left_path = Path::new(left);
     let right_path = Path::new(right);
@@ -265,46 +266,34 @@ fn same_destination(left: &str, right: &str) -> Result<bool, CliError> {
 
 /// Resolve one path as far as the filesystem allows.
 ///
-/// The deepest existing ancestor is canonicalized, which resolves any parent
-/// symlink, and the remaining components are appended lexically. A file that
-/// does not exist yet is therefore still compared by its real destination.
+/// Components are walked in order. Each normal component is canonicalized as
+/// soon as its prefix exists, which follows a symlink before any later `..`
+/// is applied; a `..` therefore removes the directory the link really names
+/// rather than the lexical parent of the link. Components below the deepest
+/// existing ancestor stay unresolved, so a file that does not exist yet is
+/// still compared by its real destination.
 fn resolve_destination(path: &Path) -> Result<PathBuf, CliError> {
     let absolute =
         std::path::absolute(path).map_err(|_| CliError::Input("an output path is invalid"))?;
-    let normalised = lexical_normalised(&absolute);
-    let mut existing = normalised.as_path();
-    let mut remainder = Vec::new();
-    while !existing.exists() {
-        let Some(name) = existing.file_name() else {
-            return Ok(normalised);
-        };
-        remainder.push(name.to_owned());
-        let Some(parent) = existing.parent() else {
-            return Ok(normalised);
-        };
-        existing = parent;
-    }
-    let mut resolved = std::fs::canonicalize(existing)
-        .map_err(|_| CliError::Input("an output path is invalid"))?;
-    for name in remainder.into_iter().rev() {
-        resolved.push(name);
-    }
-    Ok(resolved)
-}
-
-/// Remove `.` and `..` components from an absolute path.
-fn lexical_normalised(absolute: &Path) -> PathBuf {
-    let mut normalised = PathBuf::new();
+    let mut resolved = PathBuf::new();
     for component in absolute.components() {
         match component {
             Component::CurDir => {}
             Component::ParentDir => {
-                normalised.pop();
+                resolved.pop();
             }
-            other => normalised.push(other.as_os_str()),
+            Component::RootDir | Component::Prefix(_) => {
+                resolved.push(component.as_os_str());
+            }
+            Component::Normal(name) => {
+                resolved.push(name);
+                if let Ok(canonical) = std::fs::canonicalize(&resolved) {
+                    resolved = canonical;
+                }
+            }
         }
     }
-    normalised
+    Ok(resolved)
 }
 
 /// Render one TSV cell, replacing delimiters so a hostile published value

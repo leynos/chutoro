@@ -89,8 +89,8 @@ struct DestinationAlias {
     health: &'static str,
     /// The path that must not be written.
     destination: &'static str,
-    /// Whether to make `alias` a symlink to `real` first.
-    uses_symlink: bool,
+    /// Directory the `alias` symlink points at, when the case needs one.
+    symlink_target: Option<&'static str>,
 }
 
 #[rstest]
@@ -98,28 +98,34 @@ struct DestinationAlias {
     output: "results.jsonl",
     health: "results.jsonl",
     destination: "results.jsonl",
-    uses_symlink: false,
+    symlink_target: None,
 })]
 #[case::equivalent(DestinationAlias {
     output: "results.jsonl",
     health: "nested/../results.jsonl",
     destination: "results.jsonl",
-    uses_symlink: false,
+    symlink_target: None,
 })]
 #[case::parent_symlink(DestinationAlias {
     output: "real/results.jsonl",
     health: "alias/results.jsonl",
     destination: "real/results.jsonl",
-    uses_symlink: true,
+    symlink_target: Some("real"),
+})]
+#[case::symlink_before_parent_component(DestinationAlias {
+    output: "alias/../results.jsonl",
+    health: "real/results.jsonl",
+    destination: "real/results.jsonl",
+    symlink_target: Some("real/child"),
 })]
 fn normalize_refuses_a_shared_output_destination(#[case] alias: DestinationAlias) {
     let fixture = Fixture::new().expect("fixture");
-    if alias.uses_symlink {
+    if let Some(target) = alias.symlink_target {
         #[cfg(unix)]
         {
-            let real = fixture.path("real");
-            std::fs::create_dir(&real).expect("real directory");
-            std::os::unix::fs::symlink(&real, fixture.path("alias")).expect("symlink");
+            std::fs::create_dir_all(fixture.path(target)).expect("symlink target");
+            std::os::unix::fs::symlink(fixture.path(target), fixture.path("alias"))
+                .expect("symlink");
         }
         #[cfg(not(unix))]
         return;
