@@ -1,4 +1,4 @@
-.PHONY: help all clean test prepare-nested-builds test-doc build release typecheck lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie spelling deny install-kani install-verus kani kani-check kani-full verus bench test-workflow-contracts test-scheduling-contract interrogate
+.PHONY: help all clean test prepare-nested-builds prepare-criterion-fixture test-doc build release typecheck lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie spelling deny install-kani install-verus kani kani-check kani-full verus bench test-workflow-contracts test-scheduling-contract interrogate
 
 # `lint-clippy` and `lint-whitaker` share Cargo's package cache and the
 # compiler-admission pool. Running them under `make -j` makes two builds
@@ -169,8 +169,8 @@ all: release spelling test-workflow-contracts deny ## Default target builds rele
 clean: ## Remove build artefacts
 	$(CARGO) clean
 
-# Pay for the nested builds that two test binaries start inside their own timed
-# bodies, with no wall-clock cap: on a saturated host the wait for a compile
+# Pay for the nested builds that three test binaries start inside their own
+# timed bodies, with no wall-clock cap: on a saturated host the wait for a compile
 # slot can outlast any fixed allowance, and the CI job ceiling bounds the run
 # instead. The compile-contract tests are the only way to fill trybuild's
 # scratch project and the fixture target directories, so they run here, once
@@ -195,7 +195,19 @@ prepare-compile-contracts: ## Warm the nested builds the compile-contract tests 
 	$(WARMUP_ENV) $(CARGO) test --offline --locked --all-features --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
 	$(WARMUP_ENV) $(CARGO) test --offline --locked --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
 
-prepare-nested-builds: prepare-benches-build prepare-compile-contracts ## Warm every nested build the tests start
+# The baseline end-to-end test builds this isolated Criterion workspace with
+# its own target directory and replaces the repository's rustflags, so the
+# warm-up must reproduce those exact conditions or the test rebuilds inside its
+# timed body. `env -u` is required: an empty CARGO_ENCODED_RUSTFLAGS would
+# still take precedence over RUSTFLAGS.
+CRITERION_FIXTURE_TARGET = $(CURDIR)/target/benchmark-baseline-fixture
+prepare-criterion-fixture: ## Warm the isolated Criterion fixture the baseline end-to-end test builds
+	env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="$(CRITERION_FIXTURE_TARGET)" RUSTFLAGS="-D warnings" \
+		$(CARGO) bench --offline --locked --no-run $(BUILD_JOBS) \
+		--manifest-path chutoro-test-support/tests/fixtures/criterion_baseline_fixture/Cargo.toml \
+		--bench baseline
+
+prepare-nested-builds: prepare-benches-build prepare-compile-contracts prepare-criterion-fixture ## Warm every nested build the tests start
 
 test: prepare-nested-builds ## Run tests with warnings treated as errors
 	$(CARGO) fetch --locked --target "$${CARGO_BUILD_TARGET:-host-tuple}"

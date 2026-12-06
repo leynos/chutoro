@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 mockable = { workspace = true }
 serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+tempfile = "3.27.0"
 thiserror = "2.0.17"
 toml = "1.1.4"
 tracing = { version = "0.1.41", features = ["attributes"] }
@@ -16,6 +18,7 @@ tracing-subscriber = { version = "0.3.20", features = ["fmt", "registry"] }
 [dev-dependencies]
 mockable = { workspace = true, features = ["mock"] }
 proptest = "1.8.0"
+regex = "1.13.1"
 rstest = "0.28"
 
 [lints]
