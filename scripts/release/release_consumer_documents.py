@@ -1,0 +1,236 @@
+"""Load the marked examples from the user-facing documentation.
+
+The README and users' guide are the source of truth. This module owns the
+``tested-example`` marker grammar and returns each fence with its stable
+identifier, language, and exact body. It runs without the workspace, so the
+consumer can be built outside the checkout.
+
+Behavioural coverage lives in
+``scripts/release/tests/test_release_consumer.py``.
+"""
+
+import dataclasses
+import pathlib
+import typing as typ
+
+#: Documents whose fenced examples are released as user-facing contracts.
+DOCUMENTS: typ.Final[tuple[str, ...]] = ("README.md", "docs/users-guide.md")
+
+#: Every complete ``fn main`` example in the README and users' guide. Each
+#: one asserts its own documented outcome.
+RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
+    "readme-library-usage",
+    "guide-first-run",
+    "guide-min-cluster-size",
+    "guide-text-provider",
+    "guide-dense-provider",
+    "guide-distance-batch",
+    "guide-quality-score",
+    "guide-error-codes",
+    "guide-memory-limit",
+    "guide-session",
+    "guide-cpu-hnsw",
+    "guide-mst-hierarchy",
+    "guide-distance-helpers",
+    "guide-core-distance",
+)
+
+_MARKER_PREFIX = "<!-- tested-example:"
+_MARKER_SUFFIX = "-->"
+
+class ConsumerError(ValueError):
+    """Report a consumer that cannot be built, or evidence that is not clean."""
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Example:
+    """One marked fenced example from a user-facing document."""
+
+    id: str
+    source: str
+    language: str
+    body: str
+
+
+def _fence(line: str) -> tuple[str, int, str] | None:
+    """Return a fence's delimiter, run length, and info string."""
+    if not line or line[0] not in "`~":
+        return None
+    delimiter = line[0]
+    info = line.lstrip(delimiter)
+    run = len(line) - len(info)
+    return (delimiter, run, info.strip()) if run >= 3 else None
+
+
+def _marker(line: str) -> str | None:
+    """Return a marker's identifier, or ``None`` for another line."""
+    if not line.startswith(_MARKER_PREFIX):
+        return None
+    if not line.endswith(_MARKER_SUFFIX):
+        message = f"malformed tested-example marker: {line}"
+        raise ConsumerError(message)
+    return line[len(_MARKER_PREFIX) : -len(_MARKER_SUFFIX)].strip()
+
+
+def parse_document(source: str, contents: str) -> tuple[Example, ...]:
+    """Load every marked fence in one document.
+
+    Raises
+    ------
+    ConsumerError
+        If a marker is malformed or empty, a fence is unmarked or
+        unterminated, or an identifier repeats.
+    """
+    lines = contents.splitlines()
+    examples: list[Example] = []
+    seen: set[str] = set()
+    index = 0
+    while index < len(lines):
+        identifier = _marker(lines[index])
+        if identifier is None:
+            index = _plain_line(source, lines, index)
+            continue
+        _require_new_identifier(source, identifier, seen, index)
+        seen.add(identifier)
+        example, index = _read_example(source, identifier, lines, index + 1)
+        examples.append(example)
+    return tuple(examples)
+
+
+def _plain_line(source: str, lines: list[str], index: int) -> int:
+    """Return the next line after one ordinary line, refusing an unmarked fence."""
+    if _fence(lines[index]) is not None:
+        message = f"{source}:{index + 1} fence is missing a tested-example marker"
+        raise ConsumerError(message)
+    return index + 1
+
+
+def _require_new_identifier(
+    source: str, identifier: str, seen: set[str], index: int
+) -> None:
+    """Refuse an empty or repeated marker identifier."""
+    if not identifier:
+        message = f"{source}:{index + 1} tested-example identifier is empty"
+        raise ConsumerError(message)
+    if identifier in seen:
+        message = f"{source}:{index + 1} duplicate tested-example {identifier!r}"
+        raise ConsumerError(message)
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class Fence:
+    """Name a marked fence's document and opening."""
+
+    source: str
+    identifier: str
+    opening: tuple[str, int, str]
+
+
+def _read_example(
+    source: str, identifier: str, lines: list[str], index: int
+) -> tuple[Example, int]:
+    """Read the fence a marker announces, returning it and the next line."""
+    index = _next_content(source, identifier, lines, index)
+    opening = _opening(source, identifier, lines, index)
+    fence = Fence(source, identifier, opening)
+    return _collect_fence(lines, index + 1, fence)
+
+
+def _next_content(source: str, identifier: str, lines: list[str], index: int) -> int:
+    """Skip blank lines after a marker and return the fence's line."""
+    while index < len(lines) and not lines[index]:
+        index += 1
+    if index == len(lines):
+        message = f"{source} marker {identifier!r} has no fence"
+        raise ConsumerError(message)
+    return index
+
+
+def _opening(
+    source: str, identifier: str, lines: list[str], index: int
+) -> tuple[str, int, str]:
+    """Return the fence opening at ``index``, requiring a language."""
+    opening = _fence(lines[index])
+    if opening is None or not opening[2]:
+        message = f"{source}:{index + 1} expected a language after marker {identifier!r}"
+        raise ConsumerError(message)
+    return opening
+
+
+def _collect_fence(
+    lines: list[str], index: int, fence: Fence
+) -> tuple[Example, int]:
+    """Collect the body up to the matching closing fence."""
+    delimiter, run, language = fence.opening
+    body: list[str] = []
+    while index < len(lines):
+        closing = lines[index].rstrip()
+        if len(closing) >= run and set(closing) == {delimiter}:
+            rendered = "\n".join(body) + "\n"
+            return Example(fence.identifier, fence.source, language, rendered), index + 1
+        body.append(lines[index])
+        index += 1
+    message = f"{fence.source} fence for {fence.identifier!r} is not terminated"
+    raise ConsumerError(message)
+
+
+def _document_examples(
+    repository_root: pathlib.Path, document: str
+) -> tuple[Example, ...]:
+    """Read one document and parse its marked fences."""
+    try:
+        contents = (repository_root / document).read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        message = f"{document} is not a readable document: {error}"
+        raise ConsumerError(message) from error
+    return parse_document(document, contents)
+
+
+def _merge_examples(
+    examples: dict[str, Example], document: tuple[Example, ...]
+) -> None:
+    """Add one document's examples, refusing an identifier used elsewhere."""
+    for example in document:
+        if example.id in examples:
+            message = f"duplicate tested-example {example.id!r}"
+            raise ConsumerError(message)
+        examples[example.id] = example
+
+
+def load_examples(repository_root: pathlib.Path) -> dict[str, Example]:
+    """Load every marked example from the user-facing documents.
+
+    Parameters
+    ----------
+    repository_root
+        Checkout holding the README and users' guide.
+
+    Returns
+    -------
+    dict[str, Example]
+        Every example, keyed by its stable identifier.
+
+    Raises
+    ------
+    ConsumerError
+        If a document cannot be read, or an identifier repeats across them.
+    """
+    examples: dict[str, Example] = {}
+    for document in DOCUMENTS:
+        _merge_examples(examples, _document_examples(repository_root, document))
+    return examples
+
+
+def documented_example(examples: dict[str, Example], identifier: str, language: str) -> Example:
+    """Return one selected example, refusing a missing or wrong-language fence."""
+    try:
+        example = examples[identifier]
+    except KeyError as error:
+        message = f"the documentation has no example {identifier!r}"
+        raise ConsumerError(message) from error
+    if example.language != language:
+        message = f"{identifier} should be a {language} fence"
+        raise ConsumerError(message)
+    return example
+
+

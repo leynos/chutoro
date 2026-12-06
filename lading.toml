@@ -1,0 +1,31 @@
+# Configuration for `lading`, which packages and publishes the workspace.
+# See docs/releasing-crates.md for the procedure.
+
+[publish]
+# Publish core before the providers and both providers before the CLI.
+order = [
+    "chutoro-core",
+    "chutoro-providers-dense",
+    "chutoro-providers-text",
+    "chutoro-cli",
+]
+strip_patches = "per-crate"
+# Cargo uses Git to select package files and record the source commit.
+# Leave generated build and tool caches out of the staging copy.
+stage_exclude = ["target", ".uv-cache", ".uv-tools", "tools/lading/.venv"]
+
+[bump]
+# Internal crates are never published and keep their own placeholder versions.
+exclude = [
+    "chutoro-benches",
+    "chutoro-bench-datasets",
+    "chutoro-compile-contracts",
+    "chutoro-test-support",
+]
+
+# The pre-flight is for a workstation, where nothing has run the suite first.
+# The release workflow skips it on the step, because the required checks have
+# already tested the commit. The skip is deliberately not set here: a file
+# cannot tell the two apart.
+[preflight]
+unit_tests_only = true
