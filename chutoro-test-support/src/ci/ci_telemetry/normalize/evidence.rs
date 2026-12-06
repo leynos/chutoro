@@ -24,6 +24,12 @@ const GITHUB_HOSTED_LABELS: [&str; 5] = [
     "macos-latest",
 ];
 
+/// The paid pool labels this repository's runs request.
+///
+/// A Ubicloud runner may report only its shape label, so these count as
+/// self-hosted evidence even when `self-hosted` is absent.
+const UBICLOUD_LABELS: [&str; 2] = ["ubicloud-standard-2", "ubicloud-standard-4"];
+
 /// The lane and record a check applies to.
 #[derive(Clone, Copy)]
 struct RecordEvidence<'a> {
@@ -164,7 +170,10 @@ fn sccache_stats(
 
 /// Return the runner pool the requested labels identify, if any.
 fn pool_evidence(labels: &[String]) -> Option<RunnerEnvironment> {
-    if labels.iter().any(|label| label == "self-hosted") {
+    if labels
+        .iter()
+        .any(|label| label == "self-hosted" || UBICLOUD_LABELS.contains(&label.as_str()))
+    {
         return Some(RunnerEnvironment::SelfHosted);
     }
     if labels

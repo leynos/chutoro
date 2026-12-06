@@ -173,6 +173,47 @@ fn an_archive_lane_carries_restore_evidence_only() {
 }
 
 #[test]
+fn a_ubicloud_label_is_self_hosted_evidence() {
+    let jobs = vec![job("build-test", "success", &["ubicloud-standard-2"], true).expect("job")];
+    let agreeing = normalize(
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 1).expect("run"),
+        &jobs,
+        &[Artefact {
+            record: build_record(1, BUILD_CACHE),
+            sccache: Some(SCCACHE.to_owned()),
+        }],
+    )
+    .expect("join must succeed");
+    assert_eq!(
+        first(&agreeing).expect("one observation").state,
+        RecordState::CompletedWithRecord
+    );
+
+    // A paid shape alone must contradict a record that claims GitHub hosting.
+    let hosted = build_record(1, BUILD_CACHE)
+        .replace("runner_class=paid", "runner_class=hosted")
+        .replace(
+            "runner_environment=self-hosted",
+            "runner_environment=github-hosted",
+        );
+    let disagreeing = normalize(
+        &inventory().expect("inventory"),
+        &run("CI", "pull_request", 1).expect("run"),
+        &jobs,
+        &[Artefact {
+            record: hosted,
+            sccache: Some(SCCACHE.to_owned()),
+        }],
+    )
+    .expect("join must succeed");
+    assert_eq!(
+        first(&disagreeing).expect("one observation").state,
+        RecordState::RecordInvalid
+    );
+}
+
+#[test]
 fn a_record_for_another_workflow_is_ignored() {
     let other = build_record(1, BUILD_CACHE).replace("workflow=ci.yml", "workflow=kani-pr.yml");
     let normalized = normalize_build(&[Artefact {
