@@ -34,8 +34,10 @@ LINT_STEP = "Dense AArch64 NEON lint"
 DENSE_STEP = "Dense stable SIMD gating"
 #: The toolchain provision the lane needs on the pinned compiler.
 TARGET_STEP = "Install the AArch64 Rust target"
-#: The C compiler `zstd-sys` needs to build its target objects.
+#: The C compiler `zstd-sys` needs to build its target objects, and the
+#: target libc headers that cross `gcc` only recommends on Ubuntu.
 CROSS_STEP = "Install the AArch64 cross compiler"
+CROSS_PACKAGES = ("gcc-aarch64-linux-gnu", "libc6-dev-arm64-cross")
 
 TARGET = "aarch64-unknown-linux-gnu"
 FEATURE = "simd_neon"
@@ -126,7 +128,8 @@ def test_the_lane_provisions_its_cross_target(workflow_name: str, job_name: str)
         f"rustup target add {TARGET}"
     )
     cross_script = normalised_script(named_step(definition, CROSS_STEP))
-    assert "gcc-aarch64-linux-gnu" in cross_script, cross_script
+    for package in CROSS_PACKAGES:
+        assert package in cross_script, cross_script
     lint_index = names.index(LINT_STEP)
     for provision in (TARGET_STEP, CROSS_STEP):
         assert names.index(provision) < lint_index, (

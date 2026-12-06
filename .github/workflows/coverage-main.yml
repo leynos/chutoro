@@ -152,10 +152,14 @@ jobs:
       - name: Install the AArch64 cross compiler
         # `zstd-sys`, reached through `parquet`, builds C for the target, so
         # the cross C compiler must exist even though Clippy never links the
-        # crate.
+        # crate. Ubuntu's `gcc-aarch64-linux-gnu` only recommends the aarch64
+        # libc headers and `--no-install-recommends` omits them; without
+        # `libc6-dev-arm64-cross` the compiler falls back to the host's
+        # `/usr/include` and fails on `bits/libc-header-start.h`.
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends gcc-aarch64-linux-gnu
+          sudo apt-get install --yes --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
       - name: Dense AArch64 NEON lint
         # This is a compile-only check: Clippy builds AArch64 metadata but
         # executes no NEON code, so it proves the module is lint-clean without

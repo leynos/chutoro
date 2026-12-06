@@ -2556,6 +2556,10 @@ step in `ci.yml`'s `build-test` job closes that blind spot: it installs the
 pinned toolchain's `aarch64-unknown-linux-gnu` target and Ubuntu's
 `gcc-aarch64-linux-gnu` cross compiler, then runs the dense crate with
 `--lib --no-default-features --features simd_neon` and denies warnings.
+Ubuntu's compiler package only recommends the arm64 libc headers, and the step's
+`--no-install-recommends` omits them, so it installs `libc6-dev-arm64-cross`
+explicitly; without that the compiler falls back to the host's `/usr/include`
+and fails on `bits/libc-header-start.h`.
 
 The cross compiler is not for linking. `parquet` reaches `zstd-sys`, whose
 build script compiles C for the target even under `cargo clippy`, which links
