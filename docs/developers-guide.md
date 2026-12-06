@@ -1371,7 +1371,7 @@ temporary base directory, and clap's `try_get_matches_from` tree. They must not
 mutate the process environment. Process-level tests spawn
 `CARGO_BIN_EXE_chutoro-cli` with `env_clear`, an explicit `HOME`, `XDG_*` tree,
 and `current_dir`, so a developer's configuration cannot leak into a case. The
-design is recorded in [ADR-0014](adrs/adr-0014-cli-configuration-layering.md)
+design is recorded in [ADR-0015](adrs/adr-0015-cli-configuration-layering.md)
 and [design section 10.5.2](chutoro-design.md#1052-layered-cli-configuration).
 
 ## Locating sibling binaries from integration tests

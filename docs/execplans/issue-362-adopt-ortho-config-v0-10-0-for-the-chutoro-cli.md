@@ -122,7 +122,7 @@ plain values; it never learns about OrthoConfig.
 - [x] 2026-12-05: Captured the baseline at `b73b35b6` with rustc 1.99.1 and
   cargo-nextest 0.9.133; 61 focused CLI tests passed.
 - [x] 2026-12-05: Recorded the configuration design in design section 10.5.2,
-  ADR-0014, roadmap 0.3.5, and the documentation index.
+  ADR-0015, roadmap 0.3.5, and the documentation index.
 - [x] 2026-12-05: Added `ortho_config = "0.12.0"`, `serde`, and
   `rust-version = "1.89.0"` to `chutoro-cli`; the derived types compile.
 - [x] 2026-12-05: Implemented precedence resolution with injected sources and
@@ -144,10 +144,10 @@ plain values; it never learns about OrthoConfig.
   10.00 code health.
 - [x] 2026-12-05: Pushed the CodeScene refactor and confirmed hosted CodeScene
   passes on the new head.
-- [x] 2026-12-06: Rebased the branch onto `main` at
-  `a9efe0977add47e77d36063f8b0781925f925e5d`. `main` had merged a different
-  ADR-0013 (CodeScene coverage gates), so the CLI configuration ADR was
-  renumbered to ADR-0014 and every reference updated.
+- [x] 2026-12-06: Rebased the branch onto `main`, first at `a9efe097` and then
+  at `551705bc`. `main` had merged ADR-0013 for CodeScene coverage gates and
+  ADR-0014 for trusted workspace publishing, so the CLI configuration ADR was
+  renumbered from 0013 to 0015 and every reference updated.
 - [ ] Clear assessments and CodeRabbit review, and merge PR #506.
 - [ ] Address the two CodeRabbit assessments: preserve scalar source names,
   restore non-configuration error formatting and the `cli.run` span, replace
@@ -199,10 +199,10 @@ plain values; it never learns about OrthoConfig.
   `CliError::Config` use the alternate `{err:#}` form. The `cli.run` span moved
   from `run_cli` to `run_cli_with_settings` so the binary and direct callers
   both get it exactly once.
-- 2026-12-06: Rebasing onto current `main` exposed an ADR number collision:
-  `main` had merged ADR-0013 for CodeScene coverage gates. The CLI
-  configuration decision is now ADR-0014 at
-  `docs/adrs/adr-0014-cli-configuration-layering.md`, with design, roadmap,
+- 2026-12-06: Rebasing onto current `main` exposed two ADR number collisions:
+  `main` had merged ADR-0013 for CodeScene coverage gates and ADR-0014 for
+  trusted workspace publishing. The CLI configuration decision is now ADR-0015
+  at `docs/adrs/adr-0015-cli-configuration-layering.md`, with design, roadmap,
   contents, developers' guide, and ExecPlan references updated.
 
 ## Decision log
@@ -252,8 +252,8 @@ plain values; it never learns about OrthoConfig.
   `highest_present` rather than suppressing the rule. The helper is test-only,
   generic over the value type, and documents the precedence it encodes.
 - 2026-12-06: The rebased CLI configuration ADR is renumbered from 0013 to
-  0014 so both decisions retain a stable, unique identifier; the design
-  document and roadmap keep the ADR-0014 links.
+  0015 as `main` merged those numbers, so every decision retains a stable,
+  unique identifier; the design document and roadmap keep the ADR-0015 links.
 - 2026-12-06: The test lint exclusions were removed rather than retained.
   Test fixtures now stage files through `cap_std::fs::Dir`, so
   `no_std_fs_operations` passes without a suppression and the tests still use
@@ -481,14 +481,15 @@ local gate set, and 1,932 workspace nextest cases; the post-rebase
 documentation gates and hosted CodeScene also pass.
 
 The main lessons were that `anyhow`'s plain `Display` hides the configuration
-cause, that strict workspace lints need tightly scoped exclusions for ambient
-test fixtures, and that rebasing onto current `main` required renumbering the
-CLI configuration ADR from 0013 to 0014. Remaining work is the CodeRabbit
-review, the assessment conversations, and the merge.
+cause, that strict workspace lints are better satisfied by capability-based
+test staging than by exclusions, and that rebasing onto current `main` twice
+required renumbering the CLI configuration ADR from 0013 to 0015. Remaining
+work is the CodeRabbit review, the assessment conversations, and the merge.
 
 ## Revision note
 
 - 2026-12-05: Initial draft, including the design decisions taken before
   implementation and the verification strategy.
-- 2026-12-06: Recorded the rebase onto `a9efe097`, the ADR-0014 renumber, the
-  CodeScene refactor, and the CodeRabbit pre-merge documentation fixes.
+- 2026-12-06: Recorded the rebases onto `a9efe097` and `551705bc`, the
+  ADR-0015 renumber, the CodeScene refactor, and the CodeRabbit pre-merge
+  documentation fixes.
