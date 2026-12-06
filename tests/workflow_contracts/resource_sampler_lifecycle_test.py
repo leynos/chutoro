@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import shlex
 import subprocess
+import threading
 import typing as typ
 from pathlib import Path
 
@@ -81,6 +82,15 @@ def _process_start_ticks(pid: int) -> str:
     return stat[stat.rfind(") ") + 2 :].split()[19]
 
 
+def _fake_stat(pid: int, start_ticks: str) -> str:
+    """Return a ``/proc/<pid>/stat`` line with the given start time.
+
+    After the ``pid (comm) `` prefix, the start time is the twentieth field.
+    """
+    fields = ["S"] + ["0"] * 18 + [start_ticks]
+    return f"{pid} (fake) " + " ".join(fields) + "\n"
+
+
 def _seed_state(tmp_path: Path) -> Path:
     """Write the state files a completed start would leave behind."""
     state = tmp_path / "state" / "contract-job"
@@ -120,6 +130,59 @@ def test_the_report_kills_a_sampler_that_ignores_term(tmp_path: Path) -> None:
         victim.wait(timeout=10)
         assert victim.poll() is not None, "the ignored SIGTERM was never escalated"
         expect_in("did not exit; killing", reported.stderr)
+    finally:
+        victim.kill()
+        victim.wait(timeout=10)
+
+
+def test_the_report_does_not_escalate_after_the_pid_is_reused(
+    tmp_path: Path,
+) -> None:
+    """A pid reused during the stop wait must not be killed with SIGKILL."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "2"
+    fake_proc = tmp_path / "proc"
+    environment["SAMPLER_PROC_ROOT"] = str(fake_proc)
+    state = _seed_state(tmp_path)
+    ready = tmp_path / "reuse-ready"
+    command = (
+        "trap '' TERM; "
+        f": > {shlex.quote(str(ready))}; "
+        "while :; do sleep 1; done"
+    )
+    victim = subprocess.Popen(["bash", "-c", command])
+    try:
+        assert wait_for_value(ready, ""), "the TERM trap was not installed"
+        real_ticks = _process_start_ticks(victim.pid)
+        (state / "sampler.pid").write_text(f"{victim.pid}\n", encoding="utf-8")
+        (state / "sampler-start-ticks").write_text(
+            f"{real_ticks}\n", encoding="utf-8"
+        )
+        pid_dir = fake_proc / str(victim.pid)
+        pid_dir.mkdir(parents=True)
+        stat_path = pid_dir / "stat"
+        stat_path.write_text(_fake_stat(victim.pid, real_ticks), encoding="utf-8")
+
+        def replace_identity() -> None:
+            """Make the fake process look like a different process."""
+            stat_path.write_text(
+                _fake_stat(victim.pid, str(int(real_ticks) + 1)),
+                encoding="utf-8",
+            )
+
+        timer = threading.Timer(0.5, replace_identity)
+        timer.start()
+        try:
+            reported = run_action("report", environment)
+        finally:
+            timer.cancel()
+            timer.join()
+
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        expect_in("no longer belongs to the sampler", reported.stderr)
+        assert victim.poll() is None, "the report killed a reused pid"
     finally:
         victim.kill()
         victim.wait(timeout=10)

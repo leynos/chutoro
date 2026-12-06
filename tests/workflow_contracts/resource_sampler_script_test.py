@@ -142,8 +142,8 @@ def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:
     assert reported.returncode == 0, reported.stdout + reported.stderr
     expect_in("no samples recorded", reported.stdout + reported.stderr)
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "No samples were recorded; 0 incomplete sample(s)." in summary, (
-        "a report with no samples must say so in the summary, not only the log"
+    expect_in(
+        "No samples were recorded; 0 complete, 0 incomplete sample(s).", summary
     )
 
 
@@ -217,6 +217,7 @@ def test_a_non_numeric_memory_value_is_not_a_sample(
     assert reported.returncode == 0, reported.stdout + reported.stderr
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | unavailable |", summary)
+    expect_in("| Complete samples | 0 |", summary)
     expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
 
 
@@ -290,6 +291,9 @@ def test_an_untrusted_state_root_is_refused(tmp_path: Path) -> None:
     assert reported.returncode == 0, reported.stdout + reported.stderr
     expect_in("untrusted state", started.stderr + reported.stderr)
     assert not any(real.iterdir()), "nothing may be written under a symlinked root"
+    expect_in(
+        "No measurement", (tmp_path / "summary.md").read_text(encoding="utf-8")
+    )
 
 
 def test_a_lower_bound_is_reported_when_the_state_root_is_unwritable(
@@ -327,6 +331,6 @@ def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None
     assert reported.returncode == 0, reported.stdout + reported.stderr
     expect_in("cannot create state directory", started.stderr)
     expect_in("refusing to report from an untrusted state", reported.stderr)
-    assert not (tmp_path / "summary.md").exists(), (
-        "a refused report must not write a summary"
+    expect_in(
+        "No measurement", (tmp_path / "summary.md").read_text(encoding="utf-8")
     )

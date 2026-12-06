@@ -429,6 +429,9 @@ The script belongs to those two workflows. A job may call it only when its
 shape is a sizing decision, and the benchmark jobs must not; the contract in
 `tests/workflow_contracts/resource_sampler_test.py` holds the permitted call
 sites. A new caller adds the start and report steps and updates that contract.
+The entrypoint sources `scripts/lib/ci-resource-sampler-readings.sh` and
+`scripts/lib/ci-resource-sampler-process.sh`, which keep the state, reading,
+summary and process lifecycles in files below the repository's size limit.
 
 The peaks are what a right-sizing decision rests on. A job on the critical path
 may move to a smaller shape only when the smaller shape's wall time is no more
@@ -445,11 +448,14 @@ interval bounds the miss but does not eliminate it.
 
 A sample where either reading is unusable is counted as incomplete, and the
 count appears in the summary, so a partial measurement is visible rather than
-silent. A run with no complete sample says so explicitly in the summary. The
-count is exact while the sampler can persist it; if the state directory cannot
-be written when the loop stops, the summary labels the count a lower bound. The
-stop path checks the sampler's recorded process start time before signalling,
-so a pid reused after the sampler exited cannot hit an unrelated process.
+silent. The summary carries a `Complete samples` row, so a run with no complete
+sample shows a zero. The count is exact while the sampler can persist it; if
+the state directory cannot be written when the loop stops, the summary labels
+the count a lower bound. If the state directory cannot be created or trusted,
+the report publishes a `No measurement` note when the job summary is writable.
+The stop path checks the sampler's recorded process start time before
+signalling, and again before a forced kill, so a pid reused after the sampler
+exited cannot hit an unrelated process.
 
 The sampler does not run on the benchmark jobs. It wakes on a timer and shells
 out, which is negligible against a compile but interference in a measurement
