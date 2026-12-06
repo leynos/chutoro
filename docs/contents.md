@@ -44,8 +44,6 @@ open each document.
   Rust documentation tests concise and maintainable.
 - [Rust testing with rstest fixtures](rust-testing-with-rstest-fixtures.md):
   guidance for shared test setup using `rstest`.
-- [Migration notes](migration-notes.md): compatibility changes for upcoming
-  Chutoro releases.
 - [OrthoConfig user's guide](ortho-config-users-guide.md): the imported
   v0.12.0 guide that defines the CLI configuration surface, discovery,
   namespaces, and precedence. Links resolve to the pinned upstream commit

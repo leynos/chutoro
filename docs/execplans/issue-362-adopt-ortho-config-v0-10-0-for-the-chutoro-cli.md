@@ -148,16 +148,24 @@ plain values; it never learns about OrthoConfig.
   at `551705bc`. `main` had merged ADR-0013 for CodeScene coverage gates and
   ADR-0014 for trusted workspace publishing, so the CLI configuration ADR was
   renumbered from 0013 to 0015 and every reference updated.
-- [ ] Clear assessments and CodeRabbit review, and merge PR #506.
-- [x] 2026-12-06: Addressed the two CodeRabbit assessments: scalar source names,
-  raw environment-name preservation, non-configuration error rendering, the
-  `cli.run` span, `cap_std` test staging with the lint exclusions removed,
-  Parquet-name and `max_bytes` process cases, mixed-field cases, and corrected
-  matrix and baseline inventory evidence.
+- [x] 2026-12-06: Addressed the two CodeRabbit assessments in `6f56eecd`:
+  scalar source names, raw environment-name preservation, non-configuration
+  error rendering, the `cli.run` span, `cap_std` test staging with the lint
+  exclusions removed, Parquet-name and `max_bytes` process cases, mixed-field
+  cases, and corrected matrix and baseline inventory evidence.
+- [ ] Clear both assessment follow-up conversations at the repaired head.
+- [ ] Obtain the CodeRabbit formal review and reconcile its findings.
+- [ ] Mark PR #506 ready and merge it once every gate is green.
 - [x] 2026-12-06: Rebasing again onto `main` at `551705bc` moved the ADR to
   0015 (main merged ADR-0014 for trusted publishing), relocated the migration
   entry to `docs/v0-1-0-migration-guide.md`, and deduplicated the test helpers
   CodeScene flagged.
+- [x] 2026-12-06: `build-test` exposed `chutoro-compile-contracts`'
+  `documentation_examples_tests`: the new users-guide fences needed entries in
+  `EXPECTED_EXAMPLE_IDS`, and the dependency-snippet contract treated the
+  `[cmds.run]` TOML fence as a Cargo dependency list. Both IDs are registered,
+  and configuration TOML fences are now classified explicitly while every TOML
+  fence still has to parse.
 
 ## Surprises & discoveries
 
@@ -208,6 +216,12 @@ plain values; it never learns about OrthoConfig.
   trusted workspace publishing. The CLI configuration decision is now ADR-0015
   at `docs/adrs/adr-0015-cli-configuration-layering.md`, with design, roadmap,
   contents, developers' guide, and ExecPlan references updated.
+- 2026-12-06: The release-consumer loader and the compile-contract registry are
+  separate gates. A `tested-example` marker makes the loader accept a fence, but
+  `EXPECTED_EXAMPLE_IDS` must also list its identifier. The dependency-snippet
+  test then assumed every `toml` fence was a Cargo manifest; the users' guide's
+  configuration sample is not. It is now named in `CONFIGURATION_EXAMPLE_IDS`,
+  a classification that keeps the default strict for any new TOML fence.
 
 ## Decision log
 
@@ -497,3 +511,7 @@ work is the CodeRabbit review, the assessment conversations, and the merge.
 - 2026-12-06: Recorded the rebases onto `a9efe097` and `551705bc`, the
   ADR-0015 renumber, the CodeScene refactor, and the CodeRabbit pre-merge
   documentation fixes.
+- 2026-12-06: Recorded the documentation-example registry repair after
+  `build-test` rejected the two new users-guide fence identifiers and treated
+  the configuration TOML example as a dependency snippet. The documentation
+  index also lost its link to the deleted `migration-notes.md`.
