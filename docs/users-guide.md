@@ -137,6 +137,8 @@ Configuration is split by subcommand. Shared run settings live under
 `[cmds.run]`, and the optional data-source name lives under the selected
 source's table:
 
+<!-- tested-example: guide-cli-config-file -->
+
 ```toml
 [cmds.run]
 min_cluster_size = 8
@@ -189,6 +191,8 @@ part of the configuration layer.
 Values resolve from lowest to highest as built-in defaults, configuration files
 in discovery order, environment variables, and explicit command-line arguments.
 An explicit flag still wins when it restates the built-in default:
+
+<!-- tested-example: guide-cli-config-precedence -->
 
 ```sh
 # The file says 8, but this run uses 5.

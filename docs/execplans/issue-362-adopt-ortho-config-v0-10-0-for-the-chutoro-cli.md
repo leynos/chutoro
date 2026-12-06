@@ -149,11 +149,15 @@ plain values; it never learns about OrthoConfig.
   ADR-0014 for trusted workspace publishing, so the CLI configuration ADR was
   renumbered from 0013 to 0015 and every reference updated.
 - [ ] Clear assessments and CodeRabbit review, and merge PR #506.
-- [ ] Address the two CodeRabbit assessments: preserve scalar source names,
-  restore non-configuration error formatting and the `cli.run` span, replace
-  the test lint exclusions with `cap_std`, add Parquet-name and successful
-  `max_bytes` process cases, add mixed-field cases, and correct the plan's
-  matrix and inventory evidence.
+- [x] 2026-12-06: Addressed the two CodeRabbit assessments: scalar source names,
+  raw environment-name preservation, non-configuration error rendering, the
+  `cli.run` span, `cap_std` test staging with the lint exclusions removed,
+  Parquet-name and `max_bytes` process cases, mixed-field cases, and corrected
+  matrix and baseline inventory evidence.
+- [x] 2026-12-06: Rebasing again onto `main` at `551705bc` moved the ADR to
+  0015 (main merged ADR-0014 for trusted publishing), relocated the migration
+  entry to `docs/v0-1-0-migration-guide.md`, and deduplicated the test helpers
+  CodeScene flagged.
 
 ## Surprises & discoveries
 
