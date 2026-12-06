@@ -43,7 +43,7 @@ start_sampler() {
   # Transfers and their consumption marks belong to the previous measurement;
   # leaving a mark behind would exclude the first gaps of this run.
   rm -f "${PENDING_TRANSFER_FILE}" "${TRANSFER_CONSUMED_FILE}" \
-    "${LOWER_BOUND_FILE}" || true
+    "${LOWER_BOUND_FILE}" "${LOWER_BOUND_ROOT_FILE}" || true
   rm -f "${READY_FILE}" "${STOPPED_FILE}" "${STOP_PIPE}" || true
   if ! mkfifo -m 600 "${STOP_PIPE}"; then
     printf 'resource sampler: cannot create the stop pipe\n' >&2
@@ -95,9 +95,6 @@ stop_sampler() {
   # a sampler that did not stop in time.
   ensure_state_dir "${JOB_STATE_DIR}" || return 2
   [[ -f "${PID_FILE}" ]] || return 0
-  # Read by collect_gaps in the readings library.
-  # shellcheck disable=SC2034
-  STOPPED_SAMPLER=1
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 0
   if [[ ! -f "${STOPPED_FILE}" && -p "${STOP_PIPE}" ]]; then

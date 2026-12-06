@@ -51,6 +51,7 @@ FREE_FILE="${JOB_STATE_DIR}/min-free-kib"
 GAPS_FILE="${JOB_STATE_DIR}/incomplete-samples"
 COMPLETE_FILE="${JOB_STATE_DIR}/complete-samples"
 LOWER_BOUND_FILE="${JOB_STATE_DIR}/incomplete-lower-bound"
+LOWER_BOUND_ROOT_FILE="${STATE_ROOT}/incomplete-lower-bound-${GITHUB_JOB:-local}"
 TRANSFER_CONSUMED_FILE="${JOB_STATE_DIR}/incomplete-transfer-consumed"
 PENDING_TRANSFER_FILE="${STATE_ROOT}/incomplete-pending-${GITHUB_JOB:-local}"
 PID_FILE="${JOB_STATE_DIR}/sampler.pid"
@@ -74,9 +75,6 @@ FREE_DISK_SEED_KIB="$((1 << 60))"
 # The loop keeps them in memory and retries on every sample; the report adds
 # any pending count to what it reads, so a persistence failure still surfaces.
 PENDING_GAPS=0
-# Set by stop_sampler when this run actually had a sampler to stop, so the
-# report can distinguish "no start" from "the loop exited without a transfer".
-STOPPED_SAMPLER=0
 GAPS=0
 GAPS_LOWER_BOUND=0
 

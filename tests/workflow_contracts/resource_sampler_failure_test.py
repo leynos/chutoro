@@ -200,17 +200,16 @@ def test_an_untrusted_state_root_is_refused(tmp_path: Path) -> None:
     )
 
 
-def test_a_lower_bound_is_reported_when_the_state_root_is_unwritable(
+def test_a_lower_bound_is_reported_when_the_job_state_is_unwritable(
     tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
 ) -> None:
-    """An unwritable root loses the loop's transfer, so say it is a lower bound."""
+    """An unconfirmed loop leaves the count qualified, and the root records it."""
     environment = start_sampler(interval="0.1")
     root = tmp_path / "state"
     state = root / "contract-job"
     state.chmod(0o500)
-    root.chmod(0o500)
     try:
-        if not (write_is_denied(state) and write_is_denied(root)):
+        if not write_is_denied(state):
             pytest.skip(
                 "the test process can write a 0500 directory; "
                 "CAP_DAC_OVERRIDE is in effect"
@@ -218,12 +217,11 @@ def test_a_lower_bound_is_reported_when_the_state_root_is_unwritable(
         time.sleep(1.0)
         reported = run_action("report", environment)
     finally:
-        root.chmod(0o700)
         state.chmod(0o700)
 
     assert reported.returncode == 0, reported.stdout + reported.stderr
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    expect_match(r"\| Incomplete samples \(lower bound\) \| [1-9][0-9]* \|", summary)
+    expect_match(r"\| Incomplete samples \(lower bound\) \| [0-9]+ \|", summary)
 
     # A repeated report has no pid file to prove the transfer was missing;
     # the persisted qualification must keep the count a lower bound.
