@@ -292,6 +292,27 @@ def test_an_untrusted_state_root_is_refused(tmp_path: Path) -> None:
     assert not any(real.iterdir()), "nothing may be written under a symlinked root"
 
 
+def test_a_lower_bound_is_reported_when_the_state_root_is_unwritable(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """An unwritable root loses the loop's transfer, so say it is a lower bound."""
+    environment = start_sampler(interval="0.1")
+    root = tmp_path / "state"
+    state = root / "contract-job"
+    state.chmod(0o500)
+    root.chmod(0o500)
+    try:
+        time.sleep(1.0)
+        reported = run_action("report", environment)
+    finally:
+        root.chmod(0o700)
+        state.chmod(0o700)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_match(r"\| Incomplete samples \(lower bound\) \| [1-9][0-9]* \|", summary)
+
+
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
     """A sampler that cannot start is missing evidence, not a job failure."""
     blocker = tmp_path / "not-a-directory"

@@ -35,8 +35,10 @@ PEAK_DISK_FILE="${JOB_STATE_DIR}/peak-disk-used-kib"
 DISK_TOTAL_FILE="${JOB_STATE_DIR}/disk-total-kib"
 FREE_FILE="${JOB_STATE_DIR}/min-free-kib"
 GAPS_FILE="${JOB_STATE_DIR}/incomplete-samples"
+PENDING_TRANSFER_FILE="${STATE_ROOT}/incomplete-pending-${GITHUB_JOB:-local}"
 PID_FILE="${JOB_STATE_DIR}/sampler.pid"
 PID_START_FILE="${JOB_STATE_DIR}/sampler-start-ticks"
+READY_FILE="${JOB_STATE_DIR}/sampler.ready"
 LOG_FILE="${JOB_STATE_DIR}/sampler.log"
 MEMINFO="${SAMPLER_MEMINFO:-/proc/meminfo}"
 DF_COMMAND="${SAMPLER_DF:-df}"
@@ -140,6 +142,11 @@ read_number() {
 # The loop keeps them in memory and retries on every sample; the report adds
 # any pending count to what it reads, so a persistence failure still surfaces.
 PENDING_GAPS=0
+# Set by stop_sampler when this run actually had a sampler to stop, so the
+# report can distinguish "no start" from "the loop exited without a transfer".
+STOPPED_SAMPLER=0
+GAPS=0
+GAPS_LOWER_BOUND=0
 
 flush_pending_gaps() {
   local persisted
@@ -209,6 +216,12 @@ stop_sampling_loop() {
     kill "${sleep_pid}" 2>/dev/null || true
   fi
   flush_pending_gaps || true
+  # The job directory may still be unwritable. Try the state root, which is
+  # a separate directory and may have recovered; the report adds this count
+  # to what it reads. A zero is still a transfer: its presence tells the
+  # report that the loop shut down cleanly and the persisted count is exact.
+  printf '%s\n' "${PENDING_GAPS}" > "${PENDING_TRANSFER_FILE}" 2>/dev/null ||
+    true
   exit 0
 }
 
@@ -218,6 +231,9 @@ sampling_loop() {
   # step that started it. SIGTERM is the deliberate stop and is handled below.
   trap '' HUP
   trap 'stop_sampling_loop' INT TERM
+  # The parent waits for this marker, so a report cannot send TERM before the
+  # trap that writes the shutdown transfer is installed.
+  : > "${READY_FILE}"
   while :; do
     sample_once || true
     sleep "${INTERVAL}" &
@@ -241,12 +257,15 @@ process_start_time() {
 }
 
 start_sampler() {
-  local pid start_ticks
+  local pid start_ticks waited
   ensure_state_dir "${STATE_ROOT}" || return 1
   # A second start in one job must not leave two samplers racing the same
   # state files.
   stop_sampler || return 1
   ensure_state_dir "${JOB_STATE_DIR}" || return 1
+  # A transfer left by an earlier run in this job would be misread as this
+  # run's pending count.
+  rm -f "${PENDING_TRANSFER_FILE}" || true
   printf '0\n' > "${PEAK_FILE}"
   printf '0\n' > "${PEAK_DISK_FILE}"
   printf '0\n' > "${DISK_TOTAL_FILE}"
@@ -255,6 +274,7 @@ start_sampler() {
   # Take the first reading in the foreground. A job that finishes inside one
   # interval then still reports a real figure rather than the seed values.
   sample_once || true
+  rm -f "${READY_FILE}" || true
   : > "${LOG_FILE}"
   # Redirect both streams so the step exits: a background process holding the
   # step's stdout pipe open makes the runner wait for it.
@@ -274,6 +294,17 @@ start_sampler() {
     rm -f "${PID_FILE}"
     return 1
   fi
+  waited=0
+  while [[ ! -f "${READY_FILE}" ]]; do
+    sleep 0.1
+    waited=$((waited + 1))
+    if ((waited >= 50)); then
+      printf 'resource sampler: the loop did not become ready\n' >&2
+      kill "${pid}" 2>/dev/null || true
+      rm -f "${PID_FILE}" "${PID_START_FILE}"
+      return 1
+    fi
+  done
   printf 'resource sampler: started, interval %ss, state %s\n' \
     "${INTERVAL}" "${JOB_STATE_DIR}"
 }
@@ -287,6 +318,7 @@ stop_sampler() {
   [[ -d "${JOB_STATE_DIR}" ]] || return 0
   ensure_state_dir "${JOB_STATE_DIR}" || return 1
   [[ -f "${PID_FILE}" ]] || return 0
+  STOPPED_SAMPLER=1
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 0
   recorded_start="$(cat "${PID_START_FILE}" 2>/dev/null || true)"
@@ -324,8 +356,32 @@ stop_sampler() {
   rm -f "${PID_FILE}" "${PID_START_FILE}" || true
 }
 
+# Reconcile the persisted gaps, the report process's own pending gaps, and
+# the loop's shutdown transfer. A missing transfer after a real sampler means
+# the loop could not write it, so the total is only a lower bound.
+collect_gaps() {
+  local transferred
+  GAPS="$(read_number "${GAPS_FILE}" 0)"
+  GAPS=$((GAPS + PENDING_GAPS))
+  if [[ -f "${PENDING_TRANSFER_FILE}" ]]; then
+    transferred="$(read_number "${PENDING_TRANSFER_FILE}" 0)"
+    GAPS=$((GAPS + transferred))
+    GAPS_LOWER_BOUND=0
+    write_atomic "${GAPS_FILE}" "${GAPS}" || true
+    rm -f "${PENDING_TRANSFER_FILE}" || true
+  elif ((STOPPED_SAMPLER)); then
+    GAPS_LOWER_BOUND=1
+  else
+    GAPS_LOWER_BOUND=0
+  fi
+}
+
 publish_summary() {
   local memory_value="$1" disk_value="$2" free_value="$3" gaps="$4"
+  local lower_bound="$5" label="Incomplete samples"
+  if ((lower_bound)); then
+    label="Incomplete samples (lower bound)"
+  fi
   [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
   {
     printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
@@ -333,23 +389,28 @@ publish_summary() {
     printf '| Peak memory used | %s |\n' "${memory_value}"
     printf '| Peak disk used | %s |\n' "${disk_value}"
     printf '| Minimum free disk | %s |\n' "${free_value}"
-    printf '| Incomplete samples | %s |\n' "${gaps}"
+    printf '| %s | %s |\n' "${label}" "${gaps}"
   } >>"${GITHUB_STEP_SUMMARY}" ||
     printf 'resource sampler: could not write the job summary\n' >&2
 }
 
 publish_empty_summary() {
-  local gaps="$1"
+  local gaps="$1" lower_bound="$2"
   [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
   {
     printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
-    printf 'No samples were recorded; %s incomplete sample(s).\n' "${gaps}"
+    if ((lower_bound)); then
+      printf 'No samples were recorded; at least %s incomplete sample(s).\n' \
+        "${gaps}"
+    else
+      printf 'No samples were recorded; %s incomplete sample(s).\n' "${gaps}"
+    fi
   } >>"${GITHUB_STEP_SUMMARY}" ||
     printf 'resource sampler: could not write the job summary\n' >&2
 }
 
 report_sampler() {
-  local peak_kib peak_disk_kib disk_total_kib free_kib total_kib gaps
+  local peak_kib peak_disk_kib disk_total_kib free_kib total_kib
   local peak_mib peak_disk_mib disk_total_mib total_mib
   local memory_value disk_value free_value
   if ! ensure_state_dir "${STATE_ROOT}"; then
@@ -360,26 +421,26 @@ report_sampler() {
     printf 'resource sampler: refusing to report from an untrusted state\n' >&2
     return 0
   fi
-  gaps="$(read_number "${GAPS_FILE}" 0)"
   if [[ ! -f "${PEAK_FILE}" || ! -f "${FREE_FILE}" ]]; then
-    printf 'resource sampler: no samples recorded (%s incomplete)\n' "${gaps}"
-    publish_empty_summary "${gaps}"
+    collect_gaps
+    printf 'resource sampler: no samples recorded (%s incomplete%s)\n' \
+      "${GAPS}" "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
+    publish_empty_summary "${GAPS}" "${GAPS_LOWER_BOUND}"
     return 0
   fi
   # Take one final sample, so a job that finishes inside a single interval
   # still reports a real figure rather than the seed values. No writer remains
   # by this point, so this cannot race.
   sample_once || printf 'resource sampler: the final sample failed\n' >&2
-  gaps="$(read_number "${GAPS_FILE}" 0)"
-  # A gap whose own write failed is still a gap in this run's evidence.
-  gaps=$((gaps + PENDING_GAPS))
+  collect_gaps
   peak_kib="$(read_number "${PEAK_FILE}" 0)"
   peak_disk_kib="$(read_number "${PEAK_DISK_FILE}" 0)"
   disk_total_kib="$(read_number "${DISK_TOTAL_FILE}" 0)"
   free_kib="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
   if ((peak_kib == 0 && free_kib == FREE_DISK_SEED_KIB)); then
-    printf 'resource sampler: no samples recorded (%s incomplete)\n' "${gaps}"
-    publish_empty_summary "${gaps}"
+    printf 'resource sampler: no samples recorded (%s incomplete%s)\n' \
+      "${GAPS}" "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
+    publish_empty_summary "${GAPS}" "${GAPS_LOWER_BOUND}"
     return 0
   fi
   peak_mib="$((peak_kib / 1024))"
@@ -412,8 +473,10 @@ report_sampler() {
   printf 'resource sampler: peak memory used %s\n' "${memory_value}"
   printf 'resource sampler: peak disk used %s\n' "${disk_value}"
   printf 'resource sampler: minimum free disk %s\n' "${free_value}"
-  printf 'resource sampler: incomplete samples %s\n' "${gaps}"
-  publish_summary "${memory_value}" "${disk_value}" "${free_value}" "${gaps}"
+  printf 'resource sampler: incomplete samples %s%s\n' \
+    "${GAPS}" "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
+  publish_summary "${memory_value}" "${disk_value}" "${free_value}" \
+    "${GAPS}" "${GAPS_LOWER_BOUND}"
 }
 
 # Neither action may fail the job. A full disk, an unwritable RUNNER_TEMP or a

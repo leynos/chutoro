@@ -446,6 +446,8 @@ interval bounds the miss but does not eliminate it.
 A sample where either reading is unusable is counted as incomplete, and the
 count appears in the summary, so a partial measurement is visible rather than
 silent. A run with no complete sample says so explicitly in the summary. The
+count is exact while the sampler can persist it; if the state directory cannot
+be written when the loop stops, the summary labels the count a lower bound. The
 stop path checks the sampler's recorded process start time before signalling,
 so a pid reused after the sampler exited cannot hit an unrelated process.
 
