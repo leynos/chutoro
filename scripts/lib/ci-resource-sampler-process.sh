@@ -6,6 +6,16 @@
 # background loop, its readiness marker, the per-job stop pipe and the
 # shutdown handshake. The entrypoint owns the state layout and dispatch.
 
+# Ask the loop to stop through its own pipe. A detached, bounded writer keeps
+# the caller from blocking when the loop is gone, and no signal is ever sent
+# to a pid.
+request_stop() {
+  [[ -p "${STOP_PIPE}" ]] || return 0
+  # shellcheck disable=SC2016
+  (timeout 5 bash -c 'printf "stop\n" > "$1"' _ "${STOP_PIPE}") \
+    >/dev/null 2>&1 &
+}
+
 sampling_loop() {
   local stop_fd
   # The loop ignores termination signals: the report stops it through its own
@@ -65,8 +75,9 @@ start_sampler() {
   # Without a pid file nothing can report when the loop has stopped, so a
   # failed write must stop it here rather than leave it unreadable.
   if ! printf '%s\n' "${pid}" > "${PID_FILE}"; then
-    # The loop ignores TERM, so startup cleanup must be SIGKILL.
-    kill -9 "${pid}" 2>/dev/null || true
+    # No signal: ask the loop to stop through its own pipe instead. A reused
+    # pid must never be a cleanup target.
+    request_stop
     return 1
   fi
   waited=0
@@ -75,7 +86,7 @@ start_sampler() {
     waited=$((waited + 1))
     if ((waited >= 50)); then
       printf 'resource sampler: the loop did not become ready\n' >&2
-      kill -9 "${pid}" 2>/dev/null || true
+      request_stop
       rm -f "${PID_FILE}"
       return 1
     fi
@@ -100,14 +111,8 @@ stop_sampler() {
   STOPPED_SAMPLER=1
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 0
-  if [[ ! -f "${STOPPED_FILE}" && -p "${STOP_PIPE}" ]]; then
-    # A detached, bounded writer: the report must never block on the pipe,
-    # even when the loop is gone and the pid in the file has been reused. The
-    # child's streams go to /dev/null so it cannot hold the caller's pipes
-    # open after the report exits.
-    # shellcheck disable=SC2016
-    (timeout 5 bash -c 'printf "stop\n" > "$1"' _ "${STOP_PIPE}") \
-      >/dev/null 2>&1 &
+  if [[ ! -f "${STOPPED_FILE}" ]]; then
+    request_stop
   fi
   waited=0
   while [[ ! -f "${STOPPED_FILE}" ]]; do

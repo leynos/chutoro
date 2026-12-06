@@ -296,6 +296,13 @@ report_sampler() {
     publish_unavailable_summary "the state directory cannot be created"
     return 0
   fi
+  # Start may have failed before it could create the job directory. Create and
+  # validate it now, so a volume that recovered can still take a final reading.
+  if ! ensure_state_dir "${JOB_STATE_DIR}"; then
+    printf 'resource sampler: refusing to report from untrusted job state\n' >&2
+    publish_unavailable_summary "the job state directory cannot be created"
+    return 0
+  fi
   stop_sampler || stop_status=$?
   if ((stop_status == 2)); then
     printf 'resource sampler: refusing to report from an untrusted state\n' >&2

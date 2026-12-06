@@ -272,6 +272,28 @@ def test_a_consumed_transfer_is_not_counted_twice(tmp_path: Path) -> None:
     expect_in("| Incomplete samples | 2 |", second_summary)
 
 
+def test_recovered_storage_still_reports_a_final_sample(tmp_path: Path) -> None:
+    """A start that failed to create job state does not block a later reading."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    root = tmp_path / "state"
+    root.mkdir()
+    root.chmod(0o500)
+    try:
+        started = run_action("start", environment)
+    finally:
+        root.chmod(0o700)
+
+    reported = run_action("report", environment)
+
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+    expect_in("| Complete samples | 1 |", summary)
+
+
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
     """A sampler that cannot start is missing evidence, not a job failure."""
     blocker = tmp_path / "not-a-directory"
