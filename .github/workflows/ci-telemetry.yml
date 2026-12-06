@@ -120,13 +120,31 @@ jobs:
             if [[ "$since" < "$ENFORCE_SINCE" ]]; then
               since="$ENFORCE_SINCE"
             fi
-            gh api --paginate \
-              "repos/$REPOSITORY/actions/runs?status=completed&per_page=100&created=%3E%3D${since}" \
-              --jq '.workflow_runs[] | select(.name == "CI" or .name == "Benchmark Regressions" or .name == "Coverage (main)" or .name == "Kani PR" or .name == "Property Tests") | .id' |
+            workflows=(
+              ci.yml
+              benchmark-regressions.yml
+              coverage-main.yml
+              kani-pr.yml
+              property-tests.yml
+            )
+            for workflow in "${workflows[@]}"; do
+              ids="$out/run-ids-$workflow"
+              # The runs endpoint caps a search at 1,000 results. A saturated
+              # page set is a hard failure: silently omitting runs would leave
+              # reconciliation blind for the rest of the window.
+              gh api --paginate \
+                "repos/$REPOSITORY/actions/workflows/$workflow/runs?status=completed&per_page=100&created=%3E%3D${since}" \
+                --jq '.workflow_runs[].id' > "$ids"
+              count_for="$(wc -l < "$ids" | tr -d ' ')"
+              if (( count_for >= 1000 )); then
+                echo "ci-telemetry: the reconciliation window saturates the run search for $workflow; shorten the window" >&2
+                exit 1
+              fi
               while IFS= read -r run_id; do
                 [[ -n "$run_id" ]] || continue
                 printf '%s\t\n' "$run_id"
-              done > "$out/run-targets"
+              done < "$ids" >> "$out/run-targets"
+            done
           fi
           count="$(wc -l < "$out/run-targets" | tr -d ' ')"
           echo "count=$count" >> "$GITHUB_OUTPUT"
@@ -192,7 +210,8 @@ jobs:
               : > "$attempt_input/artefacts.tsv"
               gh api --paginate \
                 "repos/$REPOSITORY/actions/runs/$run_id/artifacts?per_page=100" \
-                --jq ".artifacts[] | select(.name | endswith(\"-$attempt\")) \
+                --jq ".artifacts[] \
+                  | select(.name | startswith(\"ci-telemetry-\") and endswith(\"-$attempt\")) \
                   | \"\(.id)\t\(.name)\"" > "$attempt_input/artefacts.tsv"
               while IFS=$'\t' read -r artifact_id artifact_name; do
                 [[ -n "$artifact_id" ]] || continue

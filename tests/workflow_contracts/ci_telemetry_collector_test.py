@@ -232,6 +232,15 @@ def _assert_collection_evidence(source_environment: str, collect_scripts: str) -
     assert 'rm -rf "$attempt_input"' in collect_scripts, (
         "collection must release an attempt's extracted input"
     )
+    assert 'startswith(\\"ci-telemetry-\\")' in collect_scripts, (
+        "artefact selection must stay inside the telemetry namespace"
+    )
+    assert "/actions/workflows/$workflow/runs" in collect_scripts, (
+        "reconciliation must search each inventoried workflow separately"
+    )
+    assert ">= 1000" in collect_scripts, (
+        "a saturated run search must fail instead of omitting runs"
+    )
 
 
 def _assert_publish_evidence(publish_scripts: str) -> None:
