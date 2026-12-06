@@ -1,4 +1,16 @@
-//! ARM NEON SIMD kernel implementations.
+//! ARM NEON SIMD Euclidean kernels.
+//!
+//! This module implements the pairwise squared-L2 and query-to-points kernels
+//! that the dense dispatcher selects for the NEON backend. It is compiled only
+//! for `arm` or `aarch64` with the `simd_neon` feature: `aarch64` has Advanced
+//! SIMD as baseline, while the 32-bit ARM build enables the `neon` target
+//! feature on each kernel.
+//!
+//! The kernels read the packed layout owned by `DensePointView`; the entry
+//! points validate matching lengths first, the scalar tail covers dimensions
+//! that do not fill a four-lane block, and `write_lane_outputs` writes only the
+//! in-bounds lanes of a partial final block. `finalize_distance` canonicalizes
+//! non-finite squared distances to `NaN`.
 
 use super::{DensePointView, finalize_distance, squared_l2_tail};
 
