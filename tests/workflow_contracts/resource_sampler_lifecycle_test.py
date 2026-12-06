@@ -62,11 +62,10 @@ def test_start_leaves_a_live_sampler_that_report_stops(tmp_path: Path) -> None:
 
     started = run_action("start", environment, timeout=10)
     assert started.returncode == 0, started.stdout + started.stderr
-
-    pid_file = tmp_path / "state" / "contract-job" / "sampler.pid"
-    pid = int(pid_file.read_text(encoding="utf-8").strip())
-    assert is_alive(pid), "the sampler must survive the step that started it"
     try:
+        pid_file = tmp_path / "state" / "contract-job" / "sampler.pid"
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+        assert is_alive(pid), "the sampler must survive the step that started it"
         reported = run_action("report", environment)
         assert reported.returncode == 0, reported.stdout + reported.stderr
     finally:
@@ -138,9 +137,9 @@ def test_the_report_leaves_an_unrelated_process_alone(tmp_path: Path) -> None:
     )
     state = _seed_state(tmp_path)
     victim = subprocess.Popen(["sleep", "60"])
-    (state / "sampler.pid").write_text(f"{victim.pid}\n", encoding="utf-8")
-    (state / "sampler-start-ticks").write_text("0\n", encoding="utf-8")
     try:
+        (state / "sampler.pid").write_text(f"{victim.pid}\n", encoding="utf-8")
+        (state / "sampler-start-ticks").write_text("0\n", encoding="utf-8")
         reported = run_action("report", environment)
 
         assert reported.returncode == 0, reported.stdout + reported.stderr
@@ -163,22 +162,23 @@ def test_one_jobs_report_does_not_stop_another_jobs_sampler(
     second["GITHUB_STEP_SUMMARY"] = str(tmp_path / "summary-other.md")
 
     first_started = run_action("start", first)
-    second_started = run_action("start", second)
     assert first_started.returncode == 0, first_started.stdout + first_started.stderr
-    assert second_started.returncode == 0, second_started.stdout + second_started.stderr
-
-    first_pid = int(
-        (tmp_path / "state" / "contract-job" / "sampler.pid")
-        .read_text(encoding="utf-8")
-        .strip()
-    )
-    second_pid = int(
-        (tmp_path / "state" / "other-job" / "sampler.pid")
-        .read_text(encoding="utf-8")
-        .strip()
-    )
-    assert first_pid != second_pid, "each job must record its own sampler pid"
     try:
+        second_started = run_action("start", second)
+        assert second_started.returncode == 0, (
+            second_started.stdout + second_started.stderr
+        )
+        first_pid = int(
+            (tmp_path / "state" / "contract-job" / "sampler.pid")
+            .read_text(encoding="utf-8")
+            .strip()
+        )
+        second_pid = int(
+            (tmp_path / "state" / "other-job" / "sampler.pid")
+            .read_text(encoding="utf-8")
+            .strip()
+        )
+        assert first_pid != second_pid, "each job must record its own sampler pid"
         reported = run_action("report", first)
         assert reported.returncode == 0, reported.stdout + reported.stderr
         assert wait_until_gone(first_pid), "reporting job A must stop job A's sampler"
@@ -186,6 +186,11 @@ def test_one_jobs_report_does_not_stop_another_jobs_sampler(
             "reporting one job stopped another job's sampler"
         )
     finally:
+        # Report both even when the second start or an inspection failed; a
+        # repeated report is harmless.
         run_action("report", second)
+        run_action("report", first)
 
-    assert wait_until_gone(second_pid), "the second job's sampler must stop when its report runs"
+    assert wait_until_gone(second_pid), (
+        "the second job's sampler must stop when its report runs"
+    )
