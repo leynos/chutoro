@@ -144,10 +144,11 @@ already published with identical bytes is a verified no-op, and lading skips a
 version whose archive digest matches. A mismatch, a yank, or an unexpected name
 stops the loop and requires a new version.
 
-A SIGKILL or power loss after `upload` replaces `lading.toml` bypasses its
-`finally` block. Restore the committed file with `git checkout -- lading.toml`
-before rerunning the loop; the clean-tree check then passes and no crate is
-published twice.
+A SIGTERM, SIGKILL, or power loss after `upload` replaces `lading.toml` may
+bypass its `finally` block: the default SIGTERM handler terminates the
+interpreter without unwinding, so the restore does not run. Restore the
+committed file with `git checkout -- lading.toml` before rerunning the loop;
+the clean-tree check then passes and no crate is published twice.
 
 ## Publish a tagged release
 

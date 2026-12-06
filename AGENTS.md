@@ -180,7 +180,8 @@ project:
   `make dev-test` select the nightly fragment in `tools/dev-fast/`;
   `make install-dev-fast` installs its components and the `mold` archive. They
   are never a merge gate, and direct Cargo uses stable Rust 1.99.1 and
-  `.cargo/config.toml`, above the workspace MSRV of 1.89. See the
+  `.cargo/config.toml`. The workspace declares no MSRV; the AVX-512 kernels
+  need Rust 1.89 or later. See the
   [toolchain and build routing guide](docs/developers-guide.md#rust-toolchain-and-build-routing).
 - Cranelift aborts on a panic taken while an `RwLock` write guard is alive, so
   `make dev-test` excludes the `hnsw::cpu::test_helpers::tests` poisoned-lock
