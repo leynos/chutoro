@@ -82,14 +82,23 @@ def test_the_summary_reduces_generated_readings_to_their_worst_values(
     peak_used = max(used_initial, used_final)
     min_free = min(free_initial, free_final)
     peak_disk = DISK_TOTAL_KIB - min_free
-    summary = (root / "summary.md").read_text(encoding="utf-8")
-    assert (
+    expected_memory = (
         f"| Peak memory used | {peak_used // 1024} MiB of {total // 1024} MiB "
-        f"({peak_used * 100 // total}%) |" in summary
+        f"({peak_used * 100 // total}%) |"
     )
-    assert (
+    expected_disk = (
         f"| Peak disk used | {peak_disk // 1024} MiB of "
         f"{DISK_TOTAL_KIB // 1024} MiB "
-        f"({peak_disk * 100 // DISK_TOTAL_KIB}%) |" in summary
+        f"({peak_disk * 100 // DISK_TOTAL_KIB}%) |"
     )
-    assert f"| Minimum free disk | {min_free // 1024} MiB |" in summary
+    expected_free = f"| Minimum free disk | {min_free // 1024} MiB |"
+    summary = (root / "summary.md").read_text(encoding="utf-8")
+    assert expected_memory in summary, (
+        f"readings={readings}; expected {expected_memory!r}; summary={summary!r}"
+    )
+    assert expected_disk in summary, (
+        f"readings={readings}; expected {expected_disk!r}; summary={summary!r}"
+    )
+    assert expected_free in summary, (
+        f"readings={readings}; expected {expected_free!r}; summary={summary!r}"
+    )
