@@ -7,7 +7,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 proceeds.
 
 Status: COMPLETE (2026-12-03). `EP-M1`, `EP-M2` and `EP-M3` are delivered, and
-ADR-0013 is accepted.
+ADR-0014 is accepted.
 
 Branch: `11-2-2-clustering-session-labels`
 
@@ -212,9 +212,10 @@ measured against the required base `a9efe097`. It changes 39 non-ExecPlan files
 (limit 28) for +2,643 net code lines (limit +1,300), including the six changed
 code lines in the executable example fence; documentation is +360 (limit +600)
 and configuration is exactly the one approved `[[test]]` block (+6). Earlier
-measurements were 38 files and +2,572 code lines at `dde95bac` (against
-`afbc1a11`), and 37 files and +2,314 code lines against `20777aab`. The causes
-are structural rather than added scope:
+measurements were 38 files and +2,572 code lines at `841ab4a9` (against
+`afbc1a11`), 39 files and +2,642 code lines at `dde95bac` (against `afbc1a11`),
+and 37 files and +2,314 code lines against `20777aab`. The causes are
+structural rather than added scope:
 
 - the 400-line cap splits the new code into `snapshot.rs`,
   `snapshot_reader.rs` and `snapshot_impl.rs`, and the test suites into the
@@ -231,11 +232,12 @@ the `028c976` reconnaissance and its measurements are historical.
 
 On 2026-12-03 the user explicitly authorized the agent to decide this overage
 for PR #482. Under that authorization the delivery **accepts the overage** for
-this PR: 38 non-ExecPlan files and +2,572 code lines, with documentation at
-+355 and configuration at the approved `[[test]]` block. The structural
-justification is the paragraph above; the growth is the repository-mandated
-file splits, Rustdoc examples and test volume, not added interface or scope.
-The decision reopens if the user reverses the authorization (`D21`).
+this PR: 39 non-ExecPlan files and +2,643 code lines against `a9efe097`, with
+documentation at +360 and configuration at the approved `[[test]]` block. The
+structural justification is the paragraph above; the growth is the
+repository-mandated file splits, Rustdoc examples and test volume, not added
+interface or scope. The decision reopens if the user reverses the authorization
+(`D21`).
 
 ## Risks
 
@@ -386,18 +388,7 @@ The decision reopens if the user reverses the authorization (`D21`).
   is now COMPLETE, answering the Developer Documentation warning.
 - [x] (2026-12-03) Tolerance decision. On 2026-12-03 the user authorized the
   agent to decide the overage for PR #482. The overage is accepted under that
-  authorization, recorded in `Tolerances` and `D21`. a refresh". A test-only
-  `RefreshPause` rendezvous now holds a refresh after its rebuild and before
-  publication, and
-  `reader_loads_complete_while_a_refresh_is_paused_mid_computation` proves both
-  `snapshot()` and `snapshot_version()` return the previous publication while
-  the writer is paused, then observes the next version after release (`D18`).
-  The check's other two suggestions are dispositioned on the PR as already
-  covered: the session-wide-lock contrast harness is the plan's required
-  negative control, and `concurrent_readers_see_paired_monotone_snapshots` plus
-  the model suite replace the deleted `snapshot_version` immutability checks.
-  The plan's status is now COMPLETE, answering the Developer Documentation
-  warning.
+  authorization, recorded in `Tolerances` and `D21`.
 - [x] (2026-12-03, 2026-12-06) Rebases onto `main`. `main` independently added
   ADR-0012 (upper-layer isolation policy) at `afbc1a11` and ADR-0013 (CodeScene
   coverage gate boundary) at `a9efe097`, each colliding with this item's ADR.
@@ -731,7 +722,7 @@ The decision reopens if the user reverses the authorization (`D21`).
   explicitly authorized the agent to decide the tolerance overage for PR #482.
   The delivered size at the final head is 39 non-ExecPlan files and +2,643 net
   code lines against the plan's 28-file and +1,300-line limits, with
-  documentation at +358 and configuration at the approved `[[test]]` block.
+  documentation at +360 and configuration at the approved `[[test]]` block.
   Rationale: the public interface is exactly the authorized set, every quality
   gate passes, and the growth is structural—400-line-cap splits, mandatory
   Rustdoc examples and required test volume. Date/Author: 2026-12-03, user
