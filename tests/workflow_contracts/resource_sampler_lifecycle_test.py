@@ -150,8 +150,9 @@ def test_the_report_does_not_escalate_after_the_pid_is_reused(
     state = _seed_state(tmp_path)
     ready = tmp_path / "reuse-ready"
     term_seen = tmp_path / "reuse-term-seen"
+    mark_term = f": > {shlex.quote(str(term_seen))}"
     command = (
-        f"trap ' : > {shlex.quote(str(term_seen))}' TERM; "
+        f"trap {shlex.quote(mark_term)} TERM; "
         f": > {shlex.quote(str(ready))}; "
         "while :; do sleep 1; done"
     )
