@@ -10,6 +10,7 @@ Re-use policy: import no module here; request the helpers by name.
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import subprocess
 import time
@@ -140,3 +141,15 @@ def wait_for_value(path: Path, expected: str, *, timeout: float = 10) -> bool:
             return True
         time.sleep(0.05)
     return False
+
+
+def expect_in(needle: str, text: str) -> None:
+    """Assert that ``needle`` occurs in ``text``, showing ``text`` on failure."""
+    assert needle in text, f"expected {needle!r} in the observed output:\n{text}"
+
+
+def expect_match(pattern: str, text: str) -> None:
+    """Assert that ``pattern`` matches ``text``, showing ``text`` on failure."""
+    assert re.search(pattern, text), (
+        f"expected a match for {pattern!r} in the observed output:\n{text}"
+    )

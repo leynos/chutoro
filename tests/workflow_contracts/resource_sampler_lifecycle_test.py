@@ -17,6 +17,7 @@ from pathlib import Path
 
 from resource_sampler_support import (
     SCRIPT,
+    expect_in,
     is_alive,
     prepare,
     run_action,
@@ -49,8 +50,8 @@ def test_reporting_does_not_mask_a_failed_job(
     assert completed.returncode == 7, (
         "the report must not turn a failed job into a passing one"
     )
-    assert "report_status=0" in completed.stdout, completed.stderr
-    assert "peak memory used" in completed.stdout
+    expect_in("report_status=0", completed.stdout + completed.stderr)
+    expect_in("peak memory used", completed.stdout + completed.stderr)
 
 
 def test_start_leaves_a_live_sampler_that_report_stops(tmp_path: Path) -> None:
@@ -60,19 +61,19 @@ def test_start_leaves_a_live_sampler_that_report_stops(tmp_path: Path) -> None:
     )
 
     started = run_action("start", environment, timeout=10)
-    assert started.returncode == 0, started.stderr
+    assert started.returncode == 0, started.stdout + started.stderr
 
     pid_file = tmp_path / "state" / "contract-job" / "sampler.pid"
     pid = int(pid_file.read_text(encoding="utf-8").strip())
     assert is_alive(pid), "the sampler must survive the step that started it"
     try:
         reported = run_action("report", environment)
-        assert reported.returncode == 0, reported.stderr
+        assert reported.returncode == 0, reported.stdout + reported.stderr
     finally:
         run_action("report", environment)
 
     assert wait_until_gone(pid), "the report must stop the sampler it started"
-    assert not pid_file.exists()
+    assert not pid_file.exists(), "the report must remove the pid file it stopped"
 
 
 def _process_start_ticks(pid: int) -> str:
@@ -116,10 +117,10 @@ def test_the_report_kills_a_sampler_that_ignores_term(tmp_path: Path) -> None:
 
         reported = run_action("report", environment)
 
-        assert reported.returncode == 0, reported.stderr
+        assert reported.returncode == 0, reported.stdout + reported.stderr
         victim.wait(timeout=10)
         assert victim.poll() is not None, "the ignored SIGTERM was never escalated"
-        assert "did not exit; killing" in reported.stderr
+        expect_in("did not exit; killing", reported.stderr)
     finally:
         victim.kill()
         victim.wait(timeout=10)
@@ -142,8 +143,8 @@ def test_the_report_leaves_an_unrelated_process_alone(tmp_path: Path) -> None:
     try:
         reported = run_action("report", environment)
 
-        assert reported.returncode == 0, reported.stderr
-        assert "not the sampler this job started" in reported.stderr
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        expect_in("not the sampler this job started", reported.stderr)
         assert victim.poll() is None, "the report signalled an unrelated process"
     finally:
         victim.terminate()
@@ -163,8 +164,8 @@ def test_one_jobs_report_does_not_stop_another_jobs_sampler(
 
     first_started = run_action("start", first)
     second_started = run_action("start", second)
-    assert first_started.returncode == 0, first_started.stderr
-    assert second_started.returncode == 0, second_started.stderr
+    assert first_started.returncode == 0, first_started.stdout + first_started.stderr
+    assert second_started.returncode == 0, second_started.stdout + second_started.stderr
 
     first_pid = int(
         (tmp_path / "state" / "contract-job" / "sampler.pid")
@@ -176,15 +177,15 @@ def test_one_jobs_report_does_not_stop_another_jobs_sampler(
         .read_text(encoding="utf-8")
         .strip()
     )
-    assert first_pid != second_pid
+    assert first_pid != second_pid, "each job must record its own sampler pid"
     try:
         reported = run_action("report", first)
-        assert reported.returncode == 0, reported.stderr
-        assert wait_until_gone(first_pid)
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        assert wait_until_gone(first_pid), "reporting job A must stop job A's sampler"
         assert is_alive(second_pid), (
             "reporting one job stopped another job's sampler"
         )
     finally:
         run_action("report", second)
 
-    assert wait_until_gone(second_pid)
+    assert wait_until_gone(second_pid), "the second job's sampler must stop when its report runs"

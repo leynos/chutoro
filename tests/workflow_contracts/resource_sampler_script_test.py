@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 from resource_sampler_support import (
+    expect_in,
+    expect_match,
     run_action,
     sampler_environment,
     wait_for_value,
@@ -45,16 +47,16 @@ def test_peaks_and_percentage_match_controlled_readings(
     write_disk_reading(tmp_path / "df-readings", free_kib=150_000)
 
     reported = run_action("report", environment)
-    assert reported.returncode == 0, reported.stderr
-    assert "peak memory used 292 MiB of 976 MiB (30%)" in reported.stdout
-    assert "peak disk used 78 MiB of 195 MiB (40%)" in reported.stdout
-    assert "minimum free disk 117 MiB" in reported.stdout
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("peak memory used 292 MiB of 976 MiB (30%)", reported.stdout + reported.stderr)
+    expect_in("peak disk used 78 MiB of 195 MiB (40%)", reported.stdout + reported.stderr)
+    expect_in("minimum free disk 117 MiB", reported.stdout + reported.stderr)
 
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "### Resource sampler (contract-job)" in summary
-    assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
-    assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
-    assert "| Minimum free disk | 117 MiB |" in summary
+    expect_in("### Resource sampler (contract-job)", summary)
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+    expect_in("| Peak disk used | 78 MiB of 195 MiB (40%) |", summary)
+    expect_in("| Minimum free disk | 117 MiB |", summary)
 
 
 def test_the_disk_reading_names_the_workspace_volume(
@@ -65,7 +67,9 @@ def test_the_disk_reading_names_the_workspace_volume(
 
     arguments = (tmp_path / "df-readings.args").read_text(encoding="utf-8").strip()
 
-    assert arguments == f"-Pk {tmp_path}"
+    assert arguments == f"-Pk {tmp_path}", (
+        f"df was called with {arguments!r}"
+    )
 
 
 def test_the_report_takes_a_final_reading(
@@ -89,11 +93,11 @@ def test_the_report_takes_a_final_reading(
 
     reported = run_action("report", environment)
 
-    assert reported.returncode == 0, reported.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "| Peak memory used | 390 MiB of 976 MiB (40%) |" in summary
-    assert "| Peak disk used | 107 MiB of 195 MiB (55%) |" in summary
-    assert "| Minimum free disk | 87 MiB |" in summary
+    expect_in("| Peak memory used | 390 MiB of 976 MiB (40%) |", summary)
+    expect_in("| Peak disk used | 107 MiB of 195 MiB (55%) |", summary)
+    expect_in("| Minimum free disk | 87 MiB |", summary)
 
 
 def test_the_background_loop_records_intermediate_extrema(
@@ -121,12 +125,12 @@ def test_the_background_loop_records_intermediate_extrema(
     write_disk_reading(tmp_path / "df-readings", free_kib=150_000)
 
     reported = run_action("report", environment)
-    assert reported.returncode == 0, reported.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
 
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "| Peak memory used | 390 MiB of 976 MiB (40%) |" in summary
-    assert "| Peak disk used | 107 MiB of 195 MiB (55%) |" in summary
-    assert "| Minimum free disk | 87 MiB |" in summary
+    expect_in("| Peak memory used | 390 MiB of 976 MiB (40%) |", summary)
+    expect_in("| Peak disk used | 107 MiB of 195 MiB (55%) |", summary)
+    expect_in("| Minimum free disk | 87 MiB |", summary)
 
 
 def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:
@@ -135,8 +139,8 @@ def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:
 
     reported = run_action("report", environment)
 
-    assert reported.returncode == 0, reported.stderr
-    assert "no samples recorded" in reported.stdout
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("no samples recorded", reported.stdout + reported.stderr)
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "No samples were recorded; 0 incomplete sample(s)." in summary, (
         "a report with no samples must say so in the summary, not only the log"
@@ -190,11 +194,11 @@ def test_a_malformed_reading_keeps_the_stored_peak(
 
     reported = run_action("report", environment)
 
-    assert reported.returncode == 0, reported.stderr
-    assert "the final sample failed" in reported.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("the final sample failed", reported.stderr)
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
-    assert "| Peak disk used | 78 MiB of 195 MiB (40%) |" in summary
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+    expect_in("| Peak disk used | 78 MiB of 195 MiB (40%) |", summary)
 
 
 def test_a_non_numeric_memory_value_is_not_a_sample(
@@ -210,10 +214,10 @@ def test_a_non_numeric_memory_value_is_not_a_sample(
 
     reported = run_action("report", environment)
 
-    assert reported.returncode == 0, reported.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "| Peak memory used | unavailable |" in summary
-    assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+    expect_in("| Peak memory used | unavailable |", summary)
+    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
 
 
 def test_every_failed_sample_is_reported_in_the_summary(
@@ -224,10 +228,10 @@ def test_every_failed_sample_is_reported_in_the_summary(
 
     reported = run_action("report", environment)
 
-    assert reported.returncode == 0, reported.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "No samples were recorded" in summary
-    assert re.search(r"[1-9][0-9]* incomplete", summary)
+    expect_in("No samples were recorded", summary)
+    expect_match(r"[1-9][0-9]* incomplete", summary)
 
 
 def test_a_state_write_failure_is_an_incomplete_sample(
@@ -243,11 +247,11 @@ def test_a_state_write_failure_is_an_incomplete_sample(
     finally:
         state.chmod(0o700)
 
-    assert reported.returncode == 0, reported.stderr
-    assert "the final sample failed" in reported.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("the final sample failed", reported.stderr)
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
-    assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
 
 
 def test_a_pending_gap_is_flushed_when_the_loop_stops(
@@ -265,9 +269,9 @@ def test_a_pending_gap_is_flushed_when_the_loop_stops(
 
     reported = run_action("report", environment)
 
-    assert reported.returncode == 0, reported.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
 
 
 def test_an_untrusted_state_root_is_refused(tmp_path: Path) -> None:
@@ -282,9 +286,9 @@ def test_an_untrusted_state_root_is_refused(tmp_path: Path) -> None:
     started = run_action("start", environment)
     reported = run_action("report", environment)
 
-    assert started.returncode == 0, started.stderr
-    assert reported.returncode == 0, reported.stderr
-    assert "untrusted state" in (started.stderr + reported.stderr)
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("untrusted state", started.stderr + reported.stderr)
     assert not any(real.iterdir()), "nothing may be written under a symlinked root"
 
 
@@ -298,8 +302,10 @@ def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None
     started = run_action("start", environment)
     reported = run_action("report", environment)
 
-    assert started.returncode == 0, started.stderr
-    assert reported.returncode == 0, reported.stderr
-    assert "cannot create state directory" in started.stderr
-    assert "refusing to report from an untrusted state" in reported.stderr
-    assert not (tmp_path / "summary.md").exists()
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("cannot create state directory", started.stderr)
+    expect_in("refusing to report from an untrusted state", reported.stderr)
+    assert not (tmp_path / "summary.md").exists(), (
+        "a refused report must not write a summary"
+    )
