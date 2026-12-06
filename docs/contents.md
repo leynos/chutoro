@@ -44,6 +44,13 @@ open each document.
   Rust documentation tests concise and maintainable.
 - [Rust testing with rstest fixtures](rust-testing-with-rstest-fixtures.md):
   guidance for shared test setup using `rstest`.
+- [OrthoConfig user's guide](ortho-config-users-guide.md): the imported
+  v0.12.0 guide that defines the CLI configuration surface, discovery,
+  namespaces, and precedence. Links resolve to the pinned upstream commit
+  `00d273c3`.
+- [OrthoConfig v0.12.0 migration guide](ortho-config-v0-12-0-migration-guide.md):
+  the imported upgrade notes for the release the CLI adopts, pinned to the same
+  commit.
 
 ## Decision records
 
@@ -91,8 +98,12 @@ open each document.
   dependency](adrs/adr-0013-codescene-coverage-gate-boundary.md): accepted
   guidance for keeping coverage publication on the trunk workflow and treating
   hosted coverage gates as owner-managed reporting.
-- [ADR 0015: durable CI runner-placement
-  telemetry](adrs/adr-0015-ci-runner-placement-telemetry.md): accepted guidance
+- [ADR 015: layered CLI configuration through
+  OrthoConfig](adrs/adr-0015-cli-configuration-layering.md): accepted guidance
+  for the application-only dependency, configurable settings, discovery and
+  environment namespaces, precedence, and the deliberate exclusions.
+- [ADR 0016: durable CI runner-placement
+  telemetry](adrs/adr-0016-ci-runner-placement-telemetry.md): accepted guidance
   for bounded lane records, the default-branch collector, and per-attempt
   publication to the `ci-telemetry` branch.
 
@@ -167,6 +178,10 @@ open each document.
     telemetry](execplans/issue-265-no-durable-telemetry-for-ci-runner-placement-so-every-placement-argument-is-a-manual-log-read.md):
     lane capture, the default-branch collector, per-attempt publication, and
     the series target.
+  - [Issue 362 adopt OrthoConfig for the chutoro
+    CLI](execplans/issue-362-adopt-ortho-config-v0-10-0-for-the-chutoro-cli.md):
+    layered configuration for the existing application with no-configuration
+    parity.
   - [Issue 394 connect formal proofs to production
     code](execplans/issue-394-fv05-connect-formal-proofs-to-production-code.md):
     production-connected entry transitions, bounded checks for the Verus
