@@ -64,24 +64,23 @@ def cargo_test(filter_name: str) -> str:
     )
 
 
-#: The complete compile-only command the lint lane must run, with
-#: continuations collapsed. An exact match is deliberate: appending `|| true`
-#: or another command preserves every useful fragment while letting a Clippy
-#: failure pass unnoticed.
-EXPECTED_LINT_COMMAND = (
+#: The complete compile-only command the lint lane must run. An exact match is
+#: deliberate: appending `|| true` or another command preserves every useful
+#: fragment while letting a Clippy failure pass unnoticed.
+EXPECTED_LINT_COMMANDS = (
     "cargo clippy --locked -p chutoro-providers-dense "
     "--lib "
     f"--target {TARGET} "
     "--no-default-features "
     f"--features {FEATURE} "
-    "-- -D warnings"
+    "-- -D warnings",
 )
 
-#: The two runtime commands, in order: the deterministic partial-lane cases,
-#: then the backend parity property that compares NEON with the scalar oracle.
-EXPECTED_RUNTIME_COMMAND = (
-    f"{cargo_test('partial_final_blocks')} "
-    f"{cargo_test('query_point_backends_match_scalar_oracle')}"
+#: The two runtime commands, in order and one per line: the deterministic
+#: partial-lane cases, then the parity property comparing NEON with the oracle.
+EXPECTED_RUNTIME_COMMANDS = (
+    cargo_test("partial_final_blocks"),
+    cargo_test("query_point_backends_match_scalar_oracle"),
 )
 
 #: The cross linker supplies the target linker. Mold is a host linker and
@@ -106,8 +105,18 @@ def normalised_script(step: dict[str, typ.Any]) -> str:
     return " ".join(run_script(step).replace("\\\n", " ").split())
 
 
+def command_lines(step: dict[str, typ.Any]) -> list[str]:
+    """Return a step's commands after joining only escaped continuations.
+
+    Each surviving line is normalised in place, so two commands remain two
+    entries even when the contract compares them by value.
+    """
+    joined = run_script(step).replace("\\\n", " ")
+    return [" ".join(line.split()) for line in joined.splitlines() if line.strip()]
+
+
 def command_problems(
-    step: dict[str, typ.Any], expected: str, label: str
+    step: dict[str, typ.Any], expected: tuple[str, ...], label: str
 ) -> list[str]:
     """Return the run-condition and exact-command complaints about *step*."""
     problems: list[str] = []
@@ -115,11 +124,11 @@ def command_problems(
         problems.append(f"the {label} step must run unconditionally")
     if step.get("continue-on-error") not in (None, False):
         problems.append(f"the {label} step must not continue on error")
-    script = normalised_script(step)
-    if script != expected:
+    actual = tuple(command_lines(step))
+    if actual != expected:
         problems.append(
-            f"the {label} command must be exactly {expected!r} so no shell "
-            f"operator can mask a failure; found {script!r}"
+            f"the {label} commands must be exactly {expected!r} in order, one "
+            f"per line, so no shell operator can merge or mask them; found {actual!r}"
         )
     return problems
 
@@ -143,13 +152,13 @@ def rustflags_problems(
 def lint_step_problems(step: dict[str, typ.Any]) -> list[str]:
     """Return every reason *step* is not a usable AArch64 NEON lint gate."""
     return command_problems(
-        step, EXPECTED_LINT_COMMAND, "lint"
+        step, EXPECTED_LINT_COMMANDS, "lint"
     ) + rustflags_problems(step, "lint", require_linker=True)
 
 
 def runtime_step_problems(step: dict[str, typ.Any]) -> list[str]:
     """Return every reason *step* is not a usable AArch64 NEON runtime gate."""
-    problems = command_problems(step, EXPECTED_RUNTIME_COMMAND, "runtime")
+    problems = command_problems(step, EXPECTED_RUNTIME_COMMANDS, "runtime")
     problems.extend(rustflags_problems(step, "runtime", require_linker=False))
     env = step.get("env")
     for key, wanted in RUNTIME_ENV.items():
@@ -164,13 +173,17 @@ def valid_lint_step() -> dict[str, typ.Any]:
     return {
         "name": LINT_STEP,
         "env": {"RUSTFLAGS": f"-D warnings {LINKER_FLAG}"},
-        "run": EXPECTED_LINT_COMMAND,
+        "run": EXPECTED_LINT_COMMANDS[0],
     }
 
 
 def valid_runtime_step() -> dict[str, typ.Any]:
     """Return a minimal runtime step the contract accepts."""
-    return {"name": RUNTIME_STEP, "env": dict(RUNTIME_ENV), "run": EXPECTED_RUNTIME_COMMAND}
+    return {
+        "name": RUNTIME_STEP,
+        "env": dict(RUNTIME_ENV),
+        "run": "\n".join(EXPECTED_RUNTIME_COMMANDS),
+    }
 
 
 @pytest.mark.parametrize(
@@ -310,6 +323,13 @@ def test_a_runtime_step_without_the_cross_linker_is_refused() -> None:
         "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER": ""
     }
     assert any("LINKER" in item for item in runtime_step_problems(step))
+
+
+def test_a_merged_runtime_command_is_refused() -> None:
+    """One line would pass both `cargo test` arguments to a single invocation."""
+    step = valid_runtime_step()
+    step["run"] = " ".join(EXPECTED_RUNTIME_COMMANDS)
+    assert any("one per line" in item for item in runtime_step_problems(step))
 
 
 @pytest.mark.parametrize(

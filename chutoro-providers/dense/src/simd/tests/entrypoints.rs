@@ -1,4 +1,15 @@
 //! Entry-point-specific SIMD backend tests.
+//!
+//! This module checks the concrete backend entries rather than the
+//! runtime-selected dispatch: the x86 AVX2 and AVX-512 entries behind runtime
+//! feature detection, the portable-SIMD entries behind `nightly_portable_simd`,
+//! and the NEON non-finite path. Each test compares its backend with
+//! `kernels::euclidean_distance_scalar` or a direct expectation, using
+//! `Distance` and the shared `assert_close!` macro.
+//!
+//! Because the tests depend on backend feature flags, the imports and helpers
+//! here are gated to match the tests that use them: an x86-only helper is
+//! absent from the NEON-only build and vice versa.
 
 #[cfg(any(
     all(

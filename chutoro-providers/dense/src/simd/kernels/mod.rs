@@ -14,7 +14,19 @@
 
 use std::sync::OnceLock;
 
-use super::{DensePointView, dispatch, lane_output_count};
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512"),
+    ),
+    all(
+        feature = "simd_neon",
+        any(target_arch = "arm", target_arch = "aarch64"),
+    ),
+    test,
+))]
+use super::lane_output_count;
+use super::{DensePointView, dispatch};
 
 #[cfg(all(
     any(target_arch = "x86", target_arch = "x86_64"),
@@ -291,6 +303,17 @@ const fn finalize_distance(value: f32) -> f32 {
 /// copy stops at [`lane_output_count`] so a partial final block writes only
 /// its in-bounds lanes. A block with no remaining logical points, for
 /// example, writes nothing.
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512"),
+    ),
+    all(
+        feature = "simd_neon",
+        any(target_arch = "arm", target_arch = "aarch64"),
+    ),
+    test,
+))]
 pub(super) fn write_lane_outputs<const LANES: usize>(
     out: &mut [f32],
     offset: usize,
