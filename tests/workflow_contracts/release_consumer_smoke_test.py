@@ -82,6 +82,7 @@ def _fake_cli(directory: Path) -> Path:
         '    echo "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE=${CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE:-}"\n'
         '    echo "CHUTORO_CMDS_RUN_MAX_BYTES=${CHUTORO_CMDS_RUN_MAX_BYTES:-}"\n'
         '  } >>"$ENV_LOG"\n'
+        '  echo "---" >>"$ENV_LOG"\n'
         'fi\n'
         'if [[ ${1:-} == --help ]]; then echo usage; exit 0; fi\n'
         'if [[ ${FAKE_CLI_MISMATCH:-0} == 1 ]]; then echo wrong; exit 0; fi\n'
@@ -147,6 +148,9 @@ def _run_smoke(
             "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
             "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
             "ENV_LOG": str(tmp_path / "cli-env.log"),
+            "HOME": str(tmp_path / "leaked-home"),
+            "XDG_CONFIG_HOME": str(tmp_path / "leaked-xdg"),
+            "XDG_CONFIG_DIRS": str(tmp_path / "leaked-xdg-dirs"),
             "CHUTORO_CMDS_TEXT_NAME": "leaked-text",
             "CHUTORO_CMDS_PARQUET_NAME": "leaked-parquet",
             "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE": "99",
@@ -232,20 +236,27 @@ def test_the_smoke_fails_when_the_cli_output_differs(tmp_path: Path) -> None:
 def test_the_smoke_isolates_cli_configuration_from_the_runner(
     tmp_path: Path,
 ) -> None:
-    """The released CLI sees none of the caller's configuration inputs."""
+    """Every released CLI call receives an isolated configuration environment."""
     result = _run_smoke(tmp_path, RELEASE_VERSION)
 
     assert result.status == 0, result.output
     log = (tmp_path / "cli-env.log").read_text(encoding="utf-8")
-    values = dict(line.split("=", 1) for line in log.splitlines() if "=" in line)
-    assert values, "the fake CLI must record its environment"
-    for key in (
-        "CHUTORO_CMDS_TEXT_NAME",
-        "CHUTORO_CMDS_PARQUET_NAME",
-        "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE",
-        "CHUTORO_CMDS_RUN_MAX_BYTES",
-    ):
-        assert values[key] == "", f"{key} must be unset for the CLI"
-    assert values["HOME"] != os.environ.get("HOME", "")
-    assert values["XDG_CONFIG_HOME"]
-    assert values["XDG_CONFIG_DIRS"]
+    blocks = [block for block in log.split("---\n") if block.strip()]
+    assert len(blocks) == 3, f"expected help plus two cases, got {len(blocks)}"
+    inherited_home = str(tmp_path / "leaked-home")
+    inherited_xdg = str(tmp_path / "leaked-xdg")
+    inherited_xdg_dirs = str(tmp_path / "leaked-xdg-dirs")
+    for block in blocks:
+        values = dict(
+            line.split("=", 1) for line in block.splitlines() if "=" in line
+        )
+        for key in (
+            "CHUTORO_CMDS_TEXT_NAME",
+            "CHUTORO_CMDS_PARQUET_NAME",
+            "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE",
+            "CHUTORO_CMDS_RUN_MAX_BYTES",
+        ):
+            assert values[key] == "", f"{key} must be unset for the CLI"
+        assert values["HOME"] not in ("", inherited_home)
+        assert values["XDG_CONFIG_HOME"] not in ("", inherited_xdg)
+        assert values["XDG_CONFIG_DIRS"] not in ("", inherited_xdg_dirs)

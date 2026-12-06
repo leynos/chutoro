@@ -97,7 +97,7 @@ proptest! {
         }
     }
 
-    /// Arbitrary text is rejected without panicking.
+    /// Arbitrary text never panics the parser.
     #[test]
     fn parse_byte_size_never_panics(input in any::<String>()) {
         drop(parse_byte_size(&input));
@@ -126,7 +126,12 @@ fn parse_byte_size_boundaries_match_each_multiplier() {
             Ok(largest * multiplier),
             "the largest accepted {suffix} value must parse"
         );
-        if multiplier > 1 {
+        if multiplier == 1 {
+            assert!(
+                parse_byte_size("18446744073709551616").is_err(),
+                "the first value above u64::MAX must be rejected"
+            );
+        } else {
             let rejected = largest + 1;
             assert!(
                 parse_byte_size(&format!("{rejected}{suffix}")).is_err(),
