@@ -141,6 +141,64 @@ jobs:
           cargo test -p chutoro-providers-dense \
             --no-default-features \
             --features simd_avx2,simd_avx512,simd_neon
+      - name: Install the AArch64 Rust target
+        # The NEON kernel module compiles only for `arm` or `aarch64` with
+        # `simd_neon`, so the host-target workspace lint never sees it. The
+        # repository pin in rust-toolchain.toml selects the toolchain this
+        # installs into, keeping the cross-target lint on the same compiler
+        # as every other gate.
+        run: rustup target add aarch64-unknown-linux-gnu
+      - name: Install the AArch64 cross toolchain
+        # `zstd-sys`, reached through `parquet`, builds C for the target, so
+        # the cross C compiler must exist even though Clippy never links the
+        # crate. Ubuntu's `gcc-aarch64-linux-gnu` only recommends the aarch64
+        # libc headers and `--no-install-recommends` omits them; without
+        # `libc6-dev-arm64-cross` the compiler falls back to the host's
+        # `/usr/include` and fails on `bits/libc-header-start.h`.
+        # `qemu-aarch64` executes the cross-built test binary for the runtime
+        # check below; the emulator is a host tool, not a target compiler.
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross qemu-user
+      - name: Dense AArch64 NEON lint
+        # This is a compile-only check: Clippy builds AArch64 metadata but
+        # executes no NEON code, so it proves the module is lint-clean without
+        # claiming ARM runtime parity.
+        #
+        # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
+        # the step restates the build standard's linker flag beside the deny.
+        # coverage-main.yml warms the same command under the same value, so
+        # the compiler cache entry they share matches.
+        env:
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+        run: |
+          cargo clippy --locked -p chutoro-providers-dense \
+            --lib \
+            --target aarch64-unknown-linux-gnu \
+            --no-default-features \
+            --features simd_neon \
+            -- -D warnings
+      - name: Dense AArch64 NEON runtime
+        # The cross-built test binary runs under `qemu-aarch64`. This is
+        # emulated execution of the NEON kernel, not hardware parity, and it
+        # exercises the partial-lane cases and the backend parity property.
+        #
+        # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
+        # the step restates the build standard's linker flag beside the deny.
+        env:
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
+        run: |
+          cargo test --locked -p chutoro-providers-dense \
+            --lib --target aarch64-unknown-linux-gnu \
+            --no-default-features --features simd_neon \
+            -- partial_final_blocks
+          cargo test --locked -p chutoro-providers-dense \
+            --lib --target aarch64-unknown-linux-gnu \
+            --no-default-features --features simd_neon \
+            -- query_point_backends_match_scalar_oracle
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
