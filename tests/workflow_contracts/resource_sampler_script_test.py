@@ -220,7 +220,12 @@ def test_a_non_numeric_memory_value_is_not_a_sample(
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | unavailable |", summary)
     expect_in("| Complete samples | 0 |", summary)
-    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+    # The report's own gap cannot be persisted while the directory
+    # is read-only, so the count is correctly a lower bound.
+    expect_match(
+        r"\| Incomplete samples( \(lower bound\))? \| [1-9][0-9]* \|",
+        summary,
+    )
 
 
 def test_every_failed_sample_is_reported_in_the_summary(
@@ -259,7 +264,12 @@ def test_a_state_write_failure_is_an_incomplete_sample(
     expect_in("the final sample failed", reported.stderr)
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
-    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+    # The report's own gap cannot be persisted while the directory is
+    # read-only, so the count is correctly a lower bound.
+    expect_match(
+        r"\| Incomplete samples( \(lower bound\))? \| [1-9][0-9]* \|",
+        summary,
+    )
 
 
 def test_a_pending_gap_is_flushed_when_the_loop_stops(

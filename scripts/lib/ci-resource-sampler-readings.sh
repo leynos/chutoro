@@ -176,11 +176,20 @@ collect_gaps() {
     consumed="$(read_number "${TRANSFER_CONSUMED_FILE}" 0)"
     if ((transferred > consumed)); then
       GAPS=$((GAPS + transferred - consumed))
-      write_atomic "${TRANSFER_CONSUMED_FILE}" "${transferred}" || true
-      write_atomic "${GAPS_FILE}" "${GAPS}" || true
+      # Commit the merged count before recording the consumption. If the
+      # count cannot be persisted, keep the transfer and its mark so the next
+      # report can retry, and qualify this report as a lower bound.
+      if write_atomic "${GAPS_FILE}" "${GAPS}"; then
+        write_atomic "${TRANSFER_CONSUMED_FILE}" "${transferred}" || true
+        GAPS_LOWER_BOUND=0
+        rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
+      else
+        GAPS_LOWER_BOUND=1
+      fi
+    else
+      GAPS_LOWER_BOUND=0
+      rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
     fi
-    GAPS_LOWER_BOUND=0
-    rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
   elif ((STOPPED_SAMPLER)); then
     GAPS_LOWER_BOUND=1
     # Persist the qualification: a repeated report has no pid file to tell it

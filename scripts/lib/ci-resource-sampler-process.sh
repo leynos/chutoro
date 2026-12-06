@@ -58,9 +58,10 @@ start_sampler() {
   # state files.
   stop_sampler || return 1
   ensure_state_dir "${JOB_STATE_DIR}" || return 1
-  # A transfer left by an earlier run in this job would be misread as this
-  # run's pending count.
-  rm -f "${PENDING_TRANSFER_FILE}" || true
+  # Transfers and their consumption marks belong to the previous measurement;
+  # leaving a mark behind would exclude the first gaps of this run.
+  rm -f "${PENDING_TRANSFER_FILE}" "${TRANSFER_CONSUMED_FILE}" \
+    "${LOWER_BOUND_FILE}" || true
   printf '0\n' > "${PEAK_FILE}"
   printf '0\n' > "${PEAK_DISK_FILE}"
   printf '0\n' > "${DISK_TOTAL_FILE}"
