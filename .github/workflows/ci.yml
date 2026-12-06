@@ -194,6 +194,8 @@ jobs:
         run: scripts/install-nextest.sh
       - name: Workflow contract tests
         run: make test-workflow-contracts
+      - name: Test release scripts
+        run: make test-release-scripts
       - name: Scheduling contract
         # These regressions fail when the filter selects no test, so renaming
         # one cannot silently retire the insertion critical-section evidence.

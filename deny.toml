@@ -77,10 +77,9 @@ multiple-versions-include-dev = true
 # registry wildcard is denied. A path dependency cannot float that way: it is
 # this checkout. The exemption is narrower than "path dependencies are fine":
 # cargo-deny exempts path dev-dependencies in any crate and path dependencies
-# in a `publish = false` crate. Every workspace member is now unpublished, so
-# the workspace's path entries are covered; a publishable crate's ordinary path
-# dependency would still need a version, because publishing would otherwise
-# record no requirement.
+# in a `publish = false` crate. The four published crates give every ordinary
+# path dependency the workspace version, because publishing would otherwise
+# record no requirement; the unpublished members' path entries are exempt.
 wildcards = "deny"
 allow-wildcard-paths = true
 

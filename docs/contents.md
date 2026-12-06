@@ -9,6 +9,8 @@ open each document.
 - [Repository layout](repository-layout.md): a contributor-oriented map of the
   repository tree and the responsibilities of major paths.
 - [User's guide](users-guide.md): user-facing guidance for applying Chutoro.
+- [v0.1.0 migration guide](v0-1-0-migration-guide.md): changes for anyone
+  upgrading from a pre-release snapshot to the v0.1.0 series.
 - [Developer's guide](developers-guide.md): maintainer-facing build, test, and
   contribution guidance.
 - [Documentation style guide](documentation-style-guide.md): the writing,
@@ -30,6 +32,8 @@ open each document.
 
 ## Maintainer references
 
+- [Releasing the Chutoro crates](releasing-crates.md): packaging, registry
+  setup, publication, and recovery.
 - [Roadmap](roadmap.md): the active development roadmap and sequenced work
   items.
 - [Complexity antipatterns and refactoring strategies](complexity-antipatterns-and-refactoring-strategies.md):
@@ -40,8 +44,6 @@ open each document.
   Rust documentation tests concise and maintainable.
 - [Rust testing with rstest fixtures](rust-testing-with-rstest-fixtures.md):
   guidance for shared test setup using `rstest`.
-- [Migration notes](migration-notes.md): compatibility changes for upcoming
-  Chutoro releases.
 
 ## Decision records
 
@@ -105,6 +107,9 @@ open each document.
 - [FV07 delivery notes](planning/issue-396-ruleset-change-request.md): draft
   comment for #215 and the draft request to add `kani` to the required-checks
   ruleset, with the verification an administrator should run.
+- [ADR 0014: Trusted workspace publishing](
+  adrs/adr-0014-trusted-workspace-publishing.md): release automation, registry
+  verification, and the published-consumer receipt.
 
 ## Execution plans
 
