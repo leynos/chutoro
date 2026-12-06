@@ -318,6 +318,14 @@ def test_a_lower_bound_is_reported_when_the_state_root_is_unwritable(
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_match(r"\| Incomplete samples \(lower bound\) \| [1-9][0-9]* \|", summary)
 
+    # A repeated report has no pid file to prove the transfer was missing;
+    # the persisted qualification must keep the count a lower bound.
+    (tmp_path / "summary.md").write_text("", encoding="utf-8")
+    repeated = run_action("report", environment)
+    assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+    repeated_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_match(r"\| Incomplete samples \(lower bound\) \|", repeated_summary)
+
 
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
     """A sampler that cannot start is missing evidence, not a job failure."""

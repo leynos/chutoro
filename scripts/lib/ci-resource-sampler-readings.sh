@@ -176,8 +176,13 @@ collect_gaps() {
     GAPS=$((GAPS + transferred))
     GAPS_LOWER_BOUND=0
     write_atomic "${GAPS_FILE}" "${GAPS}" || true
-    rm -f "${PENDING_TRANSFER_FILE}" || true
+    rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
   elif ((STOPPED_SAMPLER)); then
+    GAPS_LOWER_BOUND=1
+    # Persist the qualification: a repeated report has no pid file to tell it
+    # that this run's transfer was missing.
+    write_atomic "${LOWER_BOUND_FILE}" 1 || true
+  elif [[ -f "${LOWER_BOUND_FILE}" ]]; then
     GAPS_LOWER_BOUND=1
   else
     GAPS_LOWER_BOUND=0

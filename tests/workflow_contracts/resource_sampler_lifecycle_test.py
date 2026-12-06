@@ -95,6 +95,8 @@ def _seed_state(tmp_path: Path) -> Path:
     """Write the state files a completed start would leave behind."""
     state = tmp_path / "state" / "contract-job"
     state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
     (state / "peak-memory-kib").write_text("300000\n", encoding="utf-8")
     (state / "peak-disk-used-kib").write_text("80000\n", encoding="utf-8")
     (state / "disk-total-kib").write_text("200000\n", encoding="utf-8")
