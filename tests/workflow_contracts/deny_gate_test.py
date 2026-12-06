@@ -216,20 +216,28 @@ def test_every_policy_exception_names_its_reason() -> None:
     assert "digest" in digest_comment
     assert "generation" in digest_comment
 
-    # The needle deliberately omits the comment marker: activating the
-    # documented exception removes `# ` from the header, and the rationale
-    # must still be found immediately above it either way.
-    bzip2_header = _line_index(lines, "[[licenses.exceptions]]")
-    bzip2_comment = " ".join(_comment_block_before(lines, bzip2_header))
-    assert "libbz2-rs-sys" in bzip2_comment
-    assert "bzip2-1.0.6" in bzip2_comment
-
-    # The exception is active so the allowance is in force when the crate
-    # arrives; a comment alone would not license anything.
+    # Each exception must be active and carry its justification immediately
+    # above its header. The needle deliberately omits the comment marker:
+    # activating a documented exception removes `# ` from the header, and the
+    # rationale must still be found either way.
+    expected_exceptions = [
+        {"crate": "libbz2-rs-sys", "allow": ["bzip2-1.0.6"]},
+        {"crate": "option-ext", "allow": ["MPL-2.0"]},
+    ]
     exceptions = _policy()["licenses"]["exceptions"]
-    assert exceptions == [{"crate": "libbz2-rs-sys", "allow": ["bzip2-1.0.6"]}], (
-        exceptions
-    )
+    assert exceptions == expected_exceptions, exceptions
+
+    headers = [
+        index
+        for index, line in enumerate(lines)
+        if line.strip() == "[[licenses.exceptions]]"
+    ]
+    assert len(headers) == len(expected_exceptions)
+    for header, exception in zip(headers, expected_exceptions, strict=True):
+        comment = " ".join(_comment_block_before(lines, header))
+        assert exception["crate"] in comment
+        for licence in exception["allow"]:
+            assert licence in comment
 
 
 def test_ci_job_is_independent_blocking_and_read_only() -> None:

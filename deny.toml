@@ -63,6 +63,13 @@ allow = [
 crate = "libbz2-rs-sys"
 allow = ["bzip2-1.0.6"]
 
+# `ortho_config` reaches `option-ext` through `dirs-sys` to locate the user's
+# configuration directory. It is the only MPL-2.0 crate in the graph, so the
+# licence is scoped to that crate rather than added to the global list.
+[[licenses.exceptions]]
+crate = "option-ext"
+allow = ["MPL-2.0"]
+
 [bans]
 # `warn` on duplicates: the graph has three `getrandom` and three `hashbrown`
 # generations, all pulled in by transitive dependencies the workspace does not

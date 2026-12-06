@@ -28,6 +28,19 @@ from release_consumer import RUST_EXAMPLES
 SMOKE = REPOSITORY_ROOT / "scripts" / "release" / "consumer-smoke.sh"
 
 
+class _Harness(typ.NamedTuple):
+    """Paths the smoke script reads or writes during one run."""
+
+    bin_directory: Path
+    expected: Path
+    cli: Path
+    metadata: Path
+    log: Path
+    leaked_home: Path
+    leaked_xdg: Path
+    leaked_xdg_dirs: Path
+
+
 class _Smoke(typ.NamedTuple):
     """The outcome of one smoke run and the stand-in calls it made."""
 
@@ -72,6 +85,18 @@ def _fake_cli(directory: Path) -> Path:
     cli = directory / "fake-cli"
     cli.write_text(
         "#!/usr/bin/env bash\n"
+        'if [[ -n ${ENV_LOG:-} ]]; then\n'
+        '  {\n'
+        '    echo "HOME=${HOME:-}"\n'
+        '    echo "XDG_CONFIG_HOME=${XDG_CONFIG_HOME:-}"\n'
+        '    echo "XDG_CONFIG_DIRS=${XDG_CONFIG_DIRS:-}"\n'
+        '    echo "CHUTORO_CMDS_TEXT_NAME=${CHUTORO_CMDS_TEXT_NAME:-}"\n'
+        '    echo "CHUTORO_CMDS_PARQUET_NAME=${CHUTORO_CMDS_PARQUET_NAME:-}"\n'
+        '    echo "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE=${CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE:-}"\n'
+        '    echo "CHUTORO_CMDS_RUN_MAX_BYTES=${CHUTORO_CMDS_RUN_MAX_BYTES:-}"\n'
+        '  } >>"$ENV_LOG"\n'
+        '  echo "---" >>"$ENV_LOG"\n'
+        'fi\n'
         'if [[ ${1:-} == --help ]]; then echo usage; exit 0; fi\n'
         'if [[ ${FAKE_CLI_MISMATCH:-0} == 1 ]]; then echo wrong; exit 0; fi\n'
         'cat "$EXPECTED_DIR/$(basename "${!#}")"\n',
@@ -79,6 +104,54 @@ def _fake_cli(directory: Path) -> Path:
     )
     cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
     return cli
+
+
+def _install_cargo_stand_in(bin_directory: Path, log: Path) -> None:
+    """Write a cargo stand-in that records calls, serves metadata, installs."""
+    stand_in(
+        bin_directory,
+        "cargo",
+        log,
+        'argv=("$@"); if [[ ${argv[0]:-} == +* ]]; then argv=("${argv[@]:1}"); fi\n'
+        'case "${argv[0]:-}" in\n'
+        '  run) exit "${FAKE_CARGO_RUN_EXIT:-0}" ;;\n'
+        '  metadata) cat "$FAKE_METADATA" ;;\n'
+        "  install)\n"
+        '    root=""; previous=""\n'
+        '    for argument in "${argv[@]}"; do\n'
+        '      if [[ $previous == --root ]]; then root=$argument; fi\n'
+        '      previous=$argument\n'
+        "    done\n"
+        '    mkdir -p "$root/bin" && cp "$FAKE_CLI" "$root/bin/chutoro-cli"\n'
+        '    chmod +x "$root/bin/chutoro-cli" ;;\n'
+        "esac",
+    )
+
+
+def _smoke_environment(
+    harness: _Harness,
+    cargo_run_exit: int,
+    cli_mismatch: bool,
+) -> dict[str, str]:
+    """Build the caller environment, including the leaked configuration inputs."""
+    return {
+        **os.environ,
+        "PATH": f"{harness.bin_directory}{os.pathsep}{os.environ['PATH']}",
+        "EXPECTED_DIR": str(harness.expected),
+        "FAKE_CLI": str(harness.cli),
+        "FAKE_METADATA": str(harness.metadata),
+        "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
+        "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
+        "ENV_LOG": str(harness.log),
+        "HOME": str(harness.leaked_home),
+        "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
+        "XDG_CONFIG_HOME": str(harness.leaked_xdg),
+        "XDG_CONFIG_DIRS": str(harness.leaked_xdg_dirs),
+        "CHUTORO_CMDS_TEXT_NAME": "leaked-text",
+        "CHUTORO_CMDS_PARQUET_NAME": "leaked-parquet",
+        "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE": "99",
+        "CHUTORO_CMDS_RUN_MAX_BYTES": "99G",
+    }
 
 
 def _run_smoke(
@@ -107,35 +180,20 @@ def _run_smoke(
     uv = shutil.which("uv")
     assert uv is not None, "running this workflow contract requires uv"
     stand_in(bin_directory, "uv", log, f'exec {shlex.quote(uv)} "$@"')
-    stand_in(
-        bin_directory,
-        "cargo",
-        log,
-        'argv=("$@"); if [[ ${argv[0]:-} == +* ]]; then argv=("${argv[@]:1}"); fi\n'
-        'case "${argv[0]:-}" in\n'
-        '  run) exit "${FAKE_CARGO_RUN_EXIT:-0}" ;;\n'
-        '  metadata) cat "$FAKE_METADATA" ;;\n'
-        "  install)\n"
-        '    root=""; previous=""\n'
-        '    for argument in "${argv[@]}"; do\n'
-        '      if [[ $previous == --root ]]; then root=$argument; fi\n'
-        '      previous=$argument\n'
-        "    done\n"
-        '    mkdir -p "$root/bin" && cp "$FAKE_CLI" "$root/bin/chutoro-cli"\n'
-        '    chmod +x "$root/bin/chutoro-cli" ;;\n'
-        "esac",
+    _install_cargo_stand_in(bin_directory, log)
+    harness = _Harness(
+        bin_directory=bin_directory,
+        expected=expected,
+        cli=cli,
+        metadata=metadata,
+        log=tmp_path / "cli-env.log",
+        leaked_home=tmp_path / "leaked-home",
+        leaked_xdg=tmp_path / "leaked-xdg",
+        leaked_xdg_dirs=tmp_path / "leaked-xdg-dirs",
     )
     completed = subprocess.run(
         [str(SMOKE), *arguments],
-        env={
-            **os.environ,
-            "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}",
-            "EXPECTED_DIR": str(expected),
-            "FAKE_CLI": str(cli),
-            "FAKE_METADATA": str(metadata),
-            "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
-            "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
-        },
+        env=_smoke_environment(harness, cargo_run_exit, cli_mismatch),
         capture_output=True,
         text=True,
         check=False,
@@ -211,3 +269,32 @@ def test_the_smoke_fails_when_the_cli_output_differs(tmp_path: Path) -> None:
     assert "printed the documented output" not in result.output
 
 
+
+
+def test_the_smoke_isolates_cli_configuration_from_the_runner(
+    tmp_path: Path,
+) -> None:
+    """Every released CLI call receives an isolated configuration environment."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION)
+
+    assert result.status == 0, result.output
+    log = (tmp_path / "cli-env.log").read_text(encoding="utf-8")
+    blocks = [block for block in log.split("---\n") if block.strip()]
+    assert len(blocks) == 3, f"expected help plus two cases, got {len(blocks)}"
+    inherited_home = str(tmp_path / "leaked-home")
+    inherited_xdg = str(tmp_path / "leaked-xdg")
+    inherited_xdg_dirs = str(tmp_path / "leaked-xdg-dirs")
+    for block in blocks:
+        values = dict(
+            line.split("=", 1) for line in block.splitlines() if "=" in line
+        )
+        for key in (
+            "CHUTORO_CMDS_TEXT_NAME",
+            "CHUTORO_CMDS_PARQUET_NAME",
+            "CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE",
+            "CHUTORO_CMDS_RUN_MAX_BYTES",
+        ):
+            assert values[key] == "", f"{key} must be unset for the CLI"
+        assert values["HOME"] not in ("", inherited_home)
+        assert values["XDG_CONFIG_HOME"] not in ("", inherited_xdg)
+        assert values["XDG_CONFIG_DIRS"] not in ("", inherited_xdg_dirs)

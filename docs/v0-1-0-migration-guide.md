@@ -247,6 +247,20 @@ Embedders of the `chutoro_cli` library crate should note that
 `tracing::subscriber::SetGlobalDefaultError` rather than a
 `tracing_subscriber::util::TryInitError`.
 
+## Configure the CLI from files and the environment
+
+`chutoro-cli run` now reads `[cmds.run]`, `[cmds.parquet]`, and `[cmds.text]`
+settings from a TOML configuration file and from `CHUTORO_CMDS_*` environment
+variables. The change is additive: when no file or configuration variable is
+set, existing flags, defaults, output, streams, and exit statuses are
+unchanged. Precedence is built-in defaults, configuration files, the
+environment, then explicit command-line arguments. See
+[layered configuration](users-guide.md#layered-configuration) in the users'
+guide for the file locations, variable names, and examples.
+
+The `chutoro-cli` package now declares a minimum supported Rust version of
+1.89.0, matching its `ortho_config` dependency.
+
 ## Prefer `EdgeHarvest::as_slice` for parallel consumers
 
 This change is additive. `EdgeHarvest::as_slice` returns the harvested

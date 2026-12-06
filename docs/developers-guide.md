@@ -7,12 +7,15 @@ keeps operational guidance in one place.
 ## Rust toolchain and build routing
 
 The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares no
-minimum supported Rust version: no job tests a floor, so neither the workspace
-nor a published crate states a `rust-version`. The AVX-512 kernels need Rust
-1.89 or newer. Every standard Cargo gate runs on that stable pin and reads
-`.cargo/config.toml`, which supplies the documentation-warning flags and, on
-Linux, the `mold` linker. [The build standard](#the-build-standard) describes
-those recipes and the contract tests that hold them.
+`rust-version`. `chutoro-cli` is the exception: it declares
+`rust-version = "1.89.0"`, the OrthoConfig v0.12.0 floor, as recorded in
+[the CLI configuration boundary](#cli-configuration-boundary). The other
+published crates declare no floor, and no job tests one for them. The AVX-512
+kernels need Rust 1.89 or newer. Every standard Cargo gate runs on that stable
+pin and reads `.cargo/config.toml`, which supplies the documentation-warning
+flags and, on Linux, the `mold` linker.
+[The build standard](#the-build-standard) describes those recipes and the
+contract tests that hold them.
 
 Kani and Verus sit outside that statement: each verifier runs on the toolchain
 its own release requires. Provisioning is delegated to the pinned
@@ -1186,8 +1189,11 @@ Four crates are published to crates.io: `chutoro-core`,
 `chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`. Every
 other workspace member sets `publish = false`. Each published crate inherits
 `version`, `edition`, `license`, and `repository` from `[workspace.package]`
-and declares its own `description`, `keywords`, and `categories`. None declares
-a `rust-version`, because no job tests a minimum supported Rust version.
+and declares its own `description`, `keywords`, and `categories`.
+`chutoro-core` and the two provider crates declare no `rust-version`, because
+no job tests a minimum supported Rust version for them. `chutoro-cli` declares
+`rust-version = "1.89.0"` for its OrthoConfig dependency, as
+[the CLI configuration boundary](#cli-configuration-boundary) records.
 `chutoro-core` ships the repository `README.md` as its crates.io page.
 
 The workspace carries a single version. During a prerelease series it is a
@@ -1333,6 +1339,56 @@ process-global state, including the working directory. Subprocess tests may
 configure a child explicitly with `Command::env`, `Command::env_remove` or
 `Command::current_dir`; code that needs a directory takes it as an argument
 rather than changing the process's own.
+
+## CLI configuration boundary
+
+`chutoro-cli` is the only crate that depends on `ortho_config`. The reusable
+`chutoro-core`, provider, benchmark, and test-support crates do not load
+application configuration and keep their own MSRVs. `chutoro-cli` declares
+`rust-version = "1.89.0"`, the OrthoConfig v0.12.0 floor, rather than relying
+on the workspace's stable pin.
+
+Configuration types live in `chutoro-cli/src/cli/config.rs`; the published clap
+DTOs and execution functions stay in `chutoro-cli/src/cli/commands.rs`. The
+binary parses once through clap's match tree, resolves the effective settings,
+and passes a `ResolvedRunSettings` value to the executor. The resolution is the
+only place that knows about file discovery, environment names, or precedence.
+
+The settings types derive `OrthoConfig` but are not the command-line parser.
+`RunSettings` mirrors the `run` flags so the match-aware loader can consult the
+real `ArgMatches`; `ParquetSettings` and `TextSettings` mirror their source
+flags for the ordinary subcommand loader. The clap DTOs remain the published
+surface, which is why the existing direct-construction tests and the help
+output do not change.
+
+`min_cluster_size` uses `cli_default_as_absent`: the matches-aware loader
+includes it only when clap reports `ValueSource::CommandLine`. Keep
+`RunSettings::default()` in step with the clap default, because the loader
+seeds its lowest layer from `Default`. `max_bytes` uses the `ByteSize` newtype
+so the CLI parser, TOML values, and environment strings share one
+human-readable grammar.
+
+File discovery is OrthoConfig's subcommand stack: `$HOME/.chutoro.toml`, the
+first existing XDG `chutoro/config.toml`, and `./.chutoro.toml`, merged in that
+order with later files winning. Environment values use
+`CHUTORO_CMDS_<COMMAND>_<FIELD>`; `CHUTORO_LOG_FORMAT` and `RUST_LOG` are
+outside that prefix and keep their logging meanings.
+
+The source-name variables are the exception to the structured environment layer.
+`chutoro-cli/src/cli/name_env.rs` reads `CHUTORO_CMDS_TEXT_NAME` and
+`CHUTORO_CMDS_PARQUET_NAME` verbatim and filters both keys out of the scan that
+OrthoConfig deserializes. This keeps a name such as `["words"]` or one with
+surrounding spaces from being parsed as an array or trimmed. File values still
+pass through `deserialize_name`, so a malformed file remains a configuration
+error, and an explicit `--name` still ranks above the environment.
+
+Unit tests call `resolve_run_settings_with_sources` with a `MapEnv`, a
+temporary base directory, and clap's `try_get_matches_from` tree. They must not
+mutate the process environment. Process-level tests spawn
+`CARGO_BIN_EXE_chutoro-cli` with `env_clear`, an explicit `HOME`, `XDG_*` tree,
+and `current_dir`, so a developer's configuration cannot leak into a case. The
+design is recorded in [ADR-0015](adrs/adr-0015-cli-configuration-layering.md)
+and [design section 10.5.2](chutoro-design.md#1052-layered-cli-configuration).
 
 ## Locating sibling binaries from integration tests
 

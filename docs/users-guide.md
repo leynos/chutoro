@@ -31,8 +31,10 @@ before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 ### Choose the crates
 
 Chutoro is published as four crates. Every crate in the series shares the
-version `0.1.0-beta1`. The workspace is tested on Rust 1.99.1 and declares no
-minimum supported Rust version; the AVX-512 kernels need Rust 1.89 or later.
+version `0.1.0-beta1`. The workspace is tested on Rust 1.99.1. `chutoro-cli`
+declares a minimum supported Rust version of 1.89.0 for its OrthoConfig
+dependency; the library and provider crates declare none. The AVX-512 kernels
+need Rust 1.89 or later.
 
 | Crate                     | Use it to                                              |
 | ------------------------- | ------------------------------------------------------ |
@@ -125,6 +127,93 @@ standard output. A run that fails exits with status 1, and invalid arguments
 exit with status 2; either way the cause is reported on standard error.
 Diagnostics stay quiet by default; set `RUST_LOG=info` to see a trace of each
 stage, and `CHUTORO_LOG_FORMAT=json` for machine-readable logs.
+
+### Layered configuration
+
+The CLI reads run settings from a TOML configuration file and from
+`CHUTORO_CMDS_*` environment variables. An invocation with no such file and no
+such variable behaves exactly as before: the flags, defaults, summary,
+diagnostics, streams, and exit statuses are unchanged.
+
+Configuration is split by subcommand. Shared run settings live under
+`[cmds.run]`, and the optional data-source name lives under the selected
+source's table:
+
+<!-- tested-example: guide-cli-config-file -->
+
+```toml
+[cmds.run]
+min_cluster_size = 8
+max_bytes = "2G"
+
+[cmds.text]
+name = "words"
+
+[cmds.parquet]
+name = "feature-vectors"
+```
+
+`max_bytes` accepts the same suffixes as the flag: `K`, `M`, `G`, `T`, and their
+`KB`/`KiB`, `MB`/`MiB`, `GB`/`GiB`, and `TB`/`TiB` forms, in any case. A plain
+integer is a byte count.
+
+The positional input path, `--column`, and `--metric` remain command-line
+options because they identify the data being clustered. The text metric has
+only one supported value, so configuring it would not change the run.
+
+#### Configuration file discovery
+
+On Unix-like systems and Redox, the CLI merges every TOML candidate it finds,
+in this order:
+
+1. `$HOME/.chutoro.toml`;
+2. the first existing `chutoro/config.toml` across the XDG bases:
+   `$XDG_CONFIG_HOME` (defaulting to `$HOME/.config` when unset or not
+   absolute), then each absolute `$XDG_CONFIG_DIRS` entry. `/etc/xdg` is used
+   only when no absolute `$XDG_CONFIG_DIRS` entry is available; and
+3. `./.chutoro.toml` in the directory the command runs from.
+
+On Windows, the same order applies with `$USERPROFILE` supplying the home when
+`$HOME` is unset and the native per-user configuration directory replacing the
+XDG bases. The project file remains `./.chutoro.toml`.
+
+Later files override earlier ones, so a project file can refine a user or
+system default. A missing candidate is not an error. An existing but unreadable
+or malformed file is a configuration error.
+
+#### Environment variables
+
+The equivalent environment variables are:
+
+- `CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`
+- `CHUTORO_CMDS_RUN_MAX_BYTES`
+- `CHUTORO_CMDS_TEXT_NAME`
+- `CHUTORO_CMDS_PARQUET_NAME`
+
+A source name is used exactly as written. The name variables are not parsed as
+TOML or JSON, so a value such as `["words"]`, `7`, or one with leading or
+trailing spaces is the literal data-source name. An explicit `--name` still
+overrides the environment, which in turn overrides a file.
+
+`CHUTORO_LOG_FORMAT` and `RUST_LOG` keep their existing meanings and are not
+part of the configuration layer.
+
+#### Precedence and errors
+
+Values resolve from lowest to highest as built-in defaults, configuration files
+in discovery order, environment variables, and explicit command-line arguments.
+An explicit flag still wins when it restates the built-in default:
+
+<!-- tested-example: guide-cli-config-precedence -->
+
+```sh
+# The file says 8, but this run uses 5.
+chutoro-cli run --min-cluster-size 5 text words.txt
+```
+
+A malformed file or invalid environment value exits with status 1, writes an
+actionable diagnostic to `stderr`, and writes no summary to `stdout`. A
+command-line parse failure keeps clap's exit status and streams.
 
 ### Cluster from Rust
 
