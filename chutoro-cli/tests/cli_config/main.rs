@@ -167,6 +167,17 @@ struct NameCase {
     },
     expected_name: "cli-words",
 })]
+#[case::environment_masks_invalid_file_name(NameCase {
+    scenario: TextScenario {
+        corpus: FULL_CORPUS,
+        config: ConfigSetup::File("[cmds.text]\nname = [\"file\"]\n"),
+        env: &[("CHUTORO_CMDS_TEXT_NAME", "env-words")],
+        cli_size: None,
+        cli_name: None,
+        cli_max_bytes: None,
+    },
+    expected_name: "env-words",
+})]
 #[case::structured_array(NameCase {
     scenario: TextScenario {
         corpus: FULL_CORPUS,
@@ -226,6 +237,14 @@ fn text_source_name_uses_highest_present_source(
         corpus: FULL_CORPUS,
         config: ConfigSetup::Absent,
         env: &[("CHUTORO_CMDS_RUN_MAX_BYTES", "nope")],
+        cli_size: None,
+        cli_name: None,
+        cli_max_bytes: None,
+})]
+#[case::invalid_file_name(TextScenario {
+        corpus: FULL_CORPUS,
+        config: ConfigSetup::File("[cmds.text]\nname = [\"file\"]\n"),
+        env: &[],
         cli_size: None,
         cli_name: None,
         cli_max_bytes: None,

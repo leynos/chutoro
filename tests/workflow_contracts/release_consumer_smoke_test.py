@@ -144,6 +144,7 @@ def _smoke_environment(
         "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
         "ENV_LOG": str(harness.log),
         "HOME": str(harness.leaked_home),
+        "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
         "XDG_CONFIG_HOME": str(harness.leaked_xdg),
         "XDG_CONFIG_DIRS": str(harness.leaked_xdg_dirs),
         "CHUTORO_CMDS_TEXT_NAME": "leaked-text",

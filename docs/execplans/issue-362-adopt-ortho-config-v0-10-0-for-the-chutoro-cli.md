@@ -195,6 +195,15 @@ plain values; it never learns about OrthoConfig.
   the isolated paths. A search of all 114 locally cloned sibling repositories'
   `HEAD` trees found no non-documentation invocation. The final gate run
   recorded 1,994 nextest cases and 1,643 workflow-contract tests.
+- [x] 2026-12-06: Addressed the formal review's seven findings. The raw
+  environment name is now the highest explicit layer before typed extraction,
+  so it masks an invalid file value (both namespaces have unit and process
+  regressions). The logging test strips ANSI codes and matches
+  `cli.run{command=run}`; the unselected-source test uses `name = []` and
+  checks a text run rejects it; the smoke harness preserves `RUSTUP_HOME`; the
+  users' guide qualifies Unix/Redox discovery, documents Windows, and states the
+  `/etc/xdg` fallback correctly; the imported migration guide points at
+  `#generate-every-format-at-once`.
 - [x] 2026-12-06: Added the deterministic plain-byte boundary assertion
   (`"18446744073709551616"` is rejected) and corrected the no-panic property's
   comment. Split `_run_smoke` into smaller helpers after CodeScene flagged a
@@ -486,7 +495,7 @@ Gate evidence on `24c05d89`, the repair commit:
 - `make check-fmt`: 85 files left unchanged.
 - `make lint`: interrogate 100%, rustdoc, workspace Clippy, Whitaker, yamllint,
   and actionlint all pass.
-- `make test`: nextest reports `1994 tests run: 1994 passed, 1 skipped`; all
+- `make test`: nextest reports `1999 tests run: 1999 passed, 1 skipped`; all
   workspace doctests pass.
 - `make markdownlint`: 85 files, 0 issues; spelling unchanged.
 - `make nixie`: all diagrams validated.
@@ -584,7 +593,7 @@ environment below explicit command-line arguments. The published clap parser,
 help, summary, diagnostics, streams, and exit statuses are unchanged without
 configuration. Source names are read verbatim, so values containing brackets,
 quotes, or surrounding spaces survive. The functional candidate passed 143
-focused CLI tests, the full local gate set, and 1,994 workspace nextest cases;
+focused CLI tests, the full local gate set, and 1,999 workspace nextest cases;
 the post-rebase documentation gates and hosted CodeScene also pass.
 
 The main lessons were that `anyhow`'s plain `Display` hides the configuration

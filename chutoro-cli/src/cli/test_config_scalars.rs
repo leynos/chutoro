@@ -94,3 +94,54 @@ fn explicit_flags_override_only_their_own_field(
     assert_eq!(maximum_settings.min_cluster_size, 7);
     assert_eq!(maximum_settings.max_bytes, Some(8 * 1024));
 }
+
+#[rstest]
+#[case::text(SourceCase {
+    command: "text",
+    operands: &["words.txt"],
+    env_key: "CHUTORO_CMDS_TEXT_NAME",
+})]
+#[case::parquet(SourceCase {
+    command: "parquet",
+    operands: &["vectors.parquet", "--column", "features"],
+    env_key: "CHUTORO_CMDS_PARQUET_NAME",
+})]
+fn environment_name_masks_an_invalid_file_name(
+    #[from(project_dir)] dir_result: io::Result<TempDir>,
+    #[case] case: SourceCase,
+) {
+    let dir = dir_result.expect("temporary directory must be created");
+    write_config(
+        &dir.path().join(".chutoro.toml"),
+        &format!("[cmds.{}]\nname = [\"file\"]\n", case.command),
+    );
+    let env = project_env(&dir).with_var(case.env_key, "env-name");
+
+    let mut args = vec!["chutoro", "run", case.command];
+    args.extend(case.operands);
+    let settings = resolve(&args, &dir, env).expect("environment must mask the file value");
+    assert_eq!(settings.source_name.as_deref(), Some("env-name"));
+}
+
+#[rstest]
+#[case::text(SourceCase {
+    command: "text",
+    operands: &["words.txt"],
+    env_key: "CHUTORO_CMDS_TEXT_NAME",
+})]
+fn invalid_file_name_without_an_override_is_a_configuration_error(
+    #[from(project_dir)] dir_result: io::Result<TempDir>,
+    #[case] case: SourceCase,
+) {
+    let dir = dir_result.expect("temporary directory must be created");
+    write_config(
+        &dir.path().join(".chutoro.toml"),
+        &format!("[cmds.{}]\nname = [\"file\"]\n", case.command),
+    );
+
+    let mut args = vec!["chutoro", "run", case.command];
+    args.extend(case.operands);
+    let error = resolve(&args, &dir, project_env(&dir))
+        .expect_err("an invalid file name must fail without an override");
+    assert!(matches!(error, super::CliError::Config { .. }));
+}

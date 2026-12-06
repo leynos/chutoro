@@ -18,11 +18,9 @@ use ortho_config::{
 use serde::{Deserialize, Serialize};
 
 use super::byte_size::ByteSize;
-use super::commands::{
-    Cli, CliError, Command, DEFAULT_MIN_CLUSTER_SIZE, ParquetArgs, RunCommand, RunSource, TextArgs,
-};
+use super::commands::{Cli, CliError, Command, DEFAULT_MIN_CLUSTER_SIZE, RunCommand, RunSource};
 use super::name_de::deserialize_name;
-use super::name_env::{NameMerge, NamedSource, merge_source_name};
+use super::name_env::{NameMerge, NamedSource, explicit_source_name, merge_source_name};
 
 pub(crate) use super::byte_size::parse_byte_size;
 
@@ -96,11 +94,9 @@ struct ParquetSettings {
 }
 
 impl ParquetSettings {
-    /// Build the CLI layer from the parsed Parquet arguments.
-    fn from_cli(args: &ParquetArgs) -> Self {
-        Self {
-            name: args.name.clone(),
-        }
+    /// Build the explicit layer from the CLI name or the raw environment name.
+    const fn from_explicit(name: Option<String>) -> Self {
+        Self { name }
     }
 }
 
@@ -116,11 +112,9 @@ struct TextSettings {
 }
 
 impl TextSettings {
-    /// Build the CLI layer from the parsed text arguments.
-    fn from_cli(args: &TextArgs) -> Self {
-        Self {
-            name: args.name.clone(),
-        }
+    /// Build the explicit layer from the CLI name or the raw environment name.
+    const fn from_explicit(name: Option<String>) -> Self {
+        Self { name }
     }
 }
 
@@ -258,30 +252,20 @@ where
 
     let source_name = match &command.source {
         RunSource::Parquet(args) => {
-            let source_cli = ParquetSettings::from_cli(args);
-            merge_source_name(
-                &source_cli,
-                NameMerge {
-                    files,
-                    merge,
-                    env: env.as_ref(),
-                    key: PARQUET_NAME_ENV,
-                    cli_present: args.name.is_some(),
-                },
-            )?
+            let source_cli = ParquetSettings::from_explicit(explicit_source_name(
+                args.name.as_ref(),
+                env.as_ref(),
+                PARQUET_NAME_ENV,
+            ));
+            merge_source_name(&source_cli, NameMerge { files, merge })?
         }
         RunSource::Text(args) => {
-            let source_cli = TextSettings::from_cli(args);
-            merge_source_name(
-                &source_cli,
-                NameMerge {
-                    files,
-                    merge,
-                    env: env.as_ref(),
-                    key: TEXT_NAME_ENV,
-                    cli_present: args.name.is_some(),
-                },
-            )?
+            let source_cli = TextSettings::from_explicit(explicit_source_name(
+                args.name.as_ref(),
+                env.as_ref(),
+                TEXT_NAME_ENV,
+            ));
+            merge_source_name(&source_cli, NameMerge { files, merge })?
         }
     };
 

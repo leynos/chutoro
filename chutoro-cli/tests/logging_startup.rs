@@ -17,6 +17,30 @@ const COMPLETION_EVENT: &str = "command completed";
 /// Diagnostic printed when logging initialization finds a taken global slot.
 const CONFLICT_WARNING: &str = "structured logging already configured";
 
+/// Remove ANSI control sequences so span names match without colour codes.
+fn strip_ansi(text: &str) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && characters.peek() == Some(&'[') {
+            characters.next();
+            skip_csi_parameters(&mut characters);
+        } else {
+            cleaned.push(character);
+        }
+    }
+    cleaned
+}
+
+/// Consume a CSI sequence's parameter and intermediate bytes.
+fn skip_csi_parameters(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    for next in characters.by_ref() {
+        if ('@'..='~').contains(&next) {
+            break;
+        }
+    }
+}
+
 /// Run the CLI binary Cargo built for this package with `args` and `envs`.
 ///
 /// The child starts with a cleared environment and an isolated home and XDG
@@ -107,9 +131,10 @@ fn a_completed_run_logs_its_event() {
         stderr.contains(COMPLETION_EVENT),
         "expected the completion event on stderr: {stderr}"
     );
+    let plain = strip_ansi(&stderr);
     assert!(
-        stderr.contains("cli.run"),
-        "expected the cli.run span on stderr: {stderr}"
+        plain.contains("cli.run{command=run}"),
+        "expected the cli.run span on stderr: {plain}"
     );
     assert_no_logging_conflict(&stderr);
 }

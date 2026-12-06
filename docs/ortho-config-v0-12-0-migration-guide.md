@@ -332,7 +332,7 @@ same values. Call `.as_ref()` to pass a string slice from a `Box<str>`,
   summaries. The generator now respects the first parseable requested locale,
   or the package's locale preference when no locale is requested, and can fall
   back to a same-language catalogue. The
-  [locale selection rules](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md#choose-locales)
+  [locale selection rules](https://github.com/leynos/ortho-config/blob/00d273c3bf3fa0b8009195c67be354df907c4a41/docs/users-guide.md#generate-every-format-at-once)
   explain resource requirements and fallback order.
 - Readers accepting the versioned JSON schemas can continue to read
   existing documents. Documentation IR stays at 2.0 and agent context stays at

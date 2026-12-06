@@ -163,14 +163,19 @@ only one supported value, so configuring it would not change the run.
 
 #### Configuration file discovery
 
-The CLI merges every TOML candidate it finds, in this order:
+On Unix-like systems and Redox, the CLI merges every TOML candidate it finds,
+in this order:
 
 1. `$HOME/.chutoro.toml`;
 2. the first existing `chutoro/config.toml` across the XDG bases:
    `$XDG_CONFIG_HOME` (defaulting to `$HOME/.config` when unset or not
-   absolute), then each `$XDG_CONFIG_DIRS` entry, then `/etc/xdg` as the
-   fallback; and
+   absolute), then each absolute `$XDG_CONFIG_DIRS` entry. `/etc/xdg` is used
+   only when no absolute `$XDG_CONFIG_DIRS` entry is available; and
 3. `./.chutoro.toml` in the directory the command runs from.
+
+On Windows, the same order applies with `$USERPROFILE` supplying the home when
+`$HOME` is unset and the native per-user configuration directory replacing the
+XDG bases. The project file remains `./.chutoro.toml`.
 
 Later files override earlier ones, so a project file can refine a user or
 system default. A missing candidate is not an error. An existing but unreadable

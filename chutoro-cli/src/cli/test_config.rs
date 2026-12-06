@@ -267,7 +267,10 @@ fn unselected_source_settings_do_not_affect_a_run(
     #[from(project_dir)] dir_result: io::Result<TempDir>,
 ) {
     let dir = dir_result.expect("temporary directory must be created");
-    write_config(&dir.path().join(".chutoro.toml"), "[cmds.text]\nname = 5\n");
+    write_config(
+        &dir.path().join(".chutoro.toml"),
+        "[cmds.text]\nname = []\n",
+    );
 
     let settings = resolve(
         &[
@@ -283,6 +286,14 @@ fn unselected_source_settings_do_not_affect_a_run(
     )
     .expect("an invalid text section must not fail a Parquet run");
     assert_eq!(settings.source_name, None);
+
+    let error = resolve(
+        &["chutoro", "run", "text", "words.txt"],
+        &dir,
+        project_env(&dir),
+    )
+    .expect_err("the selected text section must reject the invalid name");
+    assert!(matches!(error, CliError::Config { .. }));
 }
 
 #[rstest]
