@@ -193,6 +193,11 @@ overage is recorded here rather than treated as silent scope growth.
   extracted scripts, and made output-destination resolution follow a symlink
   before applying a later `..`. The focused CLI cases and collector contracts
   pass.
+- [x] (2026-12-06 22:14Z) Original-issue assessment on `1b4a8240` found one
+  in-scope gap: a job display `name:` would stop the REST matcher matching the
+  inventory identifier, silently dropping the lane. The workflow contracts now
+  pin every inventoried job's display name to its lane identifier (43 focused
+  contract tests pass; CodeScene scores the file 10.0).
 - [ ] Delivery: validate the final commit with the full gates and hosted CI,
   complete the formal review, and merge at equilibrium.
 
@@ -274,6 +279,11 @@ overage is recorded here rather than treated as silent scope growth.
   could overwrite the normalized rows. Evidence: the Codex code review on
   `d90466e4`. Impact: `resolve_destination` now canonicalizes each existing
   prefix in order, and a `symlink_before_parent_component` case covers it.
+- Observation: the REST join matches the reported job name to the inventory
+  identifier, so adding a job display `name:` would drop that lane from the
+  series without a missing-record alarm. Evidence: the original-issue
+  assessment on `1b4a8240`. Impact: the workflow contracts now reject a display
+  name that differs from the lane identifier for every lane.
 
 ## Decision log
 
@@ -365,6 +375,13 @@ overage is recorded here rather than treated as silent scope growth.
   the extracted scripts, including the downloaded-content interpreter scan.
   Rationale: the extraction keeps each program independently reviewable and
   preserves the safety contract that the inline form made easy to scan.
+- D19. Decision: pin each inventoried job's REST display name to its job
+  identifier in the workflow contracts, rather than teaching the join to
+  recover an unmatched artefact by itself. Rationale: GitHub reports a job's
+  `name:` when it declares one, and the matcher intentionally compares that
+  REST prefix with the inventory identifier. A renamed lane is a workflow
+  change the contract should reject; an absent or `if`-skipped REST job is
+  already a legitimate runtime case that the matcher handles separately.
 
 ## Outcomes & retrospective
 

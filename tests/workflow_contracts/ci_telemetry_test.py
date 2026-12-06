@@ -101,6 +101,27 @@ def test_the_inventory_records_the_matrix_axis_the_workflow_declares(
     )
 
 
+@pytest.mark.parametrize(("workflow_file", "job_name"), LANE_COORDINATES)
+def test_the_rest_job_name_matches_the_lane_identifier(
+    workflow_file: str, job_name: str
+) -> None:
+    """A display name would hide the lane from the REST join.
+
+    GitHub reports a job's ``name:`` when it declares one, otherwise the job
+    id. The normalizer matches that REST name prefix against the inventory's
+    job identifier, so a renamed job would drop out of the series while
+    health still counted only the instances it matched. An absent or skipped
+    REST job is a separate, already-handled case: this contract only pins the
+    name a started job reports.
+    """
+    definition = job(workflow_file, job_name)
+    display_name = definition.get("name", job_name)
+    assert display_name == job_name, (
+        f"{workflow_file}:{job_name} must not declare name: {display_name!r}; "
+        "the REST job name would no longer match the inventory identifier"
+    )
+
+
 def _assert_telemetry_obligations(
     workflow_file: str, job_name: str, definition: dict[str, typ.Any]
 ) -> None:
