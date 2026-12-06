@@ -373,7 +373,15 @@ def test_a_consumed_transfer_is_not_counted_twice(tmp_path: Path) -> None:
     (root / "incomplete-pending-contract-job").write_text("2\n", encoding="utf-8")
     root.chmod(0o500)
     try:
+        if not write_is_denied(root):
+            pytest.skip(
+                "the test process can write a 0500 directory; "
+                "CAP_DAC_OVERRIDE is in effect"
+            )
         first = run_action("report", environment)
+        assert (root / "incomplete-pending-contract-job").exists(), (
+            "the first report was meant to leave the transfer unremoved"
+        )
         first_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
         (tmp_path / "summary.md").write_text("", encoding="utf-8")
         second = run_action("report", environment)
