@@ -31,9 +31,41 @@ use crate::io::{
 
 /// The series table header, kept stable for downstream readers.
 const SERIES_HEADER: &str = "workflow\tjob\tmatrix\trun_id\tattempt\tstate\tevent\t\
-event_arm\trunner_class\tqueue_wait_seconds\tduration_seconds\tconclusion\t\
-cache_restore\tsccache_compile_requests\tsccache_cache_hits\t\
+event_arm\trunner_class\trequested_shape\tqueue_wait_seconds\tduration_seconds\t\
+conclusion\tcache_restore\tsccache_compile_requests\tsccache_cache_hits\t\
 sccache_cache_misses\tsccache_hit_rate\tdisk";
+
+/// The paid runner shapes this repository requests.
+const PAID_SHAPES: [&str; 2] = ["ubicloud-standard-2", "ubicloud-standard-4"];
+
+/// The labels GitHub attaches to its own hosted runners.
+const GITHUB_SHAPES: [&str; 5] = [
+    "ubuntu-latest",
+    "ubuntu-24.04",
+    "ubuntu-22.04",
+    "windows-latest",
+    "macos-latest",
+];
+
+/// Return the bounded runner shape the REST labels requested.
+fn requested_shape(labels: &[String]) -> &str {
+    if let Some(shape) = labels
+        .iter()
+        .find(|label| PAID_SHAPES.contains(&label.as_str()))
+    {
+        return shape;
+    }
+    if labels.iter().any(|label| label == "self-hosted") {
+        return "self-hosted";
+    }
+    if labels
+        .iter()
+        .any(|label| GITHUB_SHAPES.contains(&label.as_str()))
+    {
+        return "github-hosted";
+    }
+    "unknown"
+}
 
 /// Dispatch one parsed invocation.
 ///
@@ -186,7 +218,7 @@ fn series_text(observations: &[&Observation]) -> String {
         let counters = cache_evidence.and_then(|evidence| evidence.sccache.as_ref());
         writeln!(
             text,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
             cell(&observation.workflow),
             cell(&observation.job),
             cell(&observation.matrix_value),
@@ -196,6 +228,7 @@ fn series_text(observations: &[&Observation]) -> String {
             observation.event.as_str(),
             observation.event_arm.map_or("-", |arm| arm.as_str()),
             observation.runner_class.map_or("-", |class| class.as_str()),
+            cell(requested_shape(&observation.requested_labels)),
             option_text(observation.queue_wait_seconds),
             option_text(observation.duration_seconds),
             cell(&observation.conclusion),

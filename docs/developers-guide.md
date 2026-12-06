@@ -554,10 +554,13 @@ CI_TELEMETRY_WINDOW=30d make ci-telemetry-series
 The target fetches `origin/ci-telemetry`, extracts it under
 `target/ci-telemetry-series/`, and prints a tab-separated table with one row
 per lane instance. The columns are the workflow, job, matrix value, run and
-attempt, state, event and arm, runner class, queue wait, duration, conclusion,
-cache restore, the sccache request/hit/miss counts and hit rate, and the disk
-readings as `checkpoint:available/total`. A zero denominator publishes a null
-hit rate rather than a misleading zero.
+attempt, state, event and arm, runner class, requested runner shape, queue
+wait, duration, conclusion, cache restore, the sccache request/hit/miss counts
+and hit rate, and the disk readings as `checkpoint:available/total`. The
+requested shape is derived from the REST labels (`ubicloud-standard-2`,
+`ubicloud-standard-4`, `self-hosted`, `github-hosted`, or `unknown`), so two
+paid shapes remain distinguishable. A zero denominator publishes a null hit
+rate rather than a misleading zero.
 
 #### Administrative prerequisites
 

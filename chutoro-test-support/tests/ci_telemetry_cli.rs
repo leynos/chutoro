@@ -238,6 +238,7 @@ fn series_selects_rows_inside_the_window(
     assert_eq!(text.lines().count(), expected_rows + 1);
     if expected_rows == 1 {
         assert!(text.contains("ci.yml\tbuild-test\tnone\t7\t1"));
+        assert!(text.contains("\tpaid\tubicloud-standard-4\t"));
         assert!(text.contains("\t0.500\t"));
     }
 }
@@ -272,7 +273,7 @@ fn series_replaces_a_tab_in_a_published_field() {
     let row = text.lines().nth(1).expect("one data row");
     assert_eq!(
         row.matches('\t').count(),
-        17,
+        18,
         "the row must keep the header's column count"
     );
     assert!(
