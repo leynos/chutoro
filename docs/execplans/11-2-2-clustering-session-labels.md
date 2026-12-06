@@ -759,12 +759,13 @@ interface or scope. The decision reopens if the user reverses the authorization
   budgets, not the test bodies, the binding constraint on a local `make test`.
 - Budget outcome: 39 non-ExecPlan files and +2,643 net code lines against
   the required base `a9efe097`, over the plan's 28-file and +1,300-line limits
-  (earlier measurements were 38 files and +2,572 lines at `dde95bac` against
-  `afbc1a11`, and 37 files and +2,314 lines against `20777aab`). The interface
-  stayed within the authorized set; the growth is the file splits, required
-  Rustdoc examples and test volume recorded in the escalation record. Future
-  plans for similarly test-heavy items should budget code lines per required
-  example and per 400-line split.
+  (earlier measurements were 38 files and +2,572 lines at `841ab4a9` against
+  `afbc1a11`, 39 files and +2,642 lines at `dde95bac` against `afbc1a11`, and
+  37 files and +2,314 lines against `20777aab`). The interface stayed within
+  the authorized set; the growth is the file splits, required Rustdoc examples
+  and test volume recorded in the escalation record. Future plans for similarly
+  test-heavy items should budget code lines per required example and per
+  400-line split.
 
 ## Context and orientation
 
@@ -1077,9 +1078,11 @@ malformed input is impossible.
   (`Arc::ptr_eq`).
 - `INV-NONBLOCK` (`REQ-NONBLOCK`):
   - The writer holds the lock only to replace one pointer, and readers hold it
-    only to clone one `Arc`. The writer can therefore wait only for readers
-    already inside that clone, which is the synchronization the maintainer
-    accepted.
+    only to clone one `Arc`. The writer waits while any reader holds the read
+    guard, and lock fairness lets later readers acquire it first, so a stream
+    of new readers can delay a waiting writer. That is the synchronization the
+    maintainer accepted; it is bounded only while holders stay in their short
+    critical section.
   - No lock is held during refresh computation, during reader code, or while
     an old snapshot is freed.
   - Holding any number of snapshots never delays publication.
@@ -1178,7 +1181,7 @@ malformed input is impossible.
     `labels()`.
   - `snapshot_version()` agrees on both sides.
   Artefact: `reader_tracks_publications` in
-  `chutoro-core/src/session/tests/snapshot_reader_model.rs`. It needs a
+  `chutoro-core/src/session/tests/snapshot_reader_model/mod.rs`. It needs a
   `FailableSource::with_values(Vec<f32>, FailureMode)` constructor in
   `chutoro-core/tests/support/failable_source.rs`. Evidence: fails to compile
   before `EP-M2`, and passes afterwards at `suite_proptest_config(64)`.
@@ -1286,7 +1289,7 @@ malformed input is impossible.
   - no reader timed out.
 
   Artefact: `concurrent_readers_see_paired_monotone_snapshots` in
-  `chutoro-core/src/session/tests/snapshot_reader.rs`. Evidence: fails to
+  `chutoro-core/src/session/tests/snapshot_reader/mod.rs`. Evidence: fails to
   compile before `EP-M2`. Afterwards it passes, and
   `cargo nextest run … --stress-count 50` passes without a failure.
   Non-vacuity: the exact observed-set assertion fails if readers miss a
@@ -1332,7 +1335,8 @@ malformed input is impossible.
   the harness can detect blocking. Artefacts:
   `writer_publishes_while_a_reader_holds_a_snapshot` and
   `shared_session_lock_blocks_the_writer_while_a_reader_holds_it` in
-  `session/tests/snapshot_reader.rs`, together with
+  `session/tests/snapshot_reader/mod.rs` and
+  `session/tests/snapshot_reader/progress.rs`, together with
   `reader_loads_complete_while_a_refresh_is_paused_mid_computation`. These
   replace the two `RwLock` tests in `session/tests/concurrency.rs`, which is
   removed. Honest scope: the progress test is a regression guard that cannot
@@ -1576,9 +1580,9 @@ Red (outside-in): write every new test before any production code. Each fails
 to compile with error E0599 (no method `snapshot_reader`) or error E0412/E0433
 (unresolved `SnapshotReader`).
 
-- `session/tests/snapshot_reader.rs` holds the concurrency, progress and
+- `session/tests/snapshot_reader/mod.rs` holds the concurrency and
   contrast tests, plus the `Debug` pins.
-- `session/tests/snapshot_reader_model.rs` holds the model property.
+- `session/tests/snapshot_reader_model/mod.rs` holds the model property.
 - `failed_refresh_leaves_reader_snapshot_unchanged` goes in
   `session/tests/refresh_errors.rs`.
 - Register these modules in `session/tests/mod.rs`, and add
