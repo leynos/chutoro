@@ -45,8 +45,9 @@ source "${ROOT_DIR}/lib/ci-resource-sampler-process.sh"
 STATE_ROOT="${SAMPLER_STATE_ROOT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-resource-sampler-${UID}}"
 JOB_STATE_DIR="${STATE_ROOT}/${GITHUB_JOB:-local}"
 PEAK_FILE="${JOB_STATE_DIR}/peak-memory-kib"
-PEAK_DISK_FILE="${JOB_STATE_DIR}/peak-disk-used-kib"
-DISK_TOTAL_FILE="${JOB_STATE_DIR}/disk-total-kib"
+# The disk peak and the capacity it was measured against are one record:
+# written together, they cannot describe different samples.
+DISK_PEAK_FILE="${JOB_STATE_DIR}/peak-disk"
 FREE_FILE="${JOB_STATE_DIR}/min-free-kib"
 GAPS_FILE="${JOB_STATE_DIR}/incomplete-samples"
 COMPLETE_FILE="${JOB_STATE_DIR}/complete-samples"

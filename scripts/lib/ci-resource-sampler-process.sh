@@ -63,8 +63,7 @@ start_sampler() {
   rm -f "${PENDING_TRANSFER_FILE}" "${TRANSFER_CONSUMED_FILE}" \
     "${LOWER_BOUND_FILE}" || true
   printf '0\n' > "${PEAK_FILE}"
-  printf '0\n' > "${PEAK_DISK_FILE}"
-  printf '0\n' > "${DISK_TOTAL_FILE}"
+  printf '0 0\n' > "${DISK_PEAK_FILE}"
   printf '0\n' > "${GAPS_FILE}"
   printf '0\n' > "${COMPLETE_FILE}"
   printf '%s\n' "${FREE_DISK_SEED_KIB}" > "${FREE_FILE}"

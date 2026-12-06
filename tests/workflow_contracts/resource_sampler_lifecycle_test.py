@@ -98,8 +98,7 @@ def _seed_state(tmp_path: Path) -> Path:
     state.chmod(0o700)
     state.parent.chmod(0o700)
     (state / "peak-memory-kib").write_text("300000\n", encoding="utf-8")
-    (state / "peak-disk-used-kib").write_text("80000\n", encoding="utf-8")
-    (state / "disk-total-kib").write_text("200000\n", encoding="utf-8")
+    (state / "peak-disk").write_text("80000 200000\n", encoding="utf-8")
     (state / "min-free-kib").write_text("120000\n", encoding="utf-8")
     (state / "incomplete-samples").write_text("0\n", encoding="utf-8")
     return state

@@ -136,12 +136,16 @@ sample_once() {
     "${used_disk}" =~ ^[0-9]+$ &&
     "${free}" =~ ^[0-9]+$ ]]; then
     disk_ok=1
-    previous="$(read_number "${PEAK_DISK_FILE}" 0)"
+    # Only the first field is compared here; the capacity is read back
+    # together with it by the report, so the pair always describes one sample.
+    read -r previous _ <<<"$(cat "${DISK_PEAK_FILE}" 2>/dev/null || true)"
+    if [[ ! "${previous}" =~ ^[0-9]+$ ]]; then
+      previous=0
+    fi
     if ((used_disk > previous)); then
-      write_atomic "${PEAK_DISK_FILE}" "${used_disk}" || disk_ok=0
-      # Capacity identifies what the peak is a percentage of, so the capacity
-      # stored beside it must be the one that reading was taken against.
-      write_atomic "${DISK_TOTAL_FILE}" "${total}" || disk_ok=0
+      # Capacity identifies what the peak is a percentage of, so the pair is
+      # written as one record and can never describe different samples.
+      write_atomic "${DISK_PEAK_FILE}" "${used_disk} ${total}" || disk_ok=0
     fi
     previous="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
     if ((free < previous)); then
@@ -286,8 +290,10 @@ report_sampler() {
   collect_gaps
   complete_samples="$(read_number "${COMPLETE_FILE}" 0)"
   peak_kib="$(read_number "${PEAK_FILE}" 0)"
-  peak_disk_kib="$(read_number "${PEAK_DISK_FILE}" 0)"
-  disk_total_kib="$(read_number "${DISK_TOTAL_FILE}" 0)"
+  read -r peak_disk_kib disk_total_kib \
+    <<<"$(cat "${DISK_PEAK_FILE}" 2>/dev/null || true)"
+  [[ "${peak_disk_kib}" =~ ^[0-9]+$ ]] || peak_disk_kib=0
+  [[ "${disk_total_kib}" =~ ^[0-9]+$ ]] || disk_total_kib=0
   free_kib="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
   if ((peak_kib == 0 && free_kib == FREE_DISK_SEED_KIB)); then
     printf 'resource sampler: no samples recorded (%s complete, %s incomplete%s)\n' \
