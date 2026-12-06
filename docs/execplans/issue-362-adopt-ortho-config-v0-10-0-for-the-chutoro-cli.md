@@ -190,10 +190,15 @@ plain values; it never learns about OrthoConfig.
   (`make test-workflow-contracts`: 1,642 passed, 2 skipped; `make deny` ok).
 - [x] 2026-12-06: Corrected the consumer-smoke claim and completed the caller
   search. `scripts/release/consumer-smoke.sh` now isolates the CLI's `HOME`,
-  XDG tree, and four `CHUTORO_CMDS_*` variables, with a workflow contract that
-  proves leaked values do not reach the CLI. A search of all 114 locally cloned
-  sibling repositories' `HEAD` trees found no non-documentation invocation. The
-  final gate run recorded 1,994 nextest cases and 1,643 workflow-contract tests.
+  XDG tree, and four `CHUTORO_CMDS_*` variables. Its contract seeds distinct
+  leaked values, records every CLI call separately, and asserts each receives
+  the isolated paths. A search of all 114 locally cloned sibling repositories'
+  `HEAD` trees found no non-documentation invocation. The final gate run
+  recorded 1,994 nextest cases and 1,643 workflow-contract tests.
+- [x] 2026-12-06: Added the deterministic plain-byte boundary assertion
+  (`"18446744073709551616"` is rejected) and corrected the no-panic property's
+  comment. Split `_run_smoke` into smaller helpers after CodeScene flagged a
+  Large Method; `cs check` reports 10.00 for the contract file.
 
 ## Surprises & discoveries
 
