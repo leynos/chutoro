@@ -167,29 +167,7 @@ struct NameCase {
     },
     expected_name: "cli-words",
 })]
-fn text_source_name_uses_highest_present_source(
-    #[from(project_dir)] dir_result: io::Result<TempDir>,
-    #[case] case: NameCase,
-) {
-    let dir = dir_result.expect("temporary directory must be created");
-    let output = case
-        .scenario
-        .run(&dir)
-        .expect("the chutoro-cli binary must start");
-
-    assert_text_summary(&output, case.expected_name, 5);
-}
-
-/// One structured-looking environment name that must survive verbatim.
-struct StructuredNameCase {
-    /// Scenario inputs; the configuration file is absent.
-    scenario: TextScenario,
-    /// Expected `data source:` name, exactly as supplied.
-    expected_name: &'static str,
-}
-
-#[rstest]
-#[case::array(StructuredNameCase {
+#[case::structured_array(NameCase {
     scenario: TextScenario {
         corpus: FULL_CORPUS,
         config: ConfigSetup::Absent,
@@ -200,7 +178,7 @@ struct StructuredNameCase {
     },
     expected_name: "[\"file-words\"]",
 })]
-#[case::table(StructuredNameCase {
+#[case::structured_table(NameCase {
     scenario: TextScenario {
         corpus: FULL_CORPUS,
         config: ConfigSetup::Absent,
@@ -211,7 +189,7 @@ struct StructuredNameCase {
     },
     expected_name: "{ name = 1 }",
 })]
-#[case::cli_still_wins(StructuredNameCase {
+#[case::structured_cli_still_wins(NameCase {
     scenario: TextScenario {
         corpus: FULL_CORPUS,
         config: ConfigSetup::Absent,
@@ -222,9 +200,9 @@ struct StructuredNameCase {
     },
     expected_name: "cli-words",
 })]
-fn structured_environment_names_survive_verbatim(
+fn text_source_name_uses_highest_present_source(
     #[from(project_dir)] dir_result: io::Result<TempDir>,
-    #[case] case: StructuredNameCase,
+    #[case] case: NameCase,
 ) {
     let dir = dir_result.expect("temporary directory must be created");
     let output = case

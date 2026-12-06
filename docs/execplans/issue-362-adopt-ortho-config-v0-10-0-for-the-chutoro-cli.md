@@ -179,6 +179,10 @@ plain values; it never learns about OrthoConfig.
   (interrogate 100%, rustdoc, Clippy, Whitaker, yamllint, actionlint),
   `make test` (1,990 nextest tests passed, 1 skipped, all workspace doctests),
   `make markdownlint`, and `make nixie`.
+- [x] 2026-12-06: CodeScene flagged duplicated name-case test bodies in
+  `tests/cli_config/main.rs`. The structured-name cases merged into the existing
+  `NameCase` table, and `cs check` reports 10.00 for every changed file. The
+  full gates re-ran green with the same 1,990 nextest tests.
 
 ## Surprises & discoveries
 
