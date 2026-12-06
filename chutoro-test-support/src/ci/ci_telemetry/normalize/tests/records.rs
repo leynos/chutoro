@@ -65,6 +65,27 @@ fn a_malformed_record_attributes_to_its_lane() {
 }
 
 #[test]
+fn a_record_missing_a_required_field_is_invalid() {
+    // Dropping a whole line leaves the remaining fields well formed, so the
+    // failure is attributable to the absent field rather than malformed text.
+    let record = build_record(1, BUILD_CACHE).replace("runner_environment=self-hosted\n", "");
+    let normalized = normalize_build(&[Artefact {
+        record,
+        sccache: Some(SCCACHE.to_owned()),
+    }])
+    .expect("fixture must normalize");
+    let observation = first(&normalized).expect("one observation");
+    assert_eq!(observation.state, RecordState::RecordInvalid);
+    assert!(
+        observation
+            .problems
+            .iter()
+            .any(|problem| problem.contains("failed validation")),
+        "a partial record must report its validation failure"
+    );
+}
+
+#[test]
 fn an_attempt_mismatch_is_invalid() {
     let normalized = normalize_build(&[Artefact {
         record: build_record(2, BUILD_CACHE),

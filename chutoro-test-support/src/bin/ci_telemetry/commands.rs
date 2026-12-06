@@ -1,71 +1,38 @@
-//! The four subcommands: normalize, health, missing, and series.
+//! Dispatch the collector's subcommands.
 //!
-//! Each command reads bounded inputs through [`crate::io`], calls the pure
-//! telemetry module, and writes stable output. Exit codes are the command's
-//! only verdict: zero for a successful query, one for a health failure the
-//! caller asked to enforce. `missing` also exits one when it lists a lane;
-//! that code is shared with data errors, so a caller that must distinguish a
-//! list from a read failure uses `health --fail-on-missing` instead.
+//! Each command validates its own option set, reads bounded inputs through
+//! [`crate::io`], calls the pure telemetry module, and writes stable output.
+//! Path identity lives in [`crate::path`], rendering in
+//! [`crate::presentation`], and the "now" seam in [`crate::clock`]; this file
+//! only orchestrates them.
+//!
+//! Exit codes are the command's only verdict: zero for a successful query,
+//! one for a health failure the caller asked to enforce. `missing` also exits
+//! one when it lists a lane; that code is shared with data errors, so a caller
+//! that must distinguish a list from a read failure uses
+//! `health --fail-on-missing` instead.
 
-use std::fmt::Write as _;
 use std::io::Write as _;
-use std::path::{Component, Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
 use chutoro_test_support::ci::ci_telemetry::health::Health;
 use chutoro_test_support::ci::ci_telemetry::inventory::Inventory;
 use chutoro_test_support::ci::ci_telemetry::normalize::normalize;
 use chutoro_test_support::ci::ci_telemetry::observation::Observation;
 use chutoro_test_support::ci::ci_telemetry::rest::{Run, parse_jobs_pages};
-use chutoro_test_support::ci::ci_telemetry::schema::RecordState;
 use chutoro_test_support::ci::ci_telemetry::series::{SeriesFilter, parse_window, select};
 use chutoro_test_support::ci::ci_telemetry::time::parse_rfc3339_utc;
 use mockable::Env;
 
 use crate::args::{Args, Command, OptionName};
+use crate::clock::Clock;
 use crate::error::CliError;
 use crate::io::{
     MAX_INVENTORY_BYTES, MAX_JOBS_BYTES, MAX_RUN_BYTES, append_github_output, read_artefacts,
     read_observations, read_series, read_text, write_text,
 };
-
-/// The series table header, kept stable for downstream readers.
-const SERIES_HEADER: &str = "workflow\tjob\tmatrix\trun_id\tattempt\tstate\tevent\t\
-event_arm\trunner_class\trequested_shape\tqueue_wait_seconds\tduration_seconds\t\
-conclusion\tcache_restore\tsccache_compile_requests\tsccache_cache_hits\t\
-sccache_cache_misses\tsccache_hit_rate\tdisk";
-
-/// The paid runner shapes this repository requests.
-const PAID_SHAPES: [&str; 2] = ["ubicloud-standard-2", "ubicloud-standard-4"];
-
-/// The labels GitHub attaches to its own hosted runners.
-const GITHUB_SHAPES: [&str; 5] = [
-    "ubuntu-latest",
-    "ubuntu-24.04",
-    "ubuntu-22.04",
-    "windows-latest",
-    "macos-latest",
-];
-
-/// Return the bounded runner shape the REST labels requested.
-fn requested_shape(labels: &[String]) -> &str {
-    if let Some(shape) = labels
-        .iter()
-        .find(|label| PAID_SHAPES.contains(&label.as_str()))
-    {
-        return shape;
-    }
-    if labels.iter().any(|label| label == "self-hosted") {
-        return "self-hosted";
-    }
-    if labels
-        .iter()
-        .any(|label| GITHUB_SHAPES.contains(&label.as_str()))
-    {
-        return "github-hosted";
-    }
-    "unknown"
-}
+use crate::path::same_destination;
+use crate::presentation::{health_markdown, missing_text, series_text};
 
 /// Dispatch one parsed invocation.
 ///
@@ -73,12 +40,16 @@ fn requested_shape(labels: &[String]) -> &str {
 ///
 /// Returns [`CliError`] when an input is unreadable or invalid, an output
 /// cannot be written, or the join itself fails.
-pub fn run(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
+pub fn run(args: &Args, env: &dyn Env, clock: &dyn Clock) -> Result<u8, CliError> {
     match args.command {
         Command::Normalize => normalize_command(args, env),
         Command::Health => health_command(args),
+        Command::HealthWrite => health_write_command(args),
         Command::Missing => missing_command(args),
-        Command::Series => series_command(args),
+        Command::Series => {
+            write_stdout(&series_command(args, clock)?)?;
+            Ok(0)
+        }
     }
 }
 
@@ -131,25 +102,37 @@ fn normalize_command(args: &Args, env: &dyn Env) -> Result<u8, CliError> {
             ("health_ok", health.ok.to_string()),
         ],
     )?;
-    write_stdout(&health.markdown())?;
+    write_stdout(&health_markdown(&health))?;
     Ok(0)
 }
 
-/// Summarize health from published observations.
+/// Summarize health from published observations without writing a file.
 fn health_command(args: &Args) -> Result<u8, CliError> {
+    args.only(&[OptionName::Records, OptionName::FailOnMissing])?;
+    let observations = read_observations(Path::new(args.require(OptionName::Records)?))?;
+    // `from_observations` takes the identity from the first observation and
+    // only reads its run argument when the slice is empty.
+    let health = Health::from_observations(None, &observations);
+    write_stdout(&health_markdown(&health))?;
+    if args.flag(OptionName::FailOnMissing) && !health.ok {
+        return Ok(1);
+    }
+    Ok(0)
+}
+
+/// Write a health summary for published observations.
+fn health_write_command(args: &Args) -> Result<u8, CliError> {
     args.only(&[
         OptionName::Records,
         OptionName::Output,
         OptionName::FailOnMissing,
     ])?;
-    let observations = read_observations(Path::new(args.require(OptionName::Records)?))?;
-    // `from_observations` takes the identity from the first observation and
-    // only reads its run argument when the slice is empty.
+    let records = args.require(OptionName::Records)?;
+    let output = args.require(OptionName::Output)?;
+    let observations = read_observations(Path::new(records))?;
     let health = Health::from_observations(None, &observations);
-    if let Some(output) = args.option(OptionName::Output) {
-        write_text(Path::new(output), &serde_json::to_string_pretty(&health)?)?;
-    }
-    write_stdout(&health.markdown())?;
+    write_text(Path::new(output), &serde_json::to_string_pretty(&health)?)?;
+    write_stdout(&health_markdown(&health))?;
     if args.flag(OptionName::FailOnMissing) && !health.ok {
         return Ok(1);
     }
@@ -160,30 +143,17 @@ fn health_command(args: &Args) -> Result<u8, CliError> {
 fn missing_command(args: &Args) -> Result<u8, CliError> {
     args.only(&[OptionName::Records])?;
     let observations = read_observations(Path::new(args.require(OptionName::Records)?))?;
-    let mut text = String::new();
-    for observation in &observations {
-        if matches!(
-            observation.state,
-            RecordState::CompletedWithoutRecord | RecordState::RecordInvalid
-        ) {
-            writeln!(
-                text,
-                "{}\t{}\t{}\t{}",
-                cell(&observation.workflow),
-                cell(&observation.job),
-                cell(&observation.matrix_value),
-                observation.state.as_str()
-            )
-            .unwrap_or(());
-        }
-    }
+    let text = missing_text(&observations);
     let missing = !text.is_empty();
     write_stdout(&text)?;
     Ok(u8::from(missing))
 }
 
-/// Print the placement series for one window.
-fn series_command(args: &Args) -> Result<u8, CliError> {
+/// Render the placement series for one window.
+///
+/// `--now` fixes the window for a reproducible query; without it the injected
+/// [`Clock`] supplies the current instant.
+fn series_command(args: &Args, clock: &dyn Clock) -> Result<String, CliError> {
     args.only(&[
         OptionName::Dir,
         OptionName::Window,
@@ -199,132 +169,12 @@ fn series_command(args: &Args) -> Result<u8, CliError> {
             Some(value) => {
                 parse_rfc3339_utc(value).ok_or(CliError::Input("the --now timestamp is invalid"))?
             }
-            None => now_epoch()?,
+            None => clock.now_epoch()?,
         },
         window_seconds: parse_window(args.option(OptionName::Window).unwrap_or("7d"))?,
     };
     let selected = select(&observations, &filter)?;
-    write_stdout(&series_text(&selected))?;
-    Ok(0)
-}
-
-/// Render the selected observations as TSV.
-fn series_text(observations: &[&Observation]) -> String {
-    let mut text = String::new();
-    text.push_str(SERIES_HEADER);
-    text.push('\n');
-    for observation in observations {
-        let cache_evidence = observation.cache.as_ref();
-        let counters = cache_evidence.and_then(|evidence| evidence.sccache.as_ref());
-        writeln!(
-            text,
-            "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            cell(&observation.workflow),
-            cell(&observation.job),
-            cell(&observation.matrix_value),
-            observation.run_id,
-            observation.run_attempt,
-            observation.state.as_str(),
-            observation.event.as_str(),
-            observation.event_arm.map_or("-", |arm| arm.as_str()),
-            observation.runner_class.map_or("-", |class| class.as_str()),
-            cell(requested_shape(&observation.requested_labels)),
-            option_text(observation.queue_wait_seconds),
-            option_text(observation.duration_seconds),
-            cell(&observation.conclusion),
-            cache_evidence.map_or("-", |evidence| evidence.restore.as_str()),
-            option_text(counters.map(|entry| entry.compile_requests)),
-            option_text(counters.map(|entry| entry.cache_hits)),
-            option_text(counters.map(|entry| entry.cache_misses)),
-            counters
-                .and_then(|entry| entry.hit_rate)
-                .map_or_else(|| "-".to_owned(), |rate| format!("{rate:.3}")),
-            disk_text(observation),
-        )
-        .unwrap_or(());
-    }
-    text
-}
-
-/// Return whether two output paths name the same filesystem destination.
-///
-/// Existing files are compared after resolving symlinks. Paths that do not
-/// exist yet are resolved component by component, so `results.jsonl` and
-/// `nested/../results.jsonl` compare equal while `link/../results.jsonl`
-/// follows the directory `link` really names.
-fn same_destination(left: &str, right: &str) -> Result<bool, CliError> {
-    let left_path = Path::new(left);
-    let right_path = Path::new(right);
-    if let (Ok(left_canon), Ok(right_canon)) = (
-        std::fs::canonicalize(left_path),
-        std::fs::canonicalize(right_path),
-    ) {
-        return Ok(left_canon == right_canon);
-    }
-    Ok(resolve_destination(left_path)? == resolve_destination(right_path)?)
-}
-
-/// Resolve one path as far as the filesystem allows.
-///
-/// Components are walked in order. Each normal component is canonicalized as
-/// soon as its prefix exists, which follows a symlink before any later `..`
-/// is applied; a `..` therefore removes the directory the link really names
-/// rather than the lexical parent of the link. Components below the deepest
-/// existing ancestor stay unresolved, so a file that does not exist yet is
-/// still compared by its real destination.
-fn resolve_destination(path: &Path) -> Result<PathBuf, CliError> {
-    let absolute =
-        std::path::absolute(path).map_err(|_| CliError::Input("an output path is invalid"))?;
-    let mut resolved = PathBuf::new();
-    for component in absolute.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                resolved.pop();
-            }
-            Component::RootDir | Component::Prefix(_) => {
-                resolved.push(component.as_os_str());
-            }
-            Component::Normal(name) => {
-                resolved.push(name);
-                if let Ok(canonical) = std::fs::canonicalize(&resolved) {
-                    resolved = canonical;
-                }
-            }
-        }
-    }
-    Ok(resolved)
-}
-
-/// Render one TSV cell, replacing delimiters so a hostile published value
-/// cannot forge another column or row.
-fn cell(value: &str) -> String {
-    value.replace(['\t', '\n', '\r'], " ")
-}
-
-/// Render an optional whole number.
-fn option_text(value: Option<u64>) -> String {
-    value.map_or_else(|| "-".to_owned(), |number| number.to_string())
-}
-
-/// Render the disk checkpoints as one field.
-fn disk_text(observation: &Observation) -> String {
-    if observation.disk.is_empty() {
-        return "-".to_owned();
-    }
-    observation
-        .disk
-        .iter()
-        .map(|(label, reading)| {
-            format!(
-                "{}:{}/{}",
-                cell(label),
-                reading.available_bytes,
-                reading.total_bytes
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(";")
+    Ok(series_text(&selected))
 }
 
 /// Render observations as JSON Lines with a trailing newline.
@@ -348,11 +198,101 @@ fn write_stdout(text: &str) -> Result<(), CliError> {
         })
 }
 
-/// Return the current time as seconds since the epoch.
-fn now_epoch() -> Result<i64, CliError> {
-    let elapsed = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| CliError::Input("the system clock is before the epoch"))?;
-    i64::try_from(elapsed.as_secs())
-        .map_err(|_| CliError::Input("the system clock is out of range"))
+#[cfg(test)]
+mod tests {
+    //! Tests for the clock seam in the series query.
+
+    use std::ffi::OsString;
+
+    use chutoro_test_support::ci::ci_telemetry::observation::{LaneIdentity, Observation};
+    use chutoro_test_support::ci::ci_telemetry::rest::Run;
+    use chutoro_test_support::ci::ci_telemetry::schema::{Event, RecordState};
+
+    use super::*;
+
+    /// A clock that always reports one fixed instant.
+    struct FixedClock(i64);
+
+    impl Clock for FixedClock {
+        fn now_epoch(&self) -> Result<i64, CliError> {
+            Ok(self.0)
+        }
+    }
+
+    fn args(items: &[&str]) -> Args {
+        Args::parse(items.iter().map(OsString::from)).expect("arguments must parse")
+    }
+
+    /// Write one published observation whose run was created at noon.
+    fn published_observation(directory: &Path) {
+        let run = Run {
+            id: 7,
+            name: "CI".to_owned(),
+            event: "pull_request".to_owned(),
+            run_attempt: 1,
+            created_at: "2026-12-03T12:00:00Z".to_owned(),
+            status: "completed".to_owned(),
+            conclusion: Some("success".to_owned()),
+        };
+        let mut observation = Observation::empty(
+            LaneIdentity {
+                workflow: "ci.yml",
+                workflow_name: "CI",
+                job: "build-test",
+                matrix_axis: "none",
+                matrix_value: "none",
+            },
+            &run,
+            Event::PullRequest,
+        );
+        observation.state = RecordState::CompletedWithRecord;
+        let line = serde_json::to_string(&observation).expect("observation must serialize");
+        let runs = directory.join("runs/7");
+        std::fs::create_dir_all(&runs).expect("series directory");
+        std::fs::write(runs.join("1.jsonl"), format!("{line}\n")).expect("series record");
+    }
+
+    fn clock_epoch(instant: &str) -> i64 {
+        parse_rfc3339_utc(instant).expect("test instant must parse")
+    }
+
+    #[test]
+    fn series_uses_the_injected_clock_when_now_is_absent() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        published_observation(directory.path());
+        let dir = directory.path().to_string_lossy().into_owned();
+        let inside = args(&["series", "--dir", &dir, "--window", "1h"]);
+        let text = series_command(&inside, &FixedClock(clock_epoch("2026-12-03T12:30:00Z")))
+            .expect("series must run");
+        assert_eq!(text.lines().count(), 2, "the row is inside the window");
+
+        let outside = args(&["series", "--dir", &dir, "--window", "1h"]);
+        let outside_text =
+            series_command(&outside, &FixedClock(clock_epoch("2026-12-03T14:00:00Z")))
+                .expect("series must run");
+        assert_eq!(
+            outside_text.lines().count(),
+            1,
+            "the row is outside the window"
+        );
+    }
+
+    #[test]
+    fn an_explicit_now_overrides_the_injected_clock() {
+        let directory = tempfile::tempdir().expect("temporary directory");
+        published_observation(directory.path());
+        let dir = directory.path().to_string_lossy().into_owned();
+        let query = args(&[
+            "series",
+            "--dir",
+            &dir,
+            "--window",
+            "1h",
+            "--now",
+            "2026-12-03T12:30:00Z",
+        ]);
+        let text = series_command(&query, &FixedClock(clock_epoch("2026-12-03T14:00:00Z")))
+            .expect("series must run");
+        assert_eq!(text.lines().count(), 2, "--now must win over the clock");
+    }
 }

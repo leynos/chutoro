@@ -5,13 +5,17 @@
 //! content, and prints stable JSON Lines or TSV for the collector workflow
 //! and the `make ci-telemetry-series` target.
 //!
-//! Subcommands are `normalize`, `health`, `missing`, and `series`; run with
-//! `--help` for the usage line. Usage errors exit 2 and data errors exit 1.
+//! Subcommands are `normalize`, `health`, `health-write`, `missing`, and
+//! `series`; run with `--help` for the usage line. Usage errors exit 2 and
+//! data errors exit 1.
 
 mod args;
+mod clock;
 mod commands;
 mod error;
 mod io;
+mod path;
+mod presentation;
 
 use std::ffi::OsString;
 use std::io::Write as _;
@@ -43,7 +47,7 @@ fn run() -> Result<u8, error::CliError> {
         return Ok(0);
     }
     let parsed = args::Args::parse(arguments.into_iter())?;
-    commands::run(&parsed, &DefaultEnv)
+    commands::run(&parsed, &DefaultEnv, &clock::SystemClock)
 }
 
 /// Initialize non-failing stderr tracing for the process.

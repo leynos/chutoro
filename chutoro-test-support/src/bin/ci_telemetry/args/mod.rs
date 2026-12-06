@@ -1,6 +1,6 @@
 //! Parse the small, fixed command line the collector invokes.
 //!
-//! The binary has four subcommands and a closed set of `--name value` options.
+//! The binary has five subcommands and a closed set of `--name value` options.
 //! A handwritten parser keeps the dependency surface unchanged and rejects an
 //! unknown name before it reaches a filesystem call.
 
@@ -10,7 +10,8 @@ use std::ffi::{OsStr, OsString};
 use crate::error::CliError;
 
 /// The usage line every usage error points at.
-pub const USAGE: &str = "ci_telemetry {normalize|health|missing|series} [--option value]...";
+pub const USAGE: &str =
+    "ci_telemetry {normalize|health|health-write|missing|series} [--option value]...";
 
 /// The largest accepted option value.
 const MAX_OPTION_VALUE: usize = 512;
@@ -25,6 +26,8 @@ pub enum Command {
     Normalize,
     /// Summarize health from published observations.
     Health,
+    /// Write a health summary for published observations.
+    HealthWrite,
     /// List started lanes without a valid record.
     Missing,
     /// Print the placement series.
@@ -37,6 +40,7 @@ impl Command {
         match value {
             "normalize" => Some(Self::Normalize),
             "health" => Some(Self::Health),
+            "health-write" => Some(Self::HealthWrite),
             "missing" => Some(Self::Missing),
             "series" => Some(Self::Series),
             _ => None,
@@ -271,129 +275,4 @@ fn insert(
 }
 
 #[cfg(test)]
-mod tests {
-    //! Tests for command-line parsing.
-
-    use super::*;
-
-    /// Parse from string slices.
-    fn parse(arguments: &[&str]) -> Result<Args, CliError> {
-        Args::parse(arguments.iter().map(OsString::from))
-    }
-
-    #[test]
-    fn a_normalize_invocation_parses() {
-        let args = parse(&["normalize", "--lanes", "lanes.toml"]).expect("must parse");
-        assert_eq!(args.command, Command::Normalize);
-        assert_eq!(args.option(OptionName::Lanes), Some("lanes.toml"));
-    }
-
-    #[test]
-    fn the_flag_needs_no_value() {
-        let args = parse(&["health", "--records", "records.jsonl", "--fail-on-missing"])
-            .expect("must parse");
-        assert!(args.flag(OptionName::FailOnMissing));
-    }
-
-    #[test]
-    fn a_missing_option_names_its_reason() {
-        let args = parse(&["normalize"]).expect("must parse");
-        let error = args
-            .require(OptionName::Lanes)
-            .expect_err("a missing option must fail");
-        assert!(error.to_string().contains("required option"));
-    }
-
-    #[test]
-    fn an_unknown_command_is_a_usage_error() {
-        assert!(matches!(parse(&["publish"]), Err(CliError::Usage(_))));
-    }
-
-    #[test]
-    fn an_unknown_option_is_a_usage_error() {
-        assert!(matches!(
-            parse(&["missing", "--records", "a", "--unknown", "b"]),
-            Err(CliError::Usage(_))
-        ));
-    }
-
-    #[test]
-    fn a_duplicate_option_is_a_usage_error() {
-        assert!(matches!(
-            parse(&["missing", "--records", "a", "--records", "b"]),
-            Err(CliError::Usage(_))
-        ));
-    }
-
-    #[test]
-    fn an_option_without_a_value_is_a_usage_error() {
-        assert!(matches!(
-            parse(&["series", "--dir"]),
-            Err(CliError::Usage(_))
-        ));
-    }
-
-    #[test]
-    fn help_is_only_a_request_in_an_option_position() {
-        let arguments = |items: &[&str]| items.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(is_help_request(&arguments(&["--help"])));
-        assert!(is_help_request(&arguments(&["normalize", "--help"])));
-        assert!(!is_help_request(&arguments(&[
-            "health",
-            "--records",
-            "records.jsonl",
-            "--output",
-            "-h",
-            "--fail-on-missing",
-        ])));
-        assert!(!is_help_request(&arguments(&["health", "--records", "-h"])));
-    }
-
-    #[test]
-    fn a_help_like_value_belongs_to_its_option() {
-        let args = parse(&[
-            "health",
-            "--records",
-            "records.jsonl",
-            "--output",
-            "-h",
-            "--fail-on-missing",
-        ])
-        .expect("must parse");
-        assert_eq!(args.option(OptionName::Output), Some("-h"));
-        assert!(args.flag(OptionName::FailOnMissing));
-    }
-
-    #[test]
-    fn an_option_value_that_looks_like_an_option_is_a_usage_error() {
-        assert!(matches!(
-            parse(&[
-                "health",
-                "--records",
-                "records.jsonl",
-                "--output",
-                "--fail-on-missing"
-            ]),
-            Err(CliError::Usage(_))
-        ));
-    }
-
-    #[test]
-    fn an_over_long_value_is_a_usage_error() {
-        let value = "x".repeat(MAX_OPTION_VALUE + 1);
-        assert!(matches!(
-            parse(&["series", "--dir", &value]),
-            Err(CliError::Usage(_))
-        ));
-    }
-
-    #[test]
-    fn an_unexpected_option_is_rejected_by_the_command() {
-        let args = parse(&["missing", "--records", "a", "--window", "7d"]).expect("must parse");
-        assert!(args.only(&[OptionName::Records]).is_err());
-        assert!(
-            args.only(&[OptionName::Records, OptionName::Window])
-                .is_ok()
-        );
-    }
-}
+mod tests;

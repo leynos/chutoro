@@ -13,22 +13,8 @@ use super::super::sccache::SccacheStats;
 use super::super::schema::{
     CacheKind, CacheReset, Event, RecordState, RunnerEnvironment, SccacheStatus,
 };
+use super::super::shape::{GITHUB_SHAPES, PAID_SHAPES, SELF_HOSTED_LABEL};
 use super::{Candidate, Instance, invalidate};
-
-/// The labels GitHub attaches to a job that ran in its own hosted pool.
-const GITHUB_HOSTED_LABELS: [&str; 5] = [
-    "ubuntu-latest",
-    "ubuntu-24.04",
-    "ubuntu-22.04",
-    "windows-latest",
-    "macos-latest",
-];
-
-/// The paid pool labels this repository's runs request.
-///
-/// A Ubicloud runner may report only its shape label, so these count as
-/// self-hosted evidence even when `self-hosted` is absent.
-const UBICLOUD_LABELS: [&str; 2] = ["ubicloud-standard-2", "ubicloud-standard-4"];
 
 /// The lane and record a check applies to.
 #[derive(Clone, Copy)]
@@ -172,13 +158,13 @@ fn sccache_stats(
 fn pool_evidence(labels: &[String]) -> Option<RunnerEnvironment> {
     if labels
         .iter()
-        .any(|label| label == "self-hosted" || UBICLOUD_LABELS.contains(&label.as_str()))
+        .any(|label| label == SELF_HOSTED_LABEL || PAID_SHAPES.contains(&label.as_str()))
     {
         return Some(RunnerEnvironment::SelfHosted);
     }
     if labels
         .iter()
-        .any(|label| GITHUB_HOSTED_LABELS.contains(&label.as_str()))
+        .any(|label| GITHUB_SHAPES.contains(&label.as_str()))
     {
         return Some(RunnerEnvironment::GitHubHosted);
     }

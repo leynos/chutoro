@@ -99,6 +99,15 @@ def test_the_inventory_records_the_matrix_axis_the_workflow_declares(
         f"{workflow_file}:{job_name} records matrix axis {axis!r}, but the "
         f"job's matrix is {matrix!r}"
     )
+    # A second axis makes GitHub report a comma-joined value, which the
+    # normalizer cannot represent as one matrix value.
+    modifiers = {"include", "exclude"}
+    axes = set(matrix) - modifiers
+    assert axes == {axis}, (
+        f"{workflow_file}:{job_name} records matrix axis {axis!r}, but the "
+        f"job declares axes {sorted(axes)!r}; the REST join rejects a "
+        "combined value"
+    )
 
 
 @pytest.mark.parametrize(("workflow_file", "job_name"), LANE_COORDINATES)
@@ -110,15 +119,36 @@ def test_the_rest_job_name_matches_the_lane_identifier(
     GitHub reports a job's ``name:`` when it declares one, otherwise the job
     id. The normalizer matches that REST name prefix against the inventory's
     job identifier, so a renamed job would drop out of the series while
-    health still counted only the instances it matched. An absent or skipped
-    REST job is a separate, already-handled case: this contract only pins the
-    name a started job reports.
+    health still counted only the instances it matched. A matrix job's custom
+    name must interpolate its axis: a static name is reported without the
+    parenthesised value, which the matcher needs. An absent or skipped REST
+    job is a separate, already-handled case.
     """
+    lane_definition = lane(workflow_file, job_name)
     definition = job(workflow_file, job_name)
-    display_name = definition.get("name", job_name)
-    assert display_name == job_name, (
-        f"{workflow_file}:{job_name} must not declare name: {display_name!r}; "
-        "the REST job name would no longer match the inventory identifier"
+    display_name = definition.get("name")
+    if display_name is None:
+        return
+    assert isinstance(display_name, str), (
+        f"{workflow_file}:{job_name} name must be text, got {display_name!r}"
+    )
+    axis = lane_definition.get("matrix_axis")
+    if axis is None:
+        assert display_name == job_name, (
+            f"{workflow_file}:{job_name} must not declare name: "
+            f"{display_name!r}; the REST job name would no longer match the "
+            "inventory identifier"
+        )
+        return
+    assert f"${{{{ matrix.{axis} }}}}" in display_name, (
+        f"{workflow_file}:{job_name} custom matrix name {display_name!r} must "
+        f"interpolate ${{{{ matrix.{axis} }}}}; a static name is reported "
+        "without the matrix value"
+    )
+    prefix = display_name.split(" (", 1)[0]
+    assert prefix == job_name, (
+        f"{workflow_file}:{job_name} custom matrix name {display_name!r} must "
+        "begin with the lane identifier"
     )
 
 

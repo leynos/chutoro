@@ -6,7 +6,6 @@
 //! stops working becomes visible instead of reading as a quiet run.
 
 use std::collections::BTreeMap;
-use std::fmt::Write as _;
 
 use serde::{Deserialize, Serialize};
 
@@ -122,48 +121,6 @@ impl Health {
             lanes,
         }
     }
-
-    /// Render a Markdown summary for a workflow job summary.
-    #[must_use]
-    pub fn markdown(&self) -> String {
-        let mut out = String::new();
-        out.push_str("### CI telemetry health\n\n");
-        write!(
-            out,
-            "Run {}/{} attempt {}: {} of {} lane instances recorded, {} missing, {} invalid, {} skipped.\n\n",
-            markdown_cell(&self.workflow_name),
-            self.run_id,
-            self.run_attempt,
-            self.recorded,
-            self.expected,
-            self.missing,
-            self.invalid,
-            self.skipped
-        )
-        .unwrap_or(());
-        out.push_str(
-            "| Lane | Matrix | State | Conclusion | Queue s | Duration s | Cache | sccache hit rate | Disk free |\n",
-        );
-        out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n");
-        for lane in &self.lanes {
-            writeln!(
-                out,
-                "| `{}` | `{}` | `{}` | `{}` | {} | {} | {} | {} | {} |",
-                markdown_cell(&lane.job),
-                markdown_cell(&lane.matrix_value),
-                lane.state.as_str(),
-                markdown_cell(&lane.conclusion),
-                option_text(lane.queue_wait_seconds),
-                option_text(lane.duration_seconds),
-                lane.cache_restore.map_or("-", CacheRestore::as_str),
-                lane.sccache_hit_rate
-                    .map_or_else(|| "-".to_owned(), |rate| format!("{rate:.3}")),
-                disk_text(&lane.disk_available_bytes)
-            )
-            .unwrap_or(());
-        }
-        out
-    }
 }
 
 impl From<&Observation> for HealthLane {
@@ -203,45 +160,12 @@ fn count_state(lanes: &[HealthLane], state: RecordState) -> usize {
     lanes.iter().filter(|lane| lane.state == state).count()
 }
 
-/// Render an optional number for a table cell.
-fn option_text(value: Option<u64>) -> String {
-    value.map_or_else(|| "-".to_owned(), |number| number.to_string())
-}
-
-/// Escape one Markdown table cell, so a published value cannot add a column
-/// or a row.
-fn markdown_cell(value: &str) -> String {
-    let mut escaped = String::with_capacity(value.len());
-    for ch in value.chars() {
-        match ch {
-            '\\' => escaped.push_str("\\\\"),
-            '|' => escaped.push_str("\\|"),
-            '`' => escaped.push('\''),
-            '\n' | '\r' | '\t' => escaped.push(' '),
-            other => escaped.push(other),
-        }
-    }
-    escaped
-}
-
-/// Render the disk checkpoints as one table cell.
-fn disk_text(disk: &BTreeMap<String, u64>) -> String {
-    if disk.is_empty() {
-        return "-".to_owned();
-    }
-    disk.iter()
-        .map(|(label, available)| format!("{}:{available}", markdown_cell(label)))
-        .collect::<Vec<_>>()
-        .join("; ")
-}
-
 #[cfg(test)]
 mod tests {
     //! Tests for the health summary.
 
     use super::*;
     use crate::ci::ci_telemetry::observation::LaneIdentity;
-    use crate::ci::ci_telemetry::record::DiskReading;
     use crate::ci::ci_telemetry::rest::Run;
 
     fn run() -> Run {
@@ -326,34 +250,5 @@ mod tests {
         let health = Health::from_observations(Some(("ci.yml", "CI", 9, 1)), &[]);
         assert!(!health.ok);
         assert_eq!(health.expected, 0);
-    }
-
-    #[test]
-    fn the_markdown_escapes_table_delimiters() {
-        let mut hostile = observation(RecordState::CompletedWithRecord);
-        hostile.matrix_value = "linux|extra".to_owned();
-        hostile.conclusion = "success\n| forged".to_owned();
-        hostile.disk.insert(
-            "lab|el".to_owned(),
-            DiskReading {
-                total_bytes: 10,
-                available_bytes: 7,
-            },
-        );
-        let markdown = Health::from_observations(None, &[hostile]).markdown();
-        assert!(markdown.contains("linux\\|extra"));
-        assert!(markdown.contains("success \\| forged"));
-        assert!(markdown.contains("lab\\|el:7"));
-    }
-
-    #[test]
-    fn the_markdown_names_every_lane() {
-        let health = Health::from_observations(
-            Some(("ci.yml", "CI", 9, 1)),
-            &[observation(RecordState::RecordInvalid)],
-        );
-        let markdown = health.markdown();
-        assert!(markdown.contains("`build-test`"));
-        assert!(markdown.contains("record-invalid"));
     }
 }

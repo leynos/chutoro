@@ -52,7 +52,7 @@ publish_records() {
       merge_records "$existing" "$new_file" "$merged" || return 1
       mv "$merged" "$existing" || return 1
       mkdir -p "$work_root/health" || return 1
-      "$BIN" health --records "$existing" --output "$health" >/dev/null ||
+      "$BIN" health-write --records "$existing" --output "$health" >/dev/null ||
         return 1
       echo "ci-telemetry: merged recovered lanes into $rel" >&2
       continue

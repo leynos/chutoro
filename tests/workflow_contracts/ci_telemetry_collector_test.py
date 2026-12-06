@@ -189,8 +189,8 @@ def _assert_publish_evidence(publish_scripts: str) -> None:
     assert "merge_records" in publish_scripts, (
         "publication must merge recovered lanes"
     )
-    assert "health --records" in publish_scripts, (
-        "publication must recompute health from records"
+    assert "health-write --records" in publish_scripts, (
+        "publication must recompute health from records with the write subcommand"
     )
     assert "completed-with-record" in publish_scripts, (
         "publication must preserve valid lanes"

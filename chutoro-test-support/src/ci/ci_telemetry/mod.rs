@@ -21,4 +21,5 @@ pub mod rest;
 pub mod sccache;
 pub mod schema;
 pub mod series;
+pub mod shape;
 pub mod time;

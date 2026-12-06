@@ -91,6 +91,8 @@ struct Instance<'a> {
     job: &'a Job,
     /// The matrix value, or `none`.
     matrix_value: String,
+    /// Why the job's identity cannot be represented, if it cannot.
+    invalid: Option<&'static str>,
 }
 
 impl Instance<'_> {
@@ -253,11 +255,21 @@ fn match_lane_entry<'a>(
             lane,
             job,
             matrix_value: "none".to_owned(),
+            invalid: None,
         }),
-        (true, Some(value)) if is_matrix_value(value) => Some(Instance {
+        (true, Some(value)) => Some(Instance {
             lane,
             job,
-            matrix_value: value.to_owned(),
+            // An unrepresentable identity cannot be published as a matrix
+            // value, but dropping it would hide a started lane, so the
+            // instance is kept and marked invalid instead.
+            matrix_value: if is_matrix_value(value) {
+                value.to_owned()
+            } else {
+                "none".to_owned()
+            },
+            invalid: (!is_matrix_value(value))
+                .then_some("the matrix value is not a bounded identifier"),
         }),
         // GitHub reports a matrix job that its `if` skipped before expanding
         // the matrix, so its name carries no matrix value. A skipped lane
@@ -266,6 +278,7 @@ fn match_lane_entry<'a>(
             lane,
             job,
             matrix_value: "none".to_owned(),
+            invalid: None,
         }),
         _ => None,
     }
@@ -292,6 +305,9 @@ fn observe(join: &Join<'_>, instance: &Instance<'_>, candidates: &Candidates) ->
     let mut observation = Observation::empty(identity, join.run, join.event);
     fill_rest(&mut observation, instance.job);
 
+    if let Some(problem) = instance.invalid {
+        return invalidate(observation, vec![problem.to_owned()]);
+    }
     if is_skipped(instance.job) {
         observation.state = RecordState::Skipped;
         return observation;

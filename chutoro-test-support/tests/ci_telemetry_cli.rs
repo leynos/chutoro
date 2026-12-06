@@ -193,6 +193,51 @@ fn an_option_value_that_looks_like_an_option_is_a_usage_error() {
 }
 
 #[test]
+fn health_refuses_to_write_an_output() {
+    let fixture = Fixture::new().expect("fixture");
+    fixture.add_record(RECORD).expect("record");
+    assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
+    let output_path = fixture.path_text("health-from-health.json");
+    let output = run_binary(
+        &[
+            "health",
+            "--records",
+            &fixture.path_text("records.jsonl"),
+            "--output",
+            &output_path,
+        ],
+        &[],
+    )
+    .expect("binary");
+    assert_eq!(code(&output), 2);
+    assert!(
+        !fixture.path("health-from-health.json").exists(),
+        "the read-only health query must not write a file"
+    );
+}
+
+#[test]
+fn health_write_persists_the_summary() {
+    let fixture = Fixture::new().expect("fixture");
+    fixture.add_record(RECORD).expect("record");
+    assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
+    let output = run_binary(
+        &[
+            "health-write",
+            "--records",
+            &fixture.path_text("records.jsonl"),
+            "--output",
+            &fixture.path_text("health-write.json"),
+        ],
+        &[],
+    )
+    .expect("binary");
+    assert_eq!(code(&output), 0);
+    let text = fixture.read("health-write.json").expect("health summary");
+    assert!(text.contains("\"recorded\": 1"));
+}
+
+#[test]
 fn github_output_receives_the_run_identity() {
     let fixture = Fixture::new().expect("fixture");
     fixture.add_record(RECORD).expect("record");
