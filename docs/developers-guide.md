@@ -607,21 +607,22 @@ entry a real merge produced.
 
 One owner has a consequence that is easy to miss and expensive to leave alone:
 a shape the writer never builds is a shape no pull request can ever hit.
-`build-test` compiles three of them, the dense-SIMD gate with its own feature
-set, `make lint`'s rustdoc and Clippy pass, and the instrumented coverage run.
-When `coverage-upload` built only the third, the warm hit rate stalled at 47.94
-% with byte-identical counters across two dispatches, 1375 hits and 1493 misses
-each time. Identical numbers across runs are the tell. A flaky cache varies; a
-structurally incomplete archive does not.
+`build-test` compiles four of them, the dense-SIMD gate with its own feature
+set, the AArch64 NEON lint, `make lint`'s rustdoc and Clippy pass, and the
+instrumented coverage run. When `coverage-upload` built only the coverage run,
+the warm hit rate stalled at 47.94 % with byte-identical counters across two
+dispatches, 1375 hits and 1493 misses each time. Identical numbers across runs
+are the tell. A flaky cache varies; a structurally incomplete archive does not.
 
 The fix is not a second writer, because one key may have only one owner. It is
 for that owner to build what its reader builds, so `coverage-upload` now runs
-the dense-SIMD gate and `make lint` before its coverage step, purely to fill
-the cache. The two jobs live in different files, so YAML anchors cannot hold
-them together; `tests/workflow_contracts/sccache_cache_entry_test.py` asserts
-that the writer's compile commands are a superset of the reader's, comparing
-whole command lines rather than subcommands. A change to the dense-SIMD feature
-list in one file fails the contract until the other matches.
+the dense-SIMD gate, the AArch64 NEON lint and `make lint` before its coverage
+step, purely to fill the cache. The two jobs live in different files, so YAML
+anchors cannot hold them together;
+`tests/workflow_contracts/sccache_cache_entry_test.py` asserts that the
+writer's compile commands are a superset of the reader's, comparing whole
+command lines rather than subcommands. A change to the dense-SIMD feature list
+in one file fails the contract until the other matches.
 
 The key carries `runner.os`, `runner.arch`, `runner.environment`, the hash of
 `rust-toolchain.toml` and `Cargo.lock`, and a UTC date stamp. The date stamp is
@@ -2547,6 +2548,28 @@ The stable portable-SIMD no-feature check invokes its isolated Cargo fixture
 manifest directly, clears `RUSTC_BOOTSTRAP`, and asserts the `E0658`
 diagnostic. This avoids trybuild's inherited feature set for that contract.
 
+### AArch64 NEON lint lane
+
+`neon_simd.rs` compiles only for `arm` or `aarch64` with `simd_neon`, so the
+host-target workspace lint never measured it. The `Dense AArch64 NEON lint`
+step in `ci.yml`'s `build-test` job closes that blind spot: it installs the
+pinned toolchain's `aarch64-unknown-linux-gnu` target and Ubuntu's
+`gcc-aarch64-linux-gnu` cross compiler, then runs the dense crate with
+`--lib --no-default-features --features simd_neon` and denies warnings.
+
+The cross compiler is not for linking. `parquet` reaches `zstd-sys`, whose
+build script compiles C for the target even under `cargo clippy`, which links
+nothing. The step is compile-only in the other direction too: Clippy checks the
+AArch64 metadata but executes no NEON code, so the lane proves the module is
+lint-clean against the workspace policy. It does not establish ARM runtime
+parity; the parity suite still runs only on backends the host supports.
+
+`coverage-main.yml`'s `coverage-upload` runs the same step under the same
+`RUSTFLAGS`, because it is the sole writer of the compiler-cache key that
+`build-test` reads. `tests/workflow_contracts/aarch64_neon_lint_test.py` pins
+the command, its target and feature set, the warning denial, the unconditional
+execution, and the provisioning steps in both jobs.
+
 The `shared_execution_config_reaches_batch_and_session_paths` property has a
 Nextest override inherited by the CI profile: `threads-required = 4` and a
 180-second `slow-timeout`. It builds a populated HNSW index through the batch
@@ -4450,12 +4473,13 @@ on a Linux host, and the `setup-rust` steps of the CI workflows (each must pass
 `install-mold`), so a flag lost through a recipe or workflow edit fails there.
 `chutoro-test-support/tests/direct_cargo_steps_contract.rs` holds the steps
 that call `cargo` themselves, the nightly portable SIMD lane's test and lint
-steps, the property suite and the `Dense stable SIMD gating` step in `ci.yml`
-and `coverage-main.yml`: each must assign its own `RUSTFLAGS` with the warning
-deny and the linker flag, judged one step at a time, and the number of such
-steps is pinned so a renamed step cannot leave the check reading nothing. The
-gating step must assign the same value in both workflows, because the compiler
-cache entry that `coverage-main.yml` warms is keyed on it.
+steps, the property suite, and the `Dense stable SIMD gating` and
+`Dense AArch64 NEON lint` steps in `ci.yml` and `coverage-main.yml`: each must
+assign its own `RUSTFLAGS` with the warning deny and the linker flag, judged
+one step at a time, and the number of such steps is pinned so a renamed step
+cannot leave the check reading nothing. The gating step must assign the same
+value in both workflows, because the compiler cache entry that
+`coverage-main.yml` warms is keyed on it.
 `chutoro-test-support/tests/documentation_flags_contract.rs` holds the
 documentation-denial flags, `-Dmissing_docs` and `-Dmissing_crate_level_docs`:
 each `rustflags` source in `.cargo/config.toml`, and each `RUSTFLAGS` assignment

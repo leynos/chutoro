@@ -141,6 +141,38 @@ jobs:
           cargo test -p chutoro-providers-dense \
             --no-default-features \
             --features simd_avx2,simd_avx512,simd_neon
+      - name: Install the AArch64 Rust target
+        # The NEON kernel module compiles only for `arm` or `aarch64` with
+        # `simd_neon`, so the host-target workspace lint never sees it. The
+        # repository pin in rust-toolchain.toml selects the toolchain this
+        # installs into, keeping the cross-target lint on the same compiler
+        # as every other gate.
+        run: rustup target add aarch64-unknown-linux-gnu
+      - name: Install the AArch64 cross compiler
+        # `zstd-sys`, reached through `parquet`, builds C for the target, so
+        # the cross C compiler must exist even though Clippy never links the
+        # crate.
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gcc-aarch64-linux-gnu
+      - name: Dense AArch64 NEON lint
+        # This is a compile-only check: Clippy builds AArch64 metadata but
+        # executes no NEON code, so it proves the module is lint-clean without
+        # claiming ARM runtime parity.
+        #
+        # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
+        # the step restates the build standard's linker flag beside the deny.
+        # coverage-main.yml warms the same command under the same value, so
+        # the compiler cache entry they share matches.
+        env:
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+        run: |
+          cargo clippy --locked -p chutoro-providers-dense \
+            --lib \
+            --target aarch64-unknown-linux-gnu \
+            --no-default-features \
+            --features simd_neon \
+            -- -D warnings
       - name: Install mdtablefix
         # `make check-fmt` runs `mdtablefix --check --git`; 0.6.0 is the
         # first release with `--check` and `--git`.
