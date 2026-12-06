@@ -149,9 +149,12 @@ def test_one_jobs_report_does_not_stop_another_jobs_sampler(
         )
     finally:
         # Report both even when the second start or an inspection failed; a
-        # repeated report is harmless.
-        run_action("report", second)
-        run_action("report", first)
+        # repeated report is harmless. The first report must still run if the
+        # second one raises.
+        try:
+            run_action("report", second)
+        finally:
+            run_action("report", first)
 
     assert wait_until_gone(second_pid), (
         "the second job's sampler must stop when its report runs"
