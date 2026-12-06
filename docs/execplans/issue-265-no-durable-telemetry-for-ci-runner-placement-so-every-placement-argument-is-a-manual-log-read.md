@@ -443,6 +443,10 @@ scope growth.
   replace its own JSONL evidence. Both checks reuse the destination-identity
   helper, and the CLI regressions cover identical paths, symlinks, and hard
   links.
+- D26. Decision: split `series` into `series/mod.rs` and `series/tests.rs`
+  when the added properties took the module past 400 lines. Rationale: the
+  repository limit applies to a module file, and the split keeps selection
+  logic and its tests separately reviewable.
 
 ## Outcomes & retrospective
 
