@@ -1,0 +1,9 @@
+error[E0451]: fields `version` and `labels` of struct `ClusteringSnapshot` are private
+  --> tests/trybuild/clustering_snapshot_fields_are_private.rs:13:9
+   |
+12 |     let _snapshot = ClusteringSnapshot {
+   |                     ------------------ in this type
+13 |         version: 1,
+   |         ^^^^^^^ private field
+14 |         labels: Arc::new(Vec::new()),
+   |         ^^^^^^ private field

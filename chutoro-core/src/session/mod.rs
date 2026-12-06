@@ -10,6 +10,8 @@ use std::sync::Arc;
 use crate::{CandidateEdge, CpuHnsw, DataSource, DataSourceError, MetricDescriptor};
 
 pub use config::{SessionConfig, SessionRefreshPolicy};
+pub use snapshot::ClusteringSnapshot;
+pub use snapshot_reader::SnapshotReader;
 
 /// A live clustering session for append-oriented incremental clustering.
 ///
@@ -22,14 +24,24 @@ pub use config::{SessionConfig, SessionRefreshPolicy};
 ///
 /// ## Concurrency model
 ///
-/// `append` and `refresh` require `&mut self`, giving the caller exclusive
-/// access while the session mutates the live index and its edge buffers.
-/// Read-only accessors remain available through shared references. `labels`
-/// uses `Arc<Vec<usize>>`, so a published snapshot can be shared without
-/// blocking the writer.
-/// Concurrent read-only access through a shared `RwLock` guard is verified by the
-/// `concurrent_readers_observe_consistent_point_count` and
-/// `snapshot_version_is_immutable_under_concurrent_readers` tests in `session/tests.rs`.
+/// `append` and `refresh` require `&mut self`, so exactly one writer mutates
+/// the live index and edge buffers. [`Self::snapshot_reader`] returns a
+/// cloneable [`SnapshotReader`] that does not borrow the session: clones can
+/// move to any number of threads while the writer keeps appending and
+/// refreshing.
+///
+/// A reader's [`SnapshotReader::snapshot`] call returns the version and labels
+/// of one publication as a single [`ClusteringSnapshot`], so a reader cannot
+/// observe a torn pair. Publication replaces one `Arc` inside a short write
+/// critical section, and each reader load clones one `Arc` inside a short read
+/// critical section; neither side waits for a refresh or for the other side's
+/// work. A snapshot a reader still holds stays unchanged and never delays the
+/// writer. [`Self::labels`] and [`Self::snapshot_version`] read the writer's
+/// own copy and take no lock.
+///
+/// The progress tests in `session/tests/snapshot_reader.rs` verify that a
+/// writer publishes while another thread holds a snapshot, and that the
+/// session-wide `RwLock` pattern this contract replaces does block the writer.
 ///
 /// ## `pending_edges` memory usage
 ///
@@ -51,7 +63,7 @@ pub use config::{SessionConfig, SessionRefreshPolicy};
 /// with the `metrics` Cargo feature).
 ///
 /// # Examples
-/// ```rust,no_run
+/// ```rust
 /// use std::sync::Arc;
 ///
 /// use chutoro_core::{
@@ -105,13 +117,22 @@ pub struct ClusteringSession<D: DataSource + Send + Sync> {
     historical_edges: Vec<CandidateEdge>,
     /// Candidate edges harvested since the prior refresh.
     pending_edges: Vec<CandidateEdge>,
-    /// Immutable labels published by the most recent refresh.
-    labels: Arc<Vec<usize>>,
-    /// Monotonic version of the published clustering snapshot.
+    /// Single-writer publication cell for the label snapshot.
     ///
-    /// Advanced once per successful refresh, saturating at `u64::MAX`; see
-    /// `ClusteringSession::refresh` for that boundary.
-    snapshot_version: u64,
+    /// The publisher owns the writer-local copy every session accessor reads
+    /// and the shared cell reader handles observe. It is created once, here in
+    /// the constructor path, and never replaced; see
+    /// [`snapshot::SnapshotPublisher`] for the publication contract.
+    published: snapshot::SnapshotPublisher,
+    /// Test-only pause that fires inside the next refresh computation.
+    ///
+    /// The reader-side non-blocking regression installs it so a refresh can be
+    /// held after its core-distance recompute and before its rebuild, proving
+    /// a reader load completes while the writer is mid-computation. A
+    /// regression that held a publication lock across the computation would
+    /// block the reader and fail that test's deadline.
+    #[cfg(test)]
+    refresh_pause: Option<refresh_impl::RefreshPause>,
     /// Backing data source used by HNSW and clustering computations.
     source: Arc<D>,
     /// Input length at the most recent refresh snapshot.
@@ -164,9 +185,14 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     }
 
     /// Returns the most recent published snapshot version.
+    ///
+    /// Reading the version takes no lock: it reads the writer-local copy in
+    /// the session's publication cell. The version is part of the published
+    /// snapshot rather than a separate field, so it always belongs to the same
+    /// publication as [`Self::labels`].
     #[must_use]
-    pub const fn snapshot_version(&self) -> u64 {
-        self.snapshot_version
+    pub fn snapshot_version(&self) -> u64 {
+        self.published.latest().version()
     }
 
     /// Returns the label snapshot published by the most recent refresh.
@@ -179,7 +205,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// snapshot is empty.
     ///
     /// # Examples
-    /// ```rust,no_run
+    /// ```rust
     /// # use std::sync::Arc;
     /// # use chutoro_core::{
     /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
@@ -211,7 +237,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// ```
     #[must_use]
     pub fn labels(&self) -> Arc<Vec<usize>> {
-        Arc::clone(&self.labels)
+        self.published.latest().labels()
     }
 
     /// Returns the recomputed core distance for `point`.
@@ -222,7 +248,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// since insertion. Non-finite cells are also treated as unavailable.
     ///
     /// # Examples
-    /// ```rust,no_run
+    /// ```rust
     /// # use std::sync::Arc;
     /// # use chutoro_core::{
     /// #     ChutoroBuilder, ChutoroError, DataSource, DataSourceError,
@@ -279,6 +305,9 @@ mod core_updates;
 mod refresh;
 mod refresh_impl;
 mod session_impl;
+mod snapshot;
+mod snapshot_impl;
+mod snapshot_reader;
 
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `chutoro_core::SnapshotPublisher`
+ --> tests/trybuild/snapshot_publisher_is_private.rs:7:5
+  |
+7 | use chutoro_core::SnapshotPublisher;
+  |     ^^^^^^^^^^^^^^-----------------
+  |                   |
+  |                   no `SnapshotPublisher` in the root

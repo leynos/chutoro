@@ -12,6 +12,7 @@ use std::sync::Arc;
 use pretty_assertions::assert_eq;
 use rstest::rstest;
 
+use super::super::snapshot::ClusteringSnapshot;
 use super::common::{make_session, session_builder};
 use crate::test_utils::NumericTestSource;
 use crate::{ChutoroBuilder, ClusterId, MetricDescriptor, adjusted_rand_index};
@@ -246,10 +247,10 @@ fn refresh_matches_batch_partition(session_builder: ChutoroBuilder) {
 
 /// The version counter saturates instead of wrapping at its limit.
 ///
-/// Reaching `u64::MAX` needs 2^64 refreshes, so the test sets the counter
-/// directly; the field is visible to crate tests. A saturated refresh must
-/// still publish labels and drain the pending buffer — only the increment is
-/// skipped.
+/// Reaching `u64::MAX` needs 2^64 refreshes, so the test seeds the publisher
+/// directly; the session's fields are visible to crate tests. A saturated
+/// refresh must still publish labels and drain the pending buffer — only the
+/// increment is skipped.
 #[rstest]
 fn refresh_saturates_snapshot_version_at_the_representational_limit(
     session_builder: ChutoroBuilder,
@@ -257,7 +258,10 @@ fn refresh_saturates_snapshot_version_at_the_representational_limit(
     let (mut session, _) =
         make_session(session_builder.with_min_cluster_size(2), 4).expect("session must build");
     session.append(&[0, 1, 2, 3]).expect("append must succeed");
-    session.snapshot_version = u64::MAX;
+    let reader = session.snapshot_reader();
+    session
+        .published
+        .seed_for_test(ClusteringSnapshot::new(u64::MAX, Vec::new()));
 
     session
         .refresh()
@@ -265,5 +269,8 @@ fn refresh_saturates_snapshot_version_at_the_representational_limit(
 
     assert_eq!(session.snapshot_version(), u64::MAX);
     assert_eq!(session.labels().len(), 4);
+    let snapshot = reader.snapshot();
+    assert_eq!(snapshot.version(), u64::MAX);
+    assert_eq!(snapshot.label_slice().len(), 4);
     assert_eq!(session.pending_edges, Vec::new());
 }

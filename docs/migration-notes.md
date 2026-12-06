@@ -170,6 +170,22 @@ harvested candidates for the first real refresh. The
 [users' guide](users-guide.md#refreshing-labels) documents the workflow and the
 error contract.
 
+### Additive API: session snapshot readers
+
+`ClusteringSession::snapshot_reader()` returns a cloneable `SnapshotReader`
+that does not borrow the session, and `ClusteringSession::snapshot()` returns
+the current `ClusteringSnapshot`. The snapshot pairs the version with the
+labels, so a reader never observes a torn pair, and readers never wait for a
+refresh. `labels()` keeps its `Arc<Vec<usize>>` signature and now reads the
+same publication. This is additive: no dependency and no error variant is added.
+
+One signature change: `ClusteringSession::snapshot_version()` is no longer a
+`const fn`, because the version now lives in the published snapshot. Nothing in
+the repository called it in a constant context, and the crate is pre-1.0 and
+unreleased. The
+[users' guide](users-guide.md#reading-snapshots-from-other-threads) documents
+the reader workflow.
+
 ### Additive API: core-distance selection helper
 
 `chutoro_core::core_distance_from_neighbours` exposes the core-distance

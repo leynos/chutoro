@@ -320,8 +320,10 @@ workflow.
 with the buffered candidate edges, reweights the merged set with the
 mutual-reachability formula, runs Kruskal, extracts labels, and republishes. It
 also clears the pending edge buffer. `labels()` returns an `Arc<Vec<usize>>`,
-so a reader can hold a snapshot while the writer appends and refreshes; a new
-refresh swaps in a fresh `Arc` rather than mutating a published one.
+and the session also exposes its version and labels as one immutable
+`ClusteringSnapshot`. A refresh swaps in a fresh value rather than mutating a
+published one, so a snapshot a caller already holds never changes. The next
+subsection shows how to read snapshots from other threads.
 
 The version advances by exactly one per successful call, including a call that
 publishes an unchanged partition. Treat it as a call counter, not as a signal
@@ -349,6 +351,48 @@ are indexed by them. `append` accepts a non-contiguous sequence such as
 `INVALID_NODE_ID`, naming the highest appended id as the offending endpoint.
 Append contiguous prefixes to keep the session refreshable.
 
+### Reading snapshots from other threads
+
+`snapshot_reader()` returns a `SnapshotReader`: a cloneable handle that does
+not borrow the session. Give clones to worker threads while the writer keeps
+calling `append` and `refresh`:
+
+```rust,ignore
+let reader = session.snapshot_reader();
+let worker = reader.clone();
+let handle = std::thread::spawn(move || {
+    let snapshot = worker.snapshot();
+    (snapshot.version(), snapshot.label_slice().len())
+});
+// Readers never wait for refresh computation. The writer computes on its
+// own thread before publication and never waits for the worker's code, but
+// publishing may briefly wait for an in-progress snapshot clone.
+session.append(&[4, 5])?;
+session.refresh()?;
+let observed = handle.join().expect("the worker must finish");
+```
+
+Call `snapshot()` once when version and labels are both needed: it returns the
+pair as one consistent `ClusteringSnapshot`, while separate
+`snapshot_version()` and `snapshot()` calls can observe different publications.
+`SnapshotReader::snapshot_version()` is a cheap "has anything changed?" check.
+
+A returned `Arc<ClusteringSnapshot>` is immutable and keeps that exact
+publication alive. Holding it never delays the writer, and later refreshes
+cannot change it.
+
+Labels cover `[0, snapshot.label_slice().len())`, the point count when the
+snapshot was published. After `append` without `refresh`, `point_count()` is
+larger, so index labels by the snapshot length, not by `point_count()`. Core
+distances are not part of the snapshot; read them from the session with
+`core_distance()`.
+
+Publication is all-or-nothing, so after a failed `refresh` every reader still
+returns the previous snapshot. A reader that outlives its session keeps
+returning the final published snapshot. Because a retained snapshot keeps its
+label vector alive, a leaked reader retains about 8 bytes per label on 64-bit
+targets until it is dropped.
+
 ### Limitations
 
 - The v1 incremental design is append-oriented; deletion and arbitrary
@@ -362,8 +406,9 @@ Append contiguous prefixes to keep the session refreshable.
 Full batch bootstrap and seeded session constructors are not yet available on
 the public session surface. Those workflows remain future roadmap work. The
 `cpu` feature must be enabled to access `build_session()`, `append(&[usize])`,
-`refresh()`, `labels()`, `SessionRefreshPolicy`, `SessionConfig`, and
-`ClusteringSession<D>`.
+`refresh()`, `labels()`, `snapshot()`, `snapshot_reader()`,
+`SessionRefreshPolicy`, `SessionConfig`, `ClusteringSession<D>`,
+`ClusteringSnapshot` and `SnapshotReader`.
 
 ## Implementing data sources
 
