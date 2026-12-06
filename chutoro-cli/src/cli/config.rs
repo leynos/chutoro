@@ -14,7 +14,6 @@ use clap::{ArgMatches, Parser};
 use ortho_config::{
     EnvSource, OrthoConfig, ProcessEnv, ScanEnvSource, SharedScanEnvSource, SubcommandCliMatches,
     SubcommandFileContext, load_and_merge_subcommand_for_with_matches_with_sources_at,
-    load_and_merge_subcommand_for_with_sources_at,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +22,7 @@ use super::commands::{
     Cli, CliError, Command, DEFAULT_MIN_CLUSTER_SIZE, ParquetArgs, RunCommand, RunSource, TextArgs,
 };
 use super::name_de::deserialize_name;
+use super::name_env::{NameMerge, NamedSource, merge_source_name};
 
 pub(crate) use super::byte_size::parse_byte_size;
 
@@ -39,10 +39,10 @@ const PARQUET_COMMAND: &str = "parquet";
 const TEXT_COMMAND: &str = "text";
 
 /// Environment variable carrying the Parquet source-name override.
-const PARQUET_NAME_ENV: &str = "CHUTORO_CMDS_PARQUET_NAME";
+pub(super) const PARQUET_NAME_ENV: &str = "CHUTORO_CMDS_PARQUET_NAME";
 
 /// Environment variable carrying the text source-name override.
-const TEXT_NAME_ENV: &str = "CHUTORO_CMDS_TEXT_NAME";
+pub(super) const TEXT_NAME_ENV: &str = "CHUTORO_CMDS_TEXT_NAME";
 
 /// Run-level settings shared by every data source.
 ///
@@ -259,23 +259,29 @@ where
     let source_name = match &command.source {
         RunSource::Parquet(args) => {
             let source_cli = ParquetSettings::from_cli(args);
-            let loaded =
-                load_and_merge_subcommand_for_with_sources_at(&source_cli, files, merge)?.name;
-            if args.name.is_some() {
-                loaded
-            } else {
-                raw_env_name(env.as_ref(), PARQUET_NAME_ENV).or(loaded)
-            }
+            merge_source_name(
+                &source_cli,
+                NameMerge {
+                    files,
+                    merge,
+                    env: env.as_ref(),
+                    key: PARQUET_NAME_ENV,
+                    cli_present: args.name.is_some(),
+                },
+            )?
         }
         RunSource::Text(args) => {
             let source_cli = TextSettings::from_cli(args);
-            let loaded =
-                load_and_merge_subcommand_for_with_sources_at(&source_cli, files, merge)?.name;
-            if args.name.is_some() {
-                loaded
-            } else {
-                raw_env_name(env.as_ref(), TEXT_NAME_ENV).or(loaded)
-            }
+            merge_source_name(
+                &source_cli,
+                NameMerge {
+                    files,
+                    merge,
+                    env: env.as_ref(),
+                    key: TEXT_NAME_ENV,
+                    cli_present: args.name.is_some(),
+                },
+            )?
         }
     };
 
@@ -286,16 +292,16 @@ where
     })
 }
 
-/// Read a source name from the environment without the configuration
-/// provider's scalar parsing or whitespace trimming.
-///
-/// `OrthoConfig` parses unquoted `7` as a number and trims surrounding spaces.
-/// A source name is raw text, so the selected source reads the environment
-/// variable directly once the layered load has established that the CLI did
-/// not override it.
-fn raw_env_name(env: &dyn EnvSource, key: &str) -> Option<String> {
-    env.get(key)
-        .map(|value| value.to_string_lossy().into_owned())
+impl NamedSource for ParquetSettings {
+    fn name(&self) -> Option<String> {
+        self.name.clone()
+    }
+}
+
+impl NamedSource for TextSettings {
+    fn name(&self) -> Option<String> {
+        self.name.clone()
+    }
 }
 
 /// Return the clap matches for the `run` command after checking that its

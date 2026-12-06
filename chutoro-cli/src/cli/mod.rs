@@ -8,6 +8,7 @@ mod byte_size;
 mod commands;
 mod config;
 mod name_de;
+mod name_env;
 mod summary;
 
 pub use commands::{

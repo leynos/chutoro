@@ -166,6 +166,15 @@ plain values; it never learns about OrthoConfig.
   `[cmds.run]` TOML fence as a Cargo dependency list. Both IDs are registered,
   and configuration TOML fences are now classified explicitly while every TOML
   fence still has to parse.
+- [x] 2026-12-06: Addressed both assessment follow-ups. The environment source
+  name is now read verbatim and filtered out of the structured scan, so
+  `["words"]`, `{ name = 1 }`, and whitespace-padded values survive for both
+  namespaces and an explicit `--name` still wins. Process tests now cover
+  competing Parquet layers, refusing and overridden `max_bytes` limits, and
+  mixed fields whose two settings both produce observable outcomes. The
+  baseline test and caller inventories record the five baseline test targets
+  and the release-workflow and consumer-smoke callers added on `main` after the
+  baseline.
 
 ## Surprises & discoveries
 
@@ -222,6 +231,16 @@ plain values; it never learns about OrthoConfig.
   test then assumed every `toml` fence was a Cargo manifest; the users' guide's
   configuration sample is not. It is now named in `CONFIGURATION_EXAMPLE_IDS`,
   a classification that keeps the default strict for any new TOML fence.
+- 2026-12-06: Re-reading the raw name after the layered load cannot rescue a
+  structured-looking value, because `CsvEnv` parses a value beginning with `[`,
+  `{`, or a quote before the field deserializer runs. The name keys are now
+  filtered out of the structured scan and applied as text above the file layer;
+  an explicit `--name` still wins.
+- 2026-12-06: A shared `tests/common/mod.rs` is compiled separately into every
+  integration target, so helpers used by only one target produce `dead_code`
+  warnings under `-D warnings`. The three process-level configuration targets
+  are now submodules of one `tests/cli_config/` target, which removes the
+  warning without a lint suppression.
 
 ## Decision log
 
@@ -276,9 +295,15 @@ plain values; it never learns about OrthoConfig.
   Test fixtures now stage files through `cap_std::fs::Dir`, so
   `no_std_fs_operations` passes without a suppression and the tests still use
   ambient temporary directories as their explicit boundary.
-- 2026-12-06: The process-level suite split into `cli_config.rs` and
-  `cli_config_sources.rs` with a shared `tests/common` module, keeping every
-  file under 400 lines while adding Parquet-name and `max_bytes` coverage.
+- 2026-12-06: The process-level suite is one `tests/cli_config/` target with
+  `common`, `limits`, and `sources` submodules. It covers competing Parquet
+  layers, refusing and overridden `max_bytes` limits, and mixed fields, while
+  keeping every file under 400 lines and avoiding per-target `dead_code`
+  warnings.
+- 2026-12-06: Source names bypass the structured environment layer. The two
+  name variables are read verbatim and removed from the scan the provider
+  deserializes, because the provider parses array-, table-, and quote-shaped
+  values before the field deserializer can preserve them.
 
 ## Context and orientation
 
@@ -318,10 +343,23 @@ At `b73b35b6` the command surface was:
 - Exit statuses: `0` for success and successful help display, `1` for runtime
   failures, and clap's `2` for parse failures. There is no machine-readable
   output format and no version flag.
-- Callers: no CI workflow, Makefile, or repository script invokes the binary.
-  References are documentation, CLI tests, and test helpers.
+- Callers at `b73b35b6`: no CI workflow, Makefile, or repository script
+  invoked the binary; references were documentation, CLI tests, and test
+  helpers.
+- Callers introduced on `main` after the baseline and present at the rebase
+  base `551705bc`: `.github/workflows/release.yml` runs
+  `target/debug/chutoro-cli --help` on the unpacked release crate, and
+  `scripts/release/consumer-smoke.sh` installs the released CLI and runs
+  `--help` plus the documented CLI cases. Both are configuration-neutral:
+  `--help` exits during clap parsing, and the smoke cases run in a temporary
+  directory with no `.chutoro.toml`. The search covered this repository's
+  workflows, Makefile, scripts, tests, and documentation only; no other
+  repositories were searched.
 - Baseline test inventory: `cargo nextest run -p chutoro-cli --all-features`
-  ran 61 tests, all passing.
+  selected 61 cases from five targets. The 33 test declarations were 12 in
+  `cli::tests`, 7 in `cli::test_memory_guard`, 9 in `logging`, 1 in
+  `logging_conflict`, and 4 in `logging_startup`; `rstest` cases and parameter
+  tables expanded them to the 61 selected cases, all passing.
 
 ## Plan of work
 
@@ -450,19 +488,28 @@ Acceptance evidence:
   `cli_default_as_absent` path, the one case a value comparison cannot detect.
 - `cli::test_config::*` cover discovery order, malformed TOML, invalid
   `max_bytes`, unknown keys, missing optional files, and per-source isolation.
-- `tests/cli_config.rs` child-process cases cover no-configuration parity,
-  text-source file/environment/CLI precedence, stdout/stderr separation,
-  logging formats, and exit statuses.
-- `tests/cli_config_sources.rs` adds Parquet source-name precedence and
-  successful `max_bytes` cases for file, environment, and CLI values, including
-  plain integers and a human-readable suffix.
+- The `tests/cli_config/` target covers no-configuration parity, text-source
+  file/environment/CLI precedence, stdout/stderr separation, and exit statuses
+  in `main.rs`; `tests/logging_startup.rs` covers logging formats and the
+  `cli.run` span.
+- `tests/cli_config/sources.rs` supplies competing Parquet layers (file and
+  environment; file, environment, and CLI) and a structured environment name,
+  plus `max_bytes` values from each source with plain integers and suffixes.
+- `tests/cli_config/limits.rs` proves the limit is effective: refusing limits
+  from file and environment abort with `CHUTORO_MEMORY_LIMIT_EXCEEDED`, while a
+  higher-precedence generous environment or CLI value permits the run. Its
+  mixed-field cases show one explicit flag overriding only its own field while
+  the other value from file or environment still decides the outcome.
 
 Non-vacuity: every run-settings row with a higher tier supplies a value
 distinct from the built-in default, so an implementation that always returned
 the default or ignored a supplied tier would fail at least one non-absent row.
 The all-absent row anchors the default. A negative control is included by
 asserting the explicit-CLI-equals-default case against a differently configured
-file value.
+file value. The `max_bytes` process cases are non-vacuous in both directions: a
+refusing limit aborts with the memory-guard error code, and the same value
+overridden by a higher tier succeeds, so a run that ignored the limit could not
+produce the refusal.
 
 Third-party interfaces are treated as axioms: OrthoConfig's documented
 `[cmds.<name>]` and `PREFIX_CMDS_<NAME>_*` namespaces, and clap's
@@ -494,9 +541,10 @@ settings and `CHUTORO_CMDS_*` environment variables through OrthoConfig
 v0.12.0, with defaults below files, files below the environment, and the
 environment below explicit command-line arguments. The published clap parser,
 help, summary, diagnostics, streams, and exit statuses are unchanged without
-configuration. The functional candidate passed 109 focused CLI tests, the full
-local gate set, and 1,932 workspace nextest cases; the post-rebase
-documentation gates and hosted CodeScene also pass.
+configuration. Source names are read verbatim, so values containing brackets,
+quotes, or surrounding spaces survive. The functional candidate passed 143
+focused CLI tests, the full local gate set, and the workspace nextest suite;
+the post-rebase documentation gates and hosted CodeScene also pass.
 
 The main lessons were that `anyhow`'s plain `Display` hides the configuration
 cause, that strict workspace lints are better satisfied by capability-based
@@ -515,3 +563,7 @@ work is the CodeRabbit review, the assessment conversations, and the merge.
   `build-test` rejected the two new users-guide fence identifiers and treated
   the configuration TOML example as a dependency snippet. The documentation
   index also lost its link to the deleted `migration-notes.md`.
+- 2026-12-06: Recorded the assessment follow-up repairs: verbatim environment
+  names via a filtered scan, competing-layer and effective-limit process tests,
+  mixed-field coverage, the consolidated `tests/cli_config/` target, and the
+  corrected baseline test and caller inventories.

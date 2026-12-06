@@ -124,6 +124,10 @@ Adopt Option A with the following contract.
   `CHUTORO_CMDS_<COMMAND>_<FIELD>`: `CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`,
   `CHUTORO_CMDS_RUN_MAX_BYTES`, `CHUTORO_CMDS_PARQUET_NAME`, and
   `CHUTORO_CMDS_TEXT_NAME`.
+- The two name variables are textual. They are read verbatim and excluded from
+  the structured environment scan, so a name such as `["words"]`, `7`, or one
+  with surrounding spaces is preserved rather than parsed as an array, a
+  number, or trimmed text.
 - `CHUTORO_LOG_FORMAT` and `RUST_LOG` keep their current meanings. They are not
   configuration keys: the subcommand loader scans only `CHUTORO_CMDS_*`.
 - No legacy configuration variable or file is carried, because this capability

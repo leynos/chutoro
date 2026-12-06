@@ -24,7 +24,7 @@ use super::test_config::{SourceCase, project_dir, project_env, resolve, write_co
 fn source_name_accepts_scalar_environment_values(
     #[from(project_dir)] dir_result: io::Result<TempDir>,
     #[case] case: SourceCase,
-    #[values("7", "true", "  padded  ")] value: &str,
+    #[values("7", "true", "  padded  ", "[\"words\"]", "{ name = 1 }")] value: &str,
 ) {
     let dir = dir_result.expect("temporary directory must be created");
     let env = project_env(&dir).with_var(case.env_key, value);

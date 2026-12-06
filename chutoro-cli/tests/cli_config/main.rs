@@ -5,97 +5,19 @@
 //! file can reach a case, and no test mutates the test process's environment.
 
 use std::io;
-use std::process::Output;
-
-use cap_std::{ambient_authority, fs::Dir};
 
 use rstest::rstest;
 use tempfile::TempDir;
 
 mod common;
+mod limits;
+mod sources;
 
-use common::{FULL_CORPUS, assert_text_summary, project_dir, run_cli, write_config, write_corpus};
-
-/// Corpus with four lines, fewer than the default minimum cluster size.
-const SHORT_CORPUS: &str = "alpha\nbeta\ngamma\ndelta\n";
-
-/// Assert that the process failed and return its stderr.
-fn stderr_of_failure(output: &Output) -> String {
-    assert_eq!(
-        output.status.code(),
-        Some(1),
-        "configuration failures must use exit status 1"
-    );
-    assert!(
-        output.stdout.is_empty(),
-        "a failed run must not write a summary: {}",
-        String::from_utf8_lossy(&output.stdout)
-    );
-    String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// Configuration-file setup for one scenario.
-enum ConfigSetup {
-    /// No configuration file.
-    Absent,
-    /// A TOML file with the supplied body.
-    File(&'static str),
-    /// A directory occupying the configuration path.
-    Directory,
-}
-
-/// Inputs shared by every text-source scenario.
-struct TextScenario {
-    /// Corpus contents written to `words.txt`.
-    corpus: &'static str,
-    /// Configuration-file setup.
-    config: ConfigSetup,
-    /// Environment variables supplied to the child.
-    env: &'static [(&'static str, &'static str)],
-    /// Explicit minimum cluster size, or `None`.
-    cli_size: Option<&'static str>,
-    /// Explicit data-source name, or `None`.
-    cli_name: Option<&'static str>,
-}
-
-impl TextScenario {
-    /// Stage the inputs and run the text command.
-    fn run(&self, dir: &TempDir) -> io::Result<Output> {
-        let corpus = write_corpus(dir, "words.txt", self.corpus)?;
-        match self.config {
-            ConfigSetup::Absent => {}
-            ConfigSetup::File(body) => write_config(dir, body)?,
-            ConfigSetup::Directory => {
-                let project = Dir::open_ambient_dir(dir.path(), ambient_authority())?;
-                project.create_dir(".chutoro.toml")?;
-            }
-        }
-
-        let mut args = vec!["run"];
-        if let Some(size) = self.cli_size {
-            args.extend(["--min-cluster-size", size]);
-        }
-        args.extend(["text", corpus.as_str()]);
-        if let Some(name) = self.cli_name {
-            args.extend(["--name", name]);
-        }
-        run_cli(dir, &args, self.env)
-    }
-}
-
-/// Expected result for a minimum-cluster-size scenario.
-enum ExpectedOutcome {
-    /// The run succeeds and reports this data-source name.
-    Success {
-        /// Expected `data source:` value.
-        name: &'static str,
-    },
-    /// The run fails and its stderr contains this fragment.
-    Failure {
-        /// Fragment the diagnostic must contain.
-        stderr: &'static str,
-    },
-}
+use common::{
+    ConfigSetup, ExpectedOutcome, FULL_CORPUS, SHORT_CORPUS, TextScenario,
+    assert_memory_limit_refusal, assert_text_summary, project_dir, run_cli, stderr_of_failure,
+    write_config,
+};
 
 /// One minimum-cluster-size precedence row.
 struct MinSizeCase {
@@ -115,6 +37,7 @@ struct MinSizeCase {
         env: &[],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected: ExpectedOutcome::Success { name: "words" },
     items: 5,
@@ -126,6 +49,7 @@ struct MinSizeCase {
         env: &[],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected: ExpectedOutcome::Failure { stderr: "min_cluster_size requires 5" },
     items: 0,
@@ -137,6 +61,7 @@ struct MinSizeCase {
         env: &[],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected: ExpectedOutcome::Success { name: "words" },
     items: 4,
@@ -148,6 +73,7 @@ struct MinSizeCase {
         env: &[("CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE", "5")],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected: ExpectedOutcome::Failure { stderr: "min_cluster_size requires 5" },
     items: 0,
@@ -159,6 +85,7 @@ struct MinSizeCase {
         env: &[("CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE", "5")],
         cli_size: Some("4"),
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected: ExpectedOutcome::Success { name: "words" },
     items: 4,
@@ -170,6 +97,7 @@ struct MinSizeCase {
         env: &[],
         cli_size: Some("5"),
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected: ExpectedOutcome::Failure { stderr: "min_cluster_size requires 5" },
     items: 0,
@@ -193,6 +121,7 @@ fn minimum_cluster_size_follows_layer_precedence(
                 "expected `{stderr}` in the diagnostic: {actual}"
             );
         }
+        ExpectedOutcome::MemoryGuard => assert_memory_limit_refusal(&output),
     }
 }
 
@@ -212,6 +141,7 @@ struct NameCase {
         env: &[],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected_name: "file-words",
 })]
@@ -222,6 +152,7 @@ struct NameCase {
         env: &[("CHUTORO_CMDS_TEXT_NAME", "env-words")],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
     },
     expected_name: "env-words",
 })]
@@ -232,12 +163,68 @@ struct NameCase {
         env: &[("CHUTORO_CMDS_TEXT_NAME", "env-words")],
         cli_size: None,
         cli_name: Some("cli-words"),
+        cli_max_bytes: None,
     },
     expected_name: "cli-words",
 })]
 fn text_source_name_uses_highest_present_source(
     #[from(project_dir)] dir_result: io::Result<TempDir>,
     #[case] case: NameCase,
+) {
+    let dir = dir_result.expect("temporary directory must be created");
+    let output = case
+        .scenario
+        .run(&dir)
+        .expect("the chutoro-cli binary must start");
+
+    assert_text_summary(&output, case.expected_name, 5);
+}
+
+/// One structured-looking environment name that must survive verbatim.
+struct StructuredNameCase {
+    /// Scenario inputs; the configuration file is absent.
+    scenario: TextScenario,
+    /// Expected `data source:` name, exactly as supplied.
+    expected_name: &'static str,
+}
+
+#[rstest]
+#[case::array(StructuredNameCase {
+    scenario: TextScenario {
+        corpus: FULL_CORPUS,
+        config: ConfigSetup::Absent,
+        env: &[("CHUTORO_CMDS_TEXT_NAME", "[\"file-words\"]")],
+        cli_size: None,
+        cli_name: None,
+        cli_max_bytes: None,
+    },
+    expected_name: "[\"file-words\"]",
+})]
+#[case::table(StructuredNameCase {
+    scenario: TextScenario {
+        corpus: FULL_CORPUS,
+        config: ConfigSetup::Absent,
+        env: &[("CHUTORO_CMDS_TEXT_NAME", "{ name = 1 }")],
+        cli_size: None,
+        cli_name: None,
+        cli_max_bytes: None,
+    },
+    expected_name: "{ name = 1 }",
+})]
+#[case::cli_still_wins(StructuredNameCase {
+    scenario: TextScenario {
+        corpus: FULL_CORPUS,
+        config: ConfigSetup::Absent,
+        env: &[("CHUTORO_CMDS_TEXT_NAME", "[\"file-words\"]")],
+        cli_size: None,
+        cli_name: Some("cli-words"),
+        cli_max_bytes: None,
+    },
+    expected_name: "cli-words",
+})]
+fn structured_environment_names_survive_verbatim(
+    #[from(project_dir)] dir_result: io::Result<TempDir>,
+    #[case] case: StructuredNameCase,
 ) {
     let dir = dir_result.expect("temporary directory must be created");
     let output = case
@@ -255,6 +242,7 @@ fn text_source_name_uses_highest_present_source(
         env: &[],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
 })]
 #[case::invalid_environment_value(TextScenario {
         corpus: FULL_CORPUS,
@@ -262,6 +250,7 @@ fn text_source_name_uses_highest_present_source(
         env: &[("CHUTORO_CMDS_RUN_MAX_BYTES", "nope")],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
 })]
 #[case::unreadable_file(TextScenario {
         corpus: FULL_CORPUS,
@@ -269,6 +258,7 @@ fn text_source_name_uses_highest_present_source(
         env: &[],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
 })]
 fn configuration_failures_are_actionable(
     #[from(project_dir)] dir_result: io::Result<TempDir>,
@@ -324,6 +314,7 @@ fn configuration_outside_the_project_directory_is_not_read(
         env: &[],
         cli_size: None,
         cli_name: None,
+        cli_max_bytes: None,
     }
     .run(&dir)
     .expect("the chutoro-cli binary must start");

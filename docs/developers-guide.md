@@ -1366,6 +1366,14 @@ order with later files winning. Environment values use
 `CHUTORO_CMDS_<COMMAND>_<FIELD>`; `CHUTORO_LOG_FORMAT` and `RUST_LOG` are
 outside that prefix and keep their logging meanings.
 
+The source-name variables are the exception to the structured environment layer.
+`chutoro-cli/src/cli/name_env.rs` reads `CHUTORO_CMDS_TEXT_NAME` and
+`CHUTORO_CMDS_PARQUET_NAME` verbatim and filters both keys out of the scan that
+OrthoConfig deserializes. This keeps a name such as `["words"]` or one with
+surrounding spaces from being parsed as an array or trimmed. File values still
+pass through `deserialize_name`, so a malformed file remains a configuration
+error, and an explicit `--name` still ranks above the environment.
+
 Unit tests call `resolve_run_settings_with_sources` with a `MapEnv`, a
 temporary base directory, and clap's `try_get_matches_from` tree. They must not
 mutate the process environment. Process-level tests spawn

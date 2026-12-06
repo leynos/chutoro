@@ -2744,9 +2744,13 @@ Discovery merges every existing TOML candidate in this order:
 is absence, while an unreadable or malformed existing file is a configuration
 failure reported on `stderr` with exit status 1. Environment values use the
 `CHUTORO_CMDS_<COMMAND>_<FIELD>` names, such as
-`CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`. The existing `CHUTORO_LOG_FORMAT` and
-`RUST_LOG` controls are outside the `CHUTORO_CMDS_*` scan and keep their
-meaning.
+`CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`. The two name variables,
+`CHUTORO_CMDS_TEXT_NAME` and `CHUTORO_CMDS_PARQUET_NAME`, are read verbatim
+rather than through the structured provider: a name is arbitrary text, so
+values such as `["words"]`, `7`, or one with surrounding spaces are preserved
+instead of being parsed as an array, a number, or trimmed text. The existing
+`CHUTORO_LOG_FORMAT` and `RUST_LOG` controls are outside the `CHUTORO_CMDS_*`
+scan and keep their meaning.
 
 Precedence is built-in defaults, then configuration files, then environment
 variables, then explicit command-line arguments. `min_cluster_size` uses

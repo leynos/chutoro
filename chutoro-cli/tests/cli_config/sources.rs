@@ -10,9 +10,9 @@ use chutoro_providers_dense::testing::{build_list_array, feature_field, write_pa
 use rstest::rstest;
 use tempfile::TempDir;
 
-mod common;
-
-use common::{FULL_CORPUS, assert_text_summary, project_dir, run_cli, write_config, write_corpus};
+use super::common::{
+    FULL_CORPUS, assert_text_summary, project_dir, run_cli, write_config, write_corpus,
+};
 
 /// Write a five-row Parquet fixture and return its file name.
 fn write_parquet_fixture(dir: &TempDir) -> Result<String, Box<dyn std::error::Error>> {
@@ -62,6 +62,24 @@ struct ParquetNameCase {
     env: &[],
     cli_name: Some("cli-vectors"),
     expected: "cli-vectors",
+})]
+#[case::environment_overrides_file(ParquetNameCase {
+    config: Some("[cmds.parquet]\nname = \"file-vectors\"\n"),
+    env: &[("CHUTORO_CMDS_PARQUET_NAME", "env-vectors")],
+    cli_name: None,
+    expected: "env-vectors",
+})]
+#[case::cli_overrides_environment_and_file(ParquetNameCase {
+    config: Some("[cmds.parquet]\nname = \"file-vectors\"\n"),
+    env: &[("CHUTORO_CMDS_PARQUET_NAME", "env-vectors")],
+    cli_name: Some("cli-vectors"),
+    expected: "cli-vectors",
+})]
+#[case::structured_environment_name(ParquetNameCase {
+    config: Some("[cmds.parquet]\nname = \"file-vectors\"\n"),
+    env: &[("CHUTORO_CMDS_PARQUET_NAME", "[\"env-vectors\"]")],
+    cli_name: None,
+    expected: "[\"env-vectors\"]",
 })]
 fn parquet_source_name_uses_highest_present_source(
     #[from(project_dir)] dir_result: io::Result<TempDir>,

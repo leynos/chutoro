@@ -183,6 +183,11 @@ The equivalent environment variables are:
 - `CHUTORO_CMDS_TEXT_NAME`
 - `CHUTORO_CMDS_PARQUET_NAME`
 
+A source name is used exactly as written. The name variables are not parsed as
+TOML or JSON, so a value such as `["words"]`, `7`, or one with leading or
+trailing spaces is the literal data-source name. An explicit `--name` still
+overrides the environment, which in turn overrides a file.
+
 `CHUTORO_LOG_FORMAT` and `RUST_LOG` keep their existing meanings and are not
 part of the configuration layer.
 
