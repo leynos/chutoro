@@ -270,6 +270,24 @@ def test_a_pending_gap_is_flushed_when_the_loop_stops(
     assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
 
 
+def test_an_untrusted_state_root_is_refused(tmp_path: Path) -> None:
+    """A symlinked state root is refused rather than written through."""
+    real = tmp_path / "real-state"
+    real.mkdir()
+    link = tmp_path / "state-link"
+    link.symlink_to(real, target_is_directory=True)
+    environment = sampler_environment(tmp_path)
+    environment["SAMPLER_STATE_ROOT"] = str(link)
+
+    started = run_action("start", environment)
+    reported = run_action("report", environment)
+
+    assert started.returncode == 0, started.stderr
+    assert reported.returncode == 0, reported.stderr
+    assert "untrusted state" in (started.stderr + reported.stderr)
+    assert not any(real.iterdir()), "nothing may be written under a symlinked root"
+
+
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
     """A sampler that cannot start is missing evidence, not a job failure."""
     blocker = tmp_path / "not-a-directory"
@@ -282,6 +300,6 @@ def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None
 
     assert started.returncode == 0, started.stderr
     assert reported.returncode == 0, reported.stderr
-    assert "no samples recorded" in reported.stdout
-    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
-    assert "No samples were recorded" in summary
+    assert "cannot create state directory" in started.stderr
+    assert "refusing to report from an untrusted state" in reported.stderr
+    assert not (tmp_path / "summary.md").exists()

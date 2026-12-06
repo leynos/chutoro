@@ -28,7 +28,7 @@
 
 set -euo pipefail
 
-STATE_ROOT="${SAMPLER_STATE_ROOT:-${RUNNER_TEMP:-/tmp}/ci-resource-sampler}"
+STATE_ROOT="${SAMPLER_STATE_ROOT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-resource-sampler-${UID}}"
 JOB_STATE_DIR="${STATE_ROOT}/${GITHUB_JOB:-local}"
 PEAK_FILE="${JOB_STATE_DIR}/peak-memory-kib"
 PEAK_DISK_FILE="${JOB_STATE_DIR}/peak-disk-used-kib"
@@ -96,6 +96,34 @@ write_atomic() {
   local path="$1" value="$2"
   printf '%s\n' "${value}" > "${path}.tmp" || return 1
   mv -f "${path}.tmp" "${path}"
+}
+
+# Refuse a state directory another user could have prepared. GitHub sets
+# RUNNER_TEMP, so the shared-host case is a local run; there, a predictable
+# directory under /tmp can be created first and owned by someone else, and a
+# symlinked state file would make a later write follow it. Create the
+# directory, then require it to be a real directory owned by this user and
+# close its mode to group and others.
+ensure_state_dir() {
+  local dir="$1" mode
+  # A private umask makes a new directory 700 without changing one that
+  # already exists; an existing directory is checked below instead.
+  if ! (umask 077 && mkdir -p "${dir}"); then
+    printf 'resource sampler: cannot create state directory %s\n' \
+      "${dir}" >&2
+    return 1
+  fi
+  if [[ -L "${dir}" || ! -O "${dir}" ]]; then
+    printf 'resource sampler: refusing untrusted state directory %s\n' \
+      "${dir}" >&2
+    return 1
+  fi
+  mode="$(stat -c '%a' "${dir}" 2>/dev/null || true)"
+  if [[ ! "${mode}" =~ ^[0-7]+$ ]] || (((8#${mode} & 8#022) != 0)); then
+    printf 'resource sampler: state directory %s is writable by group or others\n' \
+      "${dir}" >&2
+    return 1
+  fi
 }
 
 read_number() {
@@ -214,10 +242,11 @@ process_start_time() {
 
 start_sampler() {
   local pid start_ticks
+  ensure_state_dir "${STATE_ROOT}" || return 1
   # A second start in one job must not leave two samplers racing the same
   # state files.
-  stop_sampler
-  mkdir -p "${JOB_STATE_DIR}"
+  stop_sampler || return 1
+  ensure_state_dir "${JOB_STATE_DIR}" || return 1
   printf '0\n' > "${PEAK_FILE}"
   printf '0\n' > "${PEAK_DISK_FILE}"
   printf '0\n' > "${DISK_TOTAL_FILE}"
@@ -255,6 +284,8 @@ start_sampler() {
 # under `set -u`. Waiting is the only way to be sure no writer remains.
 stop_sampler() {
   local pid recorded_start current_start waited
+  [[ -d "${JOB_STATE_DIR}" ]] || return 0
+  ensure_state_dir "${JOB_STATE_DIR}" || return 1
   [[ -f "${PID_FILE}" ]] || return 0
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 0
@@ -262,14 +293,14 @@ stop_sampler() {
   current_start="$(process_start_time "${pid}" 2>/dev/null || true)"
   if [[ -z "${current_start}" ]]; then
     # The process is already gone; its pid may now belong to anything.
-    rm -f "${PID_FILE}" "${PID_START_FILE}"
+    rm -f "${PID_FILE}" "${PID_START_FILE}" || true
     return 0
   fi
   if [[ -z "${recorded_start}" || "${recorded_start}" != "${current_start}" ]]; then
     printf 'resource sampler: pid %s is not the sampler this job started; ' \
       "${pid}" >&2
     printf 'leaving it alone\n' >&2
-    rm -f "${PID_FILE}" "${PID_START_FILE}"
+    rm -f "${PID_FILE}" "${PID_START_FILE}" || true
     return 0
   fi
   kill "${pid}" 2>/dev/null || true
@@ -288,7 +319,9 @@ stop_sampler() {
       break
     fi
   done
-  rm -f "${PID_FILE}" "${PID_START_FILE}"
+  # A read-only state directory must not turn a successful stop into a
+  # failure that the report mistakes for an untrusted directory.
+  rm -f "${PID_FILE}" "${PID_START_FILE}" || true
 }
 
 publish_summary() {
@@ -319,7 +352,14 @@ report_sampler() {
   local peak_kib peak_disk_kib disk_total_kib free_kib total_kib gaps
   local peak_mib peak_disk_mib disk_total_mib total_mib
   local memory_value disk_value free_value
-  stop_sampler
+  if ! ensure_state_dir "${STATE_ROOT}"; then
+    printf 'resource sampler: refusing to report from an untrusted state\n' >&2
+    return 0
+  fi
+  if ! stop_sampler; then
+    printf 'resource sampler: refusing to report from an untrusted state\n' >&2
+    return 0
+  fi
   gaps="$(read_number "${GAPS_FILE}" 0)"
   if [[ ! -f "${PEAK_FILE}" || ! -f "${FREE_FILE}" ]]; then
     printf 'resource sampler: no samples recorded (%s incomplete)\n' "${gaps}"
