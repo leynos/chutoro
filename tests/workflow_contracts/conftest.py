@@ -82,6 +82,7 @@ def start_sampler(
         free_kib: int = 120_000,
         interval: str = "3600",
         corrupt: Callable[[Path], None] | None = None,
+        gap_marker: str | None = None,
     ) -> dict[str, str]:
         """Start a sampler on the requested controlled readings.
 
@@ -91,7 +92,8 @@ def start_sampler(
         and a shared summary would let one example satisfy another's
         assertions. ``corrupt`` runs after the readings are written and
         before the first sample, so a case can prove that an unusable reading
-        is refused.
+        is refused. ``gap_marker`` names a file the script touches whenever
+        a sample records a gap, so a case can wait for that acknowledgement.
         """
         directory = root if root is not None else tmp_path
         environment = prepare(
@@ -99,6 +101,8 @@ def start_sampler(
         )
         if corrupt is not None:
             corrupt(directory)
+        if gap_marker is not None:
+            environment["SAMPLER_GAP_MARKER"] = gap_marker
         environment["SAMPLER_INTERVAL_SECONDS"] = interval
         started = run_action("start", environment)
         assert started.returncode == 0, started.stderr

@@ -259,12 +259,14 @@ def test_a_pending_gap_is_flushed_when_the_loop_stops(
     tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
 ) -> None:
     """A gap kept in the loop's memory is persisted when the loop stops."""
-    environment = start_sampler(interval="0.1")
+    marker = tmp_path / "gap-recorded"
+    environment = start_sampler(interval="0.1", gap_marker=str(marker))
     state = tmp_path / "state" / "contract-job"
     state.chmod(0o500)
     try:
-        # Let at least one background sample fail while writes are blocked.
-        time.sleep(1.0)
+        # Wait until the background loop has actually recorded a failed
+        # sample; the marker lives outside the unwritable job directory.
+        assert wait_for_value(marker, ""), "no background sample was recorded"
     finally:
         state.chmod(0o700)
 

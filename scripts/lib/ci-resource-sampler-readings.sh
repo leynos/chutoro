@@ -107,6 +107,9 @@ flush_pending_gaps() {
 record_gap() {
   PENDING_GAPS=$((PENDING_GAPS + 1))
   flush_pending_gaps || true
+  if [[ -n "${GAP_MARKER:-}" ]]; then
+    : > "${GAP_MARKER}" 2>/dev/null || true
+  fi
 }
 
 # Memory and disk are recorded independently. A transient df failure must not

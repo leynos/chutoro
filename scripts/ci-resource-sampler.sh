@@ -31,7 +31,8 @@
 # SAMPLER_DF names the df command, so a contract test can drive known readings
 # through the real sampler. SAMPLER_STATE_ROOT and GITHUB_JOB isolate one
 # job's state and process from every other job's. SAMPLER_PROC_ROOT points the
-# process-identity read at a controlled tree.
+# process-identity read at a controlled tree, and SAMPLER_GAP_MARKER asks the
+# loop to mark each failed sample for a test.
 
 set -euo pipefail
 
@@ -58,101 +59,14 @@ MEMINFO="${SAMPLER_MEMINFO:-/proc/meminfo}"
 DF_COMMAND="${SAMPLER_DF:-df}"
 INTERVAL="${SAMPLER_INTERVAL_SECONDS:-15}"
 STOP_TIMEOUT="${SAMPLER_STOP_TIMEOUT_SECONDS:-15}"
-# Test seam: a contract can point the identity read at a controlled tree.
+# Test seams: a contract can point the identity read at a controlled tree,
+# and can ask for a marker when a background sample records a gap.
 PROC_ROOT="${SAMPLER_PROC_ROOT:-/proc}"
+GAP_MARKER="${SAMPLER_GAP_MARKER:-}"
 
 # A value no real volume can exceed, so the first sample always wins the
 # minimum.
 FREE_DISK_SEED_KIB="$((1 << 60))"
-
-# Memory in use is total minus available, not total minus free: page cache is
-# reclaimable, and counting it as used would report every job as near its
-# limit.
-used_memory_kib() {
-  # A missing field and a non-numeric one are different failures, but awk
-  # converts the second to zero: `MemAvailable: invalid` would otherwise read
-  # as 100 % used. Require both fields to be digits before subtracting.
-  awk '
-    /^MemTotal:/ { total = $2 }
-    /^MemAvailable:/ { available = $2 }
-    END {
-      if (total !~ /^[0-9]+$/ || available !~ /^[0-9]+$/) exit 1
-      print total - available
-    }
-  ' "${MEMINFO}"
-}
-
-total_memory_kib() {
-  awk '
-    /^MemTotal:/ { total = $2 }
-    END {
-      if (total !~ /^[0-9]+$/) exit 1
-      print total
-    }
-  ' "${MEMINFO}"
-}
-
-# One filesystem line, in KiB: capacity, used and available. All three are
-# kept because peak use against capacity is the percentage a resize decision
-# reads, while available is the low-water mark a full-disk failure shows. Name
-# GITHUB_WORKSPACE rather than `.` so the reading is the workspace volume even
-# if a caller invokes the script from another directory; the workflow's steps
-# happen to start in the workspace, which is what hid the ambiguity.
-disk_reading() {
-  "${DF_COMMAND}" -Pk "${GITHUB_WORKSPACE:-.}" |
-    awk 'NR == 2 { print $2, $3, $4 }'
-}
-
-# Write through a temporary file and rename, so a reader sees either the old
-# value or the new one and never a truncated file. This is not sufficient on
-# its own, because the update is a read-modify-write, but it removes the
-# empty-file window that `set -u` would turn into a failed report. The OR-list
-# callers suppress `errexit` inside this function, so a failed write has to
-# return before the rename: a full disk would otherwise move the empty file
-# the failed write left behind over the valid measurement.
-write_atomic() {
-  local path="$1" value="$2"
-  printf '%s\n' "${value}" > "${path}.tmp" || return 1
-  mv -f "${path}.tmp" "${path}"
-}
-
-# Refuse a state directory another user could have prepared. GitHub sets
-# RUNNER_TEMP, so the shared-host case is a local run; there, a predictable
-# directory under /tmp can be created first and owned by someone else, and a
-# symlinked state file would make a later write follow it. Create the
-# directory, then require it to be a real directory owned by this user and
-# close its mode to group and others.
-ensure_state_dir() {
-  local dir="$1" mode
-  # A private umask makes a new directory 700 without changing one that
-  # already exists; an existing directory is checked below instead.
-  if ! (umask 077 && mkdir -p "${dir}"); then
-    printf 'resource sampler: cannot create state directory %s\n' \
-      "${dir}" >&2
-    return 1
-  fi
-  if [[ -L "${dir}" || ! -O "${dir}" ]]; then
-    printf 'resource sampler: refusing untrusted state directory %s\n' \
-      "${dir}" >&2
-    return 1
-  fi
-  mode="$(stat -c '%a' "${dir}" 2>/dev/null || true)"
-  if [[ ! "${mode}" =~ ^[0-7]+$ ]] || (((8#${mode} & 8#022) != 0)); then
-    printf 'resource sampler: state directory %s is writable by group or others\n' \
-      "${dir}" >&2
-    return 1
-  fi
-}
-
-read_number() {
-  local path="$1" fallback="$2" value
-  value="$(cat "${path}" 2>/dev/null || true)"
-  if [[ "${value}" =~ ^[0-9]+$ ]]; then
-    printf '%s\n' "${value}"
-  else
-    printf '%s\n' "${fallback}"
-  fi
-}
 
 # Gaps that could not be persisted yet, for example because the disk filled.
 # The loop keeps them in memory and retries on every sample; the report adds

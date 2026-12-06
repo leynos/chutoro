@@ -136,19 +136,23 @@ def test_the_report_kills_a_sampler_that_ignores_term(tmp_path: Path) -> None:
 
 
 def test_the_report_does_not_escalate_after_the_pid_is_reused(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch
 ) -> None:
     """A pid reused during the stop wait must not be killed with SIGKILL."""
+    # The report reads a SAMPLER_ variable from the process's own environment,
+    # so the fake tree is exported to this process, which run_action inherits.
+    monkeypatch.setenv("SAMPLER_PROC_ROOT", str(tmp_path / "proc"))
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
-    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "2"
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "3"
     fake_proc = tmp_path / "proc"
     environment["SAMPLER_PROC_ROOT"] = str(fake_proc)
     state = _seed_state(tmp_path)
     ready = tmp_path / "reuse-ready"
+    term_seen = tmp_path / "reuse-term-seen"
     command = (
-        "trap '' TERM; "
+        f"trap ' : > {shlex.quote(str(term_seen))}' TERM; "
         f": > {shlex.quote(str(ready))}; "
         "while :; do sleep 1; done"
     )
@@ -165,21 +169,25 @@ def test_the_report_does_not_escalate_after_the_pid_is_reused(
         stat_path = pid_dir / "stat"
         stat_path.write_text(_fake_stat(victim.pid, real_ticks), encoding="utf-8")
 
-        def replace_identity() -> None:
-            """Make the fake process look like a different process."""
-            stat_path.write_text(
-                _fake_stat(victim.pid, str(int(real_ticks) + 1)),
-                encoding="utf-8",
-            )
+        replaced: dict[str, bool] = {"done": False}
 
-        timer = threading.Timer(0.5, replace_identity)
-        timer.start()
+        def replace_identity() -> None:
+            """Make the fake process look different once TERM has arrived."""
+            if wait_for_value(term_seen, ""):
+                stat_path.write_text(
+                    _fake_stat(victim.pid, str(int(real_ticks) + 1)),
+                    encoding="utf-8",
+                )
+                replaced["done"] = True
+
+        thread = threading.Thread(target=replace_identity)
+        thread.start()
         try:
             reported = run_action("report", environment)
         finally:
-            timer.cancel()
-            timer.join()
+            thread.join(timeout=10)
 
+        assert replaced["done"], "the victim never received the first TERM"
         assert reported.returncode == 0, reported.stdout + reported.stderr
         expect_in("no longer belongs to the sampler", reported.stderr)
         assert victim.poll() is None, "the report killed a reused pid"
