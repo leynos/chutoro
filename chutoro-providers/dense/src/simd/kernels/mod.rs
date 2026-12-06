@@ -186,6 +186,9 @@ pub(super) fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f3
     unsafe { x86_simd::euclidean_distance_avx512(left, right) }
 }
 
+/// Invoke the NEON pairwise kernel after validating equal row lengths.
+///
+/// Identical rows, for example, return a zero distance.
 #[cfg(all(
     feature = "simd_neon",
     any(target_arch = "arm", target_arch = "aarch64")
