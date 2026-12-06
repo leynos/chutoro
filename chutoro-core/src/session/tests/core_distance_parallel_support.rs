@@ -46,11 +46,7 @@ pub(super) type SessionAndSource<D> = (ClusteringSession<D>, Arc<D>);
 /// or setup-recompute failure.
 pub(super) fn build_incremental_fixture()
 -> Result<SessionAndSource<NumericTestSource>, Box<dyn Error>> {
-    let source = Arc::new(session_test_source_with_len(POINT_COUNT));
-    let mut session = ChutoroBuilder::new()
-        .with_min_cluster_size(3)
-        .with_hnsw_params(zero_ttl_params(37)?)
-        .build_session(Arc::clone(&source))?;
+    let (mut session, source) = build_empty_session(3, 37)?;
 
     session.append(&(0..SEEDED_PREFIX).collect::<Vec<_>>())?;
     session.recompute_core_distances()?;
@@ -65,13 +61,26 @@ pub(super) fn build_incremental_fixture()
 /// Propagates HNSW parameter validation and any session construction or append
 /// failure.
 pub(super) fn build_full_fixture() -> Result<SessionAndSource<NumericTestSource>, Box<dyn Error>> {
-    let source = Arc::new(session_test_source_with_len(POINT_COUNT));
-    let mut session = ChutoroBuilder::new()
-        .with_min_cluster_size(3)
-        .with_hnsw_params(zero_ttl_params(41)?)
-        .build_session(Arc::clone(&source))?;
+    let (mut session, source) = build_empty_session(3, 41)?;
 
     session.append(&(0..POINT_COUNT).collect::<Vec<_>>())?;
+    Ok((session, source))
+}
+
+/// Builds an empty session with a zero-TTL distance cache.
+///
+/// # Errors
+///
+/// Propagates HNSW parameter validation and any session construction failure.
+fn build_empty_session(
+    min_cluster_size: usize,
+    seed: u64,
+) -> Result<SessionAndSource<NumericTestSource>, Box<dyn Error>> {
+    let source = Arc::new(session_test_source_with_len(POINT_COUNT));
+    let session = ChutoroBuilder::new()
+        .with_min_cluster_size(min_cluster_size)
+        .with_hnsw_params(zero_ttl_params(seed)?)
+        .build_session(Arc::clone(&source))?;
     Ok((session, source))
 }
 
