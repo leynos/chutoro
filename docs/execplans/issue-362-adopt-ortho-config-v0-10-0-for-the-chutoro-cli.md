@@ -490,7 +490,7 @@ A reviewer can observe the following.
 - `chutoro-cli --help` still exits successfully; an unknown flag still exits
   with clap's parse-failure status.
 
-Gate evidence on `24c05d89`, the repair commit:
+Gate evidence on `2d138bf9`, the repair commit:
 
 - `make check-fmt`: 85 files left unchanged.
 - `make lint`: interrogate 100%, rustdoc, workspace Clippy, Whitaker, yamllint,
@@ -504,9 +504,10 @@ Gate evidence on `24c05d89`, the repair commit:
   unset): `advisories ok, bans ok, licenses ok`. The pre-existing unmatched
   `libbz2-rs-sys` licence-exception warning remains non-fatal.
 
-An earlier candidate, `b0a7f4a`, passed the same gates with 1,932 nextest
-cases. That result is historical evidence for that revision only; the counts
-above are the final-candidate results and replace it.
+Earlier candidates passed the same gates with different counts: `24c05d89`
+reported 1,994 nextest cases, and `b0a7f4a` reported 1,932. Those results are
+historical evidence for those revisions only; the counts above describe
+`2d138bf9`.
 
 ## Verification plan
 
