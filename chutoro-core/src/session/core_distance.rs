@@ -271,9 +271,10 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// rather than every neighbour list at once. Results are applied in index
     /// order, so a failure preserves the successful prefix that precedes the
     /// lowest failing index, exactly as the former serial loop did. Searches
-    /// after that index still ran; their only side effects are the usual query
-    /// metrics when that feature is enabled, and distance-cache population.
-    /// Neither changes clustering output.
+    /// after that index still ran; they can emit failure warnings and record
+    /// query and error metrics when that feature is enabled, and they populate
+    /// the distance cache. None of these side effects changes clustering
+    /// output.
     ///
     /// # Examples
     ///

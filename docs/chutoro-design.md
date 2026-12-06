@@ -943,11 +943,11 @@ collects per-index outcomes instead of a whole-stage result, because it must
 preserve the serial loop's successful-prefix behaviour: results before the
 lowest failing index are applied, that index and every later one are left
 untouched, and the error is returned afterwards. Every inserted point is
-searched before that error is reported; the extra searches only record query
-metrics when enabled and populate the distance cache, neither of which changes
-clustering output. The shared collector lives in
-`chutoro-core/src/ordered_results.rs`, so the batch and session paths cannot
-drift in value order or error identity.
+searched before that error is reported; the extra searches can emit failure
+warnings and record query and error metrics when that feature is enabled, and
+they populate the distance cache. None of these side effects changes clustering
+output. The shared collector lives in `chutoro-core/src/ordered_results.rs`, so
+the batch and session paths cannot drift in value order or error identity.
 
 - **Cluster Extraction:** The final stage, which involves processing the MST to
   build the cluster hierarchy and extract the stable clusters, is generally
