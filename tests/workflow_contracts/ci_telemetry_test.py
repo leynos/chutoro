@@ -110,45 +110,69 @@ def test_the_inventory_records_the_matrix_axis_the_workflow_declares(
     )
 
 
+def _assert_rest_display_name(
+    job_name: str, axis: str | None, display_name: object
+) -> None:
+    """Reject a display name the REST matcher cannot split.
+
+    GitHub reports a job's ``name:`` when it declares one, otherwise the job
+    id. A non-matrix lane must therefore keep the job identifier, and a matrix
+    lane's custom name must render exactly ``<id> (<value>)``; any other text
+    is reported without the parenthesised value the matcher needs.
+    """
+    if display_name is None:
+        return
+    assert isinstance(display_name, str), (
+        f"{job_name} name must be text, got {display_name!r}"
+    )
+    if axis is None:
+        assert display_name == job_name, (
+            f"{job_name} must not declare name: {display_name!r}; the REST "
+            "job name would no longer match the inventory identifier"
+        )
+        return
+    expected = f"{job_name} (${{{{ matrix.{axis} }}}})"
+    assert display_name == expected, (
+        f"{job_name} custom matrix name {display_name!r} must be exactly "
+        f"{expected!r}; any other text makes the reported name unmatched"
+    )
+
+
 @pytest.mark.parametrize(("workflow_file", "job_name"), LANE_COORDINATES)
 def test_the_rest_job_name_matches_the_lane_identifier(
     workflow_file: str, job_name: str
 ) -> None:
     """A display name would hide the lane from the REST join.
 
-    GitHub reports a job's ``name:`` when it declares one, otherwise the job
-    id. The normalizer matches that REST name prefix against the inventory's
-    job identifier, so a renamed job would drop out of the series while
-    health still counted only the instances it matched. A matrix job's custom
-    name must interpolate its axis: a static name is reported without the
-    parenthesised value, which the matcher needs. An absent or skipped REST
-    job is a separate, already-handled case.
+    An absent or skipped REST job is a separate, already-handled case; this
+    contract pins the name a started job reports.
     """
     lane_definition = lane(workflow_file, job_name)
     definition = job(workflow_file, job_name)
-    display_name = definition.get("name")
-    if display_name is None:
-        return
-    assert isinstance(display_name, str), (
-        f"{workflow_file}:{job_name} name must be text, got {display_name!r}"
+    _assert_rest_display_name(
+        job_name, lane_definition.get("matrix_axis"), definition.get("name")
     )
-    axis = lane_definition.get("matrix_axis")
-    if axis is None:
-        assert display_name == job_name, (
-            f"{workflow_file}:{job_name} must not declare name: "
-            f"{display_name!r}; the REST job name would no longer match the "
-            "inventory identifier"
-        )
-        return
-    assert f"${{{{ matrix.{axis} }}}}" in display_name, (
-        f"{workflow_file}:{job_name} custom matrix name {display_name!r} must "
-        f"interpolate ${{{{ matrix.{axis} }}}}; a static name is reported "
-        "without the matrix value"
-    )
-    prefix = display_name.split(" (", 1)[0]
-    assert prefix == job_name, (
-        f"{workflow_file}:{job_name} custom matrix name {display_name!r} must "
-        "begin with the lane identifier"
+
+
+@pytest.mark.parametrize(
+    "display_name",
+    [
+        "benchmark-smoke",
+        "benchmark-smoke (${{ matrix.bench }}) extra",
+        "smoke (${{ matrix.bench }})",
+        "${{ matrix.bench }}",
+    ],
+)
+def test_a_matrix_display_name_must_match_the_rest_shape(display_name: str) -> None:
+    """Only the exact parenthesised axis name survives the REST matcher."""
+    with pytest.raises(AssertionError):
+        _assert_rest_display_name("benchmark-smoke", "bench", display_name)
+
+
+def test_a_matrix_display_name_with_the_axis_is_accepted() -> None:
+    """The generated parenthesised form is the accepted custom name."""
+    _assert_rest_display_name(
+        "benchmark-smoke", "bench", "benchmark-smoke (${{ matrix.bench }})"
     )
 
 

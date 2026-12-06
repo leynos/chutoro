@@ -304,6 +304,24 @@ mod tests {
         assert_eq!(parse_window("h"), Err(SeriesError::Window));
     }
 
+    #[test]
+    fn window_boundaries_and_overflow_are_rejected() {
+        assert_eq!(parse_window("7776000s"), Ok(7_776_000));
+        assert_eq!(parse_window("7776001s"), Err(SeriesError::Window));
+        assert_eq!(parse_window("2160h"), Ok(7_776_000));
+        assert_eq!(parse_window("2161h"), Err(SeriesError::Window));
+        assert_eq!(parse_window("90d"), Ok(7_776_000));
+        // Integer parsing and multiplication both overflow u64.
+        assert_eq!(
+            parse_window("18446744073709551616s"),
+            Err(SeriesError::Window)
+        );
+        assert_eq!(
+            parse_window("18446744073709551615h"),
+            Err(SeriesError::Window)
+        );
+    }
+
     /// Timestamps that straddle the default window on both sides.
     const TIMESTAMPS: [&str; 12] = [
         "2025-01-01T00:00:00Z",
@@ -325,7 +343,7 @@ mod tests {
         /// rejected.
         #[test]
         fn arbitrary_windows_parse_or_are_rejected(
-            amount in 1u64..=1_296_000,
+            amount in 1u64..=7_776_001,
             unit in prop::sample::select(vec!['s', 'h', 'd']),
         ) {
             let multiplier = match unit {

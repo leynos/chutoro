@@ -237,6 +237,78 @@ fn health_write_persists_the_summary() {
     assert!(text.contains("\"recorded\": 1"));
 }
 
+/// How a `health-write` output alias names the records file.
+#[derive(Clone, Copy)]
+enum RecordsAlias {
+    /// The same path.
+    Identical,
+    /// A symlink to the records file.
+    Symlink,
+    /// A hard link to the records file.
+    HardLink,
+}
+
+/// One `health-write` destination case.
+struct HealthAlias {
+    /// The `--output` value, relative to the fixture.
+    output: &'static str,
+    /// How `output` names the records file.
+    alias: RecordsAlias,
+}
+
+#[rstest]
+#[case::identical(HealthAlias {
+    output: "records.jsonl",
+    alias: RecordsAlias::Identical,
+})]
+#[case::symlink(HealthAlias {
+    output: "records-link.jsonl",
+    alias: RecordsAlias::Symlink,
+})]
+#[case::hard_link(HealthAlias {
+    output: "records-hard.jsonl",
+    alias: RecordsAlias::HardLink,
+})]
+fn health_write_refuses_to_replace_the_records(#[case] alias: HealthAlias) {
+    let fixture = Fixture::new().expect("fixture");
+    fixture.add_record(RECORD).expect("record");
+    assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
+    #[cfg(unix)]
+    match alias.alias {
+        RecordsAlias::Identical => {}
+        RecordsAlias::Symlink => {
+            std::os::unix::fs::symlink(fixture.path("records.jsonl"), fixture.path(alias.output))
+                .expect("symlink");
+        }
+        RecordsAlias::HardLink => {
+            std::fs::hard_link(fixture.path("records.jsonl"), fixture.path(alias.output))
+                .expect("hard link");
+        }
+    }
+    #[cfg(not(unix))]
+    if !matches!(alias.alias, RecordsAlias::Identical) {
+        return;
+    }
+    let before = fixture.read("records.jsonl").expect("records");
+    let output = run_binary(
+        &[
+            "health-write",
+            "--records",
+            &fixture.path_text("records.jsonl"),
+            "--output",
+            &fixture.path_text(alias.output),
+        ],
+        &[],
+    )
+    .expect("binary");
+    assert_eq!(code(&output), 2);
+    assert_eq!(
+        fixture.read("records.jsonl").expect("records"),
+        before,
+        "a rejected invocation must leave the records untouched"
+    );
+}
+
 #[test]
 fn github_output_receives_the_run_identity() {
     let fixture = Fixture::new().expect("fixture");

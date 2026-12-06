@@ -49,11 +49,15 @@ args = sys.argv[1:]
 unhealthy = matches("FAKE_CT_UNHEALTHY", option("--records"))
 if args[:1] == ["normalize"]:
     output = option("--output")
-    if matches("FAKE_CT_NORMALIZE_FAIL", output):
-        sys.exit(1)
     record = {"workflow": "ci.yml", "job": "build-test", "matrix_axis": "-",
               "matrix_value": "-", "state": "completed-with-record",
               "run_created_at": "2026-12-11T00:00:00Z"}
+    if matches("FAKE_CT_NORMALIZE_FAIL", output):
+        # A real failing normalizer can write one output before it reports
+        # the failure; the collector must remove both.
+        Path(output).write_text(json.dumps(record) + "\n", encoding="utf-8")
+        Path(option("--health")).write_text('{"ok": false}', encoding="utf-8")
+        sys.exit(1)
     Path(output).write_text(json.dumps(record) + "\n", encoding="utf-8")
     Path(option("--health")).write_text('{"ok": true}', encoding="utf-8")
 elif args[:1] == ["missing"] and unhealthy:
@@ -321,6 +325,28 @@ def test_collect_discards_a_failed_normalisation(sandbox: Sandbox) -> None:
     assert "77\t1\terror" in reconciliation and "77\t2\ttrue" in reconciliation
     assert _outputs(sandbox) == {"collected": "1", "failed": "1", "prune": "false"}
     assert not list((sandbox.runner / "ci-telemetry-input/77").iterdir())
+
+
+def test_collect_enforces_only_runs_created_after_the_rollout(sandbox: Sandbox) -> None:
+    """A run created before ENFORCE_SINCE is collected but not enforced."""
+    before = {"status": "completed", "created_at": "2026-12-09T23:59:59Z"}
+    at_threshold = {"status": "completed", "created_at": "2026-12-10T00:00:00Z"}
+    after = {"status": "completed", "created_at": "2026-12-11T00:00:00Z"}
+    _write_gh_control(sandbox, {
+        "attempts": {"99/1": before, "99/2": at_threshold, "99/3": after},
+        "artifacts": {"99": []}})
+    _run_targets(sandbox, "99\t1", "99\t2", "99\t3")
+    unhealthy = "runs/99/1.jsonl,runs/99/2.jsonl,runs/99/3.jsonl"
+    completed = _collect(sandbox, FAKE_CT_UNHEALTHY=unhealthy)
+    assert completed.returncode == 0, completed.stderr
+    collected = sandbox.collected
+    reconciliation = (collected / "reconciliation.txt").read_text(encoding="utf-8")
+    assert "99\t1\ttrue" in reconciliation, "a pre-rollout run is advisory"
+    assert "99\t2\tfalse" in reconciliation, "the threshold is enforced"
+    assert "99\t3\tfalse" in reconciliation, "a post-rollout run is enforced"
+    missing = (collected / "missing.txt").read_text(encoding="utf-8")
+    assert "runs/99/1.jsonl" not in missing
+    assert "runs/99/2.jsonl" in missing and "runs/99/3.jsonl" in missing
 
 
 def test_collect_defers_an_incomplete_attempt(sandbox: Sandbox) -> None:

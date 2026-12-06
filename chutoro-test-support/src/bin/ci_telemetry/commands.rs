@@ -129,6 +129,13 @@ fn health_write_command(args: &Args) -> Result<u8, CliError> {
     ])?;
     let records = args.require(OptionName::Records)?;
     let output = args.require(OptionName::Output)?;
+    if same_destination(records, output)? {
+        // The summary is written after the records are read, so a shared
+        // destination would replace the JSONL evidence with the summary.
+        return Err(CliError::Usage(
+            "the --records and --output paths must differ",
+        ));
+    }
     let observations = read_observations(Path::new(records))?;
     let health = Health::from_observations(None, &observations);
     write_text(Path::new(output), &serde_json::to_string_pretty(&health)?)?;

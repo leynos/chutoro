@@ -101,7 +101,7 @@ The observable acceptance is:
 The implementation passed the Files and Code triggers: 47 non-ExecPlan files
 and 8,699 net Rust, shell, and Python test lines at first delivery. The
 pre-merge review then required the adapter split and behavioural tests, taking
-the change to 74 non-ExecPlan files, 10,460 net code lines, 508 net workflow
+the change to 74 non-ExecPlan files, 10,610 net code lines, 508 net workflow
 and configuration lines, and 359 net documentation lines. The work continued
 because the task explicitly authorized this feature and every gate stayed green
 after each repair. The overage is recorded here rather than treated as silent
@@ -209,6 +209,12 @@ scope growth.
   next-day arithmetic, window parsing, and series selection; hard-link,
   unrepresentable-matrix, and partial-record regressions were added. The Domain
   Architecture warnings are dispositioned in D24.
+- [x] (2026-12-06 22:52Z) Second pre-merge round: the collector removes both
+  partial normalization outputs, `health-write` rejects an output aliasing
+  `--records`, the window properties span the full range with parse and
+  multiplication overflow cases, the matrix-name contract accepts only the
+  exact parenthesised form, and the behaviour tests cover pre-, at-, and
+  post-`ENFORCE_SINCE` enforcement.
 - [ ] Delivery: validate the final commit with the full gates and hosted CI,
   complete the formal review, and merge at equilibrium.
 
@@ -428,6 +434,13 @@ scope growth.
   every record it receives, and the new behaviour tests execute the merge,
   enforcement, and publication paths. The runner-shape taxonomy moved into the
   domain, so the policy list has one owner.
+- D25. Decision: a failed normalization removes both the record and health
+  outputs before the attempt is marked failed, and `health-write` refuses an
+  `--output` that aliases `--records`. Rationale: a normalizer can write one
+  output before it reports failure, and the summary write could otherwise
+  replace its own JSONL evidence. Both checks reuse the destination-identity
+  helper, and the CLI regressions cover identical paths, symlinks, and hard
+  links.
 
 ## Outcomes & retrospective
 

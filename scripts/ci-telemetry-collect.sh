@@ -103,6 +103,9 @@ while IFS=$'\t' read -r run_id selected_attempt; do
       --health "$out/health/$run_id-$attempt.json" \
       | tee -a "$GITHUB_STEP_SUMMARY"; then
       echo "ci-telemetry: attempt $attempt of run $run_id could not be normalized" >&2
+      # A failing normalizer may have written one output before it reported
+      # the failure; neither file may be published.
+      rm -f "$out/runs/$run_id/$attempt.jsonl" "$out/health/$run_id-$attempt.json"
       printf '%s\t%s\terror\n' "$run_id" "$attempt" \
         >> "$out/reconciliation.txt"
       failed=$((failed + 1))
