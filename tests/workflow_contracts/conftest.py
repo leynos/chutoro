@@ -76,6 +76,7 @@ def start_sampler(
 
     def start(
         *,
+        root: Path | None = None,
         total_kib: int = 1_000_000,
         used_kib: int = 300_000,
         free_kib: int = 120_000,
@@ -84,14 +85,20 @@ def start_sampler(
     ) -> dict[str, str]:
         """Start a sampler on the requested controlled readings.
 
-        ``corrupt`` runs after the readings are written and before the first
-        sample, so a case can prove that an unusable reading is refused.
+        ``root`` defaults to this test's ``tmp_path``. A property-driven case
+        passes its own directory for each generated example, because
+        Hypothesis does not reset function-scoped fixtures between examples
+        and a shared summary would let one example satisfy another's
+        assertions. ``corrupt`` runs after the readings are written and
+        before the first sample, so a case can prove that an unusable reading
+        is refused.
         """
+        directory = root if root is not None else tmp_path
         environment = prepare(
-            tmp_path, total_kib=total_kib, used_kib=used_kib, free_kib=free_kib
+            directory, total_kib=total_kib, used_kib=used_kib, free_kib=free_kib
         )
         if corrupt is not None:
-            corrupt(tmp_path)
+            corrupt(directory)
         environment["SAMPLER_INTERVAL_SECONDS"] = interval
         started = run_action("start", environment)
         assert started.returncode == 0, started.stderr

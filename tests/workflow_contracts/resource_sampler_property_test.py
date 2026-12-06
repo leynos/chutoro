@@ -12,6 +12,7 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
 from hypothesis import HealthCheck, given, settings
@@ -21,6 +22,9 @@ from resource_sampler_support import (
     write_disk_reading,
     write_meminfo,
 )
+
+#: Distinguish generated examples so their summaries never share a file.
+_EXAMPLES = itertools.count()
 
 #: The fake filesystem's capacity, chosen to keep the generated disk readings
 #: plausible and the percentage arithmetic exact.
@@ -64,13 +68,13 @@ def test_the_summary_reduces_generated_readings_to_their_worst_values(
     pair regardless of when the background loop last woke.
     """
     total, used_initial, used_final, free_initial, free_final = readings
+    root = tmp_path / f"example-{next(_EXAMPLES)}"
+    root.mkdir()
     environment = start_sampler(
-        total_kib=total, used_kib=used_initial, free_kib=free_initial
+        root=root, total_kib=total, used_kib=used_initial, free_kib=free_initial
     )
-    write_meminfo(
-        tmp_path / "meminfo", total_kib=total, available_kib=total - used_final
-    )
-    write_disk_reading(tmp_path / "df-readings", free_kib=free_final)
+    write_meminfo(root / "meminfo", total_kib=total, available_kib=total - used_final)
+    write_disk_reading(root / "df-readings", free_kib=free_final)
 
     reported = run_action("report", environment)
 
@@ -78,7 +82,7 @@ def test_the_summary_reduces_generated_readings_to_their_worst_values(
     peak_used = max(used_initial, used_final)
     min_free = min(free_initial, free_final)
     peak_disk = DISK_TOTAL_KIB - min_free
-    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    summary = (root / "summary.md").read_text(encoding="utf-8")
     assert (
         f"| Peak memory used | {peak_used // 1024} MiB of {total // 1024} MiB "
         f"({peak_used * 100 // total}%) |" in summary

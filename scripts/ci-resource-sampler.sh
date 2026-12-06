@@ -108,42 +108,63 @@ read_number() {
   fi
 }
 
+# Gaps that could not be persisted yet, for example because the disk filled.
+# The loop keeps them in memory and retries on every sample; the report adds
+# any pending count to what it reads, so a persistence failure still surfaces.
+PENDING_GAPS=0
+
+flush_pending_gaps() {
+  local persisted
+  ((PENDING_GAPS > 0)) || return 0
+  persisted="$(read_number "${GAPS_FILE}" 0)"
+  if write_atomic "${GAPS_FILE}" "$((persisted + PENDING_GAPS))"; then
+    PENDING_GAPS=0
+  fi
+}
+
 record_gap() {
-  local gaps
-  gaps="$(read_number "${GAPS_FILE}" 0)"
-  write_atomic "${GAPS_FILE}" "$((gaps + 1))" || true
+  PENDING_GAPS=$((PENDING_GAPS + 1))
+  flush_pending_gaps || true
 }
 
 # Memory and disk are recorded independently. A transient df failure must not
-# hide a valid memory peak, and a missing reading must leave a count in the
-# summary rather than disappearing into the log.
+# hide a valid memory peak, and a reading that could not be persisted is not
+# complete even when the value itself was readable.
 sample_once() {
-  local used disk total used_disk free previous complete=0
+  local used disk total used_disk free previous complete=0 disk_ok
+  flush_pending_gaps
   used="$(used_memory_kib 2>/dev/null || true)"
   disk="$(disk_reading 2>/dev/null || true)"
   read -r total used_disk free <<<"${disk}"
   if [[ "${used}" =~ ^[0-9]+$ ]]; then
     previous="$(read_number "${PEAK_FILE}" 0)"
     if ((used > previous)); then
-      write_atomic "${PEAK_FILE}" "${used}"
+      if write_atomic "${PEAK_FILE}" "${used}"; then
+        complete=$((complete + 1))
+      fi
+    else
+      # The stored peak already covers this reading; no write is needed.
+      complete=$((complete + 1))
     fi
-    complete=$((complete + 1))
   fi
   if [[ "${total}" =~ ^[0-9]+$ &&
     "${used_disk}" =~ ^[0-9]+$ &&
     "${free}" =~ ^[0-9]+$ ]]; then
+    disk_ok=1
     previous="$(read_number "${PEAK_DISK_FILE}" 0)"
     if ((used_disk > previous)); then
-      write_atomic "${PEAK_DISK_FILE}" "${used_disk}"
+      write_atomic "${PEAK_DISK_FILE}" "${used_disk}" || disk_ok=0
     fi
     # Capacity identifies what the peak is a percentage of, so the latest
     # reading replaces the previous one.
-    write_atomic "${DISK_TOTAL_FILE}" "${total}"
+    write_atomic "${DISK_TOTAL_FILE}" "${total}" || disk_ok=0
     previous="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
     if ((free < previous)); then
-      write_atomic "${FREE_FILE}" "${free}"
+      write_atomic "${FREE_FILE}" "${free}" || disk_ok=0
     fi
-    complete=$((complete + 1))
+    if ((disk_ok)); then
+      complete=$((complete + 1))
+    fi
   fi
   if ((complete < 2)); then
     record_gap
@@ -307,6 +328,8 @@ report_sampler() {
   # by this point, so this cannot race.
   sample_once || printf 'resource sampler: the final sample failed\n' >&2
   gaps="$(read_number "${GAPS_FILE}" 0)"
+  # A gap whose own write failed is still a gap in this run's evidence.
+  gaps=$((gaps + PENDING_GAPS))
   peak_kib="$(read_number "${PEAK_FILE}" 0)"
   peak_disk_kib="$(read_number "${PEAK_DISK_FILE}" 0)"
   disk_total_kib="$(read_number "${DISK_TOTAL_FILE}" 0)"

@@ -63,6 +63,27 @@ def _checkout_index(definition: dict[str, object]) -> int:
     raise AssertionError(message)
 
 
+def _report_condition(step: dict[str, object]) -> str:
+    """Return a step's ``if`` expression without the ``${{ }}`` wrapper.
+
+    Normalizing lets the contract accept both spellings while rejecting a
+    condition that still requires success, such as
+    ``${{ always() && success() }}``. Reporting the raw expression would let
+    that condition pass a substring check.
+    """
+    condition = str(step.get("if", "")).strip()
+    if condition.startswith("${{") and condition.endswith("}}"):
+        condition = condition[3:-2].strip()
+    return condition
+
+
+def test_report_condition_normalises_expression_wrappers() -> None:
+    """Both unconditional spellings pass; a success conjunct does not."""
+    assert _report_condition({"if": "always()"}) == "always()"
+    assert _report_condition({"if": "${{ always() }}"}) == "always()"
+    assert _report_condition({"if": "${{ always() && success() }}"}) != "always()"
+
+
 @pytest.mark.parametrize(("workflow_name", "job_name"), SAMPLED_JOBS)
 def test_the_sampler_starts_right_after_checkout(
     workflow_name: str, job_name: str
@@ -124,9 +145,10 @@ def test_the_report_is_last_and_runs_after_a_failure(
         f"{workflow_name}:{job_name} reports the sampler before starting it"
     )
     report = definition_steps[report_at]
-    assert "always()" in str(report.get("if", "")), (
-        f"{workflow_name}:{job_name} reports only on success, which discards "
-        "the figure that would explain a resource failure"
+    condition = _report_condition(report)
+    assert condition == "always()", (
+        f"{workflow_name}:{job_name} must report unconditionally; found "
+        f"{condition!r}, which still skips a failed run"
     )
     assert "scripts/ci-resource-sampler.sh report" in run_script(report), (
         f"{workflow_name}:{job_name} must report through the repository sampler"

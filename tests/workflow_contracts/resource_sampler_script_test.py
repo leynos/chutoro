@@ -229,6 +229,26 @@ def test_every_failed_sample_is_reported_in_the_summary(
     assert re.search(r"[1-9][0-9]* incomplete", summary)
 
 
+def test_a_state_write_failure_is_an_incomplete_sample(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """A reading that cannot be persisted is a gap, not a measurement."""
+    environment = start_sampler()
+    state = tmp_path / "state" / "contract-job"
+    state.chmod(0o500)
+    try:
+        write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000)
+        reported = run_action("report", environment)
+    finally:
+        state.chmod(0o700)
+
+    assert reported.returncode == 0, reported.stderr
+    assert "the final sample failed" in reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
+    assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+
+
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
     """A sampler that cannot start is missing evidence, not a job failure."""
     blocker = tmp_path / "not-a-directory"
