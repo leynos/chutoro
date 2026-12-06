@@ -61,30 +61,30 @@ pub(super) fn resolve(
     resolve_run_settings_with_sources(&cli, &matches, dir.path(), &shared_env)
 }
 
-/// Write `body` to `path`, creating parent directories first.
-pub(super) fn write_config(path: &Path, body: &str) {
+/// Open the parent capability and file name for a configuration path.
+fn config_target(path: &Path) -> (Dir, std::ffi::OsString) {
     let parent = path
         .parent()
         .expect("configuration path must have a parent");
     let name = path
         .file_name()
-        .expect("configuration path must have a file name");
+        .expect("configuration path must have a file name")
+        .to_os_string();
     let dir = Dir::open_ambient_dir(parent, ambient_authority())
         .expect("configuration parent must be opened");
+    (dir, name)
+}
+
+/// Write `body` to `path`.
+pub(super) fn write_config(path: &Path, body: &str) {
+    let (dir, name) = config_target(path);
     dir.write(name, body)
         .expect("configuration file must be written");
 }
 
 /// Remove a configuration file staged inside its parent directory.
 pub(super) fn remove_config(path: &Path) {
-    let parent = path
-        .parent()
-        .expect("configuration path must have a parent");
-    let name = path
-        .file_name()
-        .expect("configuration path must have a file name");
-    let dir = Dir::open_ambient_dir(parent, ambient_authority())
-        .expect("configuration parent must be opened");
+    let (dir, name) = config_target(path);
     dir.remove_file(name)
         .expect("configuration file must be removable");
 }
