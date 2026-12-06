@@ -172,8 +172,14 @@ The observable acceptance is:
   doctests), `test-workflow-contracts` (1,549 passed, 2 skipped),
   `markdownlint`, and `nixie`. Hosted CI, including `build-test`, passed on the
   same head.
-- [ ] Delivery: validate the final documentation-only commit with the Markdown
-  gates, complete the formal review, and merge at equilibrium.
+- [x] (2026-12-06 17:30Z) Reconciled with main without rewriting history:
+  merged `c561c595` into the branch, renumbered the telemetry ADR to 0015 after
+  main adopted 0013 (CodeScene coverage gates) and 0014 (trusted workspace
+  publishing), aligned the `actions/download-artifact` pin with the release
+  workflow, and applied the round-20 findings (parent-symlink output aliases
+  and whole-name bounds on matrix lanes).
+- [ ] Delivery: validate the final commit with the full gates and hosted CI,
+  complete the formal review, and merge at equilibrium.
 
 ## Surprises & discoveries
 
@@ -233,6 +239,14 @@ The observable acceptance is:
 - Observation: `io` crossed the 400-line Whitaker limit when the series budgets
   were added. Evidence: hosted `lint` on `0b0c0d44`. Impact: the series reader,
   its traversal, and its aggregate bounds now live in `io::series`.
+- Observation: main adopted ADRs 0013 and 0014 while the telemetry branch held
+  0013, so the merge needed a second renumbering to 0015. Evidence: the
+  `docs/contents.md` conflict in the 2026-12-06 merge. Impact: the telemetry
+  ADR is 0015 in every reference.
+- Observation: the merge made the collector and the new release workflow pin
+  different `actions/download-artifact` commits, which the action-pin contract
+  rejected. Evidence: hosted `build-test` failure on `7c920d20`. Impact: the
+  collector now uses the release workflow's pin.
 
 ## Decision log
 
@@ -316,8 +330,8 @@ The observable acceptance is:
 
 ## Outcomes & retrospective
 
-The full deterministic gates and hosted CI pass on `8045df9d`; the remaining
-step is review and merge. The paid lanes emit bounded records, the collector
+The merge of current main and the full deterministic gates are the remaining
+validation; the paid lanes emit bounded records, the collector
 joins them with REST data and publishes per attempt, the scheduled
 reconciliation reports missing or invalid records, and the series command
 prints the placement table. The main lessons are that the repository's 400-line
@@ -576,3 +590,6 @@ Evidence will be recorded here as gates run.
   bounds. The telemetry ADR is now 0013 because main adopted 0012 for the HNSW
   upper-layer isolation policy. The final head passes the full deterministic
   gates and hosted CI, and real hosted run artefacts normalized end to end.
+- 2026-12-06: Merged `c561c595` without rewriting history, renumbered the
+  telemetry ADR to 0015, aligned the `actions/download-artifact` pin with the
+  new release workflow, and applied the round-20 findings.
