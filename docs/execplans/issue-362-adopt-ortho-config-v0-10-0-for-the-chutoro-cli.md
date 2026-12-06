@@ -476,7 +476,7 @@ A reviewer can observe the following.
 - `chutoro-cli --help` still exits successfully; an unknown flag still exits
   with clap's parse-failure status.
 
-Gate evidence on the repaired candidate (the commit that carries these changes):
+Gate evidence on `24c05d89`, the repair commit:
 
 - `make check-fmt`: 85 files left unchanged.
 - `make lint`: interrogate 100%, rustdoc, workspace Clippy, Whitaker, yamllint,
