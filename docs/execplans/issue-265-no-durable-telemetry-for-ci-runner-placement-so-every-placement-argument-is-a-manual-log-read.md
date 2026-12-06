@@ -413,7 +413,7 @@ scope growth.
   path; the split makes each unit testable and makes the one writing subcommand
   explicit. The clock is injected from `main`, and the default series path is
   covered by unit tests with a fixed clock.
-- D22. Decision: keep a recognised matrix lane with an unrepresentable value
+- D22. Decision: keep a recognized matrix lane with an unrepresentable value
   as an invalid observation instead of dropping it. Rationale: dropping the
   instance made a started lane disappear from the series; marking it invalid
   makes health fail and names the reason.
@@ -421,7 +421,7 @@ scope growth.
   before falling back to canonical paths. Rationale: two hard links have
   different canonical paths, so the previous check could let the health write
   replace the observation file.
-- D24. Decision: keep the collector's merge, rollout, and lane-finalisation
+- D24. Decision: keep the collector's merge, rollout, and lane-finalization
   rules in the shell adapter, and cover them with behavioural tests. Rationale:
   the lane scripts run before the binary is built, and the collector shell is
   the adapter that owns `gh`, Git, and `GITHUB_OUTPUT`; the domain validates
