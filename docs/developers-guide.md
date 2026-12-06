@@ -508,9 +508,15 @@ started lane that finished with a verdict must produce a valid record. Every
 collection enforces that rule: the completion event fails its own workflow run
 immediately, and the scheduled reconciliation fails when any run in its window
 did not report. A rerun of an older run is enforced through its completion
-event, so the original creation time does not hide it. A run created before
-`ENFORCE_SINCE` is collected but not enforced, so the rollout gap cannot look
-like telemetry loss.
+event, so the original creation time does not hide it. If that completion event
+is lost and the rerun's original run was created outside the reconciliation
+window, the attempt is not backfilled and no missing-record alarm is raised;
+the scheduler seeds its window from the run's creation time, and the runs API
+exposes no updated-time filter. While the attempt's artefacts remain within the
+seven-day retention, recover it with a `workflow_dispatch` run that supplies
+the run id: dispatch collects that run's completed attempts directly. A run
+created before `ENFORCE_SINCE` is collected but not enforced, so the rollout
+gap cannot look like telemetry loss.
 
 #### The collector
 
@@ -584,7 +590,11 @@ rate rather than a misleading zero.
 #### Known limits
 
 - The series is per run attempt. A rerun produces a second file rather than
-  replacing the first, and the attempt field distinguishes them.
+  replacing the first, and the attempt field distinguishes them. A lost
+  completion event for a rerun whose original run was created outside the
+  reconciliation window leaves that attempt unpublished without an alarm;
+  recover it with `workflow_dispatch` and the run id while the artefacts remain
+  within retention.
 - The collector supports one matrix axis per lane. A second axis would need a
   schema change and a new artefact-name dimension.
 - The runner label cross-check is applied only when the REST label array names

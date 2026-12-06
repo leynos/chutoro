@@ -113,6 +113,12 @@ report are not treated as loss.
 - The collector depends on `actions: read` to download another run's
   artefacts. If the repository token policy removes that scope, collection
   fails visibly rather than publishing partial data.
+- A completion event lost for a rerun whose original run was created outside
+  the reconciliation window leaves that attempt unpublished without an alarm.
+  The scheduler seeds its window from creation time because the runs API has no
+  updated-time filter. Recover the attempt with `workflow_dispatch` and the run
+  id while its artefacts remain within retention; runs created before
+  `ENFORCE_SINCE` are collected but not enforced.
 - The lane record describes the runner the job observed; REST requested
   labels remain authoritative for the request. Both are published so a
   disagreement is visible.
