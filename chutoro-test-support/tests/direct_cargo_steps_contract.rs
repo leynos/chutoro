@@ -31,9 +31,9 @@ const CI: Listed = Listed {
         env!("CARGO_MANIFEST_DIR"),
         "/../.github/workflows/ci.yml"
     )),
-    // The locked-dependency fetch, the dense SIMD gating and the AArch64
-    // NEON lint.
-    cargo_steps: 3,
+    // The locked-dependency fetch, the dense SIMD gating, and the AArch64
+    // NEON lint and runtime lanes.
+    cargo_steps: 4,
 };
 
 const COVERAGE_MAIN: Listed = Listed {
@@ -42,9 +42,9 @@ const COVERAGE_MAIN: Listed = Listed {
         env!("CARGO_MANIFEST_DIR"),
         "/../.github/workflows/coverage-main.yml"
     )),
-    // The locked-dependency fetch, the dense SIMD gating and the AArch64
-    // NEON lint.
-    cargo_steps: 3,
+    // The locked-dependency fetch, the dense SIMD gating, and the AArch64
+    // NEON lint and runtime lanes.
+    cargo_steps: 4,
 };
 
 const LISTED: &[Listed] = &[

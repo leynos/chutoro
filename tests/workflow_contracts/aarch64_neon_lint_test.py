@@ -1,16 +1,16 @@
-"""Contract-test the AArch64 NEON Clippy lane.
+"""Contract-test the AArch64 NEON lint and emulated runtime lanes.
 
 ``neon_simd.rs`` compiles only for ``arm`` or ``aarch64`` with the
 ``simd_neon`` feature, so the host-target workspace lint never measures it.
-This contract pins the cross-target Clippy command on the pull-request lane
-and on the compiler-cache writer that mirrors it, together with the toolchain
-provisioning both need. The cache-shape contract in
-``sccache_cache_entry_test`` compares whole commands; this module states what
-those commands must mean.
+This contract pins the cross-target Clippy command and the qemu-backed
+runtime command on the pull-request lane, and on the compiler-cache writer
+that mirrors both, together with the toolchain provisioning they need. The
+cache-shape contract in ``sccache_cache_entry_test`` compares whole commands;
+this module states what those commands must mean.
 
-A skip condition or ``continue-on-error`` would let the lane report green
-without compiling the module, so both are refused here rather than left to
-review.
+A skip condition or ``continue-on-error`` would let either lane report green
+without compiling or running the module, so both are refused here rather than
+left to review.
 
 Run via ``make test-workflow-contracts``.
 """
@@ -28,25 +28,47 @@ CI_JOB = "build-test"
 COVERAGE_WORKFLOW = "coverage-main.yml"
 COVERAGE_JOB = "coverage-upload"
 
-#: The step whose command this contract owns.
+#: The step whose compile-only command this contract owns.
 LINT_STEP = "Dense AArch64 NEON lint"
+#: The step that executes the cross-built NEON tests under qemu.
+RUNTIME_STEP = "Dense AArch64 NEON runtime"
 #: The sibling step the lane must follow, so a reorder cannot detach it.
 DENSE_STEP = "Dense stable SIMD gating"
 #: The toolchain provision the lane needs on the pinned compiler.
 TARGET_STEP = "Install the AArch64 Rust target"
-#: The C compiler `zstd-sys` needs to build its target objects, and the
-#: target libc headers that cross `gcc` only recommends on Ubuntu.
-CROSS_STEP = "Install the AArch64 cross compiler"
-CROSS_PACKAGES = ("gcc-aarch64-linux-gnu", "libc6-dev-arm64-cross")
+#: The C compiler `zstd-sys` needs, the target libc headers that cross `gcc`
+#: only recommends on Ubuntu, and the emulator that runs the test binary.
+CROSS_STEP = "Install the AArch64 cross toolchain"
+CROSS_PACKAGES = (
+    "gcc-aarch64-linux-gnu",
+    "libc6-dev-arm64-cross",
+    "qemu-user",
+)
 
 TARGET = "aarch64-unknown-linux-gnu"
 FEATURE = "simd_neon"
 LINKER_FLAG = "-Clink-arg=-fuse-ld=mold"
+RUNTIME_LINKER = "aarch64-linux-gnu-gcc"
+RUNTIME_RUNNER = "qemu-aarch64 -L /usr/aarch64-linux-gnu"
 
-#: The complete command the lane must run, with continuations collapsed. An
-#: exact match is deliberate: appending `|| true` or another command preserves
-#: every useful fragment while letting a Clippy failure pass unnoticed.
-EXPECTED_COMMAND = (
+
+def cargo_test(filter_name: str) -> str:
+    """Return one locked AArch64 dense library test command."""
+    return (
+        "cargo test --locked -p chutoro-providers-dense "
+        "--lib "
+        f"--target {TARGET} "
+        "--no-default-features "
+        f"--features {FEATURE} "
+        f"-- {filter_name}"
+    )
+
+
+#: The complete compile-only command the lint lane must run, with
+#: continuations collapsed. An exact match is deliberate: appending `|| true`
+#: or another command preserves every useful fragment while letting a Clippy
+#: failure pass unnoticed.
+EXPECTED_LINT_COMMAND = (
     "cargo clippy --locked -p chutoro-providers-dense "
     "--lib "
     f"--target {TARGET} "
@@ -54,6 +76,19 @@ EXPECTED_COMMAND = (
     f"--features {FEATURE} "
     "-- -D warnings"
 )
+
+#: The two runtime commands, in order: the deterministic partial-lane cases,
+#: then the backend parity property that compares NEON with the scalar oracle.
+EXPECTED_RUNTIME_COMMAND = (
+    f"{cargo_test('partial_final_blocks')} "
+    f"{cargo_test('query_point_backends_match_scalar_oracle')}"
+)
+
+RUNTIME_ENV = {
+    "RUSTFLAGS": f"-D warnings {LINKER_FLAG}",
+    "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER": RUNTIME_LINKER,
+    "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER": RUNTIME_RUNNER,
+}
 
 
 def named_step(definition: dict[str, typ.Any], name: str) -> dict[str, typ.Any]:
@@ -68,38 +103,69 @@ def normalised_script(step: dict[str, typ.Any]) -> str:
     return " ".join(run_script(step).replace("\\\n", " ").split())
 
 
-def lint_step_problems(step: dict[str, typ.Any]) -> list[str]:
-    """Return every reason *step* is not a usable AArch64 NEON lint gate."""
+def command_problems(
+    step: dict[str, typ.Any], expected: str, label: str
+) -> list[str]:
+    """Return the run-condition and exact-command complaints about *step*."""
     problems: list[str] = []
     if "if" in step:
-        problems.append("the lint step must run unconditionally")
+        problems.append(f"the {label} step must run unconditionally")
     if step.get("continue-on-error") not in (None, False):
-        problems.append("the lint step must not continue on error")
+        problems.append(f"the {label} step must not continue on error")
     script = normalised_script(step)
-    if script != EXPECTED_COMMAND:
+    if script != expected:
         problems.append(
-            f"the command must be exactly {EXPECTED_COMMAND!r} so no shell "
-            f"operator can mask a Clippy failure; found {script!r}"
+            f"the {label} command must be exactly {expected!r} so no shell "
+            f"operator can mask a failure; found {script!r}"
         )
-    env = step.get("env")
-    rustflags = env.get("RUSTFLAGS") if isinstance(env, dict) else None
-    if not isinstance(rustflags, str):
-        problems.append("the lint step must assign RUSTFLAGS itself")
-    else:
-        if "-D warnings" not in rustflags:
-            problems.append("RUSTFLAGS must deny warnings")
-        if LINKER_FLAG not in rustflags:
-            problems.append(f"RUSTFLAGS must carry {LINKER_FLAG!r}")
     return problems
 
 
-def valid_step() -> dict[str, typ.Any]:
+def rustflags_problems(step: dict[str, typ.Any], label: str) -> list[str]:
+    """Return the complaints about a step's own `RUSTFLAGS` assignment."""
+    env = step.get("env")
+    rustflags = env.get("RUSTFLAGS") if isinstance(env, dict) else None
+    if not isinstance(rustflags, str):
+        return [f"the {label} step must assign RUSTFLAGS itself"]
+    problems: list[str] = []
+    if "-D warnings" not in rustflags:
+        problems.append(f"the {label} RUSTFLAGS must deny warnings")
+    if LINKER_FLAG not in rustflags:
+        problems.append(f"the {label} RUSTFLAGS must carry {LINKER_FLAG!r}")
+    return problems
+
+
+def lint_step_problems(step: dict[str, typ.Any]) -> list[str]:
+    """Return every reason *step* is not a usable AArch64 NEON lint gate."""
+    return command_problems(
+        step, EXPECTED_LINT_COMMAND, "lint"
+    ) + rustflags_problems(step, "lint")
+
+
+def runtime_step_problems(step: dict[str, typ.Any]) -> list[str]:
+    """Return every reason *step* is not a usable AArch64 NEON runtime gate."""
+    problems = command_problems(step, EXPECTED_RUNTIME_COMMAND, "runtime")
+    problems.extend(rustflags_problems(step, "runtime"))
+    env = step.get("env")
+    for key, wanted in RUNTIME_ENV.items():
+        actual = env.get(key) if isinstance(env, dict) else None
+        if actual != wanted:
+            problems.append(f"the runtime env {key!r} must be {wanted!r}")
+    return problems
+
+
+def valid_lint_step() -> dict[str, typ.Any]:
     """Return a minimal lint step the contract accepts."""
     return {
         "name": LINT_STEP,
         "env": {"RUSTFLAGS": f"-D warnings {LINKER_FLAG}"},
-        "run": EXPECTED_COMMAND,
+        "run": EXPECTED_LINT_COMMAND,
     }
+
+
+def valid_runtime_step() -> dict[str, typ.Any]:
+    """Return a minimal runtime step the contract accepts."""
+    return {"name": RUNTIME_STEP, "env": dict(RUNTIME_ENV), "run": EXPECTED_RUNTIME_COMMAND}
 
 
 @pytest.mark.parametrize(
@@ -109,12 +175,14 @@ def valid_step() -> dict[str, typ.Any]:
         pytest.param(COVERAGE_WORKFLOW, COVERAGE_JOB, id="cache-writer"),
     ),
 )
-def test_the_lane_provisions_its_cross_target(workflow_name: str, job_name: str) -> None:
-    """A missing target or C compiler fails before Clippy judges the module.
+def test_the_lane_provisions_its_cross_toolchain(
+    workflow_name: str, job_name: str
+) -> None:
+    """A missing target, compiler, headers or emulator fails before the gates.
 
-    The Rust target supplies `std` for AArch64, and the cross compiler builds
-    `zstd-sys`'s C objects for that target even though Clippy never links the
-    crate.
+    The Rust target supplies `std` for AArch64, the cross compiler builds
+    `zstd-sys`'s C objects, the libc headers make those objects possible, and
+    qemu executes the cross-built test binary.
     """
     definition = job(workflow_name, job_name)
     names = [step.get("name") for step in steps(definition)]
@@ -129,6 +197,9 @@ def test_the_lane_provisions_its_cross_target(workflow_name: str, job_name: str)
         assert names.index(provision) < lint_index, (
             f"{provision!r} must run before {LINT_STEP!r}"
         )
+    assert names.index(LINT_STEP) < names.index(RUNTIME_STEP), (
+        "the runtime lane must follow the compile-only lint lane"
+    )
 
 
 @pytest.mark.parametrize(
@@ -138,7 +209,7 @@ def test_the_lane_provisions_its_cross_target(workflow_name: str, job_name: str)
         pytest.param(COVERAGE_WORKFLOW, COVERAGE_JOB, id="cache-writer"),
     ),
 )
-def test_the_lane_lints_the_neon_module_with_warnings_denied(
+def test_the_lint_step_compiles_the_neon_module_with_warnings_denied(
     workflow_name: str, job_name: str
 ) -> None:
     """The command must compile the NEON feature set and fail on any warning."""
@@ -147,49 +218,93 @@ def test_the_lane_lints_the_neon_module_with_warnings_denied(
     assert names.index(DENSE_STEP) < names.index(LINT_STEP), (
         "the AArch64 lane must follow the host-target dense SIMD gate"
     )
-    step = named_step(definition, LINT_STEP)
-    assert lint_step_problems(step) == []
+    assert lint_step_problems(named_step(definition, LINT_STEP)) == []
 
 
-def test_the_cache_writer_runs_the_reader_command_unchanged() -> None:
+@pytest.mark.parametrize(
+    ("workflow_name", "job_name"),
+    (
+        pytest.param(CI_WORKFLOW, CI_JOB, id="pull-request-reader"),
+        pytest.param(COVERAGE_WORKFLOW, COVERAGE_JOB, id="cache-writer"),
+    ),
+)
+def test_the_runtime_step_executes_the_neon_tests_under_qemu(
+    workflow_name: str, job_name: str
+) -> None:
+    """The runtime step must run both the partial-lane and parity commands."""
+    definition = job(workflow_name, job_name)
+    step = named_step(definition, RUNTIME_STEP)
+    assert runtime_step_problems(step) == []
+
+
+@pytest.mark.parametrize(
+    "step_name",
+    (pytest.param(LINT_STEP, id="lint"), pytest.param(RUNTIME_STEP, id="runtime")),
+)
+def test_the_cache_writer_runs_the_reader_step_unchanged(step_name: str) -> None:
     """sccache keys whole commands, so the writer must build the reader's shape.
 
     `sccache_cache_entry_test` owns the general superset relation. This is the
-    lane-specific half: a writer that quietly narrows the command leaves only
+    lane-specific half: a writer that quietly narrows a command leaves only
     the writer's objects, and every pull request then misses.
     """
-    reader = named_step(job(CI_WORKFLOW, CI_JOB), LINT_STEP)
-    writer = named_step(job(COVERAGE_WORKFLOW, COVERAGE_JOB), LINT_STEP)
+    reader = named_step(job(CI_WORKFLOW, CI_JOB), step_name)
+    writer = named_step(job(COVERAGE_WORKFLOW, COVERAGE_JOB), step_name)
     assert normalised_script(reader) == normalised_script(writer)
     assert reader.get("env") == writer.get("env")
 
 
-def test_a_lane_without_the_cross_target_is_refused() -> None:
+def test_a_lint_step_without_the_cross_target_is_refused() -> None:
     """The host target would compile the module out and pass vacuously."""
-    step = valid_step()
+    step = valid_lint_step()
     step["run"] = step["run"].replace(f"--target {TARGET} ", "")
     assert any("aarch64-unknown-linux-gnu" in item for item in lint_step_problems(step))
 
 
-def test_a_lane_without_the_neon_feature_is_refused() -> None:
+def test_a_lint_step_without_the_neon_feature_is_refused() -> None:
     """Without `simd_neon` the module is absent, so nothing is measured."""
-    step = valid_step()
+    step = valid_lint_step()
     step["run"] = step["run"].replace(f"--features {FEATURE}", "--features simd_avx2")
     assert any("simd_neon" in item for item in lint_step_problems(step))
 
 
-def test_a_lane_without_the_warning_deny_is_refused() -> None:
+def test_a_lint_step_without_the_warning_deny_is_refused() -> None:
     """A warning-only lane would let the drift return unnoticed."""
-    step = valid_step()
+    step = valid_lint_step()
     step["run"] = step["run"].replace(" -- -D warnings", "")
     assert any("-D warnings" in item for item in lint_step_problems(step))
 
 
-def test_a_lane_that_swallows_failure_is_refused() -> None:
+def test_a_lint_step_that_swallows_failure_is_refused() -> None:
     """A trailing `|| true` keeps every fragment but hides a Clippy failure."""
-    step = valid_step()
+    step = valid_lint_step()
     step["run"] = f"{step['run']} || true"
     assert any("exactly" in item for item in lint_step_problems(step))
+
+
+def test_a_runtime_step_that_swallows_failure_is_refused() -> None:
+    """A trailing `|| true` would turn a failed NEON test into a green lane."""
+    step = valid_runtime_step()
+    step["run"] = f"{step['run']} || true"
+    assert any("exactly" in item for item in runtime_step_problems(step))
+
+
+def test_a_runtime_step_without_the_emulator_is_refused() -> None:
+    """Without qemu the cross-built binary cannot execute on the x86 runner."""
+    step = valid_runtime_step()
+    step["env"] = dict(RUNTIME_ENV) | {
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER": ""
+    }
+    assert any("RUNNER" in item for item in runtime_step_problems(step))
+
+
+def test_a_runtime_step_without_the_cross_linker_is_refused() -> None:
+    """The host linker cannot produce an AArch64 test binary."""
+    step = valid_runtime_step()
+    step["env"] = dict(RUNTIME_ENV) | {
+        "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER": ""
+    }
+    assert any("LINKER" in item for item in runtime_step_problems(step))
 
 
 @pytest.mark.parametrize(
@@ -199,7 +314,20 @@ def test_a_lane_that_swallows_failure_is_refused() -> None:
         pytest.param({"continue-on-error": True}, id="continue-on-error"),
     ),
 )
-def test_a_disabled_lane_is_refused(mutation: dict[str, typ.Any]) -> None:
+def test_a_disabled_lint_step_is_refused(mutation: dict[str, typ.Any]) -> None:
     """A skipped or soft-failed lane reports success without judging the code."""
-    step = valid_step() | mutation
+    step = valid_lint_step() | mutation
     assert lint_step_problems(step)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    (
+        pytest.param({"if": "false"}, id="skip-condition"),
+        pytest.param({"continue-on-error": True}, id="continue-on-error"),
+    ),
+)
+def test_a_disabled_runtime_step_is_refused(mutation: dict[str, typ.Any]) -> None:
+    """A skipped or soft-failed runtime lane reports success without running."""
+    step = valid_runtime_step() | mutation
+    assert runtime_step_problems(step)
