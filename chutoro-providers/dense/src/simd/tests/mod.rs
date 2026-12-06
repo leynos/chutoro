@@ -63,6 +63,16 @@ macro_rules! assert_close {
     }};
 }
 
+// The re-export exists for the submodule tests that compare a SIMD entry with
+// the scalar oracle; the NEON-only build has none of those and uses the macro
+// directly in this module.
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512")
+    ),
+    all(feature = "nightly_portable_simd", nightly)
+))]
 pub(crate) use assert_close;
 
 /// Three two-dimensional rows used by the batch tests.

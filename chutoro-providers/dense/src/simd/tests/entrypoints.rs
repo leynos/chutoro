@@ -250,6 +250,13 @@ fn x86_feature_detected(feature: &str) -> bool {
 }
 
 /// Builds a bounded, scaled vector pair for pairwise backend comparisons.
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512")
+    ),
+    all(feature = "nightly_portable_simd", nightly)
+))]
 #[expect(
     clippy::cast_precision_loss,
     reason = "the bounded u32 fixture lengths fit exactly in f32"
