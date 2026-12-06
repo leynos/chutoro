@@ -1,6 +1,5 @@
 //! ARM NEON SIMD kernel implementations.
 
-use super::super::lane_output_count;
 use super::{DensePointView, finalize_distance, squared_l2_tail};
 
 #[cfg(target_arch = "aarch64")]
@@ -89,9 +88,6 @@ unsafe fn euclidean_distance_query_points_neon(
         let mut lane = [0.0_f32; 4];
         // Safety: `lane` has exactly four `f32` values.
         unsafe { arm_arch::vst1q_f32(lane.as_mut_ptr(), acc) };
-        let remaining = lane_output_count(out.len(), offset, 4);
-        for (output, lane_value) in out.iter_mut().skip(offset).zip(lane.iter()).take(remaining) {
-            *output = finalize_distance(lane_value.sqrt());
-        }
+        super::write_lane_outputs(out, offset, &lane);
     }
 }

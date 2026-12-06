@@ -14,7 +14,7 @@
 
 use std::sync::OnceLock;
 
-use super::{DensePointView, dispatch};
+use super::{DensePointView, dispatch, lane_output_count};
 
 #[cfg(all(
     any(target_arch = "x86", target_arch = "x86_64"),
@@ -283,6 +283,23 @@ fn select_euclidean_query_points_kernel() -> EuclideanQueryPointsKernel {
 /// Preserve finite distances and normalize non-finite values to `NaN`.
 const fn finalize_distance(value: f32) -> f32 {
     if value.is_finite() { value } else { f32::NAN }
+}
+
+/// Write finalized distances for the complete lanes that fit in `out`.
+///
+/// `offset` is the first logical point of the current SIMD block, and the
+/// copy stops at [`lane_output_count`] so a partial final block writes only
+/// its in-bounds lanes. A block with no remaining logical points, for
+/// example, writes nothing.
+pub(super) fn write_lane_outputs<const LANES: usize>(
+    out: &mut [f32],
+    offset: usize,
+    lane: &[f32; LANES],
+) {
+    let remaining = lane_output_count(out.len(), offset, LANES);
+    for (output, lane_value) in out.iter_mut().skip(offset).zip(lane).take(remaining) {
+        *output = finalize_distance(lane_value.sqrt());
+    }
 }
 
 /// Sum squared coordinate differences from the scalar tail offset.

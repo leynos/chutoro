@@ -43,18 +43,16 @@ TARGET = "aarch64-unknown-linux-gnu"
 FEATURE = "simd_neon"
 LINKER_FLAG = "-Clink-arg=-fuse-ld=mold"
 
-#: Every fragment the command must contain. The denial is repeated in the
-#: command itself because the lane must fail even if a future step edit drops
-#: the explicit `RUSTFLAGS` assignment.
-REQUIRED_FRAGMENTS = (
-    "cargo clippy",
-    "--locked",
-    "-p chutoro-providers-dense",
-    "--lib",
-    f"--target {TARGET}",
-    "--no-default-features",
-    f"--features {FEATURE}",
-    "-- -D warnings",
+#: The complete command the lane must run, with continuations collapsed. An
+#: exact match is deliberate: appending `|| true` or another command preserves
+#: every useful fragment while letting a Clippy failure pass unnoticed.
+EXPECTED_COMMAND = (
+    "cargo clippy --locked -p chutoro-providers-dense "
+    "--lib "
+    f"--target {TARGET} "
+    "--no-default-features "
+    f"--features {FEATURE} "
+    "-- -D warnings"
 )
 
 
@@ -78,11 +76,11 @@ def lint_step_problems(step: dict[str, typ.Any]) -> list[str]:
     if step.get("continue-on-error") not in (None, False):
         problems.append("the lint step must not continue on error")
     script = normalised_script(step)
-    problems.extend(
-        f"the command is missing {fragment!r}"
-        for fragment in REQUIRED_FRAGMENTS
-        if fragment not in script
-    )
+    if script != EXPECTED_COMMAND:
+        problems.append(
+            f"the command must be exactly {EXPECTED_COMMAND!r} so no shell "
+            f"operator can mask a Clippy failure; found {script!r}"
+        )
     env = step.get("env")
     rustflags = env.get("RUSTFLAGS") if isinstance(env, dict) else None
     if not isinstance(rustflags, str):
@@ -100,11 +98,7 @@ def valid_step() -> dict[str, typ.Any]:
     return {
         "name": LINT_STEP,
         "env": {"RUSTFLAGS": f"-D warnings {LINKER_FLAG}"},
-        "run": (
-            "cargo clippy --locked -p chutoro-providers-dense --lib "
-            f"--target {TARGET} --no-default-features --features {FEATURE} "
-            "-- -D warnings"
-        ),
+        "run": EXPECTED_COMMAND,
     }
 
 
@@ -189,6 +183,13 @@ def test_a_lane_without_the_warning_deny_is_refused() -> None:
     step = valid_step()
     step["run"] = step["run"].replace(" -- -D warnings", "")
     assert any("-D warnings" in item for item in lint_step_problems(step))
+
+
+def test_a_lane_that_swallows_failure_is_refused() -> None:
+    """A trailing `|| true` keeps every fragment but hides a Clippy failure."""
+    step = valid_step()
+    step["run"] = f"{step['run']} || true"
+    assert any("exactly" in item for item in lint_step_problems(step))
 
 
 @pytest.mark.parametrize(

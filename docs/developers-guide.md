@@ -2561,12 +2561,28 @@ Ubuntu's compiler package only recommends the arm64 libc headers, and the step's
 explicitly; without that the compiler falls back to the host's `/usr/include`
 and fails on `bits/libc-header-start.h`.
 
+The lane runs the locked command below. `RUSTFLAGS` repeats the build
+standard's warning deny and linker flag, because assigning it replaces the
+`.cargo/config.toml` values:
+
+```sh
+RUSTFLAGS="-D warnings -Clink-arg=-fuse-ld=mold" \
+  cargo clippy --locked -p chutoro-providers-dense \
+    --lib --target aarch64-unknown-linux-gnu \
+    --no-default-features --features simd_neon -- -D warnings
+```
+
 The cross compiler is not for linking. `parquet` reaches `zstd-sys`, whose
 build script compiles C for the target even under `cargo clippy`, which links
 nothing. The step is compile-only in the other direction too: Clippy checks the
 AArch64 metadata but executes no NEON code, so the lane proves the module is
 lint-clean against the workspace policy. It does not establish ARM runtime
 parity; the parity suite still runs only on backends the host supports.
+
+The output-write half of the NEON query kernel is shared with the x86 kernels as
+`kernels::write_lane_outputs`, and a host-run `rstest` table executes it for
+point counts one through seven. That covers the partial final block the lint
+alone cannot reach; the NEON intrinsic accumulation remains compile-only.
 
 `coverage-main.yml`'s `coverage-upload` runs the same step under the same
 `RUSTFLAGS`, because it is the sole writer of the compiler-cache key that
