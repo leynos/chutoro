@@ -759,10 +759,11 @@ minimum spanning tree on the Rayon thread pool it is called from. Set
 choose the width. The thread count does not change the result: core distances
 keep item order, and when several searches fail, the error reported is the one
 for the lowest item index. A failing run may still search every item before it
-reports the error. Incremental sessions use the same pool. `recompute_core_distances` writes
-nothing unless every search succeeds, so a failure leaves all of its dirty
-cells for a retry. `recompute_core_distances_full` applies the successful
-prefix before the lowest failing index and then reports that error.
+reports the error. Incremental sessions use the same pool.
+`recompute_core_distances` writes nothing unless every search succeeds, so a
+failure leaves all of its dirty cells for a retry.
+`recompute_core_distances_full` applies the successful prefix before the lowest
+failing index and then reports that error.
 
 ### Observe a run
 
