@@ -42,9 +42,10 @@ def select_next(
     """Return the crate a manual bootstrap may upload next.
 
     A crate may be uploaded only when every earlier crate is already published
-    with identical bytes and every later crate is still absent. Selecting a
-    later crate would leave a hole the release workflow cannot fill without a
-    second token. A requested crate that already holds identical bytes is a
+    with identical bytes and every later crate is either absent or already
+    published with identical bytes. Selecting a later crate that leaves an
+    earlier hole is refused; filling an earlier hole after a later crate was
+    published out of order is permitted. A requested crate that already holds identical bytes is a
     verified no-op, so the documented recovery loop can be rerun from its
     first iteration.
 

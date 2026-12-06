@@ -186,7 +186,7 @@ def verify_observation(
     ...     crate="wireframe", version="1.0.0", expected_sha256="aa",
     ... )
     'aa'
-    >>> verify_observation(
+    >>> verify_observation(  # doctest: +ELLIPSIS
     ...     observation=DownloadObservation(DownloadAvailability.ABSENT),
     ...     crate="wireframe", version="1.0.0", expected_sha256="aa",
     ... )

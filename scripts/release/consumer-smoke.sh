@@ -51,7 +51,7 @@ run_helper assert-registry \
 (
     cd "$work"
     cargo "+$toolchain" install --version "=$version" --locked \
-        --root "$work/cli" chutoro-cli
+        --registry crates-io --root "$work/cli" chutoro-cli
 )
 cli="$work/cli/bin/chutoro-cli"
 "$cli" --help >/dev/null

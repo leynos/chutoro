@@ -7,7 +7,7 @@ name: Release package
 #
 # Publication is deliberately not here. This file is reusable, so any caller can
 # reach whatever it does, and crates.io identifies a trusted publisher by the
-# file that declares the job. See ADR 0012.
+# file that declares the job. See ADR 0014.
 
 on:
   workflow_call:

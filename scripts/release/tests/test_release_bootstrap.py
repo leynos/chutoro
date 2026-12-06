@@ -165,6 +165,13 @@ def test_a_published_requested_crate_is_a_verified_no_op() -> None:
     assert select_next(_candidate_of(*CRATES), states, CRATES[0]) == CRATES[0]
 
 
+def test_a_published_later_crate_does_not_block_an_earlier_gap() -> None:
+    """Filling an earlier hole is permitted after an out-of-order publication."""
+    states = {CRATES[0]: RegistryState.ABSENT, CRATES[1]: RegistryState.IDENTICAL}
+
+    assert select_next(_candidate_of(*CRATES), states, CRATES[0]) == CRATES[0]
+
+
 def test_a_published_requested_crate_cannot_skip_an_absent_predecessor() -> None:
     """A no-op for a later crate would still leave an earlier hole."""
     states = {CRATES[0]: RegistryState.ABSENT, CRATES[1]: RegistryState.IDENTICAL}
@@ -408,6 +415,22 @@ def test_the_bootstrap_command_refuses_another_commit(
 
     result = main(
         _bootstrap_args(_Invocation(record, packages, tmp_path, commit="f" * 40)),
+        registry=_registry(),
+    )
+
+    assert result == EXIT_REFUSED
+    assert not (tmp_path / "config-config").exists()
+
+
+def test_the_bootstrap_command_requires_a_release_tag(
+    tmp_path: pathlib.Path,
+) -> None:
+    """An untagged rehearsal record cannot authorize a first upload."""
+    packages, candidate = _candidate(tmp_path)
+    record = _record_file(tmp_path, candidate)
+
+    result = main(
+        _bootstrap_args(_Invocation(record, packages, tmp_path, tag="")),
         registry=_registry(),
     )
 

@@ -35,5 +35,5 @@ fi
     sha256sum -- *.crate >SHA256SUMS
 )
 gh release upload "$tag" --clobber "$candidate"/*.crate "$candidate/SHA256SUMS"
-gh release edit "$tag" --draft=false
+gh release edit "$tag" --draft=false "${prerelease[@]}"
 echo "github release: $tag is public"

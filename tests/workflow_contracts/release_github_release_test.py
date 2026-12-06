@@ -64,7 +64,19 @@ def test_a_new_release_stays_a_draft_until_its_assets_are_attached(
     assert "--draft" in create and "--verify-tag" in create
     assert ("--prerelease" in create) is prerelease
     assert "wireframe-1.0.0.crate" in upload and "SHA256SUMS" in upload
-    assert result.calls[3] == f"release edit {tag} --draft=false"
+    expected_edit = f"release edit {tag} --draft=false"
+    if prerelease:
+        expected_edit += " --prerelease"
+    assert result.calls[3] == expected_edit
+
+
+def test_an_interrupted_beta_draft_gains_the_prerelease_flag(
+    tmp_path: Path,
+) -> None:
+    """A draft created without the flag is marked as a prerelease on promotion."""
+    result = _run_github_release(tmp_path, "v1.0.0-beta1", "echo true")
+    assert result.status == 0
+    assert result.calls[2] == "release edit v1.0.0-beta1 --draft=false --prerelease"
 
 
 def test_an_interrupted_draft_is_completed(tmp_path: Path) -> None:

@@ -153,10 +153,26 @@ pub fn parse_document(source: &'static str, contents: &str) -> Result<Vec<Docume
                 "{}",
                 cursor.error("fence is missing a tested-example marker")
             );
+            ensure!(
+                !is_indented_fence(line),
+                "{}",
+                cursor.error("fence is indented; fences must start at column 0")
+            );
         }
     }
 
     Ok(examples)
+}
+
+/// Report whether a line is a fence indented by one to three spaces.
+///
+/// Markdown still treats such a line as a fence, so an unmarked one would
+/// render as an example that the loader never tests. Reject it rather than
+/// silently skipping it.
+fn is_indented_fence(line: &str) -> bool {
+    let trimmed = line.trim_start_matches(' ');
+    let indent = line.len() - trimmed.len();
+    (1..=3).contains(&indent) && FenceOpening::parse(trimmed).is_some()
 }
 
 fn read_marked_example<'a>(

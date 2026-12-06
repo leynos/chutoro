@@ -212,11 +212,14 @@ def test_reconcile_refuses_bytes_that_differ_from_the_index(release: Release) ->
     assert result == EXIT_REFUSED
 
 
-def test_reconcile_refuses_a_conflicting_record(release: Release) -> None:
+def test_reconcile_refuses_a_conflicting_record(
+    release: Release, capsys: pytest.CaptureFixture[str]
+) -> None:
     """A published version with other bytes stops the release before upload."""
-    release.record(TAG)
+    assert release.record(TAG) == EXIT_OK
     result = release.reconcile(published("ab" * 32), absent())
     assert result == EXIT_REFUSED
+    assert CRATES[0] in capsys.readouterr().err
 
 
 def test_published_bytes_that_match_are_verified(release: Release) -> None:

@@ -133,7 +133,7 @@ def test_the_publishing_job_is_gated_and_declared_here() -> None:
     job = _job(RELEASE, "publish-crates-io")
     assert "uses" not in job, "a reusable workflow would present its own file name"
     assert job["environment"] == "crates-io"
-    assert job["needs"] == ["package", "require-main"]
+    assert job["needs"] == ["package", "require-main", "prepare-crates-io"]
     assert job["if"] == "needs.package.outputs.action == 'publish'"
 
 
@@ -169,15 +169,30 @@ def test_every_irreversible_job_requires_a_commit_on_main() -> None:
 
 
 def test_the_credential_exists_only_around_the_upload() -> None:
-    """Every check and download precedes the exchange; only the upload follows."""
+    """Preparation without OIDC precedes the token; only the upload follows it."""
+    prepare = _job(RELEASE, "prepare-crates-io")
+    assert prepare["permissions"] == {"contents": "read"}
+    for fragment in (
+        "release_workspace_cli.py check",
+        "release_workspace_cli.py reconcile",
+        "release_workspace_cli.py digests",
+        "make install-lading",
+        "actions/upload-artifact",
+    ):
+        _position(prepare, fragment)
     job = _job(RELEASE, "publish-crates-io")
+    commands = " ".join(step.get("run", "") for step in job["steps"])
+    for forbidden in (
+        "make package-crates",
+        "make install-lading",
+        "release_workspace_cli.py reconcile",
+        "release_workspace_cli.py digests",
+    ):
+        assert forbidden not in commands, f"pre-token job must not run {forbidden}"
     ordered = [
         _position(job, fragment)
         for fragment in (
             "release_workspace_cli.py check",
-            "release_workspace_cli.py reconcile",
-            "release_workspace_cli.py digests",
-            "make install-lading",
             "crates-io-auth-action",
             "make publish-crates",
         )
@@ -190,9 +205,21 @@ def test_the_credential_exists_only_around_the_upload() -> None:
     assert "CARGO_REGISTRY_TOKEN" not in job.get("env", {})
 
 
-def test_the_publishing_job_reproduces_the_candidate_it_was_given() -> None:
+def test_the_prepared_release_carries_the_archives_and_tool() -> None:
+    """The protected job restores what preparation built instead of rebuilding."""
+    prepare = _job(RELEASE, "prepare-crates-io")
+    retain = prepare["steps"][_position(prepare, "tar -czf")]
+    assert "target/package" in retain["run"] and "tools/lading/.venv" in retain["run"]
+    upload = prepare["steps"][_position(prepare, "actions/upload-artifact")]
+    assert upload["with"]["name"] == "release-prep"
+    assert upload["with"]["overwrite"] is True
+    publish = _job(RELEASE, "publish-crates-io")
+    _position(publish, "tar -xzf")
+
+
+def test_the_preparation_job_reproduces_the_candidate_it_was_given() -> None:
     """The check repackages here and compares with this run's commit and tag."""
-    job = _job(RELEASE, "publish-crates-io")
+    job = _job(RELEASE, "prepare-crates-io")
     command = job["steps"][_position(job, "release_workspace_cli.py check")]["run"]
     assert command.index("make package-crates") < command.index("release_workspace_cli")
     for argument in (
@@ -213,7 +240,7 @@ def test_the_candidate_stays_outside_the_checkout() -> None:
         for step in job.get("steps", [])
         if step.get("with", {}).get("name") == "release-candidate"
     ]
-    assert len(steps) == 4, "one upload and three downloads"
+    assert len(steps) == 5, "one upload and four downloads"
     for step in steps:
         assert step["with"]["path"] == "${{ runner.temp }}/release-candidate"
 
@@ -251,6 +278,7 @@ def test_the_registry_consumer_runs_before_the_announcement() -> None:
     evidence = job["steps"][positions[2]]
     assert evidence["with"]["name"] == "consumer-evidence"
     assert evidence["with"]["if-no-files-found"] == "error"
+    assert evidence["with"]["overwrite"] is True
     assert job["permissions"] == {"contents": "read"}
 
 
@@ -347,14 +375,15 @@ def test_lading_checks_the_bytes_the_candidate_fixed() -> None:
     exists, and the upload reads that same file. The rehearsal writes them
     from the record it has just made.
     """
-    digests = '--output "$RUNNER_TEMP/expected-digests"'
-    passed = 'EXPECTED_DIGESTS="$RUNNER_TEMP/expected-digests"'
-    publisher = _job(RELEASE, "publish-crates-io")
-    writer = publisher["steps"][_position(publisher, "release_workspace_cli.py digests")]
+    digests = '--output "$GITHUB_WORKSPACE/target/package/expected-digests"'
+    passed = 'EXPECTED_DIGESTS="$GITHUB_WORKSPACE/target/package/expected-digests"'
+    preparer = _job(RELEASE, "prepare-crates-io")
+    writer = preparer["steps"][_position(preparer, "release_workspace_cli.py digests")]
     assert '--candidate "$RUNNER_TEMP/release-candidate/candidate.json"' in writer["run"]
     assert digests in writer["run"]
+    publisher = _job(RELEASE, "publish-crates-io")
     upload = publisher["steps"][_position(publisher, "make publish-crates")]
-    assert upload["run"] == f"make publish-crates {passed}"
+    assert " ".join(upload["run"].split()) == f"make publish-crates {passed}"
     retained = "$RUNNER_TEMP/release-candidate/expected-digests"
     rehearsal = _job(PACKAGE, "package")
     command = rehearsal["steps"][_position(rehearsal, "make publish-check")]["run"]

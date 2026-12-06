@@ -103,8 +103,8 @@ open each document.
 - [FV07 delivery notes](planning/issue-396-ruleset-change-request.md): draft
   comment for #215 and the draft request to add `kani` to the required-checks
   ruleset, with the verification an administrator should run.
-- [ADR 0012: Trusted workspace publishing](
-  adrs/adr-0012-trusted-workspace-publishing.md): release automation, registry
+- [ADR 0014: Trusted workspace publishing](
+  adrs/adr-0014-trusted-workspace-publishing.md): release automation, registry
   verification, and the published-consumer receipt.
 
 ## Execution plans

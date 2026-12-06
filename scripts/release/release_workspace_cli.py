@@ -256,6 +256,9 @@ def _bootstrap(
     candidate: Candidate, arguments: argparse.Namespace, registry: Registry
 ) -> None:
     """Write the next-crate plan, and optionally upload it."""
+    if not arguments.tag:
+        message = "bootstrap requires the release tag it is verifying"
+        raise CandidateError(message)
     request = release_bootstrap.BootstrapRequest(
         candidate=candidate,
         package_directory=arguments.package_directory,

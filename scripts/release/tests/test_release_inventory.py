@@ -259,6 +259,16 @@ def test_a_path_only_development_dependency_is_accepted(
     validate_workspace(candidate, tmp_path)
 
 
+def test_a_truncated_archive_is_refused(tmp_path: pathlib.Path) -> None:
+    """A truncated .crate is a refused candidate, not a traceback."""
+    archive = write_archive(tmp_path, CRATES[0], {"sha1": COMMIT})
+    whole = archive.read_bytes()
+    archive.write_bytes(whole[: len(whole) // 2])
+
+    with pytest.raises(InventoryError, match="readable"):
+        packaged_manifest(archive)
+
+
 def test_a_malformed_target_table_is_refused(tmp_path: pathlib.Path) -> None:
     """A target value that is not a table is a refused manifest, not a crash."""
     _, candidate = _release(tmp_path)
@@ -402,6 +412,27 @@ def test_an_inherited_renamed_dependency_keeps_its_package_name(
     )
     with pytest.raises(InventoryError, match="ordered before its dependency"):
         validate_workspace(reversed_candidate, tmp_path)
+
+
+def test_a_packaged_external_dependency_with_a_path_is_refused(
+    tmp_path: pathlib.Path,
+) -> None:
+    """A packaged archive may not keep a path on any dependency."""
+    packages, candidate = _release(tmp_path)
+    _replace_archive(
+        packages,
+        CRATES[0],
+        _packaged_manifest(
+            CRATES[0],
+            _Manifest(
+                dependency_name="external",
+                dependency='version = "1.0.0"\npath = "../external"',
+            ),
+        ),
+    )
+
+    with pytest.raises(InventoryError, match="unresolved path"):
+        validate_archives(candidate, packages, _members(tmp_path))
 
 
 def test_a_packaged_manifest_without_a_licence_is_refused(

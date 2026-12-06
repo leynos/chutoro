@@ -185,6 +185,7 @@ def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
     ]
     assert f"--version ={RELEASE_VERSION}" in install
     assert "--locked" in install
+    assert "--registry crates-io" in install
     assert install.endswith(" chutoro-cli")
     assert any(call.startswith("cargo ") and " metadata " in call for call in result.calls)
     assert result.output.count("printed the documented output") == 2

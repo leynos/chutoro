@@ -13,8 +13,8 @@ around can jump straight to a part:
    from the command line or from Rust.
 2. [How Chutoro clusters](#how-chutoro-clusters): what `min_cluster_size`
    means, how noise is labelled, and what to expect from small datasets.
-3. [Bringing your own data](#bringing-your-own-data): the bundled data sources
-   and the `DataSource` trait.
+3. [Bringing application data](#bringing-application-data): the bundled data
+   sources and the `DataSource` trait.
 4. [Results and errors](#results-and-errors): reading assignments, scoring
    them, and handling failures.
 5. [Tuning and operations](#tuning-and-operations): HNSW parameters, memory
@@ -28,10 +28,11 @@ before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 
 ## Getting started
 
-### Pick the crates you need
+### Choose the crates
 
 Chutoro is published as four crates. Every crate in the series shares the
-version `0.1.0-beta1` and needs Rust 1.89 or later.
+version `0.1.0-beta1`. The workspace is tested on Rust 1.99.1 and declares no
+minimum supported Rust version; the AVX-512 kernels need Rust 1.89 or later.
 
 | Crate                     | Use it to                                              |
 | ------------------------- | ------------------------------------------------------ |
@@ -227,7 +228,7 @@ fn main() -> Result<(), ChutoroError> {
 }
 ```
 
-Start with the smallest group you would act on, then raise the value if the
+Start with the smallest group worth acting on, then raise the value if the
 results are too fragmented. The builder defaults to 5. A value of 0 is rejected
 by `build` with `ChutoroError::InvalidMinClusterSize`, and a source with fewer
 items than `min_cluster_size` is rejected by `run` with
@@ -263,7 +264,7 @@ in the command-line example tips the selection towards a single cluster. Prefer
 tens of items or more when judging results, and treat clusterings of a few
 items as illustrations rather than benchmarks.
 
-## Bringing your own data
+## Bringing application data
 
 ### Use the bundled data sources
 
@@ -977,10 +978,12 @@ capacity. `search(source, query, ef)` returns up to `ef` neighbours of a
 item is its own nearest neighbour.
 
 Insertion keeps every link reciprocal and re-links an item that loses its last
-base-layer neighbour, so no inserted item becomes unreachable. Search is still
+base-layer neighbour, so a level-0 search cannot leave the component it starts
+in. The cross-layer reachability check can still pass when the base layer is
+split, so `index.invariants()` reports the checks it performs rather than a
+promise that every item is reachable from every entry point. Search is still
 approximate: a larger `ef` trades time for recall. Bounded Kani proofs and
-property tests check these invariants, and `index.invariants()` exposes the
-same checks for use in an application's own tests.
+property tests check these invariants.
 
 `EdgeHarvest` exposes the candidate edges through `as_slice`, `iter`, and
 `into_inner`. `as_slice` suits a parallel consumer, because it lends the whole

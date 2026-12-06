@@ -24,6 +24,7 @@ import pathlib
 import tarfile
 import tomllib
 import typing as typ
+import zlib
 
 from release_workspace_manifests import (
     InventoryError,
@@ -72,7 +73,9 @@ def packaged_manifest(archive: pathlib.Path) -> dict[str, typ.Any]:
         OSError,
         tarfile.TarError,
         KeyError,
+        EOFError,
         UnicodeError,
+        zlib.error,
         tomllib.TOMLDecodeError,
     ) as error:
         message = f"{archive.name} carries no readable manifest: {error}"
@@ -84,7 +87,7 @@ def _archive_members(archive: pathlib.Path) -> frozenset[str]:
     try:
         with tarfile.open(archive, "r:gz") as package:
             return frozenset(member.name for member in package.getmembers())
-    except (OSError, tarfile.TarError) as error:
+    except (OSError, tarfile.TarError, EOFError, zlib.error) as error:
         message = f"{archive.name} is not a readable package archive: {error}"
         raise InventoryError(message) from error
 
@@ -261,8 +264,16 @@ def _validate_packaged_dependency(
     if dependency.name in workspace.private:
         message = f"{dependency.label} requires the private crate {dependency.name}"
         raise InventoryError(message)
+    _require_no_path(dependency)
     if dependency.name in workspace.published:
         _validate_published_dependency(crate, dependency)
+
+
+def _require_no_path(dependency: PackagedDependency) -> None:
+    """Refuse any packaged dependency that still names a local path."""
+    if isinstance(dependency.declaration, dict) and "path" in dependency.declaration:
+        message = f"{dependency.label} keeps an unresolved path"
+        raise InventoryError(message)
 
 
 def _validate_published_dependency(

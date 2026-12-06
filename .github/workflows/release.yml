@@ -4,7 +4,7 @@ name: Release
 # workflow: it has no `workflow_call` and no `workflow_dispatch`, so no caller
 # can ask it to publish.
 #
-# Adapted from `leynos/wireframe`. ADR 0012 records the decision, and
+# Adapted from `leynos/wireframe`. ADR 0014 records the decision, and
 # docs/releasing-crates.md gives the procedure.
 
 on:
@@ -62,17 +62,16 @@ jobs:
             exit 1
           fi
 
-  publish-crates-io:
+  prepare-crates-io:
+    # Builds and verifies the candidate without OIDC. This job runs build
+    # scripts and installs the release tool, so it must not be able to request
+    # the publishing identity.
     needs: [package, require-main]
     if: needs.package.outputs.action == 'publish'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    # crates.io accepts this workflow file and this environment, and nothing
-    # else. The environment's reviewers and tag rule are the human gate.
-    environment: crates-io
+    timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write
     env:
       CARGO_TERM_COLOR: always
     steps:
@@ -121,18 +120,86 @@ jobs:
           uv run --no-project --python 3.14
           scripts/release/release_workspace_cli.py digests
           --candidate "$RUNNER_TEMP/release-candidate/candidate.json"
-          --output "$RUNNER_TEMP/expected-digests"
-      # Installed before the token exists, so the publishing step downloads
-      # nothing that could read it.
+          --output "$GITHUB_WORKSPACE/target/package/expected-digests"
       - name: Install the release tool
         run: make install-lading
+      # The protected job must not rebuild or install anything before the
+      # exchange, so carry both the verified archives and the installed tool.
+      - name: Retain the prepared release
+        run: |
+          set -euo pipefail
+          tar -czf "$RUNNER_TEMP/release-prep.tar.gz" \
+            -C "$GITHUB_WORKSPACE" target/package tools/lading/.venv
+      - name: Upload the prepared release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: release-prep
+          path: ${{ runner.temp }}/release-prep.tar.gz
+          if-no-files-found: error
+          overwrite: true
+
+  publish-crates-io:
+    needs: [package, require-main, prepare-crates-io]
+    if: needs.package.outputs.action == 'publish'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # crates.io accepts this workflow file and this environment, and nothing
+    # else. The environment's reviewers and tag rule are the human gate.
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          use-sccache: "false"
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - name: Download the candidate
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-candidate
+          path: ${{ runner.temp }}/release-candidate
+      - name: Download the prepared release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: release-prep
+          path: ${{ runner.temp }}
+      - name: Restore the prepared release
+        run: |
+          set -euo pipefail
+          tar -xzf "$RUNNER_TEMP/release-prep.tar.gz" -C "$GITHUB_WORKSPACE"
+      # This job runs no build script before the token exists. The check reads
+      # the prepared archives and the workspace manifests.
+      - name: Check the prepared candidate
+        run: |
+          set -euo pipefail
+          uv run --no-project --python 3.14 \
+            scripts/release/release_workspace_cli.py check \
+            --candidate "$RUNNER_TEMP/release-candidate/candidate.json" \
+            --package-directory target/package \
+            --workspace-root . \
+            --commit "$GITHUB_SHA" \
+            --tag "$GITHUB_REF_NAME"
       - name: Exchange the GitHub identity for a short-lived token
         id: auth
         uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9
       - name: Publish the workspace with lading
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
-        run: make publish-crates EXPECTED_DIGESTS="$RUNNER_TEMP/expected-digests"
+        run: >-
+          make publish-crates
+          EXPECTED_DIGESTS="$GITHUB_WORKSPACE/target/package/expected-digests"
 
   verify-crates-io:
     # Runs when publication succeeded, or when every crate was already there, so
@@ -191,6 +258,7 @@ jobs:
           name: consumer-evidence
           path: ${{ runner.temp }}/consumer-evidence.txt
           if-no-files-found: error
+          overwrite: true
       - name: Build and exercise the verified CLI archive
         env:
           RELEASE_VERSION: ${{ needs.package.outputs.version }}

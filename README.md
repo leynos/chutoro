@@ -152,9 +152,10 @@ ______________________________________________________________________
 - Validated Euclidean and cosine distance helpers, with cached norms for
   repeated cosine queries.
 - An optional memory guard that refuses runs whose estimated peak memory
-  exceeds a limit you set.
-- Optional `metrics` and `tracing` instrumentation that never records source
-  names or payload data.
+  exceeds a configured limit.
+- Optional `metrics` and `tracing` instrumentation. Metrics never record source
+  names or payload data; CLI tracing at `RUST_LOG=info` includes the
+  data-source name but not payload data.
 - A preview incremental `ClusteringSession` API that appends points to a live
   index and refreshes cluster labels on demand.
 - Property tests, Kani harnesses (HNSW, MST, distance, and SIMD invariants),

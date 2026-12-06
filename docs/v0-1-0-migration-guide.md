@@ -3,10 +3,11 @@
 This guide covers the changes in the v0.1.0 release series, up to and including
 v0.1.0-beta1, the first release published to crates.io.
 
-New users can skip it: start with the [users' guide](users-guide.md) instead.
-Read on if you depended on Chutoro through a Git or path dependency before
-v0.1.0-beta1. Most applications need only the dependency change below; the
-remaining sections apply only if you use the API or behaviour they name.
+New users can skip it and start with the [users' guide](users-guide.md)
+instead. The guide applies to applications that depended on Chutoro through a
+Git or path dependency before v0.1.0-beta1. Most applications need only the
+dependency change below; the remaining sections apply only when the API or
+behaviour they name is used.
 
 ## Depend on the published prerelease
 
@@ -70,9 +71,11 @@ impl DataSource for Line {
                 expected: pairs.len(),
             });
         }
-        for (slot, pair) in out.iter_mut().zip(pairs) {
-            *slot = self.distance(pair.left(), pair.right())?;
+        let mut distances = Vec::with_capacity(pairs.len());
+        for pair in pairs {
+            distances.push(self.distance(pair.left(), pair.right())?);
         }
+        out.copy_from_slice(&distances);
         Ok(())
     }
 }

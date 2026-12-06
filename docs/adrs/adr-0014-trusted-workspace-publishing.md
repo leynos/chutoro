@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0012: Trusted workspace publishing
+# Architectural decision record (ADR) 0014: Trusted workspace publishing
 
 ## Status
 
@@ -59,12 +59,17 @@ build input. The publishing job repeats both checks on its own reproduction
 before the token exists.
 
 The tag workflow requires the tag to resolve to `GITHUB_SHA` and the commit to
-be on `main`. The publish job reproduces the recorded candidate, writes the
-digests, installs lading, and only then exchanges its identity for a token in
-the protected `crates-io` environment. Lading checks each staged archive before
-invoking Cargo and also checks the archive Cargo produced during the actual
-upload. The latter check can detect a mismatch only after the upload. Cargo can
-run build scripts while the scoped token is present.
+be on `main`. A preparation job without `id-token: write` reproduces the
+recorded candidate, reconciles the registry, writes the digests, and installs
+lading, then retains the verified archives and the installed tool. The protected
+`crates-io` job restores that artefact, checks the prepared archives against
+the record, and only then exchanges its identity for a token. Build scripts and
+dependency installation therefore run outside the job that can request the
+publishing identity; the pinned setup actions and Cargo's own packaging during
+publication remain inside the environment's approval boundary. Lading checks
+each staged archive before invoking Cargo and also checks the archive Cargo
+produced during the actual upload. The latter check can detect a mismatch only
+after the upload. Cargo can run build scripts while the scoped token is present.
 
 The registry survey distinguishes missing crates from identical existing bytes
 and rejects conflicting or yanked versions during tagged releases. A partial

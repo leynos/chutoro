@@ -208,9 +208,13 @@ def _history_is_complete(
     ...     records=(RegistryVersion("1.0.0", "ab", is_yanked=False),),
     ... )
     True
+    >>> _history_is_complete(is_history=True, stated_total=None, records=())
+    False
     """
-    if not is_history or stated_total is None:
+    if not is_history:
         return True
+    if stated_total is None:
+        return False
     return stated_total == len(records)
 
 

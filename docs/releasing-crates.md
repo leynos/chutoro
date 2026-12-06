@@ -3,7 +3,7 @@
 One version covers the four crates in [lading.toml](../lading.toml). Publish
 core before the dense and text providers, then publish the CLI. The test
 support crate, benchmarks, dataset tools, and compile-contract tests stay in
-the repository. [ADR 0012](adrs/adr-0012-trusted-workspace-publishing.md)
+the repository. [ADR 0014](adrs/adr-0014-trusted-workspace-publishing.md)
 records why packaging, publication, verification, and the announcement are
 separate jobs.
 
@@ -140,9 +140,14 @@ diagnostics. Revoke the token when the four crates exist, then register the
 Trusted Publishers above.
 
 If a bootstrap run stops partway, rerun the loop. An earlier crate reported as
-already published with identical bytes satisfies the prefix check, and lading
-skips a version whose archive digest matches. A mismatch, a yank, or an
-unexpected name stops the loop and requires a new version.
+already published with identical bytes is a verified no-op, and lading skips a
+version whose archive digest matches. A mismatch, a yank, or an unexpected name
+stops the loop and requires a new version.
+
+A SIGKILL or power loss after `upload` replaces `lading.toml` bypasses its
+`finally` block. Restore the committed file with `git checkout -- lading.toml`
+before rerunning the loop; the clean-tree check then passes and no crate is
+published twice.
 
 ## Publish a tagged release
 
@@ -164,19 +169,24 @@ git merge-base --is-ancestor "$release_commit" origin/main &&
 1. `package` records the candidate for the tag and retains it.
 2. `require-main` proves the tag resolves to `GITHUB_SHA`, the commit is an
    ancestor of `origin/main`, and releases are enabled.
-3. `publish-crates-io` downloads the candidate, repackages and proves byte
-   identity on its own runner, downloads and verifies every crate the registry
-   already serves, writes the expected digests, installs lading, and only then
-   exchanges its GitHub identity for a short-lived token in the protected
-   `crates-io` environment. It publishes in the configured order. A resumed
-   release therefore accepts an existing version only when the archive itself
-   hashes to the candidate, not merely when the index says so.
-4. `verify-crates-io` downloads all four published archives and compares
+3. `prepare-crates-io` holds only `contents: read`. It downloads the
+   candidate, repackages it, proves byte identity, downloads and verifies every
+   crate the registry already serves, writes the expected digests, and installs
+   lading. It retains the verified archives and the installed tool as the
+   `release-prep` artefact. This job runs build scripts and dependency
+   installation, so it must not hold `id-token: write`.
+4. `publish-crates-io` is the protected `crates-io` environment job. It
+   restores the prepared release, checks the prepared archives against the
+   candidate record without rebuilding, exchanges its GitHub identity for a
+   short-lived token, and publishes in the configured order. A resumed release
+   therefore accepts an existing version only when the archive itself hashes to
+   the candidate, not merely when the index says so.
+5. `verify-crates-io` downloads all four published archives and compares
    their SHA-256 digests, builds every complete README and users'-guide Rust
    example against the registry crates, installs the exact CLI beta, replays
    the documented text-cluster commands, and retains `consumer-evidence.txt`.
    It holds no credential.
-5. `github-release` creates the release last, attaches the four archives and
+6. `github-release` creates the release last, attaches the four archives and
    `SHA256SUMS`, and marks a hyphenated version as a prerelease.
 
 A packaging pass does not replace the required checks. The publish job skips

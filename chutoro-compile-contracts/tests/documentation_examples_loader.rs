@@ -18,6 +18,7 @@ use rstest::rstest;
 )]
 #[case::malformed_marker("<!-- tested-example: open\n", "malformed tested-example marker")]
 #[case::unmarked_backticks("```toml\n[dependencies]\n```\n", "missing a tested-example marker")]
+#[case::indented_fence("   ```toml\n[dependencies]\n```\n", "fence is indented")]
 #[case::unmarked_tildes("~~~toml\n[dependencies]\n~~~\n", "missing a tested-example marker")]
 #[case::unterminated(
     "<!-- tested-example: sample -->\n```toml\n[dependencies]\n",
