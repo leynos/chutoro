@@ -92,6 +92,7 @@ def test_the_report_leaves_an_unrelated_process_alone(tmp_path: Path) -> None:
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "1"
     state = _seed_state(tmp_path)
     victim = subprocess.Popen(["sleep", "30"])
     try:

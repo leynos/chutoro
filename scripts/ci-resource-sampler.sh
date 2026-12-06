@@ -77,6 +77,8 @@ FREE_DISK_SEED_KIB="$((1 << 60))"
 PENDING_GAPS=0
 GAPS=0
 GAPS_LOWER_BOUND=0
+# Set by stop_sampler when this run actually had a sampler to stop.
+STOPPED_SAMPLER=0
 
 # Neither action may fail the job. A full disk, an unwritable RUNNER_TEMP or a
 # kernel without MemAvailable leaves a gap in the evidence; it does not mean

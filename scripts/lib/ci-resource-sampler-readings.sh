@@ -223,12 +223,19 @@ collect_gaps() {
       write_atomic "${TRANSFER_CONSUMED_FILE}" "${transferred}" || true
     fi
     rm -f "${PENDING_TRANSFER_FILE}" || true
-  fi
-
-  # A qualification recorded by an earlier report means part of this run's
-  # history was never recovered; it stays a lower bound until start resets
-  # the measurement.
-  if lower_bound_is_marked; then
+    # A transfer proves the loop shut down cleanly enough to write its final
+    # count; only an earlier qualification can still make this a lower bound.
+    if lower_bound_is_marked; then
+      GAPS_LOWER_BOUND=1
+    else
+      GAPS_LOWER_BOUND=0
+    fi
+  elif ((STOPPED_SAMPLER)); then
+    # A sampler that ran and left no transfer may have died before it could
+    # write one, so its gaps are not known.
+    GAPS_LOWER_BOUND=1
+    mark_lower_bound
+  elif lower_bound_is_marked; then
     GAPS_LOWER_BOUND=1
   else
     GAPS_LOWER_BOUND=0

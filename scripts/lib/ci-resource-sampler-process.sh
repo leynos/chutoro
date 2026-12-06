@@ -95,6 +95,9 @@ stop_sampler() {
   # a sampler that did not stop in time.
   ensure_state_dir "${JOB_STATE_DIR}" || return 2
   [[ -f "${PID_FILE}" ]] || return 0
+  # Read by collect_gaps in the readings library.
+  # shellcheck disable=SC2034
+  STOPPED_SAMPLER=1
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   [[ -n "${pid}" ]] || return 0
   if [[ ! -f "${STOPPED_FILE}" && -p "${STOP_PIPE}" ]]; then
