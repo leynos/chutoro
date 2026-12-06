@@ -11,6 +11,10 @@
 //! This module owns the non-short-circuiting alternative so every parallel
 //! stage applies the same rule instead of restating the fold.
 //!
+//! Only [`IndexedParallelIterator`] values are accepted, so the ordering
+//! prerequisite is checked by the compiler instead of being restated for each
+//! call site.
+//!
 //! Reuse policy: only CPU-gated stages that perform one independent operation
 //! per index may call these helpers. Do not use them for work that depends on a
 //! previous result, and do not build a pool here: the caller's pool is the
@@ -29,7 +33,7 @@ use rayon::prelude::*;
 /// [`collect_ordered_results`] instead.
 #[must_use]
 pub(crate) fn collect_ordered_outcomes<T, E>(
-    results: impl ParallelIterator<Item = Result<T, E>>,
+    results: impl IndexedParallelIterator<Item = Result<T, E>>,
 ) -> Vec<Result<T, E>>
 where
     T: Send,
@@ -46,7 +50,7 @@ where
 /// into `Result<Vec<_>, _>` would instead return whichever error Rayon observes
 /// first, which is not deterministic across thread counts.
 pub(crate) fn collect_ordered_results<T, E>(
-    results: impl ParallelIterator<Item = Result<T, E>>,
+    results: impl IndexedParallelIterator<Item = Result<T, E>>,
 ) -> Result<Vec<T>, E>
 where
     T: Send,
