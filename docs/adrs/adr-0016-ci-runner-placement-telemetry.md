@@ -1,4 +1,4 @@
-# Architectural decision record (ADR) 0015: Durable CI runner-placement telemetry
+# Architectural decision record (ADR) 0016: Durable CI runner-placement telemetry
 
 ## Status
 
