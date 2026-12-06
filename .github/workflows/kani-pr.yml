@@ -51,7 +51,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/setup-rust@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           install-mold: 'true'
           use-sccache: 'false'
@@ -68,7 +68,7 @@ jobs:
           # path a second owner with a competing key.
           enable-cache: false
       - name: Install Kani
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@a9e83dc3b9692e13912aeef001968007f99d232f
         with:
           tools: kani
           runner-image: ubuntu2404
