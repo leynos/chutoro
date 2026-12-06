@@ -10,7 +10,10 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import os
 import re
+import shlex
+import subprocess
 import time
 import typing as typ
 from pathlib import Path
@@ -281,6 +284,11 @@ def test_recovered_storage_still_reports_a_final_sample(tmp_path: Path) -> None:
     root.mkdir()
     root.chmod(0o500)
     try:
+        if not write_is_denied(root):
+            pytest.skip(
+                "the test process can write a 0500 directory; "
+                "CAP_DAC_OVERRIDE is in effect"
+            )
         started = run_action("start", environment)
     finally:
         root.chmod(0o700)
@@ -292,6 +300,35 @@ def test_recovered_storage_still_reports_a_final_sample(tmp_path: Path) -> None:
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
     expect_in("| Complete samples | 1 |", summary)
+
+
+def test_an_unconfirmed_start_blocks_the_final_sample(tmp_path: Path) -> None:
+    """A start that could not record its pid must stop before a reading."""
+    environment = sampler_environment(tmp_path)
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "1"
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "sampler.unconfirmed").write_text("1\n", encoding="utf-8")
+    stop_pipe = state / "sampler.stop"
+    os.mkfifo(stop_pipe)
+    # Hold the pipe open without reading, so the stopped handshake cannot
+    # complete and the report must skip the final sample.
+    victim = subprocess.Popen(
+        ["bash", "-c", f"exec 3<> {shlex.quote(str(stop_pipe))}; sleep 30"]
+    )
+    try:
+        reported = run_action("report", environment)
+
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        expect_in("final sample skipped", reported.stderr)
+        summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+        expect_in("No samples were recorded", summary)
+        expect_in("at least", summary)
+    finally:
+        victim.kill()
+        victim.wait(timeout=10)
 
 
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:

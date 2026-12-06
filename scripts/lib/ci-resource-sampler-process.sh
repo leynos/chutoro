@@ -16,6 +16,26 @@ request_stop() {
     >/dev/null 2>&1 &
 }
 
+# Abandon a start that could not record its pid. The marker makes a later
+# report require the stopped handshake instead of sampling beside a possible
+# writer; it is cleared only once the child has actually gone.
+abandon_start() {
+  local pid="$1" waited=0
+  write_atomic "${UNCONFIRMED_FILE}" 1 || true
+  request_stop
+  while kill -0 "${pid}" 2>/dev/null; do
+    sleep 1
+    waited=$((waited + 1))
+    if ((waited >= 5)); then
+      break
+    fi
+  done
+  if ! kill -0 "${pid}" 2>/dev/null; then
+    rm -f "${UNCONFIRMED_FILE}" || true
+  fi
+  return 1
+}
+
 sampling_loop() {
   local stop_fd
   # The loop ignores termination signals: the report stops it through its own
@@ -54,7 +74,8 @@ start_sampler() {
   # leaving a mark behind would exclude the first gaps of this run.
   rm -f "${PENDING_TRANSFER_FILE}" "${TRANSFER_CONSUMED_FILE}" \
     "${LOWER_BOUND_FILE}" "${LOWER_BOUND_ROOT_FILE}" || true
-  rm -f "${READY_FILE}" "${STOPPED_FILE}" "${STOP_PIPE}" || true
+  rm -f "${READY_FILE}" "${STOPPED_FILE}" "${STOP_PIPE}" \
+    "${UNCONFIRMED_FILE}" || true
   if ! mkfifo -m 600 "${STOP_PIPE}"; then
     printf 'resource sampler: cannot create the stop pipe\n' >&2
     return 1
@@ -75,9 +96,9 @@ start_sampler() {
   # Without a pid file nothing can report when the loop has stopped, so a
   # failed write must stop it here rather than leave it unreadable.
   if ! printf '%s\n' "${pid}" > "${PID_FILE}"; then
-    # No signal: ask the loop to stop through its own pipe instead. A reused
-    # pid must never be a cleanup target.
-    request_stop
+    # No signal: ask the loop to stop through its own pipe and leave a marker
+    # until it is gone, so a later report never samples beside a writer.
+    abandon_start "${pid}"
     return 1
   fi
   waited=0
@@ -86,7 +107,7 @@ start_sampler() {
     waited=$((waited + 1))
     if ((waited >= 50)); then
       printf 'resource sampler: the loop did not become ready\n' >&2
-      request_stop
+      abandon_start "${pid}"
       rm -f "${PID_FILE}"
       return 1
     fi
@@ -105,6 +126,20 @@ stop_sampler() {
   # 2 means the state itself is untrusted, which the report must refuse; 1 is
   # a sampler that did not stop in time.
   ensure_state_dir "${JOB_STATE_DIR}" || return 2
+  if [[ -f "${UNCONFIRMED_FILE}" ]]; then
+    request_stop
+    waited=0
+    while [[ ! -f "${STOPPED_FILE}" ]]; do
+      sleep 1
+      waited=$((waited + 1))
+      if ((waited >= STOP_TIMEOUT)); then
+        printf 'resource sampler: an unconfirmed start did not stop\n' >&2
+        return 1
+      fi
+    done
+    rm -f "${UNCONFIRMED_FILE}" "${PID_FILE}" || true
+    return 0
+  fi
   [[ -f "${PID_FILE}" ]] || return 0
   # Read by collect_gaps in the readings library.
   # shellcheck disable=SC2034

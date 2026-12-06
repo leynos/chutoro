@@ -63,8 +63,8 @@ def write_fake_df(command: Path, readings: Path) -> None:
     command.write_text(
         "#!/usr/bin/env bash\n"
         f"args={shlex.quote(arguments)}\n"
-        "printf '%s\\n' \"$*\" > \"$args.tmp\"\n"
-        "mv -f \"$args.tmp\" \"$args\"\n"
+        "printf '%s\\n' \"$*\" > \"$args.tmp.$$\"\n"
+        "mv -f \"$args.tmp.$$\" \"$args\"\n"
         "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
         f"cat {shlex.quote(str(readings))}\n",
         encoding="utf-8",
