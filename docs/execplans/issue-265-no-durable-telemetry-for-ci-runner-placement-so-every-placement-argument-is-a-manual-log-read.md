@@ -331,14 +331,13 @@ The observable acceptance is:
 ## Outcomes & retrospective
 
 The merge of current main and the full deterministic gates are the remaining
-validation; the paid lanes emit bounded records, the collector
-joins them with REST data and publishes per attempt, the scheduled
-reconciliation reports missing or invalid records, and the series command
-prints the placement table. The main lessons are that the repository's 400-line
-rule and `expect_used` policy drive the module split as much as the domain
-does, that a telemetry step tolerated with `continue-on-error` can hide a
-non-executable script, and that a rebase can collide with another ADR number
-taken on main.
+validation; the paid lanes emit bounded records, the collector joins them with
+REST data and publishes per attempt, the scheduled reconciliation reports
+missing or invalid records, and the series command prints the placement table.
+The main lessons are that the repository's 400-line rule and `expect_used`
+policy drive the module split as much as the domain does, that a telemetry step
+tolerated with `continue-on-error` can hide a non-executable script, and that a
+rebase can collide with another ADR number taken on main.
 
 ## Context and orientation
 
