@@ -414,6 +414,48 @@ a contract holds that; `coverage-upload` writes the same figures on either side
 of the success-gated reclaim before its cache save, so a run that fails earlier
 shows no figure there.
 
+### Resource sampling on the build lanes
+
+`build-test` and `coverage-upload` carry `scripts/ci-resource-sampler.sh`,
+started immediately after the checkout and reported last, under `if: always()`.
+Every fifteen seconds it records memory in use, which is `MemTotal` minus
+`MemAvailable` rather than total minus free because page cache is reclaimable,
+and the capacity, used space and free space of the workspace volume. At the end
+it prints peak memory used with its share of `MemTotal`, peak disk used with
+its share of capacity, and the lowest free-disk mark, to the log and the job
+summary.
+
+The script belongs to those two workflows. A job may call it only when its
+shape is a sizing decision, and the benchmark jobs must not; the contract in
+`tests/workflow_contracts/resource_sampler_test.py` holds the permitted call
+sites. A new caller adds the start and report steps and updates that contract.
+
+The peaks are what a right-sizing decision rests on. A job on the critical path
+may move to a smaller shape only when the smaller shape's wall time is no more
+than 1.5 times the larger shape's wall time. An off-path job may move only when
+its peak memory stays under 60 per cent of the smaller shape's memory. Without
+a sampled peak, either move is a guess whose only failure signal is the job
+dying, which reads as a flake rather than as a sizing error.
+
+Three limits are part of the contract rather than defects to chase. Sampling
+starts after the checkout, so a failed checkout reports nothing. The end of the
+measurement is the report step, so a hard cancellation before it loses the
+summary. And a spike between two samples is invisible; the fifteen-second
+interval bounds the miss but does not eliminate it.
+
+A sample where either reading is unusable is counted as incomplete, and the
+count appears in the summary, so a partial measurement is visible rather than
+silent. A run with no complete sample says so explicitly in the summary. The
+count is exact while the sampler can persist it; if the state directory cannot
+be written when the loop stops, the summary labels the count a lower bound. The
+stop path checks the sampler's recorded process start time before signalling,
+so a pid reused after the sampler exited cannot hit an unrelated process.
+
+The sampler does not run on the benchmark jobs. It wakes on a timer and shells
+out, which is negligible against a compile but interference in a measurement
+whose output is a timing. A contract holds both sides: the two build lanes must
+carry it, and no job in `benchmark-regressions.yml` may.
+
 ### Job inventory
 
 Table: Every workflow job, the runner it uses, and what it does.

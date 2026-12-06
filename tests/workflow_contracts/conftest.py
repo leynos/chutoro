@@ -10,6 +10,9 @@ Re-use policy: import no module here; a fixture is requested by name.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
 import pytest
 
 from kani_recipe_reading import (
@@ -19,6 +22,7 @@ from kani_recipe_reading import (
     recipe,
 )
 from kani_reader_support import _write_package
+from resource_sampler_support import prepare, run_action
 
 
 @pytest.fixture(scope="module")
@@ -54,3 +58,54 @@ def write_package(tmp_path):
         return _write_package(tmp_path, source, name)
 
     return write
+
+
+@pytest.fixture
+def start_sampler(
+    tmp_path: Path,
+) -> Iterator[Callable[..., dict[str, str]]]:
+    """Return a function that starts a sampler and registers its cleanup.
+
+    The grid of controlled readings each case needs is too varied for one
+    fixture value, but the cleanup is not: every sampler a case starts must
+    be reported even when an assertion or a fixture-file write fails before
+    the case's own report. The returned function starts one sampler, records
+    its environment, and the teardown reports every recorded environment.
+    """
+    environments: list[dict[str, str]] = []
+
+    def start(
+        *,
+        root: Path | None = None,
+        total_kib: int = 1_000_000,
+        used_kib: int = 300_000,
+        free_kib: int = 120_000,
+        interval: str = "3600",
+        corrupt: Callable[[Path], None] | None = None,
+    ) -> dict[str, str]:
+        """Start a sampler on the requested controlled readings.
+
+        ``root`` defaults to this test's ``tmp_path``. A property-driven case
+        passes its own directory for each generated example, because
+        Hypothesis does not reset function-scoped fixtures between examples
+        and a shared summary would let one example satisfy another's
+        assertions. ``corrupt`` runs after the readings are written and
+        before the first sample, so a case can prove that an unusable reading
+        is refused.
+        """
+        directory = root if root is not None else tmp_path
+        environment = prepare(
+            directory, total_kib=total_kib, used_kib=used_kib, free_kib=free_kib
+        )
+        if corrupt is not None:
+            corrupt(directory)
+        environment["SAMPLER_INTERVAL_SECONDS"] = interval
+        started = run_action("start", environment)
+        assert started.returncode == 0, started.stderr
+        environments.append(environment)
+        return environment
+
+    yield start
+
+    for environment in reversed(environments):
+        run_action("report", environment)
