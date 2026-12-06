@@ -7,12 +7,12 @@ keeps operational guidance in one place.
 ## Rust toolchain and build routing
 
 The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares no
-minimum supported Rust version: its crates are unpublished (`publish = false`)
-and no job tests a floor. The AVX-512 kernels need Rust 1.89 or newer. Every
-standard Cargo gate runs on that stable pin and reads `.cargo/config.toml`,
-which supplies the documentation-warning flags and, on Linux, the `mold` linker.
-[The build standard](#the-build-standard) describes those recipes and the
-contract tests that hold them.
+minimum supported Rust version: no job tests a floor, so neither the workspace
+nor a published crate states a `rust-version`. The AVX-512 kernels need Rust
+1.89 or newer. Every standard Cargo gate runs on that stable pin and reads
+`.cargo/config.toml`, which supplies the documentation-warning flags and, on
+Linux, the `mold` linker. [The build standard](#the-build-standard) describes
+those recipes and the contract tests that hold them.
 
 Kani and Verus sit outside that statement: each verifier runs on the toolchain
 its own release requires. Provisioning is delegated to the pinned
@@ -446,7 +446,7 @@ version and digest are pinned.
 
 | Tool          | Installer                                                  | Pin                                                                                       |
 | ------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12, at action commit `a0519a1476ab769ca7b8badfa794f3751213f1ea` |
+| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12, at action commit `46fdc6895e463f3b4eb6f015cdb983ba4b4e705f` |
 | `mold`        | `leynos/shared-actions/.github/actions/setup-rust`         | Action input, currently 2.41.0                                                            |
 | mdtablefix    | `leynos/shared-actions/.github/actions/install-mdtablefix` | Action input, currently 0.6.1                                                             |
 | cargo-nextest | `scripts/install-nextest.sh`                               | `tools/nextest/VERSION` and `SHA256SUMS`                                                  |
@@ -1180,6 +1180,78 @@ precondition fails, including when an identifier reaches or exceeds the host
 pointer-width limit. See the [design document](./chutoro-design.md) for the
 architectural rationale and boundary details.
 
+## Publishing crates
+
+Four crates are published to crates.io: `chutoro-core`,
+`chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`. Every
+other workspace member sets `publish = false`. Each published crate inherits
+`version`, `edition`, `license`, and `repository` from `[workspace.package]`
+and declares its own `description`, `keywords`, and `categories`. None declares
+a `rust-version`, because no job tests a minimum supported Rust version.
+`chutoro-core` ships the repository `README.md` as its crates.io page.
+
+The workspace carries a single version. During a prerelease series it is a
+prerelease such as `0.1.0-beta1`. A plain `0.1.0` requirement does not match a
+prerelease, so every internal path dependency between published crates states
+the exact workspace version alongside its `path`. Path dev-dependencies on
+`chutoro-test-support` carry no version: Cargo strips version-less path
+dev-dependencies when packaging, which keeps the unpublished helper crate out
+of the published manifests.
+
+Packaging, publication, registry verification, and the announcement are owned
+by the release workflows; do not tag or publish from a development checkout. The
+[release guide](releasing-crates.md) gives the operator procedure.
+`make package-crates` builds all four archives together, and
+`make publish-check` rehearses them with the pinned lading tool.
+`release_workspace_cli.py record` then checks the allowlist against the
+workspace, the dependency order, and every packaged manifest before retaining
+the candidate. `make test-release-scripts` and `make test-workflow-contracts`
+cover the modules and the workflow boundaries.
+
+The release driver runs on Python 3.14 through `uv`. `make install-lading`
+syncs the locked project under `tools/lading`; `make test-release-scripts` runs
+the module tests and doctests with `uv run --no-project --python 3.14`; and
+each release workflow installs uv through the pinned setup action before
+invoking either. A host without that interpreter cannot run the release driver,
+so provision it with `uv` rather than a distribution package.
+
+## User-facing documentation examples
+
+Every fenced example in `README.md`, `docs/users-guide.md`, and
+`docs/v0-1-0-migration-guide.md` is executable. Each fence is preceded by a
+stable marker naming it, on its own line:
+
+```markdown
+<!-- tested-example: guide-first-run -->
+```
+
+The shared loader in `chutoro-compile-contracts/tests/documentation_examples/`
+owns this format. It rejects unmarked, unterminated, and duplicate fences, and
+reads the published text so that no test keeps a copy that could drift.
+
+- **Rust fences** run as doctests. `chutoro-compile-contracts/src/lib.rs`
+  includes each document with `#[doc = include_str!(...)]` under
+  `cfg(doctest)`, so `make test-doc` (and therefore `make test`) compiles and
+  runs every Rust example against the workspace crates, including the providers
+  and the CLI library. A Rust fence must be a plain `rust` fence with no hidden
+  `#` lines: rustdoc attributes would weaken the run, and hidden lines render
+  literally on GitHub and crates.io. Write a complete program with an explicit
+  `fn main` instead.
+- **Every other fence** is checked by a semantic contract in
+  `tests/documentation_examples_tests.rs`. Dependency snippets, in
+  `[dependencies]` or `[dev-dependencies]`, must name a published crate at the
+  workspace version and may enable only features that crate declares. Install
+  commands must fetch that version of `chutoro-cli`. Each documented CLI run is
+  parsed by the real `clap` definition, executed against its documented input,
+  and compared with its documented output, byte for byte.
+
+`EXPECTED_EXAMPLE_IDS` in that test is the exact set of markers. To add an
+example, add its marker and its identifier, and give any non-Rust fence a
+contract that checks what it claims. `tests/documentation_examples_loader.rs`
+covers the loader's failure modes. Adding a document means listing it in the
+loader's `DOCUMENTS` and including it in `src/lib.rs`; a contract fails if the
+two lists disagree.
+
 ## Workspace lint and check-cfg policy
 
 The seven workspace crates inherit the root `[workspace.lints]` policy through
@@ -1197,13 +1269,15 @@ arbitrary values for the latter). Add a new `cfg` name to the root `check-cfg`
 list when introducing a supported build mode so local Rustc diagnostics and the
 commit gates agree.
 
-Whitaker filesystem exceptions are boundary-specific entries in `dylint.toml`,
-not crate-wide opt-outs. The current exceptions cover the CLI's ambient input
-boundary, CLI file-backed test fixtures, the dense provider's parquet-path
-adapter, benchmark report writers and Linux `/proc` sampling, MNIST cache
-staging, and the separately compiled CI gate binaries. Keep the rest of each
-workspace crate under `no_std_fs_operations` enforcement and add an explanatory
-comment whenever a new boundary is unavoidable.
+Whitaker filesystem exceptions are boundary-specific entries in `dylint.toml`.
+The `excluded_paths` entries stay module-scoped: they cover the CLI's ambient
+input boundary, CLI file-backed test fixtures, the dense provider's
+parquet-path adapter, benchmark report writers, Linux `/proc` sampling, MNIST
+cache staging, and the Kani suite manifest reader. The `excluded_crates`
+entries name the separately compiled CI gate binaries and their integration
+test crates as whole crates. Keep every other workspace crate under
+`no_std_fs_operations` enforcement and add an explanatory comment whenever a
+new boundary is unavoidable.
 
 A capability root is not a filesystem exception. When `cap-std` lacks an
 operation, borrow the descriptor it already owns (`AsFd`) rather than
@@ -1296,8 +1370,8 @@ rounded percentage can hide a single gap. Add a new Python directory to
 `tests/workflow_contracts/interrogate_gate_test.py` holds the wiring.
 
 Whitaker is a Dylint lint suite that runs as a commit gate alongside Clippy.
-`make lint` runs `lint-clippy` (rustdoc plus Clippy) followed by
-`lint-whitaker`, which invokes the `whitaker` wrapper with
+`make lint` runs `make lint-clippy` (rustdoc plus Clippy) followed by
+`make lint-whitaker`, which invokes the `whitaker` wrapper with
 `RUSTFLAGS="-D warnings"` over `--all-targets --all-features`. That literal
 `RUSTFLAGS` is the isolation boundary: Whitaker runs under the toolchain its
 installer manages, so it takes none of the development standard (no `mold`
@@ -1317,26 +1391,30 @@ experimental `macro_aware_cognitive_complexity` gates it at
 `[whitaker] experimental = ["macro_aware_cognitive_complexity"]`. Fix a finding
 by extracting named helpers, never by raising the threshold.
 
-### Installing Whitaker locally
+### Installing Whitaker: CI and local routes
 
-Install the `whitaker` wrapper the same way continuous integration (CI) does,
-by installing `whitaker-installer` and letting it place the wrapper on your
-`PATH`:
+CI installs Whitaker through the shared `install-whitaker` action. Contributors
+may install the wrapper locally, but agents and repository tooling must not
+install, upgrade, or downgrade it. Keep the split in mind when reading a local
+result: CI pins the installer, while a local installation follows whichever
+release its installer resolves.
+
+CI never runs `whitaker-installer` from a repository recipe. It calls the
+shared action, which resolves a pinned prebuilt release and verifies its
+published digest. The former crates.io source-build fallback has been removed:
+a fallback that compiles is a policy failure in CI, not a convenience.
+
+A contributor who wants the full `make lint` gate locally can install the
+wrapper with `cargo-binstall` and let it place the `whitaker` wrapper on `PATH`:
 
 ```shell
 cargo binstall --no-confirm --locked whitaker-installer
 whitaker-installer
 ```
 
-CI does not use this path. It installs Whitaker through the shared
-`install-whitaker` action, which resolves a pinned prebuilt release and
-verifies its published digest. The former crates.io source-build fallback has
-been removed: a fallback that compiles is a policy failure in CI, not a
-convenience.
-
-`whitaker-installer` installs the `whitaker` wrapper itself; the Makefile
-invokes it by bare name, so it must resolve on `PATH`. Override the `WHITAKER`
-make variable with an explicit path if you keep the binary somewhere else:
+This local route is optional and unpinned, so it is not the route CI takes. The
+Makefile invokes the wrapper by bare name; override the `WHITAKER` make
+variable with an explicit path if you keep the binary somewhere else:
 
 ```shell
 make lint WHITAKER=/path/to/whitaker
@@ -1346,21 +1424,31 @@ If `whitaker` is unavailable, run `make lint-clippy` for a Clippy-only pass.
 
 **Agents must not install, upgrade, or downgrade Whitaker from this repository,
 and must not otherwise modify the user's Whitaker installation.** If the
-wrapper is missing, ask the user to install it. See `AGENTS.md` for the full
-agent-facing rule.
+wrapper is missing, ask the user to install it. See [AGENTS.md](../AGENTS.md)
+for the full agent-facing rule.
 
 ### CI resolution and configuration
 
-CI installs Whitaker through the shared `install-whitaker` action, pinned to
-the reviewed `leynos/shared-actions` commit
-`a0519a1476ab769ca7b8badfa794f3751213f1ea`; at that commit the action's input
-defaults to `whitaker-installer` 0.2.12. The action resolves the pinned
-prebuilt release, verifies the installer and Clippy-snapshot digests against
-its own manifest, and runs the installer with `--no-source-fallback`, so a
-source build is a failure rather than a slow success. The installer bootstraps
-the Dylint driver from a verified, commit-pinned Clippy snapshot; installer
-0.2.8 instead asked upstream Clippy for `master`, and a cold driver build
-failed once Clippy renamed that branch to `main`.
+Both `ci.yml` and `coverage-main.yml` run `make lint`, and each installs
+Whitaker first through the shared `install-whitaker` action. The action is
+pinned to the reviewed `leynos/shared-actions` commit
+`46fdc6895e463f3b4eb6f015cdb983ba4b4e705f`; at that commit its input defaults to
+`whitaker-installer` 0.2.12. The action resolves the pinned prebuilt release,
+verifies the installer and Clippy-snapshot digests against its own manifest,
+and runs the installer with `--no-source-fallback`, so a source build is a
+failure rather than a slow success. The installer bootstraps the Dylint driver
+from a verified, commit-pinned Clippy snapshot; installer 0.2.8 instead asked
+upstream Clippy for `master`, and a cold driver build failed once Clippy
+renamed that branch to `main`.
+
+The commit pin, rather than a moving tag or `releases/latest`, is what makes a
+new installer a reviewed change. Two workflow contracts hold the rest of the
+flow in place: `tests/workflow_contracts/tool_install_test.py` requires every
+workflow whose lint step invokes the literal `make lint` command to install
+Whitaker first, and requires all workflows to agree on one action pin; its
+ordering match does not recognize a reordered form such as `make -j lint`.
+`tests/workflow_contracts/whitaker_isolation_test.py` holds the literal
+`RUSTFLAGS` boundary in `make lint-whitaker`.
 
 The lint suite itself is still a rolling release taken from Whitaker's default
 branch tip, because prebuilt lint libraries are published only for the tip. A
@@ -1370,8 +1458,31 @@ pinning around them. Retuning one of a rule's own thresholds in `dylint.toml`
 is not pinning: it changes how the rule scores code, so it needs recorded
 evidence and a rationale comment beside the setting.
 
-Per-lint configuration, including `no_std_fs_operations` crate exclusions with
-rationale comments, lives in the root `dylint.toml`.
+### `dylint.toml` exclusions
+
+Per-lint configuration lives in the root `dylint.toml`. `no_std_fs_operations`
+carries two exclusion lists:
+
+- `excluded_paths` names individual boundary modules: the CLI's ambient
+  input boundary, the CLI's file-backed test fixtures, the dense provider's
+  parquet-path adapter, benchmark report writers, Linux `/proc` sampling, MNIST
+  cache staging, and the Kani suite manifest reader.
+- `excluded_crates` excludes the separately compiled CI gate binaries, which
+  read gate input files and stream a delegated process's output from
+  workflow-provided ambient runner paths, and their integration test crates,
+  which stage gate input files in ambient temporary directories and spawn the
+  binaries against them.
+
+Every exclusion is annotated with a rationale comment explaining why the
+boundary is ambient. Keep every other workspace crate under
+`no_std_fs_operations` enforcement, and prefer a capability-preserving route
+before adding an exception: when `cap-std` lacks an operation, borrow the
+descriptor it already owns (`AsFd`) rather than recovering an ambient
+`std::fs::File` with `into_std()`. The
+[workspace lint and check-cfg policy](#workspace-lint-and-check-cfg-policy)
+records the same rule and the staging-lock example. Threshold settings for
+`macro_aware_cognitive_complexity` and `bumpy_road_function` are explained
+above and beside their entries.
 
 ### `bumpy_road_function` threshold
 
@@ -1801,16 +1912,19 @@ which is also why an example that cannot be made to pass belongs in prose
 rather than in a docstring.
 
 Reading the workflow files happens at one boundary,
-`workflow_support.all_workflow_documents`, and the derivations above it take
-their documents as a parameter. That is what lets a case this repository does
-not have be described at all: a job running the coverage action twice, a
-workflow directory that is absent, a file that is not YAML. It also gives the
-failures one type. A missing directory, a file that cannot be read, bytes that
-do not decode and text that is not YAML all arrive as `WorkflowReadError`,
-naming the path, because a contract cannot say anything about a workflow it
-never saw, and `Path.glob` yields nothing for a missing directory rather than
-complaining about it: without the guard, every assertion passed having read no
-workflow at all.
+`workflow_reading.all_workflow_documents` (re-exported as
+`workflow_support.all_workflow_documents`), and the derivations above it take
+their documents as a parameter. The reading functions resolve
+`workflow_reading.WORKFLOW_DIR`; redirect a reading by reassigning that
+attribute, not the re-export in `workflow_support`. That is what lets a case
+this repository does not have be described at all: a job running the coverage
+action twice, a workflow directory that is absent, a file that is not YAML. It
+also gives the failures one type. A missing directory, a file that cannot be
+read, bytes that do not decode and text that is not YAML all arrive as
+`WorkflowReadError`, naming the path, because a contract cannot say anything
+about a workflow it never saw, and `Path.glob` yields nothing for a missing
+directory rather than complaining about it: without the guard, every assertion
+passed having read no workflow at all.
 
 ### Fixture lockfiles
 
@@ -2645,9 +2759,10 @@ Keep the path-aware readers and channel validation within
 and workflow contract readers share duplicate-key rejection through
 `StrictYamlLoader` in `tests/workflow_contracts/strict_yaml.py`. The Dependabot
 contract uses that loader directly in `dependabot_config_test.py`. Workflow
-text is parsed by `parse_workflow_text`: `workflow_support.py` uses it when
-reading workflow documents. Keep shared workflow document reads behind
-`workflow_support.py`, and do not use this loader as an application YAML API.
+text is parsed by `parse_workflow_text`: `workflow_reading.py` uses it when
+reading workflow documents, and `workflow_support.py` re-exports those reads.
+Keep shared workflow document reads behind `workflow_reading.py`, and do not
+use this loader as an application YAML API.
 
 ### Arrow and Parquet family updates
 
@@ -2719,10 +2834,10 @@ or feature-starved crate, not to ship.
   includes dev-dependencies because the only current `digest` path is dev-only.
   Registry wildcards are denied. The path-dependency exemption is narrow: path
   dev-dependencies are exempt in every crate, and path dependencies are exempt
-  in a `publish = false` crate. Every workspace member is now unpublished, so
-  the workspace's path entries are covered; a publishable crate's ordinary path
-  dependency would still need a version, because publishing would otherwise
-  record no requirement.
+  in a `publish = false` crate. The four published crates give every ordinary
+  path dependency the workspace version, as
+  [publishing crates](#publishing-crates) requires, so no exemption is needed
+  for them; the unpublished members' path entries are covered by the exemption.
 
 #### Changing the pin
 
@@ -2987,13 +3102,16 @@ gates configuration, and every pull-request lane that ran `cs-coverage check`
 failed with `received project-config isn't valid` until the check was removed.
 
 What a pull request keeps is the measurement. `build-test` calls
-`generate-coverage` with `with-ratchet: true`, comparing against the baseline
-`coverage-main.yml` wrote, so an author still learns whether changed lines are
-covered. It also passes `publish-artefact: 'false'`. That input is the only
-part of the boundary visible in the workflow file: the action archives the
-report under a step inside itself, which no scan of this file's steps can see,
-so a caller that reaches the action without the opt-out has published the
-report whether or not the workflow declares an artefact step.
+`generate-coverage` with `with-ratchet: true`, comparing the workspace coverage
+percentage against the baseline `coverage-main.yml` wrote, so an author still
+learns whether aggregate coverage has fallen. A cache restore that yields no
+baseline compares against 0% and cannot show a fall;
+[ADR 0013](adrs/adr-0013-codescene-coverage-gate-boundary.md) records the
+restore evidence to check. It also passes `publish-artefact: 'false'`. That
+input is the only part of the boundary visible in the workflow file: the action
+archives the report under a step inside itself, which no scan of this file's
+steps can see, so a caller that reaches the action without the opt-out has
+published the report whether or not the workflow declares an artefact step.
 
 `make test-workflow-contracts` holds all of this by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
@@ -3091,6 +3209,66 @@ The pull-request lane also checks out shallow. Full history was fetched for
 `cs-coverage check`, which diffed against the merge base; the ratchet reads no
 history, and a contract refuses a deeper `fetch-depth` on `build-test` until a
 step that uses the merge base argues for it.
+
+### Restoring the hosted coverage gates
+
+The CodeScene coverage gates are configured in the CodeScene UI, not in this
+repository. `.codescene/code-health-rules.json` configures Code Health rule
+overrides, not coverage gates, and the public REST API exposes no write
+endpoint for coverage-gate settings. Project 71838 returns a zero-length
+project-config document:
+
+```sh
+curl -fsS -H "Authorization: Bearer ${CS_ACCESS_TOKEN}" \
+  https://api.codescene.io/v2/code-coverage/projects/71838/config
+```
+
+`cs-coverage check` treats that document as invalid:
+
+```plaintext
+HTTP call succeeded, but the received project-config isn't valid. Lacks the
+gates configuration.
+```
+
+Recover the approved gate policy and thresholds from the project owner or an
+authoritative prior configuration; do not invent a gate, a threshold, or an
+enabled state when the policy is unavailable, and record the gap for the owner
+instead. An owner restores the gates by opening the project's **Configuration >
+Coverage Gates** page, choosing a project-specific override, applying the
+recovered policy (the gates it enables and their thresholds), and saving.
+CodeScene's default enables New and Changed Code, but the recovered policy is
+the authority when it differs. Saving a project-specific override materializes
+the `gates` array that the CLI requires. Selecting the organization defaults
+may leave the project's own document empty; because project 71838 currently
+returns an empty document, the owner should rerun the diagnostic request after
+saving and confirm that the response includes a `gates` array.
+
+After saving, run a supported coverage check in an authorized environment with
+the recovered policy and a coverage report. Use a full-history checkout with
+the target branch fetched; a CI checkout uses `fetch-depth: 0` and fetches the
+target branch, for example `git fetch origin main:refs/remotes/origin/main`.
+Outside a pull-request context, the New and Changed Code gate treats the last
+commit as the changed code, so a build-context verdict covers only that commit.
+The merge-base comparison applies only in a pull-request context, which CV-005
+does not permit here.
+
+```sh
+CS_PROJECT_URL=https://api.codescene.io/v2/projects/71838 \
+  cs-coverage check --coverage-files /path/to/lcov.info
+```
+
+Both commands read `CS_ACCESS_TOKEN` from the environment. Record the actual
+pass or threshold-failure verdict. A `gates` array whose entries are all
+`enabled: false` satisfies the CLI's shape check but enables no gate, so it
+cannot produce a verdict; a `gates` array alone does not establish one either.
+Keep this check outside the pull-request workflow; it is an operator
+verification, not a substitute for CV-005.
+
+The repair affects CodeScene's own reporting and any hosted coverage check. It
+does not restore a required check in this repository: the live ruleset requires
+`build-test` and `verus-proofs`, and `build-test` measures coverage with the
+local ratchet. The boundary is recorded in
+[ADR 0013](adrs/adr-0013-codescene-coverage-gate-boundary.md).
 
 ## Kani CI policy
 
@@ -4161,8 +4339,9 @@ The driver neither tracks `Storage` writes nor supplies cache keys, and the
 `Storage` port has no deletion operation. Recipes that need to remove partial
 output must record the `CacheKey` values they write, or derive them
 deterministically from their inputs, and remove them through their own
-mechanism. The [0.2.0 migration notes](migration-notes.md#020) record the
-removal for downstream callers.
+mechanism. The
+[v0.1.0 migration guide](v0-1-0-migration-guide.md#update-benchmark-dataset-recipes)
+records the removal for downstream callers.
 
 When a phase fails, the driver calls `DatasetRecipe::cleanup` with the
 `PartialState` completed so far. If cleanup succeeds, the original phase error

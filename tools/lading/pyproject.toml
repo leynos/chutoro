@@ -1,0 +1,13 @@
+# The release tooling's one pin. `make publish-check` and the release workflow
+# both use this lock. The temporary Git dependency names a full commit
+# until the next lading beta, and registry dependencies are hash-locked.
+# The publishing job runs these packages with a short-lived crates.io token.
+[project]
+name = "chutoro-release-tools"
+version = "0.0.0"
+description = "Locked release tooling for the Chutoro workspace."
+requires-python = ">=3.14"
+dependencies = ["lading @ git+https://github.com/leynos/lading@a6877a59f9d59afe0560cee92437edc29ac08c55"]
+
+[tool.uv]
+package = false

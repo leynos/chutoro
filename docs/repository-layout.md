@@ -81,7 +81,7 @@ _Table 3: Documentation and planning responsibilities._
 | `.config/nextest.toml` | `cargo-nextest` profiles and test-runner configuration.                |
 | `.github/`             | GitHub workflows, Dependabot configuration, and repository automation. |
 | `.codescene/`          | CodeScene code health rule configuration.                              |
-| `scripts/`             | Maintainer scripts for proof tooling and operational support.          |
+| `scripts/`             | Maintainer scripts for proof tooling, releases, and operations.        |
 | `tools/cargo-deny/`    | `cargo-deny` version and checksum pins for the supply-chain installer. |
 | `tools/dev-fast/`      | Pinned nightly and explicit Cargo fragment for debug Make targets.     |
 | `tools/mold/`          | Linux `mold` version and checksum pins for the installer.              |
@@ -113,6 +113,10 @@ Generated tooling directories must not be edited by hand:
   `chutoro-compile-contracts/`. Trybuild fixtures live under `tests/trybuild/`,
   and isolated Cargo fixture manifests live under `tests/fixtures/` within that
   package.
+- The same package holds the user-facing documentation contracts. Its
+  `src/lib.rs` runs every Rust example in `README.md`, `docs/users-guide.md`,
+  and `docs/v0-1-0-migration-guide.md` as a doctest, and
+  `tests/documentation_examples_tests.rs` checks every other fenced example.
 
 ## Core session module
 

@@ -1,0 +1,213 @@
+"""Execute the registry consumer smoke script against stand-ins.
+
+The smoke script runs outside the checkout. These contracts drive it with a
+``cargo`` stand-in that records its calls and serves synthetic metadata, and a
+fake installed CLI that prints the documented output for its input file. They
+prove the script builds every selected example, installs the exact CLI from
+crates.io, compares the documented output, and fails when either step does.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import typing as typ
+from pathlib import Path
+
+from release_stand_ins import stand_in
+
+REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPOSITORY_ROOT / "scripts" / "release"))
+from release_consumer import RUST_EXAMPLES
+
+SMOKE = REPOSITORY_ROOT / "scripts" / "release" / "consumer-smoke.sh"
+
+
+class _Smoke(typ.NamedTuple):
+    """The outcome of one smoke run and the stand-in calls it made."""
+
+    status: int
+    output: str
+    calls: list[str]
+
+
+RELEASE_VERSION = "0.1.0-beta1"
+METADATA = {
+    "packages": [
+        {
+            "name": name,
+            "version": RELEASE_VERSION,
+            "source": "registry+https://github.com/rust-lang/crates.io-index",
+        }
+        for name in (
+            "chutoro-core",
+            "chutoro-providers-dense",
+            "chutoro-providers-text",
+            "chutoro-cli",
+        )
+    ]
+}
+
+
+def _expected_outputs(directory: Path) -> None:
+    """Write the documented text-cluster outputs the fake CLI prints."""
+    from release_consumer import load_examples
+
+    examples = load_examples(REPOSITORY_ROOT)
+    (directory / "words.txt").write_text(
+        examples["readme-cli-output"].body, encoding="utf-8"
+    )
+    (directory / "fruit.txt").write_text(
+        examples["guide-cli-text-output"].body, encoding="utf-8"
+    )
+
+
+def _fake_cli(directory: Path) -> Path:
+    """Write a stand-in chutoro-cli that replays the documented output."""
+    cli = directory / "fake-cli"
+    cli.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [[ ${1:-} == --help ]]; then echo usage; exit 0; fi\n'
+        'if [[ ${FAKE_CLI_MISMATCH:-0} == 1 ]]; then echo wrong; exit 0; fi\n'
+        'cat "$EXPECTED_DIR/$(basename "${!#}")"\n',
+        encoding="utf-8",
+    )
+    cli.chmod(cli.stat().st_mode | stat.S_IXUSR)
+    return cli
+
+
+def _run_smoke(
+    tmp_path: Path,
+    *arguments: str,
+    cargo_run_exit: int = 0,
+    cli_mismatch: bool = False,
+) -> _Smoke:
+    """Run the smoke script with stand-ins for cargo and the installed CLI.
+
+    ``uv`` delegates to the real tool so the consumer helper runs, while
+    ``cargo`` records its calls, serves synthetic metadata, and installs the
+    stand-in CLI. The fake CLI prints the documented output for the input file
+    it is given.
+    """
+    bin_directory = tmp_path / "bin"
+    bin_directory.mkdir()
+    log = tmp_path / "calls"
+    log.touch()
+    expected = tmp_path / "expected"
+    expected.mkdir()
+    _expected_outputs(expected)
+    cli = _fake_cli(tmp_path)
+    metadata = tmp_path / "metadata.json"
+    metadata.write_text(json.dumps(METADATA), encoding="utf-8")
+    uv = shutil.which("uv")
+    assert uv is not None, "running this workflow contract requires uv"
+    stand_in(bin_directory, "uv", log, f'exec {shlex.quote(uv)} "$@"')
+    stand_in(
+        bin_directory,
+        "cargo",
+        log,
+        'argv=("$@"); if [[ ${argv[0]:-} == +* ]]; then argv=("${argv[@]:1}"); fi\n'
+        'case "${argv[0]:-}" in\n'
+        '  run) exit "${FAKE_CARGO_RUN_EXIT:-0}" ;;\n'
+        '  metadata) cat "$FAKE_METADATA" ;;\n'
+        "  install)\n"
+        '    root=""; previous=""\n'
+        '    for argument in "${argv[@]}"; do\n'
+        '      if [[ $previous == --root ]]; then root=$argument; fi\n'
+        '      previous=$argument\n'
+        "    done\n"
+        '    mkdir -p "$root/bin" && cp "$FAKE_CLI" "$root/bin/chutoro-cli"\n'
+        '    chmod +x "$root/bin/chutoro-cli" ;;\n'
+        "esac",
+    )
+    completed = subprocess.run(
+        [str(SMOKE), *arguments],
+        env={
+            **os.environ,
+            "PATH": f"{bin_directory}{os.pathsep}{os.environ['PATH']}",
+            "EXPECTED_DIR": str(expected),
+            "FAKE_CLI": str(cli),
+            "FAKE_METADATA": str(metadata),
+            "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
+            "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return _Smoke(
+        completed.returncode,
+        completed.stdout + completed.stderr,
+        log.read_text(encoding="utf-8").splitlines(),
+    )
+
+
+def test_the_smoke_needs_exactly_one_version(tmp_path: Path) -> None:
+    """A missing version is a usage error, before any toolchain is touched."""
+    result = _run_smoke(tmp_path)
+    assert result.status == 2
+    assert "usage" in result.output
+    assert result.calls == []
+
+
+def test_the_smoke_no_longer_reads_a_minimum_rust_version() -> None:
+    """The consumer uses the runner's pinned toolchain, not a manifest field."""
+    script = SMOKE.read_text(encoding="utf-8")
+    assert "rust-version" not in script
+
+
+def test_the_smoke_pins_the_repository_toolchain() -> None:
+    """Cargo run outside the checkout must use the repository's toolchain."""
+    script = SMOKE.read_text(encoding="utf-8")
+
+    assert 'toolchain=$(cd "$repo_root" && rustup show active-toolchain)' in script
+    assert script.count('cargo "+$toolchain"') == 3
+
+
+def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
+    tmp_path: Path,
+) -> None:
+    """Every selected example runs, and the CLI is installed from crates.io."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION)
+
+    assert result.status == 0, result.output
+    runs = [call for call in result.calls if call.startswith("cargo ") and " run " in call]
+    assert len(runs) == len(RUST_EXAMPLES), runs
+    (install,) = [
+        call
+        for call in result.calls
+        if call.startswith("cargo ") and " install " in call
+    ]
+    assert f"--version ={RELEASE_VERSION}" in install
+    assert "--locked" in install
+    assert "--registry crates-io" in install
+    assert install.endswith(" chutoro-cli")
+    assert any(call.startswith("cargo ") and " metadata " in call for call in result.calls)
+    assert result.output.count("printed the documented output") == 2
+    assert "built and ran from crates.io alone" in result.output
+
+
+def test_the_smoke_fails_when_an_example_does_not_build(tmp_path: Path) -> None:
+    """A failing consumer build fails the smoke before the CLI is installed."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION, cargo_run_exit=101)
+
+    assert result.status == 101
+    assert not any(
+        call.startswith("cargo ") and " install " in call for call in result.calls
+    )
+    assert "built and ran from crates.io alone" not in result.output
+
+
+def test_the_smoke_fails_when_the_cli_output_differs(tmp_path: Path) -> None:
+    """Documented output is compared, not merely printed."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION, cli_mismatch=True)
+
+    assert result.status != 0
+    assert "printed the documented output" not in result.output
+
+
