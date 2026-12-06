@@ -101,12 +101,15 @@ def script_lines(workflow: dict[str, typ.Any]) -> list[tuple[str, object, str]]:
     well as the inline steps. Otherwise moving a command out of the workflow
     would silently remove it from the downloaded-content check.
     """
-    lines = []
-    for name, definition in jobs(workflow).items():
-        for step in steps(definition):
-            for line in run_script(step).splitlines():
-                lines.append((name, step.get("name"), line))
-    for path in COLLECTOR_SCRIPT_PATHS:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            lines.append((path.name, path.name, line))
-    return lines
+    inline: list[tuple[str, object, str]] = [
+        (name, step.get("name"), line)
+        for name, definition in jobs(workflow).items()
+        for step in steps(definition)
+        for line in run_script(step).splitlines()
+    ]
+    extracted: list[tuple[str, object, str]] = [
+        (path.name, path.name, line)
+        for path in COLLECTOR_SCRIPT_PATHS
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    return inline + extracted
