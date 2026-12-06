@@ -136,12 +136,9 @@ def test_the_report_kills_a_sampler_that_ignores_term(tmp_path: Path) -> None:
 
 
 def test_the_report_does_not_escalate_after_the_pid_is_reused(
-    tmp_path: Path, monkeypatch
+    tmp_path: Path,
 ) -> None:
     """A pid reused during the stop wait must not be killed with SIGKILL."""
-    # The report reads a SAMPLER_ variable from the process's own environment,
-    # so the fake tree is exported to this process, which run_action inherits.
-    monkeypatch.setenv("SAMPLER_PROC_ROOT", str(tmp_path / "proc"))
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )

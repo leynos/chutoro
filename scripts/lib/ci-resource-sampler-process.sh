@@ -6,40 +6,36 @@
 # background loop, its signal traps, readiness, identity-checked stop and the
 # escalation path. The entrypoint owns the state layout and dispatch.
 
-# Reached through the loop's signal trap. Killing the sleep directly keeps a
-# stop from waiting out the rest of the interval. A gap whose write failed
-# earlier may be persistable by the time the loop stops, so try once more
-# before the process's pending count is lost; shutdown stays non-fatal.
-stop_sampling_loop() {
-  if [[ -n "${sleep_pid:-}" ]]; then
-    kill "${sleep_pid}" 2>/dev/null || true
-  fi
-  flush_pending_gaps || true
-  # The job directory may still be unwritable. Try the state root, which is
-  # a separate directory and may have recovered; the report adds this count
-  # to what it reads. A zero is still a transfer: its presence tells the
-  # report that the loop shut down cleanly and the persisted count is exact.
-  printf '%s\n' "${PENDING_GAPS}" > "${PENDING_TRANSFER_FILE}" 2>/dev/null ||
-    true
-  exit 0
-}
-
 sampling_loop() {
-  local sleep_pid=""
+  local sleep_pid="" stopping=0
   # A step shell can deliver SIGHUP as it exits; the sampler must outlive the
-  # step that started it. SIGTERM is the deliberate stop and is handled below.
+  # step that started it. SIGTERM is the deliberate stop.
   trap '' HUP
-  trap 'stop_sampling_loop' INT TERM
+  # The trap only asks the loop to stop and interrupts its sleep. Flushing
+  # from inside the trap could re-enter an in-progress read-modify-write and
+  # count the same pending gaps twice; the loop does the bookkeeping once,
+  # outside the trap, after its foreground work has finished.
+  trap 'stopping=1; if [[ -n "${sleep_pid:-}" ]]; then kill "${sleep_pid}" 2>/dev/null || true; fi' INT TERM
   # The parent waits for this marker, so a report cannot send TERM before the
-  # trap that writes the shutdown transfer is installed.
+  # stop trap is installed.
   : > "${READY_FILE}"
   while :; do
+    if ((stopping)); then break; fi
     sample_once || true
+    if ((stopping)); then break; fi
     sleep "${INTERVAL}" &
     sleep_pid=$!
     wait "${sleep_pid}" 2>/dev/null || true
     sleep_pid=""
   done
+  flush_pending_gaps || true
+  # The job directory may still be unwritable. Try the state root, which is
+  # a separate directory and may have recovered; the report adds this count
+  # to what it reads. A zero is still a transfer: its presence tells the
+  # report that the loop shut down cleanly and the persisted count is exact.
+  # The write is atomic so a failed write leaves no empty transfer behind.
+  write_atomic "${PENDING_TRANSFER_FILE}" "${PENDING_GAPS}" || true
+  exit 0
 }
 
 # A pid alone is not an identity. Record the process start time from

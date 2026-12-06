@@ -154,11 +154,14 @@ sample_once() {
   if ((complete == 2)); then
     local complete_count
     complete_count="$(read_number "${COMPLETE_FILE}" 0)"
-    write_atomic "${COMPLETE_FILE}" "$((complete_count + 1))" || true
-  else
-    record_gap
-    return 1
+    if write_atomic "${COMPLETE_FILE}" "$((complete_count + 1))"; then
+      return 0
+    fi
+    # The readings landed but their completeness could not be persisted, so
+    # this attempt is not a countable complete sample.
   fi
+  record_gap
+  return 1
 }
 
 # Reconcile the persisted gaps, the report process's own pending gaps, and
