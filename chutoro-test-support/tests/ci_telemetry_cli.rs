@@ -81,13 +81,51 @@ fn missing_lists_an_invalid_record_and_fails() {
     assert!(text.contains("record-invalid"));
 }
 
+/// One output-alias case: two spellings that must name one destination.
+struct DestinationAlias {
+    /// The `--output` value, relative to the fixture.
+    output: &'static str,
+    /// The `--health` value, relative to the fixture.
+    health: &'static str,
+    /// The path that must not be written.
+    destination: &'static str,
+    /// Whether to make `alias` a symlink to `real` first.
+    uses_symlink: bool,
+}
+
 #[rstest]
-#[case::identical("results.jsonl")]
-#[case::equivalent("nested/../results.jsonl")]
-fn normalize_refuses_a_shared_output_destination(#[case] health_name: &str) {
+#[case::identical(DestinationAlias {
+    output: "results.jsonl",
+    health: "results.jsonl",
+    destination: "results.jsonl",
+    uses_symlink: false,
+})]
+#[case::equivalent(DestinationAlias {
+    output: "results.jsonl",
+    health: "nested/../results.jsonl",
+    destination: "results.jsonl",
+    uses_symlink: false,
+})]
+#[case::parent_symlink(DestinationAlias {
+    output: "real/results.jsonl",
+    health: "alias/results.jsonl",
+    destination: "real/results.jsonl",
+    uses_symlink: true,
+})]
+fn normalize_refuses_a_shared_output_destination(#[case] alias: DestinationAlias) {
     let fixture = Fixture::new().expect("fixture");
-    let output_path = fixture.path_text("results.jsonl");
-    let health_path = fixture.path_text(health_name);
+    if alias.uses_symlink {
+        #[cfg(unix)]
+        {
+            let real = fixture.path("real");
+            std::fs::create_dir(&real).expect("real directory");
+            std::os::unix::fs::symlink(&real, fixture.path("alias")).expect("symlink");
+        }
+        #[cfg(not(unix))]
+        return;
+    }
+    let output_path = fixture.path_text(alias.output);
+    let health_path = fixture.path_text(alias.health);
     let output = run_binary(
         &[
             "normalize",
@@ -113,46 +151,7 @@ fn normalize_refuses_a_shared_output_destination(#[case] health_name: &str) {
         "a shared output destination must be a usage error"
     );
     assert!(
-        !fixture.path("results.jsonl").exists(),
-        "a rejected invocation must not write either output"
-    );
-}
-
-#[cfg(unix)]
-#[test]
-fn normalize_refuses_a_parent_symlink_alias() {
-    let fixture = Fixture::new().expect("fixture");
-    let real = fixture.path("real");
-    std::fs::create_dir(&real).expect("real directory");
-    std::os::unix::fs::symlink(&real, fixture.path("alias")).expect("symlink");
-    let output_path = fixture.path_text("real/results.jsonl");
-    let alias_path = fixture.path_text("alias/results.jsonl");
-    let output = run_binary(
-        &[
-            "normalize",
-            "--lanes",
-            &fixture.path_text("lanes.toml"),
-            "--run",
-            &fixture.path_text("run.json"),
-            "--jobs",
-            &fixture.path_text("jobs.jsonl"),
-            "--artifacts",
-            &fixture.path_text("artifacts"),
-            "--output",
-            &output_path,
-            "--health",
-            &alias_path,
-        ],
-        &[],
-    )
-    .expect("binary");
-    assert_eq!(code(&output), 2);
-    assert!(
-        String::from_utf8_lossy(&output.stderr).contains("must differ"),
-        "a parent-symlink alias must be a usage error"
-    );
-    assert!(
-        !fixture.path("real/results.jsonl").exists(),
+        !fixture.path(alias.destination).exists(),
         "a rejected invocation must not write either output"
     );
 }
