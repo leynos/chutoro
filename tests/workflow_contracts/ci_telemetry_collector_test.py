@@ -12,14 +12,19 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import os
 import re
 import typing as typ
 
 from ci_telemetry_support import (
+    COLLECT_SCRIPT_PATH,
     COLLECTOR_NAME,
     COLLECTOR_PATH,
+    COLLECTOR_SCRIPT_PATHS,
     INVENTORY,
     MAKEFILE_PATH,
+    PUBLISH_SCRIPT_PATH,
+    SELECT_RUNS_SCRIPT_PATH,
 )
 from workflow_support import (
     job,
@@ -108,12 +113,21 @@ def _command_words(line: str) -> list[tuple[str, str]]:
 
 
 def _script_lines(workflow: dict[str, typ.Any]) -> list[tuple[str, object, str]]:
-    """Return every (job, step name, line) in the collector's shell scripts."""
+    """Return every (job, step name, line) the collector executes.
+
+    The workflow delegates its collection and publication programs to
+    ``scripts/ci-telemetry-*.sh``, so the scan must follow those files as
+    well as the inline steps. Otherwise moving a command out of the workflow
+    would silently remove it from the downloaded-content check.
+    """
     lines = []
     for name, definition in jobs(workflow).items():
         for step in steps(definition):
             for line in run_script(step).splitlines():
                 lines.append((name, step.get("name"), line))
+    for path in COLLECTOR_SCRIPT_PATHS:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            lines.append((path.name, path.name, line))
     return lines
 
 
@@ -306,14 +320,49 @@ def _assert_failure_reporting(collect_scripts: str, publish_scripts: str) -> Non
 def test_collector_publishes_one_file_per_attempt_and_gates_reconciliation() -> None:
     """Publication is idempotent per attempt and reconciliation can fail."""
     collect_steps = steps(job(COLLECTOR_NAME, "collect"))
-    collect_scripts = "\n".join(run_script(step) for step in collect_steps)
+    collect_scripts = "\n".join(
+        [run_script(step) for step in collect_steps]
+        + [
+            SELECT_RUNS_SCRIPT_PATH.read_text(encoding="utf-8"),
+            COLLECT_SCRIPT_PATH.read_text(encoding="utf-8"),
+        ]
+    )
     source_environment = "\n".join(str(step.get("env", {})) for step in collect_steps)
     publish_scripts = "\n".join(
-        run_script(step) for step in steps(job(COLLECTOR_NAME, "publish"))
+        [run_script(step) for step in steps(job(COLLECTOR_NAME, "publish"))]
+        + [PUBLISH_SCRIPT_PATH.read_text(encoding="utf-8")]
     )
     _assert_collection_evidence(source_environment, collect_scripts)
     _assert_publish_evidence(publish_scripts)
     _assert_failure_reporting(collect_scripts, publish_scripts)
+
+
+def test_the_collector_delegates_its_shell_to_scripts() -> None:
+    """The workflow is a thin orchestration file, not a shell program."""
+    text = COLLECTOR_PATH.read_text(encoding="utf-8")
+    assert len(text.splitlines()) <= 400, (
+        "the collector workflow must stay within the repository's 400-line limit"
+    )
+    collect_scripts = "\n".join(
+        run_script(step) for step in steps(job(COLLECTOR_NAME, "collect"))
+    )
+    publish_scripts = "\n".join(
+        run_script(step) for step in steps(job(COLLECTOR_NAME, "publish"))
+    )
+    assert "scripts/ci-telemetry-select-runs.sh" in collect_scripts, (
+        "the collect job must delegate source selection"
+    )
+    assert "scripts/ci-telemetry-collect.sh" in collect_scripts, (
+        "the collect job must delegate attempt collection"
+    )
+    assert "scripts/ci-telemetry-publish.sh" in publish_scripts, (
+        "the publish job must delegate publication"
+    )
+    for path in COLLECTOR_SCRIPT_PATHS:
+        assert path.is_file(), f"{path.name} must exist"
+        assert os.access(path, os.X_OK), (
+            f"{path.name} is invoked directly and must be executable"
+        )
 
 
 def test_the_collector_installs_mold_before_building() -> None:
@@ -340,9 +389,12 @@ def test_the_collector_downloads_artifacts_without_executing_them() -> None:
     """No collector command may hand downloaded content to an interpreter."""
     workflow = load_workflow(COLLECTOR_NAME)
     scripts = "\n".join(
-        run_script(step)
-        for definition in jobs(workflow).values()
-        for step in steps(definition)
+        [
+            run_script(step)
+            for definition in jobs(workflow).values()
+            for step in steps(definition)
+        ]
+        + [path.read_text(encoding="utf-8") for path in COLLECTOR_SCRIPT_PATHS]
     )
     assert "gh api" in scripts, "the collector must download artefacts"
     assert "ci-telemetry-extract.py" in scripts, (

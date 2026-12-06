@@ -187,6 +187,12 @@ overage is recorded here rather than treated as silent scope growth.
   `actions/download-artifact` pin with the release workflow, and applied the
   round-20 findings (parent-symlink output aliases and whole-name bounds on
   matrix lanes).
+- [x] (2026-12-06 21:38Z) Codex code review on `d90466e4`: extracted the
+  collector's three shell programs into `scripts/ci-telemetry-*.sh` (the
+  workflow is now 158 lines), extended the workflow contracts to scan the
+  extracted scripts, and made output-destination resolution follow a symlink
+  before applying a later `..`. The focused CLI cases and collector contracts
+  pass.
 - [ ] Delivery: validate the final commit with the full gates and hosted CI,
   complete the formal review, and merge at equilibrium.
 
@@ -256,6 +262,16 @@ overage is recorded here rather than treated as silent scope growth.
   different `actions/download-artifact` commits, which the action-pin contract
   rejected. Evidence: hosted `build-test` failure on `7c920d20`. Impact: the
   collector now uses the release workflow's pin.
+- Observation: Codex review treated the collector's embedded shell programs as
+  code and reported the 520-line workflow against the 400-line limit. Evidence:
+  the Codex code review on `d90466e4`. Impact: the three programs moved to
+  `scripts/ci-telemetry-*.sh`, the workflow is 158 lines, and the contracts
+  scan both the workflow and the scripts.
+- Observation: resolving `..` before following a symlink let two output paths
+  name one destination while the collision check passed, so the health write
+  could overwrite the normalized rows. Evidence: the Codex code review on
+  `d90466e4`. Impact: `resolve_destination` now canonicalizes each existing
+  prefix in order, and a `symlink_before_parent_component` case covers it.
 
 ## Decision log
 
@@ -338,10 +354,15 @@ overage is recorded here rather than treated as silent scope growth.
   configuration). Rationale: two live ADRs with one number make every "ADR
   0013" style reference ambiguous.
 - D18. Decision: treat the 400-line file limit as applying to code files
-  (Rust, shell, and Python), not to workflow YAML. Rationale: the collector is
-  one atomic workflow with collect and publish jobs; splitting it would add
-  reusable-workflow indirection for no operational gain. The workflow is
-  therefore 501 lines, and its size is recorded here.
+  (Rust, shell, and Python) rather than to workflow YAML, and keep the
+  collector's shell programs in the workflow. Revision: Codex review argued
+  that the ~360 lines of embedded shell were code and pushed the workflow past
+  the limit, so the programs now live in `scripts/ci-telemetry-select-runs.sh`,
+  `scripts/ci-telemetry-collect.sh`, and `scripts/ci-telemetry-publish.sh`. The
+  workflow is a 158-line orchestration file, and the workflow contracts follow
+  the extracted scripts, including the downloaded-content interpreter scan.
+  Rationale: the extraction keeps each program independently reviewable and
+  preserves the safety contract that the inline form made easy to scan.
 
 ## Outcomes & retrospective
 

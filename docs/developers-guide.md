@@ -527,6 +527,13 @@ dispatch. The workflow grants nothing at the top level. The `collect` job has
 Both run on `ubuntu-latest`, so the collector never becomes a paid lane or a
 candidate for one.
 
+The workflow is a thin orchestration file. Selecting source runs, collecting
+attempts, and publishing live in `scripts/ci-telemetry-select-runs.sh`,
+`scripts/ci-telemetry-collect.sh`, and `scripts/ci-telemetry-publish.sh`. The
+workflow-contract tests follow those scripts, so the rule that no downloaded
+content reaches an interpreter still covers the shell after it leaves the
+workflow.
+
 The collector checks out `github.event.repository.default_branch` and never the
 event head. It downloads each matching artefact through a byte-capped API
 stream, checks the compressed size, and extracts it with

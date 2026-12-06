@@ -130,9 +130,12 @@ schema, inventory, record parser, REST reader, sccache reader, join, health,
 and series projection live in `chutoro-test-support/src/ci/ci_telemetry/` and
 take strings as input. The binary `chutoro-test-support/src/bin/ci_telemetry/`
 owns the filesystem and environment boundary, and `scripts/ci-telemetry.sh`
-owns the lane environment. That separation is what makes the whole pipeline
-testable offline and what keeps a hostile artefact from reaching anything that
-can act on it.
+owns the lane environment. The collector's orchestration shell lives in
+`scripts/ci-telemetry-select-runs.sh`, `scripts/ci-telemetry-collect.sh`, and
+`scripts/ci-telemetry-publish.sh`, which keeps the workflow a reviewable
+orchestration file within the repository's size limit. That separation is what
+makes the whole pipeline testable offline and what keeps a hostile artefact
+from reaching anything that can act on it.
 
 Publishing to Git rather than a service keeps the evidence versioned beside the
 code that produced it, needs no credential beyond the workflow token, and lets
