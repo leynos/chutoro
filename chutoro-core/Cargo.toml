@@ -1,9 +1,13 @@
 [package]
 name = "chutoro-core"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 license.workspace = true
-publish = false
+repository.workspace = true
+description = "FISHDBC density-based clustering over pluggable distance sources, with a parallel CPU backend."
+readme = "../README.md"
+keywords = ["clustering", "fishdbc", "hdbscan", "hnsw", "density"]
+categories = ["algorithms", "science"]
 
 [features]
 default = ["cpu"]
@@ -46,7 +50,6 @@ rstest-bdd = "0.6.0-beta1"
 rstest-bdd-macros = "0.6.0-beta1"
 
 [dev-dependencies.chutoro-test-support]
-version = "0.1.0"
 path = "../chutoro-test-support"
 
 # This scenario suite drives the MST entry point, which the crate only exports

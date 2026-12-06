@@ -94,6 +94,12 @@ NEXTEST_PROFILE ?= $(if $(CI),ci,default)
 NIXIE ?= nixie
 UV ?= uv
 UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
+LADING = $(UV_ENV) $(UV) run --python 3.14 --project tools/lading --locked lading
+LADING_INSTALLED = $(UV_ENV) $(UV) run --python 3.14 --project tools/lading --no-sync lading
+PUBLISHED_CRATES = chutoro-core chutoro-providers-dense chutoro-providers-text chutoro-cli
+# Override Cargo's development linker configuration on release runners.
+release_empty :=
+RELEASE_RUSTFLAGS := $(release_empty) $(release_empty)
 
 # The CV-005 CodeScene contracts live in shared-actions and run from a full
 # commit, so a fix is a pin bump. `.github/cv005.toml` holds this repository's
@@ -336,6 +342,45 @@ ci-telemetry-series: ## Summarize the published runner-placement series
 	$(CARGO) run --locked -q -p chutoro-test-support --bin ci_telemetry -- \
 		series --dir "$(CI_TELEMETRY_SERIES_DIR)" --window "$(CI_TELEMETRY_WINDOW)"
 
+.PHONY: package-crates install-lading publish-crates test-release-scripts publish-check
+
+# Cargo resolves workspace dependencies from the packages built here rather than from
+# crates.io, so this works whether or not the workspace version is published.
+package-crates: ## Package and verify every published crate from a clean checkout
+	RUSTFLAGS="$(RELEASE_RUSTFLAGS)" $(CARGO) package --locked $(addprefix -p ,$(PUBLISHED_CRATES))
+
+install-lading: ## Install the locked release tool without running it
+	$(UV_ENV) $(UV) sync --python 3.14 --project tools/lading --locked
+
+# Use after testing the release commit and obtaining a short-lived token.
+# `--no-sync` keeps uv from syncing lading's environment.
+# Cargo can fetch dependencies and run build scripts while the token is
+# present. An upload without the candidate digests is refused before Lading
+# starts.
+#
+# The tagged workflow publishes the checkout it just verified, so the default
+# refuses a dirty tree. A local bootstrap rewrites lading.toml to select one
+# crate; it passes `LADING_DIRTY_FLAG=--no-forbid-dirty` only after proving
+# that file is the sole tracked change and that every archive matches the
+# retained candidate.
+WORKSPACE_ROOT ?= .
+LADING_DIRTY_FLAG ?= --forbid-dirty
+publish-crates: ## Publish the digest-checked workspace to crates.io
+	$(if $(strip $(EXPECTED_DIGESTS)),,$(error publish-crates needs EXPECTED_DIGESTS, the candidate's archive digests))
+	RUSTFLAGS="$(RELEASE_RUSTFLAGS)" $(LADING_INSTALLED) publish --workspace-root "$(WORKSPACE_ROOT)" --live $(LADING_DIRTY_FLAG) --skip-preflight --expect-digests "$(EXPECTED_DIGESTS)"
+
+# Python 3.14 matches the release workflow. Doctests run too, so each module's
+# examples stay true.
+test-release-scripts: ## Test the scripts that authorize and verify a release
+	PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=scripts/release:scripts/release/tests \
+		$(UV) run --no-project --python 3.14 --with 'pytest>=8' --with 'hypothesis>=6' \
+		pytest -q -p no:cacheprovider --doctest-modules scripts/release
+
+# Resolves workspace dependencies from crates.io, as a release does, so it needs a
+# workspace version that is not published yet. See docs/releasing-crates.md.
+publish-check: ## Rehearse the release with lading, without uploading anything
+	RUSTFLAGS="$(RELEASE_RUSTFLAGS)" $(LADING) publish --workspace-root .$(if $(strip $(EXPECTED_DIGESTS)), --expect-digests "$(EXPECTED_DIGESTS)")
+
 # `--doctest-modules` is what makes the documented examples load-bearing.
 # The support modules carry their examples as doctests, but nothing ran
 # them, so `_fraction_nanoseconds` had shipped an example that does not
@@ -346,11 +391,14 @@ ci-telemetry-series: ## Summarize the published runner-placement series
 # prerequisite is absent, so a bare count cannot tell a provisioned host from
 # an unprovisioned one, and a CI log with only "N skipped" cannot show which
 # contracts actually ran.
+# The suite runs under pytest-xdist (`-n auto`). `--dist loadfile` keeps each
+# module on one worker, so module-scoped fixtures and the real-Cargo contracts
+# are not shared across workers.
 test-workflow-contracts: ## Validate the CI workflow contracts
 	$(CV005_CONTRACTS) check --repository .
-	uv run --with 'pytest>=8' --with 'pyyaml>=6' --with 'pathspec>=0.12' \
-		--with 'hypothesis>=6' pytest tests/workflow_contracts \
-		--doctest-modules -q -rs
+	uv run --with 'pytest>=8' --with 'pytest-xdist>=3' --with 'pyyaml>=6' \
+		--with 'pathspec>=0.12' --with 'hypothesis>=6' pytest tests/workflow_contracts \
+		--doctest-modules -q -rs -n auto --dist loadfile
 
 # The two regressions are the runtime scheduling evidence for the insertion
 # critical section. A filter that matches nothing passes by default, so

@@ -265,13 +265,6 @@ impl Graph {
             .filter_map(|(id, node)| node.as_ref().map(|node_ref| (id, node_ref)))
     }
 
-    /// Insert the first node and make it the graph entry point.
-    pub(crate) fn insert_first(&mut self, ctx: NodeContext) -> Result<(), HnswError> {
-        self.attach_node(ctx)?;
-        self.promote_entry_to(ctx);
-        Ok(())
-    }
-
     /// Initialize an unoccupied graph slot with its node context.
     pub(crate) fn attach_node(&mut self, ctx: NodeContext) -> Result<(), HnswError> {
         self.attach_node_inner(ctx).map_err(|reason| match reason {
@@ -306,21 +299,6 @@ impl Graph {
         }
         *slot = Some(Node::new(ctx.level, ctx.sequence));
         Ok(())
-    }
-
-    /// Records the node as the graph entry point.
-    pub(super) const fn promote_entry_to(&mut self, ctx: NodeContext) {
-        self.entry = Some(EntryPoint {
-            node: ctx.node,
-            level: ctx.level,
-        });
-    }
-
-    /// Promote a node when its layer is above the current entry point.
-    pub(crate) fn promote_entry(&mut self, node: usize, level: usize) {
-        if level > self.entry.map_or(0, |entry| entry.level) {
-            self.entry = Some(EntryPoint { node, level });
-        }
     }
 
     /// Return an inserted node by slot identifier.

@@ -34,6 +34,8 @@
 
 mod bidirectional;
 mod connectivity;
+mod edge_harvest;
+mod entry_transition;
 mod invariants;
 
 use crate::hnsw::{graph::Graph, insert::test_helpers::add_edge_if_missing};

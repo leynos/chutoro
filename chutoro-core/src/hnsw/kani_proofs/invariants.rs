@@ -282,24 +282,32 @@ fn check_neighbour_uniqueness_at_level(level: usize) {
     );
 }
 
-/// Verifies entry-point validity and maximality after insertions.
+/// Models strict entry promotion as a four-value maximum selection.
 ///
-/// This harness inserts nodes with nondeterministically chosen levels and
-/// verifies that the entry point is always valid and has the maximum level
-/// across all nodes.
+/// This harness applies the shared production predicate
+/// [`Graph::should_promote_entry`] to a standalone [`EntryPoint`] and four
+/// nondeterministic levels bounded to `0..=2`. It proves that the resulting
+/// model entry names one of the four values at a maximal level, and that the
+/// modelled value is the node's own level.
+///
+/// It is deliberately *not* a graph or executor proof: it constructs no
+/// `Graph`, calls no insertion path, and does not show that production applies
+/// its own predicate or writes the entry. Those obligations belong to
+/// [`super::entry_transition`], whose harnesses drive real `insert_first` and
+/// `attach_node` plus the extracted `InsertionExecutor::prepares_entry_promotion`
+/// and `InsertionExecutor::apply_prepared_promotion` methods. The ordinary
+/// executor twins cover the `apply` and `commit` call sites.
 ///
 /// # Verification Bounds
 ///
-/// - **Nodes**: 4 (IDs 0, 1, 2, 3)
-/// - **Levels**: Up to 3 (max_level = 2, so levels 0, 1, 2)
-/// - **Updates**: Nondeterministic level assignment and entry promotion
+/// - **Values**: 4 modelled nodes (IDs 0, 1, 2, 3)
+/// - **Levels**: `0..=2` for every value
+/// - **Updates**: Three modelled promotions through the shared predicate
 ///
 /// # Invariant Under Test
 ///
-/// The entry-point validity invariant states that:
-/// - If the graph is empty, there is no entry point.
-/// - If the graph is non-empty, the entry point exists, references a valid
-///   node, and has a level at least as high as any other node in the graph.
+/// The model entry references one of the four values, reports that value's
+/// level, and its level is at least every modelled level.
 #[kani::proof]
 #[kani::solver(kissat)]
 #[kani::unwind(12)]
@@ -330,9 +338,9 @@ fn bounded_entry_level_for_kani() -> usize {
     level
 }
 
-/// Applies the production entry-promotion rule to the model entry point.
+/// Applies the shared production entry-promotion predicate to the model entry.
 fn promote_entry_model_for_kani(entry: &mut EntryPoint, node: usize, level: usize) {
-    if Graph::should_promote_entry_for_kani(Some(*entry), level) {
+    if Graph::should_promote_entry(Some(*entry), level) {
         *entry = EntryPoint { node, level };
     }
 }

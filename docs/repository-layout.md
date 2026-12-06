@@ -75,19 +75,19 @@ _Table 3: Documentation and planning responsibilities._
 
 ## Tooling and verification
 
-| Path                   | Responsibility                                                         |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `.cargo/`              | Workspace-local Cargo configuration.                                   |
-| `.config/nextest.toml` | `cargo-nextest` profiles and test-runner configuration.                |
-| `.github/`             | GitHub workflows, Dependabot configuration, and repository automation. |
-| `.codescene/`          | CodeScene code health rule configuration.                              |
-| `scripts/`             | Maintainer scripts for proof, telemetry, and operational support.      |
-| `tools/cargo-deny/`    | `cargo-deny` version and checksum pins for the supply-chain installer. |
-| `tools/ci-telemetry/`  | Paid-lane inventory for the runner-placement telemetry pipeline.       |
-| `tools/dev-fast/`      | Pinned nightly and explicit Cargo fragment for debug Make targets.     |
-| `tools/mold/`          | Linux `mold` version and checksum pins for the installer.              |
-| `tools/`               | Other tool-specific support files that do not belong to a Rust crate.  |
-| `verus/`               | Verus proof sources for formally verified properties.                  |
+| Path                   | Responsibility                                                             |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `.cargo/`              | Workspace-local Cargo configuration.                                       |
+| `.config/nextest.toml` | `cargo-nextest` profiles and test-runner configuration.                    |
+| `.github/`             | GitHub workflows, Dependabot configuration, and repository automation.     |
+| `.codescene/`          | CodeScene code health rule configuration.                                  |
+| `scripts/`             | Maintainer scripts for proof tooling, telemetry, releases, and operations. |
+| `tools/cargo-deny/`    | `cargo-deny` version and checksum pins for the supply-chain installer.     |
+| `tools/ci-telemetry/`  | Paid-lane inventory for the runner-placement telemetry pipeline.           |
+| `tools/dev-fast/`      | Pinned nightly and explicit Cargo fragment for debug Make targets.         |
+| `tools/mold/`          | Linux `mold` version and checksum pins for the installer.                  |
+| `tools/`               | Other tool-specific support files that do not belong to a Rust crate.      |
+| `verus/`               | Verus proof sources for formally verified properties.                      |
 
 _Table 4: Tooling and verification path responsibilities._
 
@@ -114,12 +114,16 @@ Generated tooling directories must not be edited by hand:
   `chutoro-compile-contracts/`. Trybuild fixtures live under `tests/trybuild/`,
   and isolated Cargo fixture manifests live under `tests/fixtures/` within that
   package.
+- The same package holds the user-facing documentation contracts. Its
+  `src/lib.rs` runs every Rust example in `README.md`, `docs/users-guide.md`,
+  and `docs/v0-1-0-migration-guide.md` as a doctest, and
+  `tests/documentation_examples_tests.rs` checks every other fenced example.
 
 ## CI telemetry
 
 The runner-placement series is layered so the schema and join stay pure and the
 filesystem and lane environment stay at the edges. See "Runner-placement
-telemetry" in `docs/developers-guide.md` and ADR 0013.
+telemetry" in `docs/developers-guide.md` and ADR 0015.
 
 Table: Paths that own one layer of the telemetry pipeline.
 

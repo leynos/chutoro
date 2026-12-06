@@ -116,6 +116,18 @@ kani: $(KANI_SUITE_PREREQ) ## Run Kani practical harnesses
 		$(KANI_ENV) $(CARGO) kani -p chutoro-core --lib --default-unwind 9 --exact \
 		--harness hnsw::kani_proofs::connectivity::verify_base_layer_healing_links_isolated_node_2_nodes
 	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-core --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-core --lib --default-unwind 4 --exact \
+		--harness core_distance::kani_proofs::verify_core_distance_selection_by_bits
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-core --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-core --lib --default-unwind 2 --exact \
+		--harness hnsw::kani_proofs::edge_harvest::verify_candidate_edge_canonicalize_preserves_fields
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-core --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-core --lib --default-unwind 2 --exact \
+		--harness hnsw::kani_proofs::edge_harvest::verify_candidate_edge_order_matches_fields
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-core --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-core --lib --default-unwind 2 --exact \
+		--harness hnsw::kani_proofs::edge_harvest::verify_harvest_order_is_sequence_first
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-core --scope fast -- \
 		$(KANI_ENV) $(CARGO) kani -p chutoro-core --lib --default-unwind 12 --exact \
 		--harness mst::kani_harness::kani_proofs::verify_mst_structural_correctness_4_nodes
 	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-core --scope fast -- \

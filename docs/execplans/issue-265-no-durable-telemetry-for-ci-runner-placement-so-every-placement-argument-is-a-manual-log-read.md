@@ -309,9 +309,10 @@ The observable acceptance is:
   of JSONL text, 131,072 retained observations, and 65,536 visited directory
   entries. Rationale: per-file bounds alone would permit 128 GiB of input, and
   a tree of empty directories would still cost unbounded traversal work.
-- D17. Decision: number the telemetry decision ADR 0013 after main adopted
-  0012 for the HNSW upper-layer isolation policy. Rationale: two live ADRs with
-  one number make every "ADR 0012" reference ambiguous.
+- D17. Decision: number the telemetry decision ADR 0015 after main adopted
+  0012 for the HNSW upper-layer isolation policy, then 0013 (CodeScene coverage
+  gates) and 0014 (trusted workspace publishing). Rationale: two live ADRs with
+  one number make every "ADR 0013" style reference ambiguous.
 
 ## Outcomes & retrospective
 
@@ -506,7 +507,7 @@ Add the pure normalizer, health calculation, and series projection; the
 Add `tests/workflow_contracts/ci_telemetry_test.py`, extend the sccache
 ordering contract, narrow the Kani tolerance rule, document the field
 semantics, states, trust model, limits, and administrative prerequisites in
-`docs/developers-guide.md`, add ADR 0013, update `docs/repository-layout.md` and
+`docs/developers-guide.md`, add ADR 0015, update `docs/repository-layout.md` and
 `docs/contents.md`, and run the full gate sequence.
 
 ## Concrete steps
