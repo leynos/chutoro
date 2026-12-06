@@ -70,9 +70,10 @@ The observable acceptance is:
 - Repository limits apply: modules carry `//!` comments, public items carry
   Rustdoc, files stay under 400 lines, comments and documentation use
   en-GB-oxendict spelling, and Clippy warnings are denied.
-- No dependency beyond `serde_json` (already in the lockfile) is authorized.
-  Timestamps are parsed by a small, tested, pure parser rather than a date
-  library.
+- No runtime dependency beyond `serde_json` (already in the lockfile) is
+  authorized. The test-only `tempfile` accepted in D20 is already in the
+  workspace's dev-dependency graph and adds no runtime crate. Timestamps are
+  parsed by a small, tested, pure parser rather than a date library.
 - Implementation is authorized by the work request that accompanies this plan;
   the request includes the phased plan and the instruction to implement it.
 
@@ -85,8 +86,9 @@ The observable acceptance is:
   workflow, TOML, manifest, and Makefile configuration.
 - Documentation: stop and escalate if the change exceeds 900 net lines of
   documentation, excluding this ExecPlan.
-- Dependencies: stop and escalate if any dependency beyond `serde_json` is
-  needed.
+- Dependencies: stop and escalate if any runtime dependency beyond
+  `serde_json` is needed, or any test dependency beyond those already in the
+  workspace graph that D20 authorizes.
 - Interface: stop and escalate if the lane record or normalized JSON schema
   needs a breaking change after the first publication.
 - Iterations: stop and escalate if the same gate fails three times after
@@ -213,7 +215,7 @@ scope growth.
   partial normalization outputs, `health-write` rejects an output aliasing
   `--records`, the window properties span the full range with parse and
   multiplication overflow cases, the matrix-name contract accepts only the
-  exact parenthesised form, and the behaviour tests cover pre-, at-, and
+  exact parenthesized form, and the behaviour tests cover pre-, at-, and
   post-`ENFORCE_SINCE` enforcement.
 - [ ] Delivery: validate the final commit with the full gates and hosted CI,
   complete the formal review, and merge at equilibrium.
@@ -683,7 +685,8 @@ Evidence will be recorded here as gates run.
   JSON or TSV.
 - `scripts/ci-telemetry.sh` is the lane adapter: it reads CI environment
   variables and writes only under `$RUNNER_TEMP/ci-telemetry/`.
-- Authorized dependency: `serde_json = "1.0.154"` for the library and binary.
+- Authorized dependencies: `serde_json = "1.0.154"` for the library and
+  binary, plus the test-only `tempfile` recorded in D20.
 
 ## Revision note
 
