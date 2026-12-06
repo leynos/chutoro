@@ -443,8 +443,10 @@ dying, which reads as a flake rather than as a sizing error.
 Three limits are part of the contract rather than defects to chase. Sampling
 starts after the checkout, so a failed checkout reports nothing. The end of the
 measurement is the report step, so a hard cancellation before it loses the
-summary. And a spike between two samples is invisible; the fifteen-second
-interval bounds the miss but does not eliminate it.
+summary; GitHub's own post-job cache saves run after that step and are outside
+the measured window, which is why the writer's cache save is an explicit step
+before its report. And a spike between two samples is invisible; the
+fifteen-second interval bounds the miss but does not eliminate it.
 
 A sample where either reading is unusable is counted as incomplete, and the
 count appears in the summary, so a partial measurement is visible rather than
