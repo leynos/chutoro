@@ -876,9 +876,10 @@ After `append`, the new items' core distances read as `None` until
 `recompute_core_distances()` runs. That call also refreshes existing items that
 the new ones landed near. Treat the values as provisional until each item has
 at least `min_cluster_size` other items in the session.
-`recompute_core_distances_full()` recomputes every item, matching what a fresh
-batch run would compute, at a higher cost. Calling either method searches on
-the calling thread's Rayon pool; see
+`recompute_core_distances_full()` recomputes every item from the session's
+current index, matching a fresh batch run only when the session appended the
+items in the same order as the batch input; it costs more than the incremental
+path. Calling either method searches on the calling thread's Rayon pool; see
 [Control parallelism](#control-parallelism) for the failure rules.
 
 #### Refresh labels

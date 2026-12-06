@@ -219,8 +219,9 @@ Incremental sessions use the same pool for `recompute_core_distances` and
 every search succeeds, so a failure leaves every dirty cell for a retry. The
 full pass applies the successful prefix before returning the error at the
 lowest failing index. As in a batch run, every target is searched even after an
-early failure, so a failing pass can perform more work than before; those
-searches only populate the distance cache.
+early failure, so a failing pass can perform more work than before. The extra
+searches only record query metrics when that feature is enabled and populate
+the distance cache; neither changes clustering output.
 
 ## Expect separate clusters on exact stability ties
 

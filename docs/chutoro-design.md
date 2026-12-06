@@ -943,8 +943,9 @@ collects per-index outcomes instead of a whole-stage result, because it must
 preserve the serial loop's successful-prefix behaviour: results before the
 lowest failing index are applied, that index and every later one are left
 untouched, and the error is returned afterwards. Every inserted point is
-searched before that error is reported; the extra searches only populate the
-distance cache. The shared collector lives in
+searched before that error is reported; the extra searches only record query
+metrics when enabled and populate the distance cache, neither of which changes
+clustering output. The shared collector lives in
 `chutoro-core/src/ordered_results.rs`, so the batch and session paths cannot
 drift in value order or error identity.
 
