@@ -149,6 +149,11 @@ plain values; it never learns about OrthoConfig.
   ADR-0013 (CodeScene coverage gates), so the CLI configuration ADR was
   renumbered to ADR-0014 and every reference updated.
 - [ ] Clear assessments and CodeRabbit review, and merge PR #506.
+- [ ] Address the two CodeRabbit assessments: preserve scalar source names,
+  restore non-configuration error formatting and the `cli.run` span, replace
+  the test lint exclusions with `cap_std`, add Parquet-name and successful
+  `max_bytes` process cases, add mixed-field cases, and correct the plan's
+  matrix and inventory evidence.
 
 ## Surprises & discoveries
 
@@ -185,6 +190,15 @@ plain values; it never learns about OrthoConfig.
   expectation chains as a Complex Method at the threshold. Extracting the
   `highest_present` helper removes the branching from the test; `cs check`
   reports 10.00 and `cs delta` against the base reports no new issues.
+- 2026-12-06: OrthoConfig's environment provider parses unquoted `7` as a
+  number and `true` as a boolean, so a `String` source name rejected those
+  values. A field deserializer now accepts any scalar and preserves its text;
+  the tests cover numeric, boolean-looking, and whitespace-padded names.
+- 2026-12-06: The binary's error field must keep its old outer-context
+  rendering for pre-existing failures. Only chains containing
+  `CliError::Config` use the alternate `{err:#}` form. The `cli.run` span moved
+  from `run_cli` to `run_cli_with_settings` so the binary and direct callers
+  both get it exactly once.
 - 2026-12-06: Rebasing onto current `main` exposed an ADR number collision:
   `main` had merged ADR-0013 for CodeScene coverage gates. The CLI
   configuration decision is now ADR-0014 at
@@ -240,6 +254,13 @@ plain values; it never learns about OrthoConfig.
 - 2026-12-06: The rebased CLI configuration ADR is renumbered from 0013 to
   0014 so both decisions retain a stable, unique identifier; the design
   document and roadmap keep the ADR-0014 links.
+- 2026-12-06: The test lint exclusions were removed rather than retained.
+  Test fixtures now stage files through `cap_std::fs::Dir`, so
+  `no_std_fs_operations` passes without a suppression and the tests still use
+  ambient temporary directories as their explicit boundary.
+- 2026-12-06: The process-level suite split into `cli_config.rs` and
+  `cli_config_sources.rs` with a shared `tests/common` module, keeping every
+  file under 400 lines while adding Parquet-name and `max_bytes` coverage.
 
 ## Context and orientation
 
@@ -258,6 +279,31 @@ The imported guides live beside the project guides:
 `docs/ortho-config-users-guide.md` and
 `docs/ortho-config-v0-12-0-migration-guide.md`. All their relative links point
 at the upstream repository at commit `00d273c3`.
+
+### Baseline CLI inventory
+
+At `b73b35b6` the command surface was:
+
+- Binary: `chutoro-cli` (library plus binary target), top-level clap name
+  `chutoro`.
+- Commands: `chutoro run parquet <path> --column <name>` and
+  `chutoro run text <path> --metric levenshtein`.
+- Shared flags: `--min-cluster-size <usize>` defaulting to `5`,
+  `--max-bytes <size>` with the human-readable suffix parser, and optional
+  `--name <string>` on each source. The positional path and Parquet `--column`
+  are required.
+- Environment: `CHUTORO_LOG_FORMAT` selects `human` or `json` diagnostics;
+  `RUST_LOG` supplies tracing directives. No configuration environment
+  variables or files existed.
+- Streams: the clustering summary is human-readable text on `stdout`;
+  diagnostics are on `stderr`.
+- Exit statuses: `0` for success and successful help display, `1` for runtime
+  failures, and clap's `2` for parse failures. There is no machine-readable
+  output format and no version flag.
+- Callers: no CI workflow, Makefile, or repository script invokes the binary.
+  References are documentation, CLI tests, and test helpers.
+- Baseline test inventory: `cargo nextest run -p chutoro-cli --all-features`
+  ran 61 tests, all passing.
 
 ## Plan of work
 
@@ -361,31 +407,44 @@ Gate evidence on the final tree:
 The change introduces one invariant over a finite structure: for every
 combination of present sources, the resolved value is the value of the highest
 present source, and an explicit CLI value equal to the default still outranks a
-configured value. The source-presence space has four booleans for the run
-settings and four for each source namespace, so an exhaustive `rstest` matrix
-of the sixteen run-settings combinations covers it; generated-value sampling
-adds no structural coverage and is therefore not used. The value domain does
-not change precedence, so a property test would only re-sample the same finite
-partition.
+configured value. The run-settings source space has three optional tiers above
+the built-in default, so an exhaustive `rstest` matrix of the eight presence
+combinations covers it. The per-source name space has the same three tiers for
+each of the two source namespaces. Generated-value sampling adds no structural
+coverage and is therefore not used; the value domain does not change
+precedence, so a property test would only re-sample the same finite partition.
 
 Acceptance evidence:
 
 - `cli::test_config::precedence_matrix_uses_highest_present_source` enumerates
-  all sixteen presence combinations with distinct values and fails if the order
-  is reversed or a layer is dropped.
+  all eight run-settings presence combinations with distinct file, environment
+  and command-line values. The all-absent row exercises the built-in default;
+  every other row supplies at least one higher tier. The test fails if the
+  order is reversed or a layer is dropped.
+- `cli::test_config_scalars::explicit_flags_override_only_their_own_field`
+  proves that an explicit `--min-cluster-size` or `--max-bytes` overrides only
+  its own field while the other field still comes from file or environment.
+- `cli::test_config::source_name_uses_highest_present_source` covers all eight
+  presence combinations for each source namespace, and
+  `cli::test_config_scalars::source_name_accepts_scalar_*` covers numeric and
+  boolean scalar values.
 - `cli::test_config::explicit_cli_value_equal_to_default_wins` proves the
   `cli_default_as_absent` path, the one case a value comparison cannot detect.
 - `cli::test_config::*` cover discovery order, malformed TOML, invalid
   `max_bytes`, unknown keys, missing optional files, and per-source isolation.
 - `tests/cli_config.rs` child-process cases cover no-configuration parity,
-  file/environment/CLI precedence, stdout/stderr separation, logging formats,
-  exit statuses, and both text and Parquet namespace selection.
+  text-source file/environment/CLI precedence, stdout/stderr separation,
+  logging formats, and exit statuses.
+- `tests/cli_config_sources.rs` adds Parquet source-name precedence and
+  successful `max_bytes` cases for file, environment, and CLI values, including
+  plain integers and a human-readable suffix.
 
-Non-vacuity: each matrix row supplies at least two distinct values from
-different tiers, so an implementation that always returned the default, the
-file value, or the environment value would fail at least one row. A negative
-control is included by asserting the explicit-CLI-equals-default case against a
-differently configured file value.
+Non-vacuity: every run-settings row with a higher tier supplies a value
+distinct from the built-in default, so an implementation that always returned
+the default or ignored a supplied tier would fail at least one non-absent row.
+The all-absent row anchors the default. A negative control is included by
+asserting the explicit-CLI-equals-default case against a differently configured
+file value.
 
 Third-party interfaces are treated as axioms: OrthoConfig's documented
 `[cmds.<name>]` and `PREFIX_CMDS_<NAME>_*` namespaces, and clap's

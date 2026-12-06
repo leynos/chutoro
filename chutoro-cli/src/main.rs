@@ -57,11 +57,24 @@ fn main() -> ExitCode {
             })
             .unwrap_or((None, None));
 
+        // `anyhow::Error`'s plain `Display` prints only the outermost context.
+        // Configuration failures need the cause chain so the diagnostic names
+        // the file or invalid value; every pre-existing failure keeps its old
+        // single-context rendering.
+        let is_configuration_failure = err.chain().any(|cause| {
+            let error_cause: &(dyn std::error::Error + 'static) = cause;
+            error_cause
+                .downcast_ref::<CliError>()
+                .is_some_and(|cli_error| matches!(cli_error, CliError::Config { .. }))
+        });
+        let rendered_error = if is_configuration_failure {
+            format!("{err:#}")
+        } else {
+            err.to_string()
+        };
+
         error!(
-            // `anyhow::Error`'s plain `Display` prints only the outermost
-            // context; the alternate form preserves the cause chain so a
-            // configuration failure names its file or invalid value.
-            error = %format!("{err:#}"),
+            error = %rendered_error,
             code = ?code.map(chutoro_core::ChutoroErrorCode::as_str),
             data_source_code = ?data_source_code.map(chutoro_core::DataSourceErrorCode::as_str),
             "command execution failed"

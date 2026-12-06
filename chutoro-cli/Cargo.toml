@@ -33,6 +33,7 @@ version = "0.1.0-beta1"
 path = "../chutoro-providers/text"
 
 [dev-dependencies]
+cap-std = "4.0.3"
 arrow-array = { workspace = true }
 arrow-schema = { workspace = true }
 mockable = { workspace = true, features = ["mock"] }

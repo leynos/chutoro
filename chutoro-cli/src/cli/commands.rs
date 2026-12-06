@@ -197,7 +197,6 @@ pub enum CliError {
 /// # Ok(())
 /// # }
 /// ```
-#[instrument(name = "cli.run", err, skip(cli), fields(command = %cli.command.name()))]
 pub fn run_cli(cli: Cli) -> Result<ExecutionSummary, CliError> {
     let settings = ResolvedRunSettings::from_cli(&cli);
     run_cli_with_settings(cli, settings)
@@ -246,6 +245,12 @@ pub fn run_cli(cli: Cli) -> Result<ExecutionSummary, CliError> {
 /// # Ok(())
 /// # }
 /// ```
+#[instrument(
+    name = "cli.run",
+    err,
+    skip(cli, settings),
+    fields(command = %cli.command.name())
+)]
 pub fn run_cli_with_settings(
     cli: Cli,
     settings: ResolvedRunSettings,

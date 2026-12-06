@@ -7,6 +7,7 @@
 mod byte_size;
 mod commands;
 mod config;
+mod name_de;
 mod summary;
 
 pub use commands::{
@@ -18,6 +19,9 @@ pub use summary::{ExecutionSummary, render_summary};
 
 #[cfg(test)]
 mod test_config;
+
+#[cfg(test)]
+mod test_config_scalars;
 
 #[cfg(test)]
 mod tests;

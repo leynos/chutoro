@@ -4,56 +4,20 @@
 //! working directory, and an explicit home and XDG tree. No host configuration
 //! file can reach a case, and no test mutates the test process's environment.
 
-use std::fs;
 use std::io;
-use std::process::{Command, Output};
+use std::process::Output;
 
-use rstest::{fixture, rstest};
+use cap_std::{ambient_authority, fs::Dir};
+
+use rstest::rstest;
 use tempfile::TempDir;
+
+mod common;
+
+use common::{FULL_CORPUS, assert_text_summary, project_dir, run_cli, write_config, write_corpus};
 
 /// Corpus with four lines, fewer than the default minimum cluster size.
 const SHORT_CORPUS: &str = "alpha\nbeta\ngamma\ndelta\n";
-
-/// Corpus with five lines, enough for the default minimum cluster size.
-const FULL_CORPUS: &str = "alpha\nbeta\ngamma\ndelta\nepsilon\n";
-
-/// Create an isolated working directory for one case.
-#[fixture]
-fn project_dir() -> io::Result<TempDir> {
-    TempDir::new()
-}
-
-/// Run the built binary with a cleared environment and `dir` as its project
-/// directory.
-fn run_cli(dir: &TempDir, args: &[&str], envs: &[(&str, &str)]) -> io::Result<Output> {
-    let home = dir.path().join("home");
-    let xdg = dir.path().join("xdg");
-    let xdg_dirs = dir.path().join("xdg-dirs");
-    fs::create_dir_all(&home)?;
-    fs::create_dir_all(&xdg)?;
-    fs::create_dir_all(&xdg_dirs)?;
-
-    Command::new(env!("CARGO_BIN_EXE_chutoro-cli"))
-        .args(args)
-        .current_dir(dir.path())
-        .env_clear()
-        .env("HOME", &home)
-        .env("XDG_CONFIG_HOME", &xdg)
-        .env("XDG_CONFIG_DIRS", &xdg_dirs)
-        .envs(envs.iter().copied())
-        .output()
-}
-
-/// Write a corpus into `dir` and return its file name.
-fn write_corpus(dir: &TempDir, name: &str, contents: &str) -> io::Result<String> {
-    fs::write(dir.path().join(name), contents)?;
-    Ok(name.to_owned())
-}
-
-/// Write `.chutoro.toml` into `dir`.
-fn write_config(dir: &TempDir, body: &str) -> io::Result<()> {
-    fs::write(dir.path().join(".chutoro.toml"), body)
-}
 
 /// Assert that the process failed and return its stderr.
 fn stderr_of_failure(output: &Output) -> String {
@@ -68,34 +32,6 @@ fn stderr_of_failure(output: &Output) -> String {
         String::from_utf8_lossy(&output.stdout)
     );
     String::from_utf8_lossy(&output.stderr).into_owned()
-}
-
-/// Assert that a successful run rendered `name` and no diagnostics.
-fn assert_text_summary(output: &Output, name: &str, items: usize) {
-    assert!(
-        output.status.success(),
-        "the run should succeed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let expected = format!("data source: {name}");
-    let mut lines = stdout.lines();
-    assert_eq!(lines.next(), Some(expected.as_str()));
-    assert!(
-        lines
-            .next()
-            .is_some_and(|line| line.starts_with("clusters: "))
-    );
-    assert_eq!(
-        lines.count(),
-        items,
-        "the summary should hold one assignment per input line"
-    );
-    assert!(
-        output.stderr.is_empty(),
-        "a successful run should be quiet: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
 }
 
 /// Configuration-file setup for one scenario.
@@ -129,7 +65,10 @@ impl TextScenario {
         match self.config {
             ConfigSetup::Absent => {}
             ConfigSetup::File(body) => write_config(dir, body)?,
-            ConfigSetup::Directory => fs::create_dir(dir.path().join(".chutoro.toml"))?,
+            ConfigSetup::Directory => {
+                let project = Dir::open_ambient_dir(dir.path(), ambient_authority())?;
+                project.create_dir(".chutoro.toml")?;
+            }
         }
 
         let mut args = vec!["run"];
@@ -344,6 +283,29 @@ fn configuration_failures_are_actionable(
     assert!(
         stderr.contains("failed to load configuration"),
         "expected an actionable configuration error in: {stderr}"
+    );
+}
+
+/// Existing command failures keep the base binary's outer-context diagnostic.
+#[test]
+fn existing_command_failures_keep_their_outer_error_rendering() {
+    let dir = project_dir().expect("temporary directory must be created");
+
+    let output = run_cli(&dir, &["run", "text", "missing.txt"], &[])
+        .expect("the chutoro-cli binary must start");
+    let stderr = stderr_of_failure(&output);
+
+    let main_event = stderr
+        .lines()
+        .find(|line| line.contains("chutoro_cli") && line.contains("command execution failed"))
+        .expect("the binary must log one main failure event");
+    assert!(
+        main_event.contains("failed to execute command"),
+        "expected the base outer error rendering: {main_event}"
+    );
+    assert!(
+        !main_event.contains("failed to open"),
+        "non-configuration failures must not expand the cause chain: {main_event}"
     );
 }
 

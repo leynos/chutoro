@@ -107,6 +107,10 @@ fn a_completed_run_logs_its_event() {
         stderr.contains(COMPLETION_EVENT),
         "expected the completion event on stderr: {stderr}"
     );
+    assert!(
+        stderr.contains("cli.run"),
+        "expected the cli.run span on stderr: {stderr}"
+    );
     assert_no_logging_conflict(&stderr);
 }
 

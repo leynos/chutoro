@@ -3,11 +3,11 @@
 //! Every case injects its discovery and merge sources. No test reads or mutates
 //! the process environment, so the matrix can run concurrently.
 
-use std::fs;
 use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
+use cap_std::{ambient_authority, fs::Dir};
 use clap::{ArgMatches, CommandFactory, FromArgMatches};
 use ortho_config::MapEnv;
 use rstest::{fixture, rstest};
@@ -27,7 +27,7 @@ const MATRIX_CLI_SIZE: &str = "8K";
 
 /// Create an isolated project directory for one case.
 #[fixture]
-fn project_dir() -> io::Result<TempDir> {
+pub(super) fn project_dir() -> io::Result<TempDir> {
     TempDir::new()
 }
 
@@ -41,7 +41,7 @@ fn cli_and_matches(args: &[&str]) -> (Cli, ArgMatches) {
 }
 
 /// Build an environment source whose home and XDG locations sit under `dir`.
-fn project_env(dir: &TempDir) -> MapEnv {
+pub(super) fn project_env(dir: &TempDir) -> MapEnv {
     MapEnv::new()
         .with_current_dir(dir.path())
         .with_var("HOME", dir.path().join("home"))
@@ -51,18 +51,42 @@ fn project_env(dir: &TempDir) -> MapEnv {
 
 /// Resolve settings with the project directory as both base and working
 /// directory.
-fn resolve(args: &[&str], dir: &TempDir, env: MapEnv) -> Result<ResolvedRunSettings, CliError> {
+pub(super) fn resolve(
+    args: &[&str],
+    dir: &TempDir,
+    env: MapEnv,
+) -> Result<ResolvedRunSettings, CliError> {
     let (cli, matches) = cli_and_matches(args);
     let shared_env = Arc::new(env);
     resolve_run_settings_with_sources(&cli, &matches, dir.path(), &shared_env)
 }
 
 /// Write `body` to `path`, creating parent directories first.
-fn write_config(path: &Path, body: &str) {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).expect("configuration parent must be created");
-    }
-    fs::write(path, body).expect("configuration file must be written");
+pub(super) fn write_config(path: &Path, body: &str) {
+    let parent = path
+        .parent()
+        .expect("configuration path must have a parent");
+    let name = path
+        .file_name()
+        .expect("configuration path must have a file name");
+    let dir = Dir::open_ambient_dir(parent, ambient_authority())
+        .expect("configuration parent must be opened");
+    dir.write(name, body)
+        .expect("configuration file must be written");
+}
+
+/// Remove a configuration file staged inside its parent directory.
+pub(super) fn remove_config(path: &Path) {
+    let parent = path
+        .parent()
+        .expect("configuration path must have a parent");
+    let name = path
+        .file_name()
+        .expect("configuration path must have a file name");
+    let dir = Dir::open_ambient_dir(parent, ambient_authority())
+        .expect("configuration parent must be opened");
+    dir.remove_file(name)
+        .expect("configuration file must be removable");
 }
 
 /// A text invocation with optional run-level flags.
@@ -150,6 +174,14 @@ fn discovery_merges_home_xdg_and_project_in_order(
     let home_config = dir.path().join("home").join(".chutoro.toml");
     let xdg_config = dir.path().join("xdg").join("chutoro").join("config.toml");
     let project_config = dir.path().join(".chutoro.toml");
+    let project = Dir::open_ambient_dir(dir.path(), ambient_authority())
+        .expect("project directory must be opened");
+    project
+        .create_dir_all("home")
+        .expect("home directory must be created");
+    project
+        .create_dir_all("xdg/chutoro")
+        .expect("XDG directory must be created");
     write_config(&home_config, "[cmds.run]\nmin_cluster_size = 6\n");
     write_config(&xdg_config, "[cmds.run]\nmin_cluster_size = 7\n");
     write_config(&project_config, "[cmds.run]\nmin_cluster_size = 8\n");
@@ -162,7 +194,7 @@ fn discovery_merges_home_xdg_and_project_in_order(
     .expect("discovered files must merge");
     assert_eq!(project_settings.min_cluster_size, 8);
 
-    fs::remove_file(&project_config).expect("project file must be removable");
+    remove_config(&project_config);
     let xdg_settings = resolve(
         &["chutoro", "run", "text", "words.txt"],
         &dir,
@@ -171,7 +203,7 @@ fn discovery_merges_home_xdg_and_project_in_order(
     .expect("XDG file must remain");
     assert_eq!(xdg_settings.min_cluster_size, 7);
 
-    fs::remove_file(&xdg_config).expect("XDG file must be removable");
+    remove_config(&xdg_config);
     let home_settings = resolve(
         &["chutoro", "run", "text", "words.txt"],
         &dir,
@@ -285,13 +317,13 @@ fn max_bytes_accepts_suffixes_from_every_source(
 }
 
 /// One source subcommand's namespace, operands, and environment key.
-struct SourceCase {
+pub(super) struct SourceCase {
     /// Clap subcommand name.
-    command: &'static str,
+    pub(super) command: &'static str,
     /// Positional and source-specific command-line operands.
-    operands: &'static [&'static str],
+    pub(super) operands: &'static [&'static str],
     /// Environment variable that overrides the source name.
-    env_key: &'static str,
+    pub(super) env_key: &'static str,
 }
 
 #[rstest]

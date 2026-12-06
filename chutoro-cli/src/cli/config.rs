@@ -22,6 +22,7 @@ use super::byte_size::ByteSize;
 use super::commands::{
     Cli, CliError, Command, DEFAULT_MIN_CLUSTER_SIZE, ParquetArgs, RunCommand, RunSource, TextArgs,
 };
+use super::name_de::deserialize_name;
 
 pub(crate) use super::byte_size::parse_byte_size;
 
@@ -36,6 +37,12 @@ const PARQUET_COMMAND: &str = "parquet";
 
 /// Name of the text subcommand's configuration namespace.
 const TEXT_COMMAND: &str = "text";
+
+/// Environment variable carrying the Parquet source-name override.
+const PARQUET_NAME_ENV: &str = "CHUTORO_CMDS_PARQUET_NAME";
+
+/// Environment variable carrying the text source-name override.
+const TEXT_NAME_ENV: &str = "CHUTORO_CMDS_TEXT_NAME";
 
 /// Run-level settings shared by every data source.
 ///
@@ -84,6 +91,7 @@ impl RunSettings {
 struct ParquetSettings {
     /// Override name for the data source.
     #[arg(long)]
+    #[serde(default, deserialize_with = "deserialize_name")]
     name: Option<String>,
 }
 
@@ -103,6 +111,7 @@ impl ParquetSettings {
 struct TextSettings {
     /// Override name for the data source.
     #[arg(long)]
+    #[serde(default, deserialize_with = "deserialize_name")]
     name: Option<String>,
 }
 
@@ -250,11 +259,23 @@ where
     let source_name = match &command.source {
         RunSource::Parquet(args) => {
             let source_cli = ParquetSettings::from_cli(args);
-            load_and_merge_subcommand_for_with_sources_at(&source_cli, files, merge)?.name
+            let loaded =
+                load_and_merge_subcommand_for_with_sources_at(&source_cli, files, merge)?.name;
+            if args.name.is_some() {
+                loaded
+            } else {
+                raw_env_name(env.as_ref(), PARQUET_NAME_ENV).or(loaded)
+            }
         }
         RunSource::Text(args) => {
             let source_cli = TextSettings::from_cli(args);
-            load_and_merge_subcommand_for_with_sources_at(&source_cli, files, merge)?.name
+            let loaded =
+                load_and_merge_subcommand_for_with_sources_at(&source_cli, files, merge)?.name;
+            if args.name.is_some() {
+                loaded
+            } else {
+                raw_env_name(env.as_ref(), TEXT_NAME_ENV).or(loaded)
+            }
         }
     };
 
@@ -263,6 +284,18 @@ where
         max_bytes: run.max_bytes.map(ByteSize::get),
         source_name,
     })
+}
+
+/// Read a source name from the environment without the configuration
+/// provider's scalar parsing or whitespace trimming.
+///
+/// `OrthoConfig` parses unquoted `7` as a number and trims surrounding spaces.
+/// A source name is raw text, so the selected source reads the environment
+/// variable directly once the layered load has established that the CLI did
+/// not override it.
+fn raw_env_name(env: &dyn EnvSource, key: &str) -> Option<String> {
+    env.get(key)
+        .map(|value| value.to_string_lossy().into_owned())
 }
 
 /// Return the clap matches for the `run` command after checking that its
