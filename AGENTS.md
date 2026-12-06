@@ -161,7 +161,10 @@ project:
     is missing, ask the user to install it. Per-lint configuration (including
     `no_std_fs_operations` exclusions, each with a rationale comment) lives
     in the root `dylint.toml`. Use `make lint-clippy` for a Clippy-only pass
-    where Whitaker is unavailable.
+    where Whitaker is unavailable. The
+    [developers' guide](docs/developers-guide.md#whitaker-lint-suite)
+    documents the CI installation flow, the optional local installation, and
+    the `dylint.toml` exclusion policy.
   - `make test` executes:
 
     ```sh
