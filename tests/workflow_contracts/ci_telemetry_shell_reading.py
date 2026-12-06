@@ -39,9 +39,9 @@ INTERPRETER_COMMANDS = frozenset(
     }
 )
 
-#: Shell keywords that may precede the executable in a compound command.
+#: Shell keywords and the negation operator that may precede the executable.
 SHELL_KEYWORDS = frozenset(
-    {"do", "done", "elif", "else", "fi", "for", "if", "then", "until", "while"}
+    {"!", "do", "done", "elif", "else", "fi", "for", "if", "then", "until", "while"}
 )
 
 #: Scripts the collector may run through an interpreter on purpose.
