@@ -139,10 +139,10 @@ sample_once() {
     previous="$(read_number "${PEAK_DISK_FILE}" 0)"
     if ((used_disk > previous)); then
       write_atomic "${PEAK_DISK_FILE}" "${used_disk}" || disk_ok=0
+      # Capacity identifies what the peak is a percentage of, so the capacity
+      # stored beside it must be the one that reading was taken against.
+      write_atomic "${DISK_TOTAL_FILE}" "${total}" || disk_ok=0
     fi
-    # Capacity identifies what the peak is a percentage of, so the latest
-    # reading replaces the previous one.
-    write_atomic "${DISK_TOTAL_FILE}" "${total}" || disk_ok=0
     previous="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
     if ((free < previous)); then
       write_atomic "${FREE_FILE}" "${free}" || disk_ok=0
@@ -168,28 +168,37 @@ sample_once() {
 # the loop's shutdown transfer. A missing transfer after a real sampler means
 # the loop could not write it, so the total is only a lower bound.
 collect_gaps() {
-  local transferred consumed
-  GAPS="$(read_number "${GAPS_FILE}" 0)"
-  GAPS=$((GAPS + PENDING_GAPS))
+  local transferred consumed merged persisted
+  persisted="$(read_number "${GAPS_FILE}" 0)"
+  GAPS=$((persisted + PENDING_GAPS))
+  merged="${GAPS}"
   if [[ -f "${PENDING_TRANSFER_FILE}" ]]; then
     transferred="$(read_number "${PENDING_TRANSFER_FILE}" 0)"
     consumed="$(read_number "${TRANSFER_CONSUMED_FILE}" 0)"
     if ((transferred > consumed)); then
-      GAPS=$((GAPS + transferred - consumed))
-      # Commit the merged count before recording the consumption. If the
-      # count cannot be persisted, keep the transfer and its mark so the next
-      # report can retry, and qualify this report as a lower bound.
-      if write_atomic "${GAPS_FILE}" "${GAPS}"; then
-        write_atomic "${TRANSFER_CONSUMED_FILE}" "${transferred}" || true
-        GAPS_LOWER_BOUND=0
-        rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
-      else
-        GAPS_LOWER_BOUND=1
-      fi
-    else
-      GAPS_LOWER_BOUND=0
-      rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
+      merged=$((GAPS + transferred - consumed))
     fi
+  fi
+  # Persist the total, including this report's own pending gaps, before any
+  # recovery state is discarded: a later report that cannot see this process
+  # would otherwise read a count that omits them.
+  if [[ "${merged}" != "${persisted}" ]] &&
+    ! write_atomic "${GAPS_FILE}" "${merged}"; then
+    GAPS_LOWER_BOUND=1
+    GAPS="${merged}"
+    # Keep the qualification for the next report, which has no pid file.
+    write_atomic "${LOWER_BOUND_FILE}" 1 || true
+    return 0
+  fi
+  GAPS="${merged}"
+  if [[ -f "${PENDING_TRANSFER_FILE}" ]]; then
+    transferred="$(read_number "${PENDING_TRANSFER_FILE}" 0)"
+    consumed="$(read_number "${TRANSFER_CONSUMED_FILE}" 0)"
+    if ((transferred > consumed)); then
+      write_atomic "${TRANSFER_CONSUMED_FILE}" "${transferred}" || true
+    fi
+    GAPS_LOWER_BOUND=0
+    rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
   elif ((STOPPED_SAMPLER)); then
     GAPS_LOWER_BOUND=1
     # Persist the qualification: a repeated report has no pid file to tell it
