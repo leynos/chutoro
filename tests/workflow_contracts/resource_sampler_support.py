@@ -57,9 +57,14 @@ def write_fake_df(command: Path, readings: Path) -> None:
     the step happened to start in.
     """
     arguments = f"{readings}.args"
+    # Write through a temporary file and rename: the foreground sample and the
+    # loop's first sample both invoke this stand-in, and a plain redirect
+    # would let a reader catch the truncation between them.
     command.write_text(
         "#!/usr/bin/env bash\n"
-        f"printf '%s\\n' \"$*\" > {shlex.quote(arguments)}\n"
+        f"args={shlex.quote(arguments)}\n"
+        "printf '%s\\n' \"$*\" > \"$args.tmp\"\n"
+        "mv -f \"$args.tmp\" \"$args\"\n"
         "printf 'Filesystem 1024-blocks Used Available Capacity Mounted on\\n'\n"
         f"cat {shlex.quote(str(readings))}\n",
         encoding="utf-8",
@@ -140,6 +145,22 @@ def wait_for_value(path: Path, expected: str, *, timeout: float = 10) -> bool:
         if path.is_file() and path.read_text(encoding="utf-8").strip() == expected:
             return True
         time.sleep(0.05)
+    return False
+
+
+def write_is_denied(directory: Path) -> bool:
+    """Report whether a file inside ``directory`` cannot be written.
+
+    A ``chmod`` does not deny a process holding ``CAP_DAC_OVERRIDE``, so a
+    permission test must confirm the denial it intends to exercise rather
+    than assume the mode alone is enough.
+    """
+    probe = directory / ".write-probe"
+    try:
+        probe.write_text("probe", encoding="utf-8")
+    except OSError:
+        return True
+    probe.unlink(missing_ok=True)
     return False
 
 

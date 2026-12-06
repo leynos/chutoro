@@ -23,11 +23,13 @@ import pytest
 from resource_sampler_support import (
     expect_in,
     expect_match,
+    prepare,
     run_action,
     sampler_environment,
     wait_for_value,
     wait_until_gone,
     write_disk_reading,
+    write_is_denied,
     write_meminfo,
 )
 
@@ -243,6 +245,11 @@ def test_a_state_write_failure_is_an_incomplete_sample(
     state = tmp_path / "state" / "contract-job"
     state.chmod(0o500)
     try:
+        if not write_is_denied(state):
+            pytest.skip(
+                "the test process can write a 0500 directory; "
+                "CAP_DAC_OVERRIDE is in effect"
+            )
         write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000)
         reported = run_action("report", environment)
     finally:
@@ -264,6 +271,11 @@ def test_a_pending_gap_is_flushed_when_the_loop_stops(
     state = tmp_path / "state" / "contract-job"
     state.chmod(0o500)
     try:
+        if not write_is_denied(state):
+            pytest.skip(
+                "the test process can write a 0500 directory; "
+                "CAP_DAC_OVERRIDE is in effect"
+            )
         # Wait until the background loop has actually recorded a failed
         # sample; the marker lives outside the unwritable job directory.
         assert wait_for_value(marker, ""), "no background sample was recorded"
@@ -308,6 +320,11 @@ def test_a_lower_bound_is_reported_when_the_state_root_is_unwritable(
     state.chmod(0o500)
     root.chmod(0o500)
     try:
+        if not (write_is_denied(state) and write_is_denied(root)):
+            pytest.skip(
+                "the test process can write a 0500 directory; "
+                "CAP_DAC_OVERRIDE is in effect"
+            )
         time.sleep(1.0)
         reported = run_action("report", environment)
     finally:
@@ -325,6 +342,39 @@ def test_a_lower_bound_is_reported_when_the_state_root_is_unwritable(
     assert repeated.returncode == 0, repeated.stdout + repeated.stderr
     repeated_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_match(r"\| Incomplete samples \(lower bound\) \|", repeated_summary)
+
+
+def test_a_consumed_transfer_is_not_counted_twice(tmp_path: Path) -> None:
+    """A transfer that cannot be removed must be merged only once."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    root = tmp_path / "state"
+    state = root / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    root.chmod(0o700)
+    (state / "peak-memory-kib").write_text("300000\n", encoding="utf-8")
+    (state / "peak-disk-used-kib").write_text("80000\n", encoding="utf-8")
+    (state / "disk-total-kib").write_text("200000\n", encoding="utf-8")
+    (state / "min-free-kib").write_text("120000\n", encoding="utf-8")
+    (state / "incomplete-samples").write_text("0\n", encoding="utf-8")
+    (state / "complete-samples").write_text("0\n", encoding="utf-8")
+    (root / "incomplete-pending-contract-job").write_text("2\n", encoding="utf-8")
+    root.chmod(0o500)
+    try:
+        first = run_action("report", environment)
+        first_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+        (tmp_path / "summary.md").write_text("", encoding="utf-8")
+        second = run_action("report", environment)
+        second_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    finally:
+        root.chmod(0o700)
+
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert second.returncode == 0, second.stdout + second.stderr
+    expect_in("| Incomplete samples | 2 |", first_summary)
+    expect_in("| Incomplete samples | 2 |", second_summary)
 
 
 def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:

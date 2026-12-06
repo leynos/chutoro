@@ -168,14 +168,18 @@ sample_once() {
 # the loop's shutdown transfer. A missing transfer after a real sampler means
 # the loop could not write it, so the total is only a lower bound.
 collect_gaps() {
-  local transferred
+  local transferred consumed
   GAPS="$(read_number "${GAPS_FILE}" 0)"
   GAPS=$((GAPS + PENDING_GAPS))
   if [[ -f "${PENDING_TRANSFER_FILE}" ]]; then
     transferred="$(read_number "${PENDING_TRANSFER_FILE}" 0)"
-    GAPS=$((GAPS + transferred))
+    consumed="$(read_number "${TRANSFER_CONSUMED_FILE}" 0)"
+    if ((transferred > consumed)); then
+      GAPS=$((GAPS + transferred - consumed))
+      write_atomic "${TRANSFER_CONSUMED_FILE}" "${transferred}" || true
+      write_atomic "${GAPS_FILE}" "${GAPS}" || true
+    fi
     GAPS_LOWER_BOUND=0
-    write_atomic "${GAPS_FILE}" "${GAPS}" || true
     rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" || true
   elif ((STOPPED_SAMPLER)); then
     GAPS_LOWER_BOUND=1
