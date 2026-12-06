@@ -133,12 +133,6 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             .collect())
     }
 
-    /// Derive and store `point`'s core distance from sorted neighbours.
-    fn write_core_distance(&mut self, point: usize, neighbours: &[Neighbour]) {
-        let core = core_distance_from_neighbours(neighbours, self.config.min_cluster_size());
-        self.write_core_distance_value(point, core);
-    }
-
     /// Store a recomputed core distance and clear its dirty flag.
     fn write_core_distance_value(&mut self, point: usize, core: f32) {
         if let Some(core_distance) = self.core_distances.get_mut(point) {
@@ -272,12 +266,14 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// dirty cells that correspond to inserted points.
     ///
     /// Searches run on the caller's Rayon pool, and every inserted point is
-    /// searched before any error is reported. Results are applied in index
+    /// searched before any error is reported. Each worker reduces its neighbour
+    /// list to one core distance, so the pass retains one scalar per point
+    /// rather than every neighbour list at once. Results are applied in index
     /// order, so a failure preserves the successful prefix that precedes the
     /// lowest failing index, exactly as the former serial loop did. Searches
-    /// after that index still ran; their only side effect is populating the
-    /// shared distance cache, which accelerates lookups without changing
-    /// clustering output.
+    /// after that index still ran; their only side effects are the usual query
+    /// metrics when that feature is enabled, and distance-cache population.
+    /// Neither changes clustering output.
     ///
     /// # Examples
     ///
@@ -332,14 +328,13 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             return Ok(());
         };
         let indices = self.inserted_core_distance_indices().collect::<Vec<_>>();
-        let outcomes = collect_ordered_outcomes(
-            indices
-                .par_iter()
-                .map(|&point| self.search_non_self_neighbours(point, ef)),
-        );
+        let min_cluster_size = self.config.min_cluster_size();
+        let outcomes = collect_ordered_outcomes(indices.par_iter().map(|&point| {
+            self.search_non_self_neighbours(point, ef)
+                .map(|neighbours| core_distance_from_neighbours(&neighbours, min_cluster_size))
+        }));
         for (point, outcome) in indices.into_iter().zip(outcomes) {
-            let neighbours = outcome?;
-            self.write_core_distance(point, &neighbours);
+            self.write_core_distance_value(point, outcome?);
         }
 
         #[cfg(feature = "metrics")]
