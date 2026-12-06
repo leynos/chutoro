@@ -84,8 +84,11 @@ EXPECTED_RUNTIME_COMMAND = (
     f"{cargo_test('query_point_backends_match_scalar_oracle')}"
 )
 
+#: The cross linker supplies the target linker. Mold is a host linker and
+#: Ubuntu's cross GCC cannot resolve it with `-fuse-ld=mold`, so the runtime
+#: step carries the deny without the linker flag.
 RUNTIME_ENV = {
-    "RUSTFLAGS": f"-D warnings {LINKER_FLAG}",
+    "RUSTFLAGS": "-D warnings",
     "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER": RUNTIME_LINKER,
     "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER": RUNTIME_RUNNER,
 }
@@ -121,7 +124,9 @@ def command_problems(
     return problems
 
 
-def rustflags_problems(step: dict[str, typ.Any], label: str) -> list[str]:
+def rustflags_problems(
+    step: dict[str, typ.Any], label: str, *, require_linker: bool
+) -> list[str]:
     """Return the complaints about a step's own `RUSTFLAGS` assignment."""
     env = step.get("env")
     rustflags = env.get("RUSTFLAGS") if isinstance(env, dict) else None
@@ -130,7 +135,7 @@ def rustflags_problems(step: dict[str, typ.Any], label: str) -> list[str]:
     problems: list[str] = []
     if "-D warnings" not in rustflags:
         problems.append(f"the {label} RUSTFLAGS must deny warnings")
-    if LINKER_FLAG not in rustflags:
+    if require_linker and LINKER_FLAG not in rustflags:
         problems.append(f"the {label} RUSTFLAGS must carry {LINKER_FLAG!r}")
     return problems
 
@@ -139,13 +144,13 @@ def lint_step_problems(step: dict[str, typ.Any]) -> list[str]:
     """Return every reason *step* is not a usable AArch64 NEON lint gate."""
     return command_problems(
         step, EXPECTED_LINT_COMMAND, "lint"
-    ) + rustflags_problems(step, "lint")
+    ) + rustflags_problems(step, "lint", require_linker=True)
 
 
 def runtime_step_problems(step: dict[str, typ.Any]) -> list[str]:
     """Return every reason *step* is not a usable AArch64 NEON runtime gate."""
     problems = command_problems(step, EXPECTED_RUNTIME_COMMAND, "runtime")
-    problems.extend(rustflags_problems(step, "runtime"))
+    problems.extend(rustflags_problems(step, "runtime", require_linker=False))
     env = step.get("env")
     for key, wanted in RUNTIME_ENV.items():
         actual = env.get(key) if isinstance(env, dict) else None

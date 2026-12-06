@@ -2584,7 +2584,7 @@ partial-lane table and the query-points parity property, which compares the
 NEON backend with the scalar oracle:
 
 ```sh
-RUSTFLAGS="-D warnings -Clink-arg=-fuse-ld=mold" \
+RUSTFLAGS="-D warnings" \
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
   cargo test --locked -p chutoro-providers-dense \
@@ -2592,7 +2592,11 @@ CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linu
     --no-default-features --features simd_neon -- partial_final_blocks
 ```
 
-The step's second command runs the parity property with the filter
+The runtime step deliberately omits `-Clink-arg=-fuse-ld=mold`: mold is a host
+linker, Ubuntu's cross GCC cannot resolve it with `-fuse-ld=mold`, and the
+cross toolchain's own linker is the supported route.
+`direct_cargo_steps_contract.rs` records that single exception. The step's
+second command runs the parity property with the filter
 `query_point_backends_match_scalar_oracle`. This is emulated execution on an
 AArch64 instruction set, not hardware parity; the lane makes no claim that the
 emulator matches a physical CPU's timing or numerical corner cases.
@@ -4515,10 +4519,13 @@ that call `cargo` themselves, the nightly portable SIMD lane's test and lint
 steps, the property suite, and the `Dense stable SIMD gating`,
 `Dense AArch64 NEON lint` and `Dense AArch64 NEON runtime` steps in `ci.yml` and
 `coverage-main.yml`: each must assign its own `RUSTFLAGS` with the warning
-deny and the linker flag, judged one step at a time, and the number of such
-steps is pinned so a renamed step cannot leave the check reading nothing. The
-three dense steps must assign the same value in both workflows, because the
-compiler cache entry that `coverage-main.yml` warms is keyed on it.
+deny, judged one step at a time, and the number of such steps is pinned so a
+renamed step cannot leave the check reading nothing. Every step but the
+cross-linked runtime one must also carry the linker flag; that step is linked
+by the target cross toolchain, so mold is not the supported linker there and
+the single exemption is pinned by name. The three dense steps must assign the
+same value in both workflows, because the compiler cache entry that
+`coverage-main.yml` warms is keyed on it.
 `chutoro-test-support/tests/documentation_flags_contract.rs` holds the
 documentation-denial flags, `-Dmissing_docs` and `-Dmissing_crate_level_docs`:
 each `rustflags` source in `.cargo/config.toml`, and each `RUSTFLAGS` assignment

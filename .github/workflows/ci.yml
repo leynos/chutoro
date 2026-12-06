@@ -184,10 +184,11 @@ jobs:
         # emulated execution of the NEON kernel, not hardware parity, and it
         # exercises the partial-lane cases and the backend parity property.
         #
-        # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
-        # the step restates the build standard's linker flag beside the deny.
+        # The cross linker supplies the target linker; mold is a host linker
+        # and Ubuntu's cross GCC cannot resolve it with `-fuse-ld=mold`, so
+        # this step deliberately carries the deny without the linker flag.
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
         run: |

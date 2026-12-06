@@ -145,6 +145,25 @@ impl<'a> Step<'a> {
         self.lines.iter().any(|line| invokes_cargo(line))
     }
 
+    /// Returns the step's `name:` value, if it declares one.
+    fn name(&self) -> Option<&'a str> {
+        self.lines.iter().find_map(|line| {
+            line.trim_start()
+                .trim_start_matches("- ")
+                .strip_prefix("name:")
+                .map(str::trim)
+        })
+    }
+
+    /// Returns whether this step must carry the standard's host linker flag.
+    ///
+    /// The `AArch64` runtime step is linked by the target cross toolchain.
+    /// Mold is a host linker, and Ubuntu's cross GCC cannot resolve it with
+    /// `-fuse-ld=mold`, so that step deliberately omits the flag.
+    fn requires_linker(&self) -> bool {
+        self.name() != Some(CROSS_LINKED_STEP)
+    }
+
     /// Returns the value of the step's own `RUSTFLAGS:` line, without any
     /// inline YAML comment.
     fn rustflags(&self) -> Option<&'a str> {
@@ -169,18 +188,28 @@ impl<'a> Step<'a> {
             .windows(2)
             .any(|pair| matches!(pair, ["-D", "warnings"]))
             || words.contains(&"-Dwarnings");
-        let links = words.contains(&LINKER_FLAG);
-        (!(denies && links)).then(|| {
-            format!(
-                "{file}:{}: RUSTFLAGS `{value}` must deny warnings and carry `{LINKER_FLAG}`",
-                self.line
-            )
-        })
+        let requires_linker = self.requires_linker();
+        let links = !requires_linker || words.contains(&LINKER_FLAG);
+        if denies && links {
+            return None;
+        }
+        let requirement = if requires_linker {
+            format!("deny warnings and carry `{LINKER_FLAG}`")
+        } else {
+            "deny warnings".to_owned()
+        };
+        Some(format!(
+            "{file}:{}: RUSTFLAGS `{value}` must {requirement}",
+            self.line
+        ))
     }
 }
 
 /// The step that `ci.yml` runs and `coverage-main.yml` warms the compiler cache for.
 const WARMED_STEP: &str = "Dense stable SIMD gating";
+
+/// The cross-linked `AArch64` runtime step, which omits the host linker flag.
+const CROSS_LINKED_STEP: &str = "Dense AArch64 NEON runtime";
 
 /// Returns the `RUSTFLAGS` a workflow's step of the given name assigns, if the
 /// step exists and assigns one.
