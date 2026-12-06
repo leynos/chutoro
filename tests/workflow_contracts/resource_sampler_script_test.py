@@ -15,6 +15,7 @@ from __future__ import annotations
 import os
 import re
 import signal
+import time
 import typing as typ
 from pathlib import Path
 
@@ -246,6 +247,26 @@ def test_a_state_write_failure_is_an_incomplete_sample(
     assert "the final sample failed" in reported.stderr
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert "| Peak memory used | 292 MiB of 976 MiB (30%) |" in summary
+    assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+
+
+def test_a_pending_gap_is_flushed_when_the_loop_stops(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """A gap kept in the loop's memory is persisted when the loop stops."""
+    environment = start_sampler(interval="0.1")
+    state = tmp_path / "state" / "contract-job"
+    state.chmod(0o500)
+    try:
+        # Let at least one background sample fail while writes are blocked.
+        time.sleep(1.0)
+    finally:
+        state.chmod(0o700)
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     assert re.search(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
 
 

@@ -20,6 +20,7 @@ from resource_sampler_support import (
     is_alive,
     prepare,
     run_action,
+    wait_for_value,
     wait_until_gone,
 )
 
@@ -99,10 +100,15 @@ def test_the_report_kills_a_sampler_that_ignores_term(tmp_path: Path) -> None:
     )
     environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "1"
     state = _seed_state(tmp_path)
-    victim = subprocess.Popen(
-        ["bash", "-c", "trap '' TERM; while :; do sleep 1; done"]
+    ready = tmp_path / "term-trap-ready"
+    command = (
+        "trap '' TERM; "
+        f": > {shlex.quote(str(ready))}; "
+        "while :; do sleep 1; done"
     )
+    victim = subprocess.Popen(["bash", "-c", command])
     try:
+        assert wait_for_value(ready, ""), "the TERM trap was not installed"
         (state / "sampler.pid").write_text(f"{victim.pid}\n", encoding="utf-8")
         (state / "sampler-start-ticks").write_text(
             f"{_process_start_ticks(victim.pid)}\n", encoding="utf-8"

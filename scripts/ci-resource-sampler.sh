@@ -173,11 +173,14 @@ sample_once() {
 }
 
 # Reached through the loop's signal trap. Killing the sleep directly keeps a
-# stop from waiting out the rest of the interval.
+# stop from waiting out the rest of the interval. A gap whose write failed
+# earlier may be persistable by the time the loop stops, so try once more
+# before the process's pending count is lost; shutdown stays non-fatal.
 stop_sampling_loop() {
   if [[ -n "${sleep_pid:-}" ]]; then
     kill "${sleep_pid}" 2>/dev/null || true
   fi
+  flush_pending_gaps || true
   exit 0
 }
 
