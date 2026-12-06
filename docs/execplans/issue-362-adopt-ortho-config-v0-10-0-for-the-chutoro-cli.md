@@ -175,6 +175,10 @@ plain values; it never learns about OrthoConfig.
   baseline test and caller inventories record the five baseline test targets
   and the release-workflow and consumer-smoke callers added on `main` after the
   baseline.
+- [x] 2026-12-06: Full gates on `90093946` pass: `make check-fmt`, `make lint`
+  (interrogate 100%, rustdoc, Clippy, Whitaker, yamllint, actionlint),
+  `make test` (1,990 nextest tests passed, 1 skipped, all workspace doctests),
+  `make markdownlint`, and `make nixie`.
 
 ## Surprises & discoveries
 
@@ -543,7 +547,7 @@ environment below explicit command-line arguments. The published clap parser,
 help, summary, diagnostics, streams, and exit statuses are unchanged without
 configuration. Source names are read verbatim, so values containing brackets,
 quotes, or surrounding spaces survive. The functional candidate passed 143
-focused CLI tests, the full local gate set, and the workspace nextest suite;
+focused CLI tests, the full local gate set, and 1,990 workspace nextest cases;
 the post-rebase documentation gates and hosted CodeScene also pass.
 
 The main lessons were that `anyhow`'s plain `Display` hides the configuration
