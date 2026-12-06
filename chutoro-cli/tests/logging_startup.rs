@@ -17,15 +17,48 @@ const COMPLETION_EVENT: &str = "command completed";
 /// Diagnostic printed when logging initialization finds a taken global slot.
 const CONFLICT_WARNING: &str = "structured logging already configured";
 
+/// Remove ANSI control sequences so span names match without colour codes.
+fn strip_ansi(text: &str) -> String {
+    let mut cleaned = String::with_capacity(text.len());
+    let mut characters = text.chars().peekable();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && characters.peek() == Some(&'[') {
+            characters.next();
+            skip_csi_parameters(&mut characters);
+        } else {
+            cleaned.push(character);
+        }
+    }
+    cleaned
+}
+
+/// Consume a CSI sequence's parameter and intermediate bytes.
+fn skip_csi_parameters(characters: &mut std::iter::Peekable<std::str::Chars<'_>>) {
+    for next in characters.by_ref() {
+        if ('@'..='~').contains(&next) {
+            break;
+        }
+    }
+}
+
 /// Run the CLI binary Cargo built for this package with `args` and `envs`.
 ///
-/// The logging environment is cleared first so each case observes only the
-/// settings it passes.
+/// The child starts with a cleared environment and an isolated home and XDG
+/// tree, so neither the host's logging settings nor a developer's
+/// `.chutoro.toml` can reach the case.
 fn run_cli_with_env(args: &[&str], envs: &[(&str, &str)]) -> io::Result<Output> {
+    let sandbox = tempfile::tempdir()?;
+    let home = sandbox.path().join("home");
+    let xdg = sandbox.path().join("xdg");
+    let xdg_dirs = sandbox.path().join("xdg-dirs");
+
     Command::new(env!("CARGO_BIN_EXE_chutoro-cli"))
         .args(args)
-        .env_remove("RUST_LOG")
-        .env_remove("CHUTORO_LOG_FORMAT")
+        .current_dir(sandbox.path())
+        .env_clear()
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", &xdg)
+        .env("XDG_CONFIG_DIRS", &xdg_dirs)
         .envs(envs.iter().copied())
         .output()
 }
@@ -97,6 +130,11 @@ fn a_completed_run_logs_its_event() {
     assert!(
         stderr.contains(COMPLETION_EVENT),
         "expected the completion event on stderr: {stderr}"
+    );
+    let plain = strip_ansi(&stderr);
+    assert!(
+        plain.contains("cli.run{command=run}"),
+        "expected the cli.run span on stderr: {plain}"
     );
     assert_no_logging_conflict(&stderr);
 }

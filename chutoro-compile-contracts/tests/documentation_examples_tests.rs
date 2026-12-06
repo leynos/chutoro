@@ -23,6 +23,8 @@ use documented_cli::Workspace;
 /// Adding a fence to a user-facing document means adding its identifier here
 /// and, for anything other than Rust, a contract below.
 const EXPECTED_EXAMPLE_IDS: &[&str] = &[
+    "guide-cli-config-file",
+    "guide-cli-config-precedence",
     "guide-cli-install",
     "guide-cli-parquet-run",
     "guide-cli-text-corpus",
@@ -166,6 +168,9 @@ fn examples_use_known_fence_languages() -> Result<()> {
 /// A plain `0.1.0` requirement does not match a `0.1.0-beta1` prerelease, so
 /// a stale version here would fail to resolve for every reader. A detailed
 /// requirement may also enable features, which must exist in that crate.
+///
+/// Every TOML fence is parsed, so a configuration example must still be valid
+/// TOML. Only true dependency snippets are checked for published crates.
 #[test]
 fn dependency_snippets_name_published_crates_at_the_workspace_version() -> Result<()> {
     let snippets: Vec<DocumentedExample> = load_documented_examples()?
@@ -179,6 +184,9 @@ fn dependency_snippets_name_published_crates_at_the_workspace_version() -> Resul
     for snippet in snippets {
         let manifest: toml::Table = toml::from_str(&snippet.body)
             .with_context(|| format!("{} should parse", snippet.id))?;
+        if CONFIGURATION_EXAMPLE_IDS.contains(&snippet.id.as_str()) {
+            continue;
+        }
         let sections: Vec<&toml::Table> = DEPENDENCY_SECTIONS
             .iter()
             .filter_map(|section| manifest.get(*section).and_then(toml::Value::as_table))
@@ -197,6 +205,13 @@ fn dependency_snippets_name_published_crates_at_the_workspace_version() -> Resul
 
 /// Manifest sections a dependency snippet may declare.
 const DEPENDENCY_SECTIONS: &[&str] = &["dependencies", "dev-dependencies"];
+
+/// TOML fences that configure the CLI instead of declaring dependencies.
+///
+/// Any other TOML fence is checked as a dependency snippet, so a new
+/// configuration example must be named here. The TOML parse check still
+/// applies to it.
+const CONFIGURATION_EXAMPLE_IDS: &[&str] = &["guide-cli-config-file"];
 
 fn check_requirement(id: &str, name: &str, requirement: &toml::Value) -> Result<()> {
     let manifest_path = PUBLISHED_CRATES

@@ -158,6 +158,15 @@ ______________________________________________________________________
 - [x] 0.3.4. Establish Continuous Integration (CI) (fmt, clippy, test),
   feature gates (`cpu` on and `gpu` off by default), and reproducible toolchain
   (`rust-toolchain.toml`). (See §11)
+- [x] 0.3.5. Adopt `ortho_config` v0.12.0 for layered CLI configuration:
+  `min_cluster_size` and `max_bytes` under `[cmds.run]`, the data-source name
+  under `[cmds.parquet]` and `[cmds.text]`, TOML discovery from the home, XDG,
+  and project locations, and `CHUTORO_CMDS_*` environment variables. Precedence
+  is defaults, files, environment, then explicit flags, with
+  `cli_default_as_absent` preserving explicit flag values equal to a default.
+  The dependency stays confined to the application crate. (See
+  [ADR-0015](adrs/adr-0015-cli-configuration-layering.md) and
+  [design §10.5.2](chutoro-design.md#1052-layered-cli-configuration).)
 
 **Exit criteria:** compile+run on small datasets; end-to-end smoke test
 produces a cluster assignment (even with stubbed internals).
