@@ -118,6 +118,45 @@ fn normalize_refuses_a_shared_output_destination(#[case] health_name: &str) {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn normalize_refuses_a_parent_symlink_alias() {
+    let fixture = Fixture::new().expect("fixture");
+    let real = fixture.path("real");
+    std::fs::create_dir(&real).expect("real directory");
+    std::os::unix::fs::symlink(&real, fixture.path("alias")).expect("symlink");
+    let output_path = fixture.path_text("real/results.jsonl");
+    let alias_path = fixture.path_text("alias/results.jsonl");
+    let output = run_binary(
+        &[
+            "normalize",
+            "--lanes",
+            &fixture.path_text("lanes.toml"),
+            "--run",
+            &fixture.path_text("run.json"),
+            "--jobs",
+            &fixture.path_text("jobs.jsonl"),
+            "--artifacts",
+            &fixture.path_text("artifacts"),
+            "--output",
+            &output_path,
+            "--health",
+            &alias_path,
+        ],
+        &[],
+    )
+    .expect("binary");
+    assert_eq!(code(&output), 2);
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("must differ"),
+        "a parent-symlink alias must be a usage error"
+    );
+    assert!(
+        !fixture.path("real/results.jsonl").exists(),
+        "a rejected invocation must not write either output"
+    );
+}
+
 #[test]
 fn a_usage_error_exits_two_and_prints_the_usage_line() {
     let output = run_binary(&["normalize"], &[]).expect("binary");

@@ -86,6 +86,23 @@ fn a_matrix_instance_is_matched_by_its_parenthesised_value() {
 }
 
 #[test]
+fn a_long_matrix_name_still_matches_its_lane() {
+    let matrix = "a".repeat(50);
+    let name = format!("property-tests-pr ({matrix})");
+    let jobs = vec![job(&name, "success", &["self-hosted"], true).expect("job")];
+    let normalized = normalize(
+        &inventory().expect("inventory"),
+        &run("Property Tests", "pull_request", 1).expect("run"),
+        &jobs,
+        &[],
+    )
+    .expect("join must succeed");
+    let observation = first(&normalized).expect("one observation");
+    assert_eq!(observation.state, RecordState::CompletedWithoutRecord);
+    assert_eq!(observation.matrix_value, matrix);
+}
+
+#[test]
 fn an_uninventoried_run_is_rejected() {
     let error = normalize(
         &inventory().expect("inventory"),

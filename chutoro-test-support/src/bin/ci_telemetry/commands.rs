@@ -227,13 +227,40 @@ fn same_destination(left: &str, right: &str) -> Result<bool, CliError> {
     ) {
         return Ok(left_canon == right_canon);
     }
-    Ok(absolute_normalised(left_path)? == absolute_normalised(right_path)?)
+    Ok(resolve_destination(left_path)? == resolve_destination(right_path)?)
 }
 
-/// Make one path absolute and remove `.` and `..` components.
-fn absolute_normalised(path: &Path) -> Result<PathBuf, CliError> {
+/// Resolve one path as far as the filesystem allows.
+///
+/// The deepest existing ancestor is canonicalized, which resolves any parent
+/// symlink, and the remaining components are appended lexically. A file that
+/// does not exist yet is therefore still compared by its real destination.
+fn resolve_destination(path: &Path) -> Result<PathBuf, CliError> {
     let absolute =
         std::path::absolute(path).map_err(|_| CliError::Input("an output path is invalid"))?;
+    let normalised = lexical_normalised(&absolute);
+    let mut existing = normalised.as_path();
+    let mut remainder = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name() else {
+            return Ok(normalised);
+        };
+        remainder.push(name.to_owned());
+        let Some(parent) = existing.parent() else {
+            return Ok(normalised);
+        };
+        existing = parent;
+    }
+    let mut resolved = std::fs::canonicalize(existing)
+        .map_err(|_| CliError::Input("an output path is invalid"))?;
+    for name in remainder.into_iter().rev() {
+        resolved.push(name);
+    }
+    Ok(resolved)
+}
+
+/// Remove `.` and `..` components from an absolute path.
+fn lexical_normalised(absolute: &Path) -> PathBuf {
     let mut normalised = PathBuf::new();
     for component in absolute.components() {
         match component {
@@ -244,7 +271,7 @@ fn absolute_normalised(path: &Path) -> Result<PathBuf, CliError> {
             other => normalised.push(other.as_os_str()),
         }
     }
-    Ok(normalised)
+    normalised
 }
 
 /// Render one TSV cell, replacing delimiters so a hostile published value
