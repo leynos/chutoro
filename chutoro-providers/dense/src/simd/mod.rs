@@ -27,6 +27,18 @@ pub(crate) const MAX_SIMD_LANES: usize = 16;
 pub(crate) const SIMD_ALIGNMENT_BYTES: usize = 64;
 
 /// Returns how many logical output lanes belong to a SIMD batch.
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512"),
+    ),
+    all(
+        feature = "simd_neon",
+        any(target_arch = "arm", target_arch = "aarch64"),
+    ),
+    test,
+    kani,
+))]
 #[must_use]
 pub(crate) fn lane_output_count(point_count: usize, offset: usize, lanes: usize) -> usize {
     point_count.saturating_sub(offset).min(lanes)

@@ -1,6 +1,17 @@
-//! ARM NEON SIMD kernel implementations.
+//! ARM NEON SIMD Euclidean kernels.
+//!
+//! This module implements the pairwise squared-L2 and query-to-points kernels
+//! that the dense dispatcher selects for the NEON backend. It is compiled only
+//! for `arm` or `aarch64` with the `simd_neon` feature: `aarch64` has Advanced
+//! SIMD as baseline, while the 32-bit ARM build enables the `neon` target
+//! feature on each kernel.
+//!
+//! The kernels read the packed layout owned by `DensePointView`; the entry
+//! points validate matching lengths first, the scalar tail covers dimensions
+//! that do not fill a four-lane block, and `write_lane_outputs` writes only the
+//! in-bounds lanes of a partial final block. `finalize_distance` canonicalizes
+//! non-finite squared distances to `NaN`.
 
-use super::super::lane_output_count;
 use super::{DensePointView, finalize_distance, squared_l2_tail};
 
 #[cfg(target_arch = "aarch64")]
@@ -8,14 +19,24 @@ use std::arch::aarch64 as arm_arch;
 #[cfg(target_arch = "arm")]
 use std::arch::arm as arm_arch;
 
-#[cfg_attr(target_arch = "arm", target_feature(enable = "neon"))]
+/// Compute the Euclidean distance of two rows with ARM NEON instructions.
+///
+/// Identical rows, for example, produce a distance of zero.
+#[target_feature(enable = "neon")]
 pub(super) unsafe fn euclidean_distance_neon(left: &[f32], right: &[f32]) -> f32 {
     // Safety: callers select this entry point only when NEON is available, and
     // the safe public entry point validates matching slice lengths.
     finalize_distance(unsafe { squared_l2_neon(left, right) }.sqrt())
 }
 
-#[cfg_attr(target_arch = "arm", target_feature(enable = "neon"))]
+/// Sum squared differences for complete NEON blocks and their scalar tail.
+///
+/// For a 17-value row, for example, the final value uses the scalar tail.
+#[target_feature(enable = "neon")]
+#[expect(
+    clippy::float_arithmetic,
+    reason = "squared-L2 accumulation adds the scalar tail to the SIMD lane sum"
+)]
 unsafe fn squared_l2_neon(left: &[f32], right: &[f32]) -> f32 {
     let mut index = 0_usize;
     let mut acc = arm_arch::vdupq_n_f32(0.0);
@@ -38,6 +59,9 @@ unsafe fn squared_l2_neon(left: &[f32], right: &[f32]) -> f32 {
     total
 }
 
+/// Compute distances from a query to packed points with ARM NEON instructions.
+///
+/// A packed point equal to the query, for example, yields zero in `out`.
 pub(super) fn euclidean_distance_query_points_neon_entry(
     query: &[f32],
     points: &DensePointView<'_>,
@@ -50,7 +74,11 @@ pub(super) fn euclidean_distance_query_points_neon_entry(
     unsafe { euclidean_distance_query_points_neon(query, points, out) }
 }
 
-#[cfg_attr(target_arch = "arm", target_feature(enable = "neon"))]
+/// Compute distances from a query to packed points in four-lane NEON blocks.
+///
+/// The caller must have validated the query dimension, the output length and
+/// the padded lane bounds that this kernel loads.
+#[target_feature(enable = "neon")]
 unsafe fn euclidean_distance_query_points_neon(
     query: &[f32],
     points: &DensePointView<'_>,
@@ -72,9 +100,6 @@ unsafe fn euclidean_distance_query_points_neon(
         let mut lane = [0.0_f32; 4];
         // Safety: `lane` has exactly four `f32` values.
         unsafe { arm_arch::vst1q_f32(lane.as_mut_ptr(), acc) };
-        let remaining = lane_output_count(out.len(), offset, 4);
-        for lane_index in 0..remaining {
-            out[offset + lane_index] = finalize_distance(lane[lane_index].sqrt());
-        }
+        super::write_lane_outputs(out, offset, &lane);
     }
 }
