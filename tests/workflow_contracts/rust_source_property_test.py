@@ -101,10 +101,14 @@ def _render_marker(kind: str, spacing: tuple[str, str, str]) -> str:
 def _declaration_lines(
     kind: str, name: str, generic_depth: int = 0
 ) -> tuple[str, ...]:
-    """Return the attribute and signature lines that open a generated test."""
-    bound = "Copy"
+    """Return the attribute and signature lines that open a generated test.
+
+    The generic bound takes a concrete type, because a trait such as `Copy`
+    cannot be a type argument: only `Into<Option<..<u32>..>>` is real Rust.
+    """
+    bound = "u32"
     for _ in range(generic_depth):
-        bound = f"Into<{bound}>"
+        bound = f"Option<{bound}>"
     templates = {
         "plain": ("#[test]", f"fn {name}() {{"),
         "async": ("#[tokio::test]", f"async fn {name}() {{"),
@@ -133,7 +137,7 @@ def _indent(level: int) -> str:
 def _body(
     marker: str, decoys: tuple[str, ...], spec: _BodySpec
 ) -> tuple[str, ...]:
-    """Return a body placing decoys and the marker among nested blocks."""
+    """Return a body placing bare decoy literals and the marker in blocks."""
     level = spec.depth + 1 if spec.marker_inside else 1
     opening = [_indent(step) + "if true {" for step in range(1, spec.depth + 1)]
     closing = [
@@ -228,9 +232,25 @@ def _discovery_source(plan: _DiscoveryPlan, marker_kind: str) -> _Generated:
     return _Generated("\n\n".join(units[i] for i in plan.order), expected)
 
 
+#: A plan that runs whatever the sampler draws: a marker after the inner
+#: closes of a three-deep block comment, a costly helper below a test, and
+#: both positive declarations carrying noise.
+_DISCOVERY_LOAD_BEARING: typ.Final[_DiscoveryPlan] = _DiscoveryPlan(
+    suffix="nested",
+    declarations=("rstest-generic", "commented-secondary", "plain"),
+    spacings=(("", "", ""), (" ", "  ", "\t"), ("", " ", "")),
+    bodies=(_BodySpec((), 3, True), _BodySpec(("let noise_0 = 7;",), 0, False)),
+    comment_kind="nested-block",
+    comment_depth=3,
+    attached=1,
+    order=(2, 0, 1),
+)
+
+
 @pytest.mark.parametrize("marker_kind", _MARKER_KINDS)
 @settings(max_examples=40, deadline=None)
 @given(plan=_discovery_plan())
+@example(plan=_DISCOVERY_LOAD_BEARING)
 def test_discovery_finds_proper_tests_and_only_their_bodies(
     marker_kind: str, plan: _DiscoveryPlan
 ) -> None:
@@ -296,15 +316,11 @@ def _boundary_source(plan: _BoundaryPlan, marker_kind: str) -> _Generated:
     """Render a boundary plan into a source and its required names."""
     costly = f"survives_{plan.suffix}"
     cheap = f"asserts_{plan.suffix}"
-    decoy_lines = tuple(
-        f"let decoy_{index} = {literal};"
-        for index, literal in enumerate(plan.decoys)
-    )
     costly_source = _function(
         _declaration_lines(plan.declaration, costly, plan.generic_depth),
         _body(
             _render_marker(marker_kind, plan.spacing),
-            decoy_lines,
+            plan.decoys,
             _BodySpec((), plan.depth, plan.marker_inside),
         ),
     )
@@ -368,6 +384,10 @@ def test_a_cost_marker_survives_every_lexical_and_structural_boundary(
     loses a nested generic list; each would leave the test undiscovered.
     """
     generated = _boundary_source(plan, marker_kind)
+    for index in range(len(plan.decoys)):
+        assert f"let decoy_{index} = let " not in generated.source, (
+            "each decoy must render as one let statement, not a nested one"
+        )
     found = compile_contract_tests(generated.source)
     assert found == list(generated.expected), (
         f"the discovery must find {list(generated.expected)!r}; it found "
