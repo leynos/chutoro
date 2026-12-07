@@ -1,10 +1,9 @@
 """Shared harness for the telemetry collector's shell behaviour tests.
 
-The select, collect, and publish behaviour modules run the real shell
-programs against a temporary ``PATH`` holding ``gh`` and ``git`` stubs and a
-fake ``ci_telemetry`` binary. Three modules would otherwise restate the same
-sandbox, record, and branch-fixture helpers, so one definition of each lives
-here.
+The select/collect and publish behaviour modules run the real shell programs
+against a temporary ``PATH`` holding ``gh`` and ``git`` stubs and a fake
+``ci_telemetry`` binary. They would otherwise restate the same sandbox,
+record, and branch-fixture helpers, so one definition of each lives here.
 
 Re-use policy: this module imports no test module; the behaviour test modules
 import it. It holds harness construction only, and pytest fixtures stay local
