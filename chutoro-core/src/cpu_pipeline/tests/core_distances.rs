@@ -149,17 +149,17 @@ fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
     // either returns, so a completion-ordered collector is tempted to report
     // the higher index. The wait is bounded so a coordination bug fails the
     // test rather than hanging it, and a single worker takes no such wait.
-    let is_released = Mutex::new(false);
-    let released = Condvar::new();
+    let release_state = Mutex::new(false);
+    let release_signal = Condvar::new();
     let (result, completed) = with_rayon_pool(threads, || {
         let completed = AtomicUsize::new(0);
         let result = collect_ordered_results((0..SYNTHETIC_ITEMS).into_par_iter().map(|index| {
             completed.fetch_add(1, Ordering::SeqCst);
             if threads > 1 && index == EARLY_FAILURE_INDEX {
-                let guard = is_released
+                let guard = release_state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let (_guard, timeout) = released
+                let (_guard, timeout) = release_signal
                     .wait_timeout_while(guard, COORDINATION_WAIT, |is_released| !*is_released)
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 assert!(
@@ -168,10 +168,10 @@ fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
                 );
             }
             if index == LATE_FAILURE_INDEX {
-                *is_released
+                *release_state
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
-                released.notify_all();
+                release_signal.notify_all();
             }
             if FAILING_INDICES.contains(&index) {
                 Err(index)
