@@ -71,6 +71,16 @@ jobs:
       # it cannot be the CodeScene check, which now belongs to a push-only
       # workflow that has no pull request to find a merge base for.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      # Right-sizing needs the peak memory and the low-water disk mark, and
+      # neither appears in the job's ordinary output. Sample every 15 s on the
+      # shape actually in use: Cargo scales parallelism with the processor
+      # count, so a peak measured on another shape does not transfer. The
+      # report is last, with `if: always()`, so a run killed by its shape still
+      # says what it reached.
+      - name: Start the resource sampler
+        env:
+          SAMPLER_INTERVAL_SECONDS: '15'
+        run: scripts/ci-resource-sampler.sh start
       - name: Setup Rust
         uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
@@ -319,6 +329,12 @@ jobs:
             du -sh target 2>/dev/null || true
             printf '```\n'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      # The report is the last step, so the peaks cover the whole job. It runs
+      # even after a failed build, because the run the shape killed is the one
+      # whose peak decides the next resize.
+      - name: Report resource peaks
+        if: ${{ always() }}
+        run: scripts/ci-resource-sampler.sh report
 
   verus-proofs:
     # A pull request from a fork cannot obtain an Ubicloud runner, so it

@@ -417,6 +417,58 @@ a contract holds that; `coverage-upload` writes the same figures on either side
 of the success-gated reclaim before its cache save, so a run that fails earlier
 shows no figure there.
 
+### Resource sampling on the build lanes
+
+`build-test` and `coverage-upload` carry `scripts/ci-resource-sampler.sh`,
+started immediately after the checkout and reported last, under `if: always()`.
+Every fifteen seconds it records memory in use, which is `MemTotal` minus
+`MemAvailable` rather than total minus free because page cache is reclaimable,
+and the capacity, used space and free space of the workspace volume. At the end
+it prints peak memory used with its share of `MemTotal`, peak disk used with
+its share of capacity, and the lowest free-disk mark, to the log and the job
+summary.
+
+The script belongs to those two workflows. A job may call it only when its
+shape is a sizing decision, and the benchmark jobs must not; the contract in
+`tests/workflow_contracts/resource_sampler_test.py` holds the permitted call
+sites. A new caller adds the start and report steps and updates that contract.
+The entrypoint sources `scripts/lib/ci-resource-sampler-readings.sh`,
+`scripts/lib/ci-resource-sampler-report.sh` and
+`scripts/lib/ci-resource-sampler-process.sh`, which keep the reading, gap,
+report and process codes in files below the repository's size limit.
+
+The peaks are what a right-sizing decision rests on. A job on the critical path
+may move to a smaller shape only when the smaller shape's wall time is no more
+than 1.5 times the larger shape's wall time. An off-path job may move only when
+its peak memory stays under 60 per cent of the smaller shape's memory. Without
+a sampled peak, either move is a guess whose only failure signal is the job
+dying, which reads as a flake rather than as a sizing error.
+
+Three limits are part of the contract rather than defects to chase. Sampling
+starts after the checkout, so a failed checkout reports nothing. The end of the
+measurement is the report step, so a hard cancellation before it loses the
+summary; GitHub's own post-job cache saves run after that step and are outside
+the measured window, which is why the writer's cache save is an explicit step
+before its report. And a spike between two samples is invisible; the
+fifteen-second interval bounds the miss but does not eliminate it.
+
+A sample where either reading is unusable is counted as incomplete, and the
+count appears in the summary, so a partial measurement is visible rather than
+silent. The summary carries a `Complete samples` row, so a run with no complete
+sample shows a zero. The count is exact while the sampler can persist it; if
+the state directory cannot be written when the loop stops, the summary labels
+the count a lower bound. If the state directory cannot be created or trusted,
+the report publishes a `No measurement` note when the job summary is writable.
+The report stops the loop through a per-job FIFO and waits for its stopped
+marker; no signal is sent to a pid, and the final sample is taken only after a
+clean shutdown. If the loop does not stop in time, the final sample is skipped
+and the count is qualified rather than racing a live writer.
+
+The sampler does not run on the benchmark jobs. It wakes on a timer and shells
+out, which is negligible against a compile but interference in a measurement
+whose output is a timing. A contract holds both sides: the two build lanes must
+carry it, and no job in `benchmark-regressions.yml` may.
+
 ### Job inventory
 
 Table: Every workflow job, the runner it uses, and what it does.
