@@ -106,11 +106,13 @@ unwinding still works: a plain `catch_unwind(|| panic!())` unwinds normally. A
 test that wants to observe lock poisoning must panic while the guard is held
 and catch that unwind, and under Cranelift the attempt aborts the process with
 `fatal runtime error: failed to initiate panic, error 5` instead of unwinding.
-`dev-test` therefore excludes exactly one case, the poisoned-lock regression in
-`hnsw::cpu::test_helpers::tests`, through `DEV_TEST_FILTER`. The standard
-`test` gate is on the stable pin and keeps no such exclusion, so the regression
-runs at the merge gate; the development route only gives up its own accelerated
-copy.
+`dev-test` therefore excludes the named graph-helper regression in
+`hnsw::cpu::test_helpers::tests` and every test whose name carries the
+`poison_recovery` marker, through `DEV_TEST_FILTER`. The marker is a bare
+`test(...)` predicate, which nextest reads as a substring match, so one clause
+covers the regression family across crates. The standard `test` gate is on the
+stable pin and excludes none of them, so every regression runs at the merge
+gate; the development route only gives up its own accelerated copy.
 
 nextest treats an exclusion that matches nothing as an empty match rather than
 an error, so the filter string must name a case that really exists at that path.
@@ -134,10 +136,11 @@ a raw string or a nested block comment ends.
 `tests/workflow_contracts/dev_test_filter_selection_test.py` executes Nextest's
 own filter evaluation over the workspace and compares it with an unfiltered
 baseline. A filtered listing reports every case with a `filter-match` status,
-so the contract checks that the poisoned-lock case is rejected, that no
-benchmark case is selected, and that every other runnable case still is.
-Listing runs no test, and the filter is evaluated over the compiled names on
-the stable pin, so the Cranelift route stays out of the merge gate.
+so the contract checks that the poisoned-lock case and every `poison_recovery`
+case are rejected, that no benchmark case is selected, and that every other
+runnable case still is. Listing runs no test, and the filter is evaluated over
+the compiled names on the stable pin, so the Cranelift route stays out of the
+merge gate.
 
 Those three development targets declare themselves `.PHONY` beside their
 recipes rather than in the file-wide list at the top of the `Makefile`. The
@@ -166,8 +169,9 @@ CHUTORO_DEV_FAST_E2E=1 make test-workflow-contracts
 ```
 
 The selection comparison is the one opt-in check. It compares the development
-selection with the standard one and requires an exact difference of the
-poisoned-lock regression; a typo, a rename, or a dropped clause fails it.
+selection with the standard one and requires the difference to be exactly the
+poisoned-lock regression plus the `poison_recovery` family; a typo, a rename,
+or a dropped clause fails it.
 
 The selection comparison runs both `list` invocations on the *stable* pin, not
 the Cranelift fragment: test names come from the source, so they do not depend
@@ -1780,8 +1784,10 @@ generators and caches one distance, so the state a failed reconfiguration is
 meant to leave alone already exists: the test asserts the parameters, the
 cached distance, and the generators' next draws afterwards. The replacement
 parameters differ from the active ones in every field, which keeps that
-comparison from passing vacuously. This is the one case
-[the development route](#rust-toolchain-and-build-routing) cannot run.
+comparison from passing vacuously. This is one of the cases
+[the development route](#rust-toolchain-and-build-routing) cannot run; the
+other poison-recovery regressions carry the `poison_recovery` marker and are
+excluded by the same filter.
 
 Its companion, `reconfigure_replaces_parameters_generators_and_cache`, performs
 the swap the poisoned case refuses and measures that every derived structure
@@ -1973,54 +1979,57 @@ end-to-end suite consumes the parse without carrying its edge cases.
 
 The exclusion filter is held to the set it selects, not to the presence of a
 case name. `dev_fast_filter_contract.py` builds the one correct filter and
-supplies five mutations that each exclude more than intended: a clause appended
-outside the negated group, a second alternative inside it, the package clause
-dropped, and a `not package(...)` for a crate the workspace has. All five keep
-the poisoned-lock name and the expected prefix, so a substring check accepts
-every one of them. The routing suite requires `assert_development_exclusion` to
-reject each mutation, once directly and once through the recipe — the mutated
-Makefile is read back with `make --dry-run`, so a filter the recipe quotes or
-escapes into something else cannot hide a contract that would have accepted it.
-That is what holds `dev-test` to giving up exactly one case. The end-to-end
-selection comparison would catch the same widening, but it is opt-in and never
-runs on CI, so this contract is the only thing standing in for it there.
+supplies seven mutations that each exclude more than intended: a clause
+appended outside the negated group, a second alternative inside it, the package
+clause dropped, the marker clause dropped, the marker widened from
+`poison_recovery` to `poison`, and two `not package(...)` clauses, one for a
+workspace crate the model holds and one it does not. The first three keep the
+poisoned-lock name and the expected prefix; the two marker mutations keep the
+prefix but remove the exact marker the contract requires. The routing suite
+requires `assert_development_exclusion` to reject each mutation, once directly
+and once through the recipe — the mutated Makefile is read back with
+`make --dry-run`, so a filter the recipe quotes or escapes into something else
+cannot hide a contract that would have accepted it. That is what holds
+`dev-test` to giving up exactly the poison family. The end-to-end selection
+comparison would catch the same widening, but it is opt-in and never runs on
+CI, so this contract is the only thing standing in for it there.
 
 That assertion evaluates the expression against a small model of nextest's
 selection grammar, built from the documented operators rather than by calling
 nextest. The model lives in `dev_fast_expression_model.py` rather than in the
 contract, so the two readings can genuinely disagree: a model that shared the
 contract's code could not contradict it, and the property below would pass for
-either. The model's universe holds the poisoned-lock case, a benchmark in the
-same package, an unrelated case in each package, and one test name registered
-in both packages. Each entry is a `(package, name)` pair rather than a name,
-because a name alone cannot hold both registrations of the collision and so
-could not show what `package(...)` is for. nextest 0.9.143 compares
-`test(=name)` against the whole registered name, module path included, so this
-is an exact match and not a suffix match; `gw::collide::case` therefore matches
-both of its registrations, and only the package clause narrows that to one
-crate's copy. The same fail-if-reverted doctest that pins the exact match also
-pins the collision and its narrowing. The model rejects a `package(...)`
-argument it holds no entry for rather than reading it as an empty selection,
-which a `not` would then turn into a no-op. A Hypothesis property drives the
-assertion over generated filters built from the same pieces and requires the
-filter the contract accepts to select the intended set; the reverse does not
-hold, and that asymmetry is deliberate, because a filter naming a crate the
-model lacks is one only the exact-form comparison rejects. The property fails
-if the assertion is weakened to accept a filter that selects less than
-intended, which is the check that it is not merely restating itself.
+either. The model's universe holds the poisoned-lock case, a `poison_recovery`
+case in each package, a benchmark in the same package, an unrelated case in
+each package, and one test name registered in both packages. Each entry is a
+`(package, name)` pair rather than a name, because a name alone cannot hold
+both registrations of the collision and so could not show what `package(...)`
+is for. nextest 0.9.143 compares `test(=name)` against the whole registered
+name, module path included, so this is an exact match and not a suffix match;
+`gw::collide::case` therefore matches both of its registrations, and only the
+package clause narrows that to one crate's copy. The same fail-if-reverted
+doctest that pins the exact match also pins the collision and its narrowing.
+The model rejects a `package(...)` argument it holds no entry for rather than
+reading it as an empty selection, which a `not` would then turn into a no-op. A
+Hypothesis property drives the assertion over generated filters built from the
+same pieces and requires the filter the contract accepts to select the intended
+set; the reverse does not hold, and that asymmetry is deliberate, because a
+filter naming a crate the model lacks is one only the exact-form comparison
+rejects. The property fails if the assertion is weakened to accept a filter
+that selects less than intended, which is the check that it is not merely
+restating itself.
 
 The selection comparison is split the same way.
 `dev_fast_selection_contract.py` holds the decision — the development selection
-equals the standard selection minus exactly the one case — and
+equals the standard selection minus the poison family — and
 `dev_fast_selection_contract_test.py` exercises it on fabricated listings in
 the default suite. The live end-to-end test still supplies real selections, but
 the decision itself no longer depends on compiling the workspace to be tested.
 One fabricated row drops a root-level case, whose name carries no `::`, because
 a comparison keyed on that separator would agree with itself about the omission
-it exists to find. That row also keeps the poisoned-lock case out of its
-selection, so it clears the two assertions that precede the whole-selection
-comparison and fails on the comparison alone; otherwise the comparison could be
-deleted and the row would still pass.
+it exists to find. That row also keeps the poison family out of its selection,
+so it clears the family assertions and fails on the whole-selection comparison
+alone; otherwise the comparison could be deleted and the row would still pass.
 
 `dev_fast_linker_prefix_test.py` covers the other half of the install. Every
 other installer contract sets `MOLD_INSTALL_PREFIX`, so none of them exercises
