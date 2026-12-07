@@ -4,8 +4,10 @@
 //! query itself, and it always passes the active query as the left operand.
 //! Rejecting selected self-pairs therefore fails exactly those searches while
 //! recording which queries ran. The configurable wait lets an early failure
-//! observe a later rejection first, so a completion-ordered collector is caught
-//! rather than passing by scheduling luck.
+//! observe a later rejection first, so tests can establish source-event order
+//! independently of scheduling. That ordering is evidence about the source,
+//! not proof that the later search returned first; the collector tests record
+//! completion order directly.
 //!
 //! The source starts with failures disabled so a test can build and seed an
 //! index before arming it. Only queries served while failures are enabled are
@@ -110,7 +112,8 @@ impl SelfFailingSource {
     ///
     /// Unlike the late-failure flag itself, this is set only from inside the
     /// early failure's bounded wait. A late rejection that arrives after the
-    /// deadline, or after the stage has returned, cannot set it.
+    /// deadline, or after the stage has returned, cannot set it. The witness
+    /// orders source events; it does not prove which search returned first.
     pub(crate) fn ordering_witnessed(&self) -> bool {
         self.ordering_witnessed.load(Ordering::SeqCst)
     }
@@ -118,7 +121,9 @@ impl SelfFailingSource {
     /// Panics unless the early rejection observed the late one first.
     ///
     /// Call this only for a pool with at least two workers; a one-thread pool
-    /// cannot produce the completion order this witness exists to prove.
+    /// cannot produce the source-event order this witness exists to prove.
+    /// Pair it with a collector test that records search completion, because
+    /// this check alone does not establish which search returned first.
     pub(crate) fn assert_rejected_in_reverse_order(&self) {
         assert!(
             self.ordering_witnessed(),

@@ -7,7 +7,10 @@
 
 use std::{
     num::NonZeroUsize,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -28,11 +31,20 @@ use super::core_distance_support::{
 /// Rayon thread counts every result must agree on.
 const THREAD_COUNTS: [usize; 2] = [1, 8];
 
+/// Failing index whose error must be reported at every thread count.
+const EARLY_FAILURE_INDEX: usize = 3;
+
+/// Failing index that must complete first in the eight-thread pool.
+const LATE_FAILURE_INDEX: usize = 7;
+
 /// Synthetic indices whose `Err` results must not change the reported error.
-const FAILING_INDICES: [usize; 3] = [3, 7, 11];
+const FAILING_INDICES: [usize; 2] = [EARLY_FAILURE_INDEX, LATE_FAILURE_INDEX];
 
 /// Item count of the synthetic ordering fixture.
-const SYNTHETIC_ITEMS: usize = 16;
+///
+/// Equals the widest test pool so every synthetic search can start at once;
+/// that is what makes the completion order observable rather than batched.
+const SYNTHETIC_ITEMS: usize = 8;
 
 #[rstest::rstest]
 #[case::distinct_points("parity", distinct_values(24), 3)]
@@ -130,29 +142,56 @@ fn empty_input_produces_no_results(#[case] threads: usize) {
 #[case::single_thread(1)]
 #[case::eight_threads(8)]
 fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
-    // Lower indices sleep longest, so the higher-index failures finish first
-    // and a completion-ordered collector would report index 11.
-    let (result, completed) = with_rayon_pool(threads, || {
+    // Lower indices sleep much longer, so at eight threads the higher-index
+    // failure completes first. This records completion order as well as the
+    // reported error, so a completion-ordered collector is caught directly.
+    let (result, completed, completion_order) = with_rayon_pool(threads, || {
         let completed = AtomicUsize::new(0);
+        let completion_order = Mutex::new(Vec::new());
         let result = collect_ordered_results((0..SYNTHETIC_ITEMS).into_par_iter().map(|index| {
             completed.fetch_add(1, Ordering::SeqCst);
             let delay = u64::try_from(SYNTHETIC_ITEMS - index).unwrap_or(0);
-            std::thread::sleep(Duration::from_millis(delay));
+            std::thread::sleep(Duration::from_millis(delay.saturating_mul(10)));
+            completion_order
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .push(index);
             if FAILING_INDICES.contains(&index) {
                 Err(index)
             } else {
                 Ok(index)
             }
         }));
-        (result, completed.load(Ordering::SeqCst))
+        (
+            result,
+            completed.load(Ordering::SeqCst),
+            completion_order
+                .into_inner()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        )
     })
     .expect("thread pool must build");
 
-    assert_eq!(result, Err(3), "thread count {threads}");
+    assert_eq!(result, Err(EARLY_FAILURE_INDEX), "thread count {threads}");
     assert_eq!(
         completed, SYNTHETIC_ITEMS,
         "every index must run even after a failure (thread count {threads})"
     );
+    if threads > 1 {
+        let late_position = completion_order
+            .iter()
+            .position(|&index| index == LATE_FAILURE_INDEX)
+            .expect("the late failure must complete");
+        let early_position = completion_order
+            .iter()
+            .position(|&index| index == EARLY_FAILURE_INDEX)
+            .expect("the early failure must complete");
+        assert!(
+            late_position < early_position,
+            "thread count {threads}: index {LATE_FAILURE_INDEX} must complete before \
+             index {EARLY_FAILURE_INDEX}, got {completion_order:?}"
+        );
+    }
 }
 
 #[rstest::rstest]
