@@ -65,6 +65,11 @@ sampling_loop() {
 
 start_sampler() {
   local pid waited
+  # A zero interval would make the FIFO check return immediately and spin.
+  if ! awk -v value="${INTERVAL}" 'BEGIN { exit !(value + 0 > 0) }'; then
+    printf 'resource sampler: the interval must be positive\n' >&2
+    return 1
+  fi
   ensure_state_dir "${STATE_ROOT}" || return 1
   # A second start in one job must not leave two samplers racing the same
   # state files.
@@ -155,7 +160,14 @@ stop_sampler() {
   # shellcheck disable=SC2034
   STOPPED_SAMPLER=1
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
-  [[ -n "${pid}" ]] || return 0
+  if [[ ! "${pid}" =~ ^[0-9]+$ ]]; then
+    # An empty or corrupt pid file cannot prove a clean stop; a later report
+    # must require the handshake through the unconfirmed marker.
+    printf 'resource sampler: the pid file is unreadable; ' >&2
+    printf 'treating the start as unconfirmed\n' >&2
+    write_atomic "${UNCONFIRMED_FILE}" 1 || true
+    return 1
+  fi
   if [[ ! -f "${STOPPED_FILE}" ]]; then
     request_stop
   fi

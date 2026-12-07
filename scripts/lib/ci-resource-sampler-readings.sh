@@ -116,10 +116,14 @@ record_gap() {
 # hide a valid memory peak, and a reading that could not be persisted is not
 # complete even when the value itself was readable.
 sample_once() {
-  local used disk total used_disk free previous complete=0 disk_ok
+  local used disk total used_disk free previous previous_total complete=0 disk_ok
   flush_pending_gaps
-  used="$(used_memory_kib 2>/dev/null || true)"
-  disk="$(disk_reading 2>/dev/null || true)"
+  if ! used="$(used_memory_kib 2>/dev/null)"; then
+    used=""
+  fi
+  if ! disk="$(disk_reading 2>/dev/null)"; then
+    disk=""
+  fi
   read -r total used_disk free <<<"${disk}"
   if [[ "${used}" =~ ^[0-9]+$ ]]; then
     previous="$(read_number "${PEAK_FILE}" 0)"
@@ -138,11 +142,16 @@ sample_once() {
     disk_ok=1
     # Only the first field is compared here; the capacity is read back
     # together with it by the report, so the pair always describes one sample.
-    read -r previous _ <<<"$(cat "${DISK_PEAK_FILE}" 2>/dev/null || true)"
+    read -r previous previous_total \
+      <<<"$(cat "${DISK_PEAK_FILE}" 2>/dev/null || true)"
     if [[ ! "${previous}" =~ ^[0-9]+$ ]]; then
       previous=0
     fi
-    if ((used_disk > previous)); then
+    if [[ ! "${previous_total}" =~ ^[0-9]+$ ]]; then
+      previous_total=0
+    fi
+    # A first valid reading must be recorded even when used space is zero.
+    if ((used_disk > previous || previous_total == 0)); then
       # Capacity identifies what the peak is a percentage of, so the pair is
       # written as one record and can never describe different samples.
       write_atomic "${DISK_PEAK_FILE}" "${used_disk} ${total}" || disk_ok=0

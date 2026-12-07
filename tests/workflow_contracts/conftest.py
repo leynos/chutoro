@@ -106,6 +106,13 @@ def start_sampler(
         environment["SAMPLER_INTERVAL_SECONDS"] = interval
         started = run_action("start", environment)
         assert started.returncode == 0, started.stderr
+        state = Path(environment["SAMPLER_STATE_ROOT"]) / environment["GITHUB_JOB"]
+        assert (state / "sampler.pid").is_file(), (
+            "the fixture's start recorded no pid"
+        )
+        assert (state / "sampler.ready").is_file(), (
+            "the fixture's start never became ready"
+        )
         environments.append(environment)
         return environment
 

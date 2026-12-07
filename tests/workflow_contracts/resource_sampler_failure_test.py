@@ -103,12 +103,7 @@ def test_a_non_numeric_memory_value_is_not_a_sample(
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | unavailable |", summary)
     expect_in("| Complete samples | 0 |", summary)
-    # The report's own gap cannot be persisted while the directory
-    # is read-only, so the count is correctly a lower bound.
-    expect_match(
-        r"\| Incomplete samples( \(lower bound\))? \| [1-9][0-9]* \|",
-        summary,
-    )
+    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
 
 
 def test_every_failed_sample_is_reported_in_the_summary(
@@ -148,10 +143,9 @@ def test_a_state_write_failure_is_an_incomplete_sample(
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
     # The report's own gap cannot be persisted while the directory is
-    # read-only, so the count is correctly a lower bound.
+    # read-only, so the count must be qualified.
     expect_match(
-        r"\| Incomplete samples( \(lower bound\))? \| [1-9][0-9]* \|",
-        summary,
+        r"\| Incomplete samples \(lower bound\) \| [1-9][0-9]* \|", summary
     )
 
 
@@ -337,7 +331,9 @@ def test_an_unconfirmed_start_without_a_transfer_is_a_lower_bound(
 
 def test_an_unconfirmed_start_blocks_the_final_sample(tmp_path: Path) -> None:
     """A start that could not record its pid must stop before a reading."""
-    environment = sampler_environment(tmp_path)
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
     environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "1"
     state = tmp_path / "state" / "contract-job"
     state.mkdir(parents=True)
@@ -358,7 +354,9 @@ def test_an_unconfirmed_start_blocks_the_final_sample(tmp_path: Path) -> None:
         expect_in("final sample skipped", reported.stderr)
         summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
         expect_in("No samples were recorded", summary)
-        expect_in("at least", summary)
+        assert "| Peak memory used |" not in summary, (
+            "the report sampled despite skipping the final reading"
+        )
     finally:
         victim.kill()
         victim.wait(timeout=10)
