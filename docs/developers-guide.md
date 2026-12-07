@@ -2475,15 +2475,20 @@ inside a kill timer of any kind. `make prepare-nested-builds` runs
 `cargo bench --no-run` for the benchmark crate, then the compile-contract tests
 once and serially with all features (as `make test` does), then the same suite
 with default features (so a direct run without `--all-features` finds its
-feature-negative fixtures built). It has no wall-clock cap: on a host whose
-shared compile pool is saturated the wait for a compile slot can outlast any
-fixed allowance, which cancelled whole runs with no test executed when this ran
-as nextest setup scripts with `terminate-after`. The CI job ceiling and the 80 m
-`global-timeout` bound it instead, and a failing warm-up fails with its own
-error. `make test` depends on the target, which is split into
-`prepare-benches-build` and `prepare-compile-contracts` so a filtered run
-prepares only the group it starts. A direct or coverage `cargo nextest run` of
-either group runs a setup script that delegates to the matching target with
+feature-negative fixtures built), and builds the isolated Criterion fixture
+used by the benchmark baseline end-to-end test. It has no wall-clock cap: on a
+host whose shared compile pool is saturated the wait for a compile slot can
+outlast any fixed allowance, which cancelled whole runs with no test executed
+when this ran as nextest setup scripts with `terminate-after`. The CI job
+ceiling and the 80 m `global-timeout` bound it instead, and a failing warm-up
+fails with its own error. `make test` depends on the target, which is split into
+`prepare-benches-build`, `prepare-compile-contracts`, and
+`prepare-criterion-fixture` so a filtered run prepares only the group it
+starts. The fixture target reproduces the end-to-end test's own target
+directory and `-D warnings` rustflags exactly, including unsetting
+`CARGO_ENCODED_RUSTFLAGS`, so the test reuses the build instead of compiling
+inside its timed body. A direct or coverage `cargo nextest run` of any of these
+groups runs a setup script that delegates to the matching target with
 `NESTED_WARMUP_INHERIT=1` (so the warm-up builds under exactly the caller's
 `RUSTFLAGS`), unless `make test` already did the work (it sets
 `NESTED_BUILDS_PREPARED`); no manual pre-warming is needed. A run that reaches
@@ -3813,11 +3818,140 @@ Benchmark regression detection follows a two-tier strategy:
 - Pull request (PR) workflows run a fast benchmark smoke check using
   discovery mode (`--list`) to confirm that benchmark binaries still compile
   and enumerate benchmark cases.
-- A scheduled weekly workflow (plus manual `workflow_dispatch`) runs
-  Criterion baseline comparison by saving a reference baseline from `HEAD^` and
-  comparing the current revision with `--baseline`.
+- A scheduled weekly workflow (plus manual `workflow_dispatch`) measures the
+  previous commit and the current revision, transfers the reference data into
+  the current Criterion tree, compares the two, and classifies the result.
 
-Run the local baseline workflow for one benchmark from the repository root:
+#### Criterion's output layout
+
+Criterion does not write a baseline to one directory named after the baseline.
+It writes one directory per benchmark identifier beneath the output root and
+one directory per baseline name beneath that:
+
+```text
+<output-root>/<benchmark-id>/<baseline-name>/benchmark.json
+<output-root>/<benchmark-id>/<baseline-name>/estimates.json
+<output-root>/<benchmark-id>/<baseline-name>/sample.json
+```
+
+The identifier directory may itself contain separators, for example
+`hnsw_build/n=100,M=8,ef=16`, and Criterion appends a suffix such as `_2` when
+two identifiers sanitize to the same directory name. Reading
+`<output-root>/ci-reference` therefore never finds anything, which is why the
+scheduled lane failed before comparing on every run from its introduction until
+issue 261.
+
+The output root itself is resolved in this order, matching Criterion 0.5.1:
+
+1. `CRITERION_HOME`, resolved against the benchmark process's working
+   directory when relative.
+2. `CARGO_TARGET_DIR`, with `criterion` appended.
+3. The `target_directory` reported by `cargo metadata`, run from the benchmark
+   package's directory, with `criterion` appended.
+4. `./target/criterion`.
+
+The helper implements this precedence in `output_root::resolve_output_root`,
+and the workflow passes the resolved value through the inventory manifest
+rather than assuming `target/criterion`.
+
+#### The comparison helper
+
+`chutoro-test-support` provides `benchmark_baseline`, with one subcommand per
+stage. The scheduled lane runs them in this order for each benchmark target:
+
+| Stage       | What it does                                                                                                                                    | Evidence it writes                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `inventory` | Walks the resolved output root, reads each per-identifier `benchmark.json`, and records tool versions, arguments, and `CHUTORO_BENCH_*` values. | `reference-manifest.json`, `current-manifest.json` |
+| `stage`     | Checks compatibility, copies comparable reference baselines into the current identifier directories, and emits an anchored filter.              | `preflight.json`, `filter.txt`                     |
+| `classify`  | Reads each comparable identifier's `change/estimates.json` and applies the regression policy.                                                   | `verdict.json`, the step summary                   |
+
+The comparison itself runs
+`cargo bench --locked … -- --load-baseline ci-current
+--baseline ci-reference --noplot --color never "<filter>"`,
+so the current measurement is sampled once and the comparison does not measure
+again. Every save, compare, and inventory Cargo invocation is locked, because
+an updated lockfile would make the manifest's revision SHA describe a different
+build.
+
+Staging is transactional across the whole comparison: every identifier is
+copied into a temporary sibling and validated before any destination changes. A
+later source failure therefore leaves every earlier destination untouched, and
+a failed commit rename restores the destinations already committed. The
+inventory additionally requires every recorded identifier — including one that
+exists on only one side — to carry complete `benchmark.json`, `estimates.json`,
+and `sample.json` files, and rejects measurement files whose JSON shape is not
+Criterion's, so an incomplete save is reported as a lane defect rather than
+hidden as an unverified or removed identifier. Baseline names are restricted to
+ASCII letters, digits, hyphens, and underscores, so a case-insensitive
+filesystem cannot alias two distinct names. It also rejects manifest
+directories that contain parent or root components, so a recorded path cannot
+escape its output root. The two saves must use distinct output roots: staging
+canonicalizes both and refuses equal or nested roots before any copy or
+removal, and an unattributable pending record fails closed as incomplete
+evidence rather than being guessed as removed. The emitted filter is anchored
+and regex-escaped, and names only comparable identifiers, because `--baseline`
+is strict and panics on any selected identifier without reference data. Do not
+add `--exact`: it matches the filter literally and would select nothing.
+
+#### Outcomes and exit codes
+
+The helper maps outcomes to exit codes in one place
+(`benchmark_baseline::exit_code`):
+
+| Outcome        | Exit code | Meaning                                                   |
+| -------------- | --------- | --------------------------------------------------------- |
+| `pass`         | 0         | Every comparable identifier stayed within noise.          |
+| `regression`   | 1         | At least one comparable identifier regressed.             |
+| `incomplete`   | 2         | The lane could not produce comparable evidence.           |
+| `incompatible` | 3         | The two sides used different tools, targets, or settings. |
+| `no_reference` | 4         | No previous revision existed to compare against.          |
+| usage          | 64        | Invalid helper arguments.                                 |
+
+External reads are explicit. `output_root::CommandRunner` runs `cargo metadata`
+and the version probes, `SystemRunner` is the production implementation, and the
+`*_with` variants accept a fake runner. Query tests assert that resolving an
+output root and inventorying a tree run only the expected commands and leave
+the files unchanged. A failure's outcome and exit-code policy lives in
+`verdict::projection`, so `BaselineError` carries facts and remedies rather
+than lane semantics.
+
+The threshold is a project decision, not a Criterion default. The default is
+`0.05`, supplied by `CHUTORO_BASELINE_THRESHOLD` in the workflow and recorded
+in every verdict, so changing it never silently reinterprets old evidence.
+
+The workflow's job-status policy:
+
+- `pass` succeeds.
+- `incompatible` and `no_reference` succeed with a `::warning::` naming the
+  outcome and reason.
+- `regression` fails with an error stating "performance regression" and
+  listing the regressed identifiers.
+- `incomplete`, and any subprocess failure, fails with an error stating "lane
+  defect, not a performance regression" and naming the failed stage.
+- A warning always names any `new_unverified` or `removed` identifiers, so a
+  passing comparison cannot hide evidence it did not assess. An `incompatible`
+  warning includes the recorded reason.
+
+A successful save, a successful comparison command, or a passing smoke job is
+not a pass. Only `classify` reporting `pass` is.
+
+#### Reading the evidence
+
+The initial verdict and evidence directory are created before checkout and Rust
+setup. Checkout and Rust setup are recorded as distinct stages; the failure
+handler uses the helper when it can run and otherwise falls back to a
+runner-provided Python interpreter, recording the failed stage in the same
+verdict. Every evidence pipeline checks the log writer as well as the command,
+so an unwritable log fails the lane as an incomplete-evidence defect rather
+than reporting success without evidence. Each matrix job uploads
+`benchmark-baseline-<bench>` with both manifests, the preflight report,
+`verdict.json`, and every stage log, including `reference-save.log`,
+`current-save.log`, `preflight.log`, `compare.log`, and `classify.log`. Staging
+and compatibility failures also write `preflight.json`, so a run that never
+reached the comparison still says which stage failed and why. The full
+Criterion trees are not uploaded.
+
+#### Running the comparison locally
 
 ```sh
 set -o pipefail
@@ -3839,6 +3973,9 @@ cargo bench -p chutoro-benches --bench hnsw_ef_sweep -- \
   2>&1 | tee /tmp/bench-hnsw-ef-sweep-compare.log
 ```
 
+That measures twice, which is fine for a one-off look; the scheduled lane
+measures each revision once and loads the current data for the comparison.
+
 Use `--list` for a quick discovery check only:
 
 ```sh
@@ -3846,6 +3983,13 @@ set -o pipefail
 cargo bench -p chutoro-benches --bench hnsw_ef_sweep -- --list \
   2>&1 | tee /tmp/bench-hnsw-ef-sweep-list.log
 ```
+
+#### Scope of the helper
+
+The helper lives in this repository. It moves to a shared-actions repository
+only after a second consumer demonstrates the same need; the generic heavy-lane
+evidence question is tracked in
+[shared-actions#592](https://github.com/leynos/shared-actions/issues/592).
 
 ### Whole-pipeline and stage-profile benchmarks
 

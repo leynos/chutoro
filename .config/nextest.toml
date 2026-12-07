@@ -10,11 +10,13 @@ experimental = ["setup-scripts"]
 [scripts.setup.fetch-locked]
 command = "cargo fetch --locked"
 
-# Two tests start nested builds inside their own timed bodies: the benchmark
-# smoke test (`cargo bench`) and the compile-contract tests (trybuild and fixture
-# `cargo check`). On a cold target directory, or a host whose shared compile pool
-# is busy, the wait for a compile slot can last far longer than any fixed
-# allowance, and a kill timer on that wait cancels the run with no test executed
+# Three test binaries start nested builds inside their own timed bodies: the
+# benchmark smoke test (`cargo bench`), the compile-contract tests (trybuild and
+# fixture `cargo check`), and the benchmark baseline end-to-end test (an
+# isolated Criterion fixture). On a cold target directory, or a host whose
+# shared compile pool is busy, the wait for a compile slot can last far longer
+# than any fixed allowance, and a kill timer on that wait cancels the run with
+# no test executed
 # (#454). So the builds are paid for by `make prepare-nested-builds`, which has
 # no wall-clock cap (the CI job's ceiling and `global-timeout` bound it) and
 # which `make test` runs first. This script only covers a direct `cargo nextest
@@ -30,6 +32,9 @@ command = ["sh", "-c", "[ -n \"$NESTED_BUILDS_PREPARED\" ] || exec make prepare-
 [scripts.setup.prepare-compile-contracts]
 command = ["sh", "-c", "[ -n \"$NESTED_BUILDS_PREPARED\" ] || exec make prepare-compile-contracts NESTED_WARMUP_INHERIT=1"]
 
+[scripts.setup.prepare-criterion-fixture]
+command = ["sh", "-c", "[ -n \"$NESTED_BUILDS_PREPARED\" ] || exec make prepare-criterion-fixture NESTED_WARMUP_INHERIT=1"]
+
 [[profile.default.scripts]]
 filter = "all()"
 setup = "fetch-locked"
@@ -41,6 +46,10 @@ setup = "prepare-benches-build"
 [[profile.default.scripts]]
 filter = "package(chutoro-compile-contracts)"
 setup = "prepare-compile-contracts"
+
+[[profile.default.scripts]]
+filter = "binary(benchmark_baseline_end_to_end)"
+setup = "prepare-criterion-fixture"
 
 # The `ci` profile inherits these rules from `default`; nextest applies a
 # profile's scripts to every profile that inherits it, so none are repeated.
@@ -173,6 +182,19 @@ filter = "test(/benchmark_binaries_cover_discovery_and_exact_smoke_paths/)"
 threads-required = 8
 slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "5s" }
 
+[[profile.default.overrides]]
+# The benchmark baseline end-to-end test runs an isolated Criterion fixture
+# four times, each a nested `cargo bench`. `make prepare-criterion-fixture`
+# (part of `make prepare-nested-builds`, and therefore `make test`) pays for
+# the fixture build with no wall-clock cap before the suite starts; a direct
+# filtered run uses the matching setup script. This override still gives the
+# runs the nested-Cargo slot and a bounded allowance for queueing and
+# execution.
+filter = "binary(benchmark_baseline_end_to_end)"
+test-group = "nested-cargo"
+threads-required = 8
+slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "5s" }
+
 [profile.ci]
 inherits = "default"
 test-threads = 4
@@ -246,7 +268,7 @@ slow-timeout = { period = "1800s", terminate-after = 1, grace-period = "5s" }
 
 [[profile.default.overrides]]
 # Tests that spawn Cargo or rustc run one at a time. Add a new spawner's binary here.
-filter = "binary(dense_testing_feature) | binary(portable_simd_gating) | binary(result_api_surface) | binary(session_api_surface) | binary(error_code_api_surface) | binary(mst_feature_gate) | binary(benchmark_smoke)"
+filter = "binary(dense_testing_feature) | binary(portable_simd_gating) | binary(result_api_surface) | binary(session_api_surface) | binary(error_code_api_surface) | binary(mst_feature_gate) | binary(benchmark_smoke) | binary(benchmark_baseline_end_to_end)"
 test-group = "nested-cargo"
 
 [profile.property-heavy]

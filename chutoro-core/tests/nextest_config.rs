@@ -214,7 +214,7 @@ fn compiler_starting_tests_share_the_nested_cargo_group() {
         "filter = \"binary(dense_testing_feature) | binary(portable_simd_gating) | ",
         "binary(result_api_surface) | binary(session_api_surface) | ",
         "binary(error_code_api_surface) | binary(mst_feature_gate) | ",
-        "binary(benchmark_smoke)\"\n",
+        "binary(benchmark_smoke) | binary(benchmark_baseline_end_to_end)\"\n",
         "test-group = \"nested-cargo\""
     )));
 }
