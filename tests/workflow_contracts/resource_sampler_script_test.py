@@ -12,6 +12,7 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import os
 import typing as typ
 from pathlib import Path
 
@@ -78,8 +79,14 @@ def test_the_report_takes_a_final_reading(
     environment = start_sampler(used_kib=100_000, free_kib=150_000)
     state = tmp_path / "state" / "contract-job"
     pid = int((state / "sampler.pid").read_text(encoding="utf-8").strip())
-    # Stop the loop through its own pipe; the loop ignores signals.
-    (state / "sampler.stop").write_text("stop\n", encoding="utf-8")
+    # Stop the loop through its own pipe; the loop ignores signals. Open the
+    # pipe non-blocking, so a loop that has already died fails the test at
+    # once instead of waiting forever for a reader that will never come.
+    descriptor = os.open(state / "sampler.stop", os.O_WRONLY | os.O_NONBLOCK)
+    try:
+        os.write(descriptor, b"stop\n")
+    finally:
+        os.close(descriptor)
     assert wait_until_gone(pid), "the loop did not stop before the final sample"
     write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000)
     write_disk_reading(tmp_path / "df-readings", free_kib=90_000)

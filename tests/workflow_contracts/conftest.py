@@ -104,6 +104,10 @@ def start_sampler(
         if gap_marker is not None:
             environment["SAMPLER_GAP_MARKER"] = gap_marker
         environment["SAMPLER_INTERVAL_SECONDS"] = interval
+        # Register before starting: a start that launches a loop but fails to
+        # record it must still be reported by teardown, and an exception from
+        # the start itself must not leak the loop either.
+        environments.append(environment)
         started = run_action("start", environment)
         assert started.returncode == 0, started.stderr
         state = Path(environment["SAMPLER_STATE_ROOT"]) / environment["GITHUB_JOB"]
@@ -113,7 +117,6 @@ def start_sampler(
         assert (state / "sampler.ready").is_file(), (
             "the fixture's start never became ready"
         )
-        environments.append(environment)
         return environment
 
     yield start
