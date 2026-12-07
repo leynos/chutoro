@@ -7,7 +7,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 proceeds.
 
 Status: COMPLETE (2026-12-03). `EP-M1`, `EP-M2` and `EP-M3` are delivered, and
-ADR-0014 is accepted.
+ADR-0017 is accepted.
 
 Branch: `11-2-2-clustering-session-labels`
 
@@ -95,7 +95,7 @@ It authorizes:
   `SnapshotReader` (the handle);
 - two new `ClusteringSession` methods, `snapshot` and `snapshot_reader`;
 - removing `const` from `ClusteringSession::snapshot_version`;
-- one new ADR, ADR-0014, and an amendment banner on ADR-0010;
+- one new ADR, ADR-0017, and an amendment banner on ADR-0010;
 - a `FailableSource::with_values` constructor in shared test support;
 - rewording roadmap items 11.4.4 and 12.1.1 so they match what ships.
 
@@ -139,21 +139,22 @@ It does not authorize:
 - Tests must not mutate environment variables.
 - Historical ExecPlans (`docs/execplans/11-2-1-*.md` and earlier) must not be
   edited. ADR-0010's decision text must not be rewritten; it receives only the
-  style guide's `Amended by ADR-0014` banner and an `## Amendments` section.
+  style guide's `Amended by ADR-0017` banner and an `## Amendments` section.
 - Do not install, upgrade or downgrade Whitaker; `make lint` uses the installed
   wrapper.
 
 ## Tolerances (exception triggers)
 
-Comparison base: the required base of the delivered PR, `main` at `a9efe097`.
-Earlier bases `afbc1a11` and `028c976` appear below only as history, and the
-measurements taken against them are historical. The plan's original planning
-base was `028c976`; it remains in the reconnaissance records below as history,
-and the comparisons taken against it are historical measurements, not the
-delivery count. Counting command, run from the repository root:
+Comparison base: the required base of the delivered PR, `main` at `a4d98676`.
+Earlier bases `a9efe097`, `afbc1a11` and `028c976` appear below only as
+history, and the measurements taken against them are historical. The plan's
+original planning base was `028c976`; it remains in the reconnaissance records
+below as history, and the comparisons taken against it are historical
+measurements, not the delivery count. Counting command, run from the repository
+root:
 
 ```bash
-git diff --numstat a9efe097 -- . ':(exclude)docs/execplans/*'
+git diff --numstat a4d98676 -- . ':(exclude)docs/execplans/*'
 ```
 
 Classification is whole-file, except where noted:
@@ -207,12 +208,14 @@ configuration lines (the `D13` test-target block) and +400–480 documentation
 lines. The limits carry about 30% contingency because 11.2.1 showed that
 `-D warnings`, the 400-line cap and compile contracts add files late.
 
-Escalation record (2026-12-03): the delivered change exceeds two limits,
-measured against the required base `a9efe097`. It changes 39 non-ExecPlan files
-(limit 28) for +2,643 net code lines (limit +1,300), including the six changed
-code lines in the executable example fence; documentation is +360 (limit +600)
-and configuration is exactly the one approved `[[test]]` block (+6). Earlier
-measurements were 38 files and +2,572 code lines at `841ab4a9` (against
+Escalation record (2026-12-03; recomputed 2026-12-07 against the rebased base):
+the delivered change exceeds two limits, measured against the required base
+`a4d98676`. It changes 39 non-ExecPlan files (limit 28) for +2,643 net code
+lines (limit +1,300), including the six changed code lines in the executable
+example fence; documentation is +348 (limit +600) and configuration is exactly
+the one approved `[[test]]` block (+6). Earlier measurements were 39 files,
++2,643 code lines and +360 documentation lines against `a9efe097` (before the
+2026-12-07 rebase), 38 files and +2,572 code lines at `841ab4a9` (against
 `afbc1a11`), 39 files and +2,642 code lines at `dde95bac` (against `afbc1a11`),
 and 37 files and +2,314 code lines against `20777aab`. The causes are
 structural rather than added scope:
@@ -227,13 +230,14 @@ structural rather than added scope:
 
 The public interface is exactly the authorized set, and the two fixture splits
 and the local behavioural source are recorded as `D16` and `D17`. The current
-delivery count uses the `a9efe097` comparison base and command in `Tolerances`;
-the `028c976` reconnaissance and its measurements are historical.
+delivery count uses the `a4d98676` comparison base and command in `Tolerances`;
+the `a9efe097`, `afbc1a11` and `028c976` reconnaissance and its measurements
+are historical.
 
 On 2026-12-03 the user explicitly authorized the agent to decide this overage
 for PR #482. Under that authorization the delivery **accepts the overage** for
-this PR: 39 non-ExecPlan files and +2,643 code lines against `a9efe097`, with
-documentation at +360 and configuration at the approved `[[test]]` block. The
+this PR: 39 non-ExecPlan files and +2,643 code lines against `a4d98676`, with
+documentation at +348 and configuration at the approved `[[test]]` block. The
 structural justification is the paragraph above; the growth is the
 repository-mandated file splits, Rustdoc examples and test volume, not added
 interface or scope. The decision reopens if the user reverses the authorization
@@ -252,7 +256,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   is short while the holder stays in its critical section, but no strict bound
   holds: the scheduler and lock fairness can delay it, and readers may acquire
   the lock before a waiting writer, so this design does not prevent writer
-  starvation. ADR-0014 records the lock-free alternative and the evidence that
+  starvation. ADR-0017 records the lock-free alternative and the evidence that
   would justify it later.
 - Risk: a later roadmap item adds a second publication path, for example
   count-triggered refresh inside `append` (11.2.3), `refresh_full` (11.2.4),
@@ -284,7 +288,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   Likelihood: low. Mitigation: a repository search found no `const` use (the
   `public_const_apis.rs` contract does not use it), and the crate is pre-1.0
   and unreleased, so no compatibility shim is warranted. Recorded in
-  `docs/migration-notes.md`.
+  `docs/v0-1-0-migration-guide.md`.
 - Risk: the saturation test writes the private `snapshot_version` field, which
   disappears. Severity: low. Likelihood: certain. Mitigation: the test seeds
   the publisher through a test-only method (`EP-M1`).
@@ -358,9 +362,9 @@ interface or scope. The decision reopens if the user reverses the authorization
     `mpsc::Receiver` is not `Sync`; moving the receiver into the spawned
     closure fixed it. A verbatim `make test` remains constrained by the same
     saturated-compile-queue setup-script budget recorded under `EP-M1`.
-- [x] (2026-12-03) `EP-M3` Published example, documentation, ADR-0014 and
+- [x] (2026-12-03) `EP-M3` Published example, documentation, ADR-0017 and
   roadmap closure. The example creates a reader before `append`, then asserts
-  the published version, the label slice, and the shared allocation. ADR-0014
+  the published version, the label slice, and the shared allocation. ADR-0017
   is accepted; ADR-0010 carries the amendment banner and an `## Amendments`
   section. Design §12.2, §12.3 (including Figure 3), §12.5, §12.6 and §13.1
   match the shipped code. The users' guide gains "Reading snapshots from other
@@ -389,12 +393,23 @@ interface or scope. The decision reopens if the user reverses the authorization
 - [x] (2026-12-03) Tolerance decision. On 2026-12-03 the user authorized the
   agent to decide the overage for PR #482. The overage is accepted under that
   authorization, recorded in `Tolerances` and `D21`.
-- [x] (2026-12-03, 2026-12-06) Rebases onto `main`. `main` independently added
-  ADR-0012 (upper-layer isolation policy) at `afbc1a11` and ADR-0013 (CodeScene
-  coverage gate boundary) at `a9efe097`, each colliding with this item's ADR.
-  The rebased history makes `main`'s records the first appearance, so this
-  item's ADR moved 0012→0013→0014 with the style guide's duplicate-number notes
-  and every inbound link updated (`D19`).
+- [x] (2026-12-03, 2026-12-06, 2026-12-07) Rebases onto `main`. `main`
+  independently added ADR-0012 (upper-layer isolation policy) at `afbc1a11`,
+  ADR-0013 (CodeScene coverage gate boundary) at `a9efe097`, and ADR-0014
+  (trusted workspace publishing), ADR-0015 (CLI configuration layering) and
+  ADR-0016 (CI runner-placement telemetry) at `a4d98676`, each collision
+  renumbering this item's ADR. The rebased history makes `main`'s records the
+  first appearance, so this item's ADR moved 0012→0013→0014→0017 with the style
+  guide's duplicate-number notes and every inbound link updated (`D19`). The
+  2026-12-07 rebase onto `a4d98676` also resolved conflicts in
+  `docs/contents.md`, `docs/repository-layout.md` and `docs/users-guide.md`: it
+  kept `main`'s new ADR and batch-distance material, moved the reader guide
+  into the incremental-session section, and ported the snapshot migration note
+  into `main`'s replacement `docs/v0-1-0-migration-guide.md` after `main`
+  deleted `docs/migration-notes.md`. The branch SHAs cited in earlier entries
+  (`5242ba3`, `fe9f7303`, `ec5ea80b`, `841ab4a9`, `dde95bac`) name the
+  pre-2026-12-07 commits; their replayed counterparts have new IDs, and each
+  measurement stays bound to the revision where it was taken.
 - [x] (2026-12-03) ExecPlan completeness-assessment repair. The assessment
   found that the coverage classifier credited `HoldSnapshot` when no reader
   existed, and that the four model negative controls had no run records. The
@@ -538,7 +553,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   - `arc-swap` (lock-free). 1.9.2 has the memory-safety bugs recorded in
     `Surprises & discoveries`, even 1.9.5 brings about 70 `unsafe` sites and
     the `rustversion` dependency into the production graph, and no contention
-    measurement shows the lock is a bottleneck. ADR-0014 records `arc-swap`
+    measurement shows the lock is a bottleneck. ADR-0017 records `arc-swap`
     1.9.5 or later as a measured future option behind the same private type.
   - A home-grown `AtomicPtr` scheme: needs `unsafe` and its own memory
     reclamation proof.
@@ -597,7 +612,7 @@ interface or scope. The decision reopens if the user reverses the authorization
 - D7. Decision: a reader outliving its session keeps returning the final
   published snapshot, and there is no "session closed" signal. Rationale: the
   snapshot is still a valid, immutable result, and a liveness signal would add
-  API with no current consumer. ADR-0014 records that a leaked reader keeps the
+  API with no current consumer. ADR-0017 records that a leaked reader keeps the
   final snapshot's memory alive, about `8n` bytes for `n` labels on 64-bit
   targets. Date/Author: 2026-11-28, planning.
 - D8. Decision: keep the published example single-threaded and put the
@@ -622,7 +637,7 @@ interface or scope. The decision reopens if the user reverses the authorization
 - D12. Decision: `ClusteringSession::snapshot_version` stops being a
   `const fn`, because it now reads through the published `Arc`. Rationale: the
   crate is pre-1.0 and unreleased, and nothing calls the method in a `const`
-  context. `docs/migration-notes.md` records the change. Date/Author:
+  context. `docs/v0-1-0-migration-guide.md` records the change. Date/Author:
   2026-11-28, planning; accepted by the maintainer on 2026-11-30.
 - D13. Decision: declare the new behavioural suite in
   `chutoro-core/Cargo.toml` as `[[test]] name = "session_snapshot_bdd"` with
@@ -702,13 +717,16 @@ interface or scope. The decision reopens if the user reverses the authorization
   with `main`. `main` added ADR-0012 (upper-layer isolation policy) at
   `afbc1a11`, so the rebased record moved 0012→0013 on 2026-12-03; `main` then
   added ADR-0013 (CodeScene coverage gate boundary) at `a9efe097`, so the
-  record moved 0013→0014 on 2026-12-06. Rationale: the rebased history places
-  `main`'s records first, so the documentation style guide's duplicate-number
-  rule assigns those numbers to `main` and requires this branch's later record
-  to take the next free number, with both "Renumbered from …" lines under its
-  title and every inbound link updated. The alternative, renaming the
-  already-published `main` records, would rewrite published history for an
-  unmerged feature. Date/Author: 2026-12-03, 2026-12-06, rebase.
+  record moved 0013→0014 on 2026-12-06; `main` then added ADR-0014 (trusted
+  workspace publishing), ADR-0015 (CLI configuration layering) and ADR-0016 (CI
+  runner-placement telemetry) at `a4d98676`, so the record moved 0014→0017 on
+  2026-12-07. Rationale: the rebased history places `main`'s records first, so
+  the documentation style guide's duplicate-number rule assigns those numbers to
+  `main` and requires this branch's later record to take the next free number,
+  with all "Renumbered from …" lines under its title and every inbound link
+  updated. The alternative, renaming the already-published `main` records,
+  would rewrite published history for an unmerged feature. Date/Author:
+  2026-12-03, 2026-12-06, 2026-12-07, rebase.
 - D20. Decision: make the coverage classifier mirror the runtime `HoldSnapshot`
   no-op when no reader exists, and record a run result for each of the four
   model negative controls. Rationale: an ExecPlan completeness assessment
@@ -722,11 +740,11 @@ interface or scope. The decision reopens if the user reverses the authorization
   explicitly authorized the agent to decide the tolerance overage for PR #482.
   The delivered size at the final head is 39 non-ExecPlan files and +2,643 net
   code lines against the plan's 28-file and +1,300-line limits, with
-  documentation at +360 and configuration at the approved `[[test]]` block.
-  Rationale: the public interface is exactly the authorized set, every quality
-  gate passes, and the growth is structural—400-line-cap splits, mandatory
-  Rustdoc examples and required test volume. Date/Author: 2026-12-03, user
-  authorization.
+  documentation at +348 and configuration at the approved `[[test]]` block
+  (recomputed against `a4d98676` on 2026-12-07). Rationale: the public
+  interface is exactly the authorized set, every quality gate passes, and the
+  growth is structural—400-line-cap splits, mandatory Rustdoc examples and
+  required test volume. Date/Author: 2026-12-03, user authorization.
 - D22. Decision: add poison-recovery coverage and make the session examples
   executable. `poisoned_publication_lock_recovers_for_readers_and_writer`
   poisons the publication cell and requires both reader accessors and the next
@@ -747,7 +765,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   classifier moved under `snapshot_reader_model/`, and the behavioural suite's
   steps and source became child modules. The privacy contract became two
   trybuild fixtures because one file cannot emit both errors.
-- `EP-M3` (2026-12-03): the published example, ADR-0014, the ADR-0010
+- `EP-M3` (2026-12-03): the published example, ADR-0017, the ADR-0010
   amendment, the design sections, both guides, migration notes, repository
   layout, contents and roadmap match the shipped code.
 - Retrospective: the approved architecture held without change. The practical
@@ -758,8 +776,9 @@ interface or scope. The decision reopens if the user reverses the authorization
   and that the shared host's compile queue makes the nextest setup-script
   budgets, not the test bodies, the binding constraint on a local `make test`.
 - Budget outcome: 39 non-ExecPlan files and +2,643 net code lines against
-  the required base `a9efe097`, over the plan's 28-file and +1,300-line limits
-  (earlier measurements were 38 files and +2,572 lines at `841ab4a9` against
+  the required base `a4d98676`, over the plan's 28-file and +1,300-line limits
+  (earlier measurements were 39 files, +2,643 code lines and +360 documentation
+  lines against `a9efe097`, 38 files and +2,572 lines at `841ab4a9` against
   `afbc1a11`, 39 files and +2,642 lines at `dde95bac` against `afbc1a11`, and
   37 files and +2,314 lines against `20777aab`). The interface stayed within
   the authorized set; the growth is the file splits, required Rustdoc examples
@@ -939,7 +958,7 @@ Relevant documentation and skills for the implementer:
   - `rust-unit-testing` for rstest, googletest and pretty_assertions;
   - `proptest`;
   - `rust-verification` for method selection;
-  - `arch-decision-records` for ADR-0014;
+  - `arch-decision-records` for ADR-0017;
   - `codegraph-mcp` for navigation.
 
 ## Conformance basis
@@ -978,7 +997,7 @@ refined statement is that readers never wait for a refresh, and the writer
 never waits for reader code or held snapshots. The two synchronize only around
 a single `Arc` clone or pointer replacement. The maintainer accepted this
 interpretation of the roadmap's "without blocking the writer" on 2026-11-30.
-Design §12.6, ADR-0010 (by amendment banner), ADR-0014 and the roadmap entry
+Design §12.6, ADR-0010 (by amendment banner), ADR-0017 and the roadmap entry
 are updated to state it.
 
 Requirements derived here:
@@ -1641,7 +1660,7 @@ and delete any regression file a mutant created.
 Refactor: run the focused tests, run the concurrency test under
 `--stress-count 50`, then the three gates. Commit.
 
-### `EP-M3` Published example, documentation, ADR-0014, roadmap closure
+### `EP-M3` Published example, documentation, ADR-0017, roadmap closure
 
 Assigned: the task's documentation requirements. This milestone closes
 `RM-11.2.2`.
@@ -1652,7 +1671,7 @@ Assigned: the task's documentation requirements. This milestone closes
   equals `&*session.labels()`, and that `session.snapshot()` and the reader's
   snapshot are the same allocation. Keep the marker unchanged. Run
   `cargo nextest run -p chutoro-core --test users_guide_session_refresh --test session_append_bdd`.
-- New ADR, `docs/adrs/adr-0014-session-snapshot-publication.md`. It follows
+- New ADR, `docs/adrs/adr-0017-session-snapshot-publication.md`. It follows
   the style guide's required sections, and its status is `Accepted` with the
   approval date. Contents:
   - the options of `D1`, in a comparison table with a caption;
@@ -1665,9 +1684,9 @@ Assigned: the task's documentation requirements. This milestone closes
   - a "Future options" subsection naming `arc-swap` 1.9.5 or later behind the
     same private type, once a contention measurement shows the need, and
     noting that a lock-free cell would need `loom` evidence.
-- ADR-0010: add the `Amended by ADR-0014 (2026-11-28)` banner to its Status
+- ADR-0010: add the `Amended by ADR-0017 (2026-11-28)` banner to its Status
   section, and an `## Amendments` section. The amendment records that 11.2.2
-  refines "never blocks a writer" to the guarantee in ADR-0014. The original
+  refines "never blocks a writer" to the guarantee in ADR-0017. The original
   text is preserved.
 - `docs/chutoro-design.md`:
   - §12.2: refine the "single writer, concurrent readers" bullet.
@@ -1677,7 +1696,7 @@ Assigned: the task's documentation requirements. This milestone closes
     delivered the reader contract.
   - §12.6: rewrite the "Reader threads" bullet around `SnapshotReader`, the
     paired snapshot, the capability split, the exact critical sections, and the
-    informal `L-MONO-COMPOSE` sketch, and reference ADR-0014.
+    informal `L-MONO-COMPOSE` sketch, and reference ADR-0017.
   - §13.1: add a sentence saying 11.2.2 introduced `ClusteringSnapshot` with
     `version` and `labels`, and that 12.1.1 extends it.
 - `docs/users-guide.md` "Refreshing labels": replace the claim that a reader
@@ -1708,14 +1727,15 @@ Assigned: the task's documentation requirements. This milestone closes
     computation.
 - `docs/repository-layout.md` "Core session module": add `snapshot.rs` (and
   `snapshot_impl.rs` if created).
-- `docs/migration-notes.md`: add an "Additive API: session snapshot readers"
-  entry. It notes that `snapshot_version()` is no longer `const` and that no
-  dependency or error variant is added.
-- `docs/contents.md`: add ADR-0014 and this ExecPlan.
+- `docs/v0-1-0-migration-guide.md`: add the session snapshot reader to the
+  "Use the new helpers and metrics" list. It notes that `snapshot_version()` is
+  no longer `const` and that no dependency or error variant is added. (`main`
+  removed the original `docs/migration-notes.md` before this branch landed.)
+- `docs/contents.md`: add ADR-0017 and this ExecPlan.
 - `docs/roadmap.md`:
   - mark 11.2.2 `[x]`, and add a sub-bullet stating the contract: readers
     synchronize with the writer only around a single `Arc` clone, and never
-    wait for a refresh (see ADR-0014);
+    wait for a refresh (see ADR-0017);
   - reword 11.4.4 so that concurrent readers use `snapshot_reader()`;
   - reword 12.1.1 from "Define" to "Extend the `ClusteringSnapshot`
     introduced by 11.2.2".
@@ -1777,7 +1797,7 @@ history preserved under its amendment banner.
   - Evidence: `users_guide_session_refresh` passes, and the Markdown gates and
     the three gates pass.
   - Conformance: reconcile design §12.2, §12.3, §12.5, §12.6 and §13.1,
-    ADR-0010 and ADR-0014 with the code before marking the plan `COMPLETE`.
+    ADR-0010 and ADR-0017 with the code before marking the plan `COMPLETE`.
   - Recovery: a documentation-only revert.
   - Remaining gaps: 11.4.4 and 11.4.5 extend the tests.
 
