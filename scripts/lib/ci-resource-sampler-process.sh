@@ -137,6 +137,27 @@ start_sampler() {
     "${INTERVAL}" "${JOB_STATE_DIR}"
 }
 
+# Stop a run that has no trustworthy pid, either because its startup was not
+# confirmed or because the pid file cannot be read. The loop is asked through
+# its own pipe and must write its stopped marker; no signal reaches a pid.
+stop_unconfirmed_sampler() {
+  local waited=0
+  request_stop
+  while [[ ! -f "${STOPPED_FILE}" ]]; do
+    sleep 1
+    waited=$((waited + 1))
+    if ((waited >= STOP_TIMEOUT)); then
+      printf 'resource sampler: an unconfirmed start did not stop\n' >&2
+      return 1
+    fi
+  done
+  # Read by collect_gaps in the readings library.
+  # shellcheck disable=SC2034
+  STOPPED_SAMPLER=1
+  rm -f "${UNCONFIRMED_FILE}" "${PID_FILE}" || true
+  return 0
+}
+
 # Ask the loop to stop through its own pipe and wait for its stopped marker.
 # A pid alone is not trusted: the liveness probe only decides whether to keep
 # waiting, and no signal is ever sent to the pid. A timeout returns non-zero
@@ -148,21 +169,8 @@ stop_sampler() {
   # a sampler that did not stop in time.
   ensure_state_dir "${JOB_STATE_DIR}" || return 2
   if [[ -f "${UNCONFIRMED_FILE}" ]]; then
-    request_stop
-    waited=0
-    while [[ ! -f "${STOPPED_FILE}" ]]; do
-      sleep 1
-      waited=$((waited + 1))
-      if ((waited >= STOP_TIMEOUT)); then
-        printf 'resource sampler: an unconfirmed start did not stop\n' >&2
-        return 1
-      fi
-    done
-    # Read by collect_gaps in the readings library.
-    # shellcheck disable=SC2034
-    STOPPED_SAMPLER=1
-    rm -f "${UNCONFIRMED_FILE}" "${PID_FILE}" || true
-    return 0
+    stop_unconfirmed_sampler
+    return $?
   fi
   [[ -f "${PID_FILE}" ]] || return 0
   # Read by collect_gaps in the readings library.
@@ -170,12 +178,15 @@ stop_sampler() {
   STOPPED_SAMPLER=1
   pid="$(cat "${PID_FILE}" 2>/dev/null || true)"
   if [[ ! "${pid}" =~ ^[0-9]+$ ]]; then
-    # An empty or corrupt pid file cannot prove a clean stop; a later report
-    # must require the handshake through the unconfirmed marker.
+    # An empty or corrupt pid file cannot prove a clean stop, but the loop may
+    # still be alive and writing. Mark the start as unconfirmed and run the
+    # same pipe handshake, so the report stops it rather than leaving it
+    # behind and skipping the final sample.
     printf 'resource sampler: the pid file is unreadable; ' >&2
     printf 'treating the start as unconfirmed\n' >&2
     write_atomic "${UNCONFIRMED_FILE}" 1 || true
-    return 1
+    stop_unconfirmed_sampler
+    return $?
   fi
   if [[ ! -f "${STOPPED_FILE}" ]]; then
     request_stop

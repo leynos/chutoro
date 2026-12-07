@@ -153,6 +153,41 @@ def test_start_refuses_an_undeletable_previous_transfer(tmp_path: Path) -> None:
     assert not (state / "sampler.pid").exists(), "no loop may be started"
 
 
+def test_an_unreadable_pid_file_still_stops_the_loop(tmp_path: Path) -> None:
+    """A corrupt pid file must not leave a live loop behind.
+
+    The pid cannot prove which process to stop, so the report asks through
+    the job's pipe and waits for the stopped marker. Only then does it take
+    its final sample.
+    """
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "2"
+    state = seed_state(tmp_path)
+    (state / "sampler.pid").write_text("", encoding="utf-8")
+    stop_pipe = state / "sampler.stop"
+    os.mkfifo(stop_pipe)
+    stopped = state / "sampler.stopped"
+    command = (
+        f"exec 3<> {shlex.quote(str(stop_pipe))}; "
+        f"read -r -t 10 _ <&3; : > {shlex.quote(str(stopped))}"
+    )
+    victim = subprocess.Popen(["bash", "-c", command])
+    try:
+        reported = run_action("report", environment)
+
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        expect_in("treating the start as unconfirmed", reported.stderr)
+        assert victim.wait(timeout=10) == 0, "the handshake never completed"
+        summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+        expect_in("| Complete samples | 1 |", summary)
+        expect_in("| Incomplete samples (lower bound) |", summary)
+    finally:
+        victim.kill()
+        victim.wait(timeout=10)
+
+
 def test_a_transfer_already_merged_is_not_counted_twice(tmp_path: Path) -> None:
     """A crash between merging and removing the transfer must not double count.
 
