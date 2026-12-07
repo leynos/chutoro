@@ -306,7 +306,9 @@ report_sampler() {
   # Start may have failed before it could create the job directory. Create and
   # validate it now, so a volume that recovered can still take a final reading,
   # but record that the periodic window never ran.
-  if [[ ! -d "${JOB_STATE_DIR}" || ! -f "${COMPLETE_FILE}" ]]; then
+  # READY is written by the loop itself, unlike the seed files: a start that
+  # failed after seeding but before the loop ran must still be flagged.
+  if [[ ! -d "${JOB_STATE_DIR}" || ! -f "${READY_FILE}" ]]; then
     start_missing=1
   fi
   if ! ensure_state_dir "${JOB_STATE_DIR}"; then
