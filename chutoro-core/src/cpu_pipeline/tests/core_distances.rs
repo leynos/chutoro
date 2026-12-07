@@ -8,7 +8,7 @@
 use std::{
     num::NonZeroUsize,
     sync::{
-        Mutex,
+        Condvar, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
     time::Duration,
@@ -42,9 +42,12 @@ const FAILING_INDICES: [usize; 2] = [EARLY_FAILURE_INDEX, LATE_FAILURE_INDEX];
 
 /// Item count of the synthetic ordering fixture.
 ///
-/// Equals the widest test pool so every synthetic search can start at once;
-/// that is what makes the completion order observable rather than batched.
+/// Equals the widest test pool so every synthetic search can start at once.
 const SYNTHETIC_ITEMS: usize = 8;
+
+/// Upper bound on the coordination wait, so a stalled test fails rather than
+/// hanging the suite.
+const COORDINATION_WAIT: Duration = Duration::from_secs(5);
 
 #[rstest::rstest]
 #[case::distinct_points("parity", distinct_values(24), 3)]
@@ -142,33 +145,41 @@ fn empty_input_produces_no_results(#[case] threads: usize) {
 #[case::single_thread(1)]
 #[case::eight_threads(8)]
 fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
-    // Lower indices sleep much longer, so at eight threads the higher-index
-    // failure completes first. This records completion order as well as the
-    // reported error, so a completion-ordered collector is caught directly.
-    let (result, completed, completion_order) = with_rayon_pool(threads, || {
+    // At eight threads the higher-index failure releases the lower one before
+    // either returns, so a completion-ordered collector is tempted to report
+    // the higher index. The wait is bounded so a coordination bug fails the
+    // test rather than hanging it, and a single worker takes no such wait.
+    let is_released = Mutex::new(false);
+    let released = Condvar::new();
+    let (result, completed) = with_rayon_pool(threads, || {
         let completed = AtomicUsize::new(0);
-        let completion_order = Mutex::new(Vec::new());
         let result = collect_ordered_results((0..SYNTHETIC_ITEMS).into_par_iter().map(|index| {
             completed.fetch_add(1, Ordering::SeqCst);
-            let delay = u64::try_from(SYNTHETIC_ITEMS - index).unwrap_or(0);
-            std::thread::sleep(Duration::from_millis(delay.saturating_mul(10)));
-            completion_order
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(index);
+            if threads > 1 && index == EARLY_FAILURE_INDEX {
+                let guard = is_released
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let (_guard, timeout) = released
+                    .wait_timeout_while(guard, COORDINATION_WAIT, |is_released| !*is_released)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                assert!(
+                    !timeout.timed_out(),
+                    "index {LATE_FAILURE_INDEX} must release index {EARLY_FAILURE_INDEX}"
+                );
+            }
+            if index == LATE_FAILURE_INDEX {
+                *is_released
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+                released.notify_all();
+            }
             if FAILING_INDICES.contains(&index) {
                 Err(index)
             } else {
                 Ok(index)
             }
         }));
-        (
-            result,
-            completed.load(Ordering::SeqCst),
-            completion_order
-                .into_inner()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        )
+        (result, completed.load(Ordering::SeqCst))
     })
     .expect("thread pool must build");
 
@@ -177,21 +188,6 @@ fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
         completed, SYNTHETIC_ITEMS,
         "every index must run even after a failure (thread count {threads})"
     );
-    if threads > 1 {
-        let late_position = completion_order
-            .iter()
-            .position(|&index| index == LATE_FAILURE_INDEX)
-            .expect("the late failure must complete");
-        let early_position = completion_order
-            .iter()
-            .position(|&index| index == EARLY_FAILURE_INDEX)
-            .expect("the early failure must complete");
-        assert!(
-            late_position < early_position,
-            "thread count {threads}: index {LATE_FAILURE_INDEX} must complete before \
-             index {EARLY_FAILURE_INDEX}, got {completion_order:?}"
-        );
-    }
 }
 
 #[rstest::rstest]
