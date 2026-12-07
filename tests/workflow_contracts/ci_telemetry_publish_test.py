@@ -13,6 +13,7 @@ Run via ``make test-workflow-contracts``.
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -86,11 +87,17 @@ def test_publish_fails_when_the_published_run_is_unhealthy(sandbox: Sandbox) -> 
     assert "ci.yml\tbuild-test\t-" in completed.stderr
 
 
+def _utc_days_ago(days: int) -> str:
+    """Return an RFC 3339 UTC instant some whole days before now."""
+    instant = datetime.now(timezone.utc) - timedelta(days=days)
+    return instant.strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def test_publish_prunes_expired_runs(sandbox: Sandbox) -> None:
     """Pruning removes an expired record and its health, keeping newer runs."""
     fixture = _write_branch_fixture(sandbox, {
-        "runs/200/1.jsonl": _stored_record("2020-01-01T00:00:00Z"),
-        "runs/201/1.jsonl": _stored_record("2026-12-11T00:00:00Z"),
+        "runs/200/1.jsonl": _stored_record(_utc_days_ago(200)),
+        "runs/201/1.jsonl": _stored_record(_utc_days_ago(1)),
         "health/200-1.json": '{"run": "200"}',
         "health/201-1.json": '{"run": "201"}',
     })

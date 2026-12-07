@@ -238,6 +238,18 @@ fn a_read_failure_and_an_unhealthy_run_both_exit_one() {
 }
 
 #[test]
+fn missing_reports_an_unreadable_records_file() {
+    let fixture = Fixture::new().expect("fixture");
+    let output = run_binary(
+        &["missing", "--records", &fixture.path_text("absent.jsonl")],
+        &[],
+    )
+    .expect("binary");
+    assert_eq!(code(&output), 1);
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot read"));
+}
+
+#[test]
 fn health_write_persists_the_summary() {
     let fixture = Fixture::new().expect("fixture");
     fixture.add_record(RECORD).expect("record");
