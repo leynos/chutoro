@@ -214,7 +214,7 @@ fn compiler_starting_tests_share_the_nested_cargo_group() {
         "filter = \"binary(dense_testing_feature) | binary(portable_simd_gating) | ",
         "binary(result_api_surface) | binary(session_api_surface) | ",
         "binary(error_code_api_surface) | binary(mst_feature_gate) | ",
-        "binary(benchmark_smoke)\"\n",
+        "binary(benchmark_smoke) | binary(benchmark_baseline_end_to_end)\"\n",
         "test-group = \"nested-cargo\""
     )));
 }
@@ -347,30 +347,18 @@ fn benchmark_smoke_job_covers_hnsw_exact_probe() {
 /// property job runs on is worth pinning rather than leaving to whoever
 /// edits the workflow next.
 ///
-/// The pull-request job ran on eight cores until the shape was measured.
-/// Its whole "Run property suite" step, compilation and 250 cases together,
-/// took 21 to 24 seconds across the four suites on eight cores (run
-/// 33852441511), inside jobs of 51 to 57 seconds, four ways in parallel and
-/// off the critical path. Eight cores bought nothing worth paying for, so
-/// it runs on two and the profile oversubscribes them. That doubles the step,
-/// to 52 to 55 seconds, and grows the whole job from 51 to 57 seconds to 79
-/// to 87 seconds: a deliberate trade of about thirty seconds of parallel
-/// wall time for roughly 60 % of this job's cost. The full before and after
-/// table is in the developers guide. The weekly job is off the feedback path
-/// and runs on GitHub's four-core hosted runner.
-///
-/// The pull-request shape is matched as the quoted label inside the
-/// expression rather than as `runs-on: <label>`, because a fork's pull
-/// request cannot obtain an Ubicloud runner and the lane falls back to
-/// GitHub's pool for that case alone. The fallback runs the same profile on
-/// four cores, so it oversubscribes less rather than more and the thread
-/// count this test exists for still holds.
+/// The pull-request job ran on eight cores until the shape was measured, then
+/// on two Ubicloud cores, and now runs on GitHub's four-core hosted runner: it
+/// is not a required check, nothing needs it, and hosted minutes are free on a
+/// public repository. Four cores match the profile's four test threads, so the
+/// thread count this test exists for still holds. The weekly job runs on the
+/// same runner.
 ///
 /// Runner placement policy, tool installation, and cache ownership are
 /// asserted in `tests/workflow_contracts/`; this test covers only the
 /// relationship between the profile and the shapes.
 #[rstest]
-#[case("property-tests-pr", "'ubicloud-standard-2'")]
+#[case("property-tests-pr", "runs-on: ubuntu-latest")]
 #[case("property-tests-weekly", "runs-on: ubuntu-latest")]
 /// Verifies property-test jobs use runners with the configured thread capacity.
 fn property_tests_runners_satisfy_the_ci_thread_count(

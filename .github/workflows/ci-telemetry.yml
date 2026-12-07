@@ -18,8 +18,6 @@ name: CI Telemetry
       - CI
       - Benchmark Regressions
       - Coverage (main)
-      - Kani PR
-      - Property Tests
     types: [completed]
   schedule:
     # Off the hour, so reconciliation does not race the workflows that start

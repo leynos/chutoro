@@ -63,6 +63,16 @@ macro_rules! assert_close {
     }};
 }
 
+// The re-export exists for the submodule tests that compare a SIMD entry with
+// the scalar oracle; the NEON-only build has none of those and uses the macro
+// directly in this module.
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512")
+    ),
+    all(feature = "nightly_portable_simd", nightly)
+))]
 pub(crate) use assert_close;
 
 /// Three two-dimensional rows used by the batch tests.
@@ -349,4 +359,37 @@ fn query_points_kernel_matches_scalar_reference(
 
     assert_close!(Distance::new(out[0]), Distance::new(5.0_f32));
     assert_close!(Distance::new(out[1]), Distance::new((2.0_f32).sqrt()));
+}
+
+/// A partial final block writes only the lanes that remain in `out`.
+///
+/// The NEON kernel steps by four, so a batch whose point count is not a
+/// multiple of four ends with a partial block. Each lane holds a squared
+/// distance, so its written value is the lane's square root.
+#[rstest]
+#[case(1, 0, [4.0, 9.0, 16.0, 25.0], vec![2.0])]
+#[case(2, 0, [4.0, 9.0, 16.0, 25.0], vec![2.0, 3.0])]
+#[case(3, 0, [4.0, 9.0, 16.0, 25.0], vec![2.0, 3.0, 4.0])]
+#[case(4, 0, [4.0, 9.0, 16.0, 25.0], vec![2.0, 3.0, 4.0, 5.0])]
+#[case(5, 4, [4.0, 9.0, 16.0, 25.0], vec![0.0, 0.0, 0.0, 0.0, 2.0])]
+#[case(6, 4, [4.0, 9.0, 16.0, 25.0], vec![0.0, 0.0, 0.0, 0.0, 2.0, 3.0])]
+#[case(
+    7,
+    4,
+    [4.0, 9.0, 16.0, 25.0],
+    vec![0.0, 0.0, 0.0, 0.0, 2.0, 3.0, 4.0]
+)]
+fn partial_final_blocks_write_only_in_bounds_lanes(
+    #[case] point_count: usize,
+    #[case] offset: usize,
+    #[case] lane: [f32; 4],
+    #[case] expected: Vec<f32>,
+) {
+    let mut out = vec![0.0_f32; point_count];
+
+    kernels::write_lane_outputs(&mut out, offset, &lane);
+
+    for (actual, wanted) in out.iter().zip(expected.iter()) {
+        assert_close!(Distance::new(*actual), Distance::new(*wanted));
+    }
 }

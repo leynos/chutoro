@@ -61,6 +61,12 @@ excluded_paths = [
     # its tests clean up the same staged cache directory.
     "chutoro_benches::source::mnist",
     "chutoro_benches::source::mnist::tests",
+    # The benchmark baseline helper resolves Criterion's ambient output root
+    # from the runner environment, copies reference baselines into the current
+    # tree, and renames them into place. Its inputs are workflow-provided
+    # runner paths by design, and a capability handle cannot span the two
+    # independent Criterion roots it must transfer between.
+    "chutoro_test_support::ci::benchmark_baseline",
 ]
 excluded_crates = [
     # Integration test crates for the CI gate binaries: they stage gate
@@ -68,6 +74,8 @@ excluded_crates = [
     # against them.
     "kani_suite_cli",
     "benchmark_regression_gate_cli",
+    "benchmark_baseline_cli",
+    "benchmark_baseline_end_to_end",
     # CI gate binaries (chutoro-test-support/src/bin): they read gate input
     # files and stream a delegated process's output from workflow-provided
     # ambient runner paths by design.
@@ -83,4 +91,7 @@ excluded_crates = [
     "ci_telemetry_cli",
     "ci_telemetry_health_cli",
     "ci_telemetry_property",
+    # The baseline helper reads and stages ambient Criterion trees supplied by
+    # the workflow; see the module exclusion above.
+    "benchmark_baseline",
 ]

@@ -21,6 +21,8 @@ mod hnsw;
 mod memory;
 #[cfg(feature = "cpu")]
 mod mst;
+#[cfg(feature = "cpu")]
+mod ordered_results;
 mod result;
 #[cfg(feature = "cpu")]
 mod session;

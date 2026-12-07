@@ -24,10 +24,6 @@ name = "Benchmark Regressions"
 [[workflow.lane]]
 job = "benchmark-policy"
 
-[[workflow.lane]]
-job = "benchmark-smoke"
-matrix_axis = "bench"
-
 [[workflow]]
 file = "ci.yml"
 name = "CI"
@@ -49,19 +45,3 @@ name = "Coverage (main)"
 job = "coverage-upload"
 cache = "sccache"
 disk_checkpoints = ["start", "end"]
-
-[[workflow]]
-file = "kani-pr.yml"
-name = "Kani PR"
-
-[[workflow.lane]]
-job = "kani"
-disk_checkpoints = ["after-install", "after-suite"]
-
-[[workflow]]
-file = "property-tests.yml"
-name = "Property Tests"
-
-[[workflow.lane]]
-job = "property-tests-pr"
-matrix_axis = "suite"

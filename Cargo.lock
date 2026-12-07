@@ -633,6 +633,7 @@ version = "0.1.0-beta1"
 dependencies = [
  "mockable",
  "proptest",
+ "regex",
  "rstest",
  "serde",
  "serde_json",

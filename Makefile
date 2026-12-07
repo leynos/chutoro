@@ -1,4 +1,4 @@
-.PHONY: help all clean test prepare-nested-builds test-doc build release typecheck lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie spelling deny install-kani install-verus kani kani-check kani-full verus bench test-workflow-contracts test-scheduling-contract interrogate ci-telemetry-series
+.PHONY: help all clean test prepare-nested-builds prepare-criterion-fixture test-doc build release typecheck lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie spelling deny install-kani install-verus kani kani-check kani-full verus bench test-workflow-contracts test-scheduling-contract interrogate ci-telemetry-series
 
 # `lint-clippy` and `lint-whitaker` share Cargo's package cache and the
 # compiler-admission pool. Running them under `make -j` makes two builds
@@ -69,14 +69,17 @@ DEV_FRAGMENT_RUSTFLAGS = $(strip -Dmissing_docs \
 	-Dmissing_crate_level_docs \
 	$(if $(filter Linux,$(DEV_FAST_HOST_OS)),-Clink-arg=-fuse-ld=mold))
 DEV_TEST_RUSTFLAGS = $(strip -D warnings $(DEV_FRAGMENT_RUSTFLAGS))
-# The poisoned-lock regression panics while a graph write guard is alive, then
-# inspects the poison through `catch_unwind`. That needs a backend that can
-# unwind a panic; the opt-in Cranelift route aborts the process instead
-# ("failed to initiate panic, error 5"). `dev-test` therefore excludes exactly
-# this case, and the standard `test` gate - which stays on the stable pin -
-# deliberately does not, so the regression still runs at the merge gate.
+# The poisoned-lock regressions panic while a lock guard is alive, then inspect
+# the poison. That needs a backend that can unwind a panic; the opt-in
+# Cranelift route aborts the process instead ("failed to initiate panic, error
+# 5"). `dev-test` therefore excludes the named graph helper case and every case
+# whose name carries the `poison_recovery` marker. The marker is a bare
+# `test(...)` predicate, which nextest treats as a substring match, so one
+# clause covers the regression family across crates. The standard `test` gate -
+# which stays on the stable pin - deliberately excludes none of them, so every
+# regression still runs at the merge gate.
 POISONED_LOCK_TEST = hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring
-DEV_TEST_FILTER = not kind(bench) & not (package(chutoro-core) & test(=$(POISONED_LOCK_TEST)))
+DEV_TEST_FILTER = not kind(bench) & not ((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | test(poison_recovery))
 WHITAKER ?= whitaker
 BUILD_JOBS ?=
 CLIPPY_FLAGS ?= --all-targets --all-features -- -D warnings
@@ -177,8 +180,8 @@ all: release spelling test-workflow-contracts deny ## Default target builds rele
 clean: ## Remove build artefacts
 	$(CARGO) clean
 
-# Pay for the nested builds that two test binaries start inside their own timed
-# bodies, with no wall-clock cap: on a saturated host the wait for a compile
+# Pay for the nested builds that three test binaries start inside their own
+# timed bodies, with no wall-clock cap: on a saturated host the wait for a compile
 # slot can outlast any fixed allowance, and the CI job ceiling bounds the run
 # instead. The compile-contract tests are the only way to fill trybuild's
 # scratch project and the fixture target directories, so they run here, once
@@ -203,7 +206,20 @@ prepare-compile-contracts: ## Warm the nested builds the compile-contract tests 
 	$(WARMUP_ENV) $(CARGO) test --offline --locked --all-features --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
 	$(WARMUP_ENV) $(CARGO) test --offline --locked --no-fail-fast -p chutoro-compile-contracts $(BUILD_JOBS) -- --test-threads=1
 
-prepare-nested-builds: prepare-benches-build prepare-compile-contracts ## Warm every nested build the tests start
+# The baseline end-to-end test builds this isolated Criterion workspace with
+# its own target directory and replaces the repository's rustflags, so the
+# warm-up must reproduce those exact conditions or the test rebuilds inside its
+# timed body. `env -u` is required: an empty CARGO_ENCODED_RUSTFLAGS would
+# still take precedence over RUSTFLAGS.
+CRITERION_FIXTURE_TARGET = $(CURDIR)/target/benchmark-baseline-fixture
+prepare-criterion-fixture: ## Warm the isolated Criterion fixture the baseline end-to-end test builds
+	$(CARGO) fetch --locked --manifest-path chutoro-test-support/tests/fixtures/criterion_baseline_fixture/Cargo.toml --target "$${CARGO_BUILD_TARGET:-host-tuple}"
+	env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="$(CRITERION_FIXTURE_TARGET)" RUSTFLAGS="-D warnings" \
+		$(CARGO) bench --offline --locked --no-run $(BUILD_JOBS) \
+		--manifest-path chutoro-test-support/tests/fixtures/criterion_baseline_fixture/Cargo.toml \
+		--bench baseline
+
+prepare-nested-builds: prepare-benches-build prepare-compile-contracts prepare-criterion-fixture ## Warm every nested build the tests start
 
 test: prepare-nested-builds ## Run tests with warnings treated as errors
 	$(CARGO) fetch --locked --target "$${CARGO_BUILD_TARGET:-host-tuple}"

@@ -109,11 +109,13 @@ unwinding still works: a plain `catch_unwind(|| panic!())` unwinds normally. A
 test that wants to observe lock poisoning must panic while the guard is held
 and catch that unwind, and under Cranelift the attempt aborts the process with
 `fatal runtime error: failed to initiate panic, error 5` instead of unwinding.
-`dev-test` therefore excludes exactly one case, the poisoned-lock regression in
-`hnsw::cpu::test_helpers::tests`, through `DEV_TEST_FILTER`. The standard
-`test` gate is on the stable pin and keeps no such exclusion, so the regression
-runs at the merge gate; the development route only gives up its own accelerated
-copy.
+`dev-test` therefore excludes the named graph-helper regression in
+`hnsw::cpu::test_helpers::tests` and every test whose name carries the
+`poison_recovery` marker, through `DEV_TEST_FILTER`. The marker is a bare
+`test(...)` predicate, which nextest reads as a substring match, so one clause
+covers the regression family across crates. The standard `test` gate is on the
+stable pin and excludes none of them, so every regression runs at the merge
+gate; the development route only gives up its own accelerated copy.
 
 nextest treats an exclusion that matches nothing as an empty match rather than
 an error, so the filter string must name a case that really exists at that path.
@@ -137,10 +139,11 @@ a raw string or a nested block comment ends.
 `tests/workflow_contracts/dev_test_filter_selection_test.py` executes Nextest's
 own filter evaluation over the workspace and compares it with an unfiltered
 baseline. A filtered listing reports every case with a `filter-match` status,
-so the contract checks that the poisoned-lock case is rejected, that no
-benchmark case is selected, and that every other runnable case still is.
-Listing runs no test, and the filter is evaluated over the compiled names on
-the stable pin, so the Cranelift route stays out of the merge gate.
+so the contract checks that the poisoned-lock case and every `poison_recovery`
+case are rejected, that no benchmark case is selected, and that every other
+runnable case still is. Listing runs no test, and the filter is evaluated over
+the compiled names on the stable pin, so the Cranelift route stays out of the
+merge gate.
 
 Those three development targets declare themselves `.PHONY` beside their
 recipes rather than in the file-wide list at the top of the `Makefile`. The
@@ -169,8 +172,9 @@ CHUTORO_DEV_FAST_E2E=1 make test-workflow-contracts
 ```
 
 The selection comparison is the one opt-in check. It compares the development
-selection with the standard one and requires an exact difference of the
-poisoned-lock regression; a typo, a rename, or a dropped clause fails it.
+selection with the standard one and requires the difference to be exactly the
+poisoned-lock regression plus the `poison_recovery` family; a typo, a rename,
+or a dropped clause fails it.
 
 The selection comparison runs both `list` invocations on the *stable* pin, not
 the Cranelift fragment: test names come from the source, so they do not depend
@@ -417,6 +421,58 @@ a contract holds that; `coverage-upload` writes the same figures on either side
 of the success-gated reclaim before its cache save, so a run that fails earlier
 shows no figure there.
 
+### Resource sampling on the build lanes
+
+`build-test` and `coverage-upload` carry `scripts/ci-resource-sampler.sh`,
+started immediately after the checkout and reported last, under `if: always()`.
+Every fifteen seconds it records memory in use, which is `MemTotal` minus
+`MemAvailable` rather than total minus free because page cache is reclaimable,
+and the capacity, used space and free space of the workspace volume. At the end
+it prints peak memory used with its share of `MemTotal`, peak disk used with
+its share of capacity, and the lowest free-disk mark, to the log and the job
+summary.
+
+The script belongs to those two workflows. A job may call it only when its
+shape is a sizing decision, and the benchmark jobs must not; the contract in
+`tests/workflow_contracts/resource_sampler_test.py` holds the permitted call
+sites. A new caller adds the start and report steps and updates that contract.
+The entrypoint sources `scripts/lib/ci-resource-sampler-readings.sh`,
+`scripts/lib/ci-resource-sampler-report.sh` and
+`scripts/lib/ci-resource-sampler-process.sh`, which keep the reading, gap,
+report and process codes in files below the repository's size limit.
+
+The peaks are what a right-sizing decision rests on. A job on the critical path
+may move to a smaller shape only when the smaller shape's wall time is no more
+than 1.5 times the larger shape's wall time. An off-path job may move only when
+its peak memory stays under 60 per cent of the smaller shape's memory. Without
+a sampled peak, either move is a guess whose only failure signal is the job
+dying, which reads as a flake rather than as a sizing error.
+
+Three limits are part of the contract rather than defects to chase. Sampling
+starts after the checkout, so a failed checkout reports nothing. The end of the
+measurement is the report step, so a hard cancellation before it loses the
+summary; GitHub's own post-job cache saves run after that step and are outside
+the measured window, which is why the writer's cache save is an explicit step
+before its report. And a spike between two samples is invisible; the
+fifteen-second interval bounds the miss but does not eliminate it.
+
+A sample where either reading is unusable is counted as incomplete, and the
+count appears in the summary, so a partial measurement is visible rather than
+silent. The summary carries a `Complete samples` row, so a run with no complete
+sample shows a zero. The count is exact while the sampler can persist it; if
+the state directory cannot be written when the loop stops, the summary labels
+the count a lower bound. If the state directory cannot be created or trusted,
+the report publishes a `No measurement` note when the job summary is writable.
+The report stops the loop through a per-job FIFO and waits for its stopped
+marker; no signal is sent to a pid, and the final sample is taken only after a
+clean shutdown. If the loop does not stop in time, the final sample is skipped
+and the count is qualified rather than racing a live writer.
+
+The sampler does not run on the benchmark jobs. It wakes on a timer and shells
+out, which is negligible against a compile but interference in a measurement
+whose output is a timing. A contract holds both sides: the two build lanes must
+carry it, and no job in `benchmark-regressions.yml` may.
+
 ### Job inventory
 
 Table: Every workflow job, the runner it uses, and what it does.
@@ -424,18 +480,18 @@ Table: Every workflow job, the runner it uses, and what it does.
 | Workflow                    | Job                          | Runner                                                                                      | Purpose                                       |
 | --------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `benchmark-regressions.yml` | `benchmark-policy`           | `ubicloud-standard-2` on a non-fork, non-Dependabot pull request, `ubuntu-latest` otherwise | Resolve the benchmark mode and matrix         |
-| `benchmark-regressions.yml` | `benchmark-smoke`            | `ubicloud-standard-2` on a non-fork, non-Dependabot pull request, `ubuntu-latest` otherwise | Criterion discovery smoke check               |
+| `benchmark-regressions.yml` | `benchmark-smoke`            | `ubuntu-latest`                                                                             | Criterion discovery smoke check               |
 | `benchmark-regressions.yml` | `benchmark-baseline-compare` | `ubuntu-latest`                                                                             | Compare against the previous commit           |
 | `ci.yml`                    | `build-test`                 | `ubicloud-standard-4`, `ubuntu-latest` for a fork or Dependabot                             | Format, lint, spelling, contracts, coverage   |
 | `ci.yml`                    | `cargo-deny`                 | `ubuntu-latest`                                                                             | Advisory, licence and duplicate-crate policy  |
 | `ci.yml`                    | `verus-proofs`               | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Verus edge-harvest proofs                     |
 | `coverage-main.yml`         | `coverage-upload`            | `ubicloud-standard-4`                                                                       | Upload trunk coverage and advance the ratchet |
 | `dependabot-automerge.yml`  | `automerge`                  | callee-selected                                                                             | Reusable workflow, API-bound                  |
-| `kani-pr.yml`               | `kani`                       | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Kani practical harnesses                      |
+| `kani-pr.yml`               | `kani`                       | `ubuntu-latest`                                                                             | Kani practical harnesses                      |
 | `mutation-testing.yml`      | `mutation`                   | callee-selected                                                                             | Reusable workflow, scheduled                  |
 | `nightly-kani.yml`          | `kani-full`                  | `ubuntu-latest`                                                                             | Full Kani harness suite                       |
 | `nightly-portable-simd.yml` | `nightly-portable-simd`      | `ubuntu-latest`                                                                             | Nightly portable-SIMD backend                 |
-| `property-tests.yml`        | `property-tests-pr`          | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Pull-request property suites                  |
+| `property-tests.yml`        | `property-tests-pr`          | `ubuntu-latest`                                                                             | Pull-request property suites                  |
 | `property-tests.yml`        | `property-tests-weekly`      | `ubuntu-latest`                                                                             | Weekly deep property suites                   |
 
 ### Runner-placement telemetry
@@ -449,20 +505,17 @@ decision and its alternatives.
 
 #### What a lane records
 
-`tools/ci-telemetry/lanes.toml` is the inventory. It names the seven paid job
-definitions, their matrix axes, and the cache and disk evidence each promises.
+`tools/ci-telemetry/lanes.toml` is the inventory. It names the four paid job
+definitions and the cache and disk evidence each promises.
 
 Table: The paid lanes and the evidence each promises.
 
-| Workflow file               | Job                 | Matrix axis | Cache     | Disk checkpoints               |
-| --------------------------- | ------------------- | ----------- | --------- | ------------------------------ |
-| `benchmark-regressions.yml` | `benchmark-policy`  | none        | none      | none                           |
-| `benchmark-regressions.yml` | `benchmark-smoke`   | `bench`     | none      | none                           |
-| `ci.yml`                    | `build-test`        | none        | `sccache` | `start`, `end`                 |
-| `ci.yml`                    | `verus-proofs`      | none        | `archive` | none                           |
-| `coverage-main.yml`         | `coverage-upload`   | none        | `sccache` | `start`, `end`                 |
-| `kani-pr.yml`               | `kani`              | none        | none      | `after-install`, `after-suite` |
-| `property-tests.yml`        | `property-tests-pr` | `suite`     | none      | none                           |
+| Workflow file               | Job                | Cache     | Disk checkpoints |
+| --------------------------- | ------------------ | --------- | ---------------- |
+| `benchmark-regressions.yml` | `benchmark-policy` | none      | none             |
+| `ci.yml`                    | `build-test`       | `sccache` | `start`, `end`   |
+| `ci.yml`                    | `verus-proofs`     | `archive` | none             |
+| `coverage-main.yml`         | `coverage-upload`  | `sccache` | `start`, `end`   |
 
 `scripts/ci-telemetry.sh` writes the record only under
 `$RUNNER_TEMP/ci-telemetry/`, and the workflow uploads that directory. Every
@@ -521,7 +574,7 @@ gap cannot look like telemetry loss.
 #### The collector
 
 `.github/workflows/ci-telemetry.yml` runs for `workflow_run: completed` on the
-five inventoried workflow display names, on an off-the-hour daily cron, and on
+three inventoried workflow display names, on an off-the-hour daily cron, and on
 dispatch. The workflow grants nothing at the top level. The `collect` job has
 `actions: read` and `contents: read`; the `publish` job has `contents: write`.
 Both run on `ubuntu-latest`, so the collector never becomes a paid lane or a
@@ -793,21 +846,23 @@ entry a real merge produced.
 
 One owner has a consequence that is easy to miss and expensive to leave alone:
 a shape the writer never builds is a shape no pull request can ever hit.
-`build-test` compiles three of them, the dense-SIMD gate with its own feature
-set, `make lint`'s rustdoc and Clippy pass, and the instrumented coverage run.
-When `coverage-upload` built only the third, the warm hit rate stalled at 47.94
-% with byte-identical counters across two dispatches, 1375 hits and 1493 misses
-each time. Identical numbers across runs are the tell. A flaky cache varies; a
-structurally incomplete archive does not.
+`build-test` compiles five of them, the dense-SIMD gate with its own feature
+set, the AArch64 NEON lint and runtime lanes, `make lint`'s rustdoc and Clippy
+pass, and the instrumented coverage run. When `coverage-upload` built only the
+coverage run, the warm hit rate stalled at 47.94 % with byte-identical counters
+across two dispatches, 1375 hits and 1493 misses each time. Identical numbers
+across runs are the tell. A flaky cache varies; a structurally incomplete
+archive does not.
 
 The fix is not a second writer, because one key may have only one owner. It is
 for that owner to build what its reader builds, so `coverage-upload` now runs
-the dense-SIMD gate and `make lint` before its coverage step, purely to fill
-the cache. The two jobs live in different files, so YAML anchors cannot hold
-them together; `tests/workflow_contracts/sccache_cache_entry_test.py` asserts
-that the writer's compile commands are a superset of the reader's, comparing
-whole command lines rather than subcommands. A change to the dense-SIMD feature
-list in one file fails the contract until the other matches.
+the dense-SIMD gate, the AArch64 NEON lint and runtime lanes, and `make lint`
+before its coverage step, purely to fill the cache. The two jobs live in
+different files, so YAML anchors cannot hold them together;
+`tests/workflow_contracts/sccache_cache_entry_test.py` asserts that the
+writer's compile commands are a superset of the reader's, comparing whole
+command lines rather than subcommands. A change to the dense-SIMD feature list
+in one file fails the contract until the other matches.
 
 The key carries `runner.os`, `runner.arch`, `runner.environment`, the hash of
 `rust-toolchain.toml` and `Cargo.lock`, and a UTC date stamp. The date stamp is
@@ -1146,15 +1201,16 @@ harvested edges remain pending.
 source indices and for existing points that appear in those new points'
 non-self HNSW neighbour lists. `recompute_core_distances_full` searches every
 inserted point and applies the same selection rule as the batch CPU
-core-distance stage, but it still walks its targets serially because the
-session mutates its own state between searches. Parallelizing that path is a
-separate change; do not assume the batch stage's pooling or error-ordering
-contracts already apply to the session. The `core_distance(i)` accessor returns
-`None` for cells that are dirty, unset, or outside the source-indexed storage,
-and it also treats non-finite cells as unavailable. Callers that need to
-distinguish an out-of-range read from a dirty inserted point should check their
-own source index bookkeeping; `point_count()` reports the number of inserted
-points, not a maximum source index.
+core-distance stage. Both methods run their searches on the caller's Rayon pool
+through the shared ordered-results seam. The incremental pass applies no writes
+until both search stages succeed; the full pass applies its successful prefix
+before reporting the lowest failing index. Their pooled error and
+partial-progress contracts are recorded under "Core-distance stages" below. The
+`core_distance(i)` accessor returns `None` for cells that are dirty, unset, or
+outside the source-indexed storage, and it also treats non-finite cells as
+unavailable. Callers that need to distinguish an out-of-range read from a dirty
+inserted point should check their own source index bookkeeping; `point_count()`
+reports the number of inserted points, not a maximum source index.
 
 Session construction allocates HNSW capacity from `source.len().max(1)` while
 still leaving the index empty. `append` prevalidates each requested index
@@ -1319,26 +1375,43 @@ Stage timings are read once on the orchestration thread with `Instant` and
 recorded only after the stage returns `Ok`, so a failed stage contributes no
 sample and the clock never sits inside a worker.
 
-### Batch core-distance stage
+### Core-distance stages
 
-`compute_core_distances` searches HNSW once per source index with an indexed
-`rayon` parallel iterator, so it runs on the caller's pool rather than a pool
-of its own. Two contracts follow from that:
+Both the one-shot CPU pipeline and the incremental session run one HNSW search
+per target index on the caller's Rayon pool, never a pool of their own. The
+order-preserving collector lives in `ordered_results`, and both paths use it so
+value order and error identity follow one rule. Do not collect directly into
+`Result<Vec<_>, _>`: the short-circuiting form returns whichever error Rayon
+observes first, which is nondeterministic above one thread.
 
-- Results are returned in source index order. The indexed collect preserves
-  order even when the searches finish out of order.
-- When several searches fail, the returned error belongs to the lowest source
-  index, not whichever worker reported first. The stage collects
-  `Vec<Result<T, E>>` and then scans it serially. Do not "simplify" that to
-  `collect::<Result<Vec<_>>>()`: the short-circuiting form returns a
-  nondeterministic error at thread counts above one.
+`compute_core_distances` searches every source index and returns one core
+distance per index. Results stay in source-index order, and when several
+searches fail the reported error belongs to the lowest source index. An early
+failure does not stop later searches; their only effect is populating the
+shared distance cache, which is a lookup accelerator. The parity tests in
+`cpu_pipeline/tests/core_distances.rs` compare one- and eight-thread pools
+against an independent sequential oracle; keep the oracle separate from the
+production helper so a shared defect cannot hide.
 
-Unlike the previous serial loop, an early failure does not stop later searches.
-Those later results only populate the shared distance cache, which is a lookup
-accelerator, so clustering output is unaffected while every index is still
-exercised. The parity tests in `cpu_pipeline/tests/core_distances.rs` compare
-one- and eight-thread pools against an independent sequential oracle; keep the
-oracle separate from the production helper so a shared defect cannot hide.
+The session methods have different partial-progress contracts:
+
+- `recompute_core_distances` searches dirty new points first, derives the
+  existing points touched by their arrival, and searches those in a second
+  ordered stage. It writes no session state until both stages succeed, so a
+  failure leaves every dirty cell dirty and a retry repeats the whole pass. The
+  reported error belongs to the lowest failing position in the stage that
+  failed; new points take precedence over touched existing points, matching the
+  former serial order.
+- `recompute_core_distances_full` collects per-index outcomes rather than a
+  whole-stage result, because it must apply the successful prefix before
+  reporting a failure. Every inserted point is searched before the first error
+  is returned. Results are applied in index order until the lowest failing
+  index, which is the same partial-progress contract as the former serial loop.
+
+The incremental and full parity suites in
+`session/tests/core_distance_parallel.rs` replay one- and eight-thread pools
+against an independent serial oracle and a self-pair failure source. Keep that
+oracle independent of the shared collector and selector.
 
 The selection rule itself lives in
 `chutoro_core::core_distance_from_neighbours` and is shared with the session
@@ -2019,8 +2092,10 @@ generators and caches one distance, so the state a failed reconfiguration is
 meant to leave alone already exists: the test asserts the parameters, the
 cached distance, and the generators' next draws afterwards. The replacement
 parameters differ from the active ones in every field, which keeps that
-comparison from passing vacuously. This is the one case
-[the development route](#rust-toolchain-and-build-routing) cannot run.
+comparison from passing vacuously. This is one of the cases
+[the development route](#rust-toolchain-and-build-routing) cannot run; the
+other poison-recovery regressions carry the `poison_recovery` marker and are
+excluded by the same filter.
 
 Its companion, `reconfigure_replaces_parameters_generators_and_cache`, performs
 the swap the poisoned case refuses and measures that every derived structure
@@ -2061,13 +2136,13 @@ extra flag because `cpu` is a default feature.
 ### Support-module boundaries
 
 Keep shared fixtures inside the narrowest owner that has multiple consumers.
-The core's crate-internal numeric source is in
-`chutoro-core/src/test_utils.rs`: use `NumericTestSource` for deterministic
-scalar absolute distances, and wrap it with `CountingSource` only when a test
-needs to inspect distance-call counts. Session tests use
-`session_test_source_with_len` to preserve their common name and
-`session-test:abs` metric descriptor. These fixtures are not public crate APIs
-and must not migrate into the dependency-free `chutoro-test-support` leaf.
+The core's crate-internal fixtures live under `chutoro-core/src/test_utils/`:
+use `NumericTestSource` for deterministic scalar absolute distances, and wrap
+it with `CountingSource` only when a test needs to inspect distance-call
+counts. Session tests use `session_test_source_with_len` to preserve their
+common name and `session-test:abs` metric descriptor. These fixtures are not
+public crate APIs and must not migrate into the dependency-free
+`chutoro-test-support` leaf.
 
 The dense provider owns reusable Arrow and Parquet fixtures in its public,
 non-default `testing` feature. A dependent crate enables it only in
@@ -2087,9 +2162,11 @@ two test targets need the same fixture, keeping the test file focused on the
 behaviour under test. Current examples:
 
 - `chutoro-core/src/session/tests/common.rs` — session builder setup and
-  batch-oracle helpers, composed with `NumericTestSource` from `test_utils.rs`.
+  batch-oracle helpers, composed with `NumericTestSource` from `test_utils/`.
 - `chutoro-core/src/session/tests/core_distance_support.rs` — batch-oracle
   helpers for core-distance tests.
+- `chutoro-core/src/test_utils/self_failing_source.rs` — the self-pair failure
+  source shared by the batch and session core-distance ordering tests.
 - `chutoro-core/src/hnsw/tests/property/test_runner_support/` — proptest
   runner configuration.
 - `chutoro-providers/dense/src/testing/mod.rs` — shared feature-gated Arrow and
@@ -2212,54 +2289,57 @@ end-to-end suite consumes the parse without carrying its edge cases.
 
 The exclusion filter is held to the set it selects, not to the presence of a
 case name. `dev_fast_filter_contract.py` builds the one correct filter and
-supplies five mutations that each exclude more than intended: a clause appended
-outside the negated group, a second alternative inside it, the package clause
-dropped, and a `not package(...)` for a crate the workspace has. All five keep
-the poisoned-lock name and the expected prefix, so a substring check accepts
-every one of them. The routing suite requires `assert_development_exclusion` to
-reject each mutation, once directly and once through the recipe — the mutated
-Makefile is read back with `make --dry-run`, so a filter the recipe quotes or
-escapes into something else cannot hide a contract that would have accepted it.
-That is what holds `dev-test` to giving up exactly one case. The end-to-end
-selection comparison would catch the same widening, but it is opt-in and never
-runs on CI, so this contract is the only thing standing in for it there.
+supplies seven mutations that each exclude more than intended: a clause
+appended outside the negated group, a second alternative inside it, the package
+clause dropped, the marker clause dropped, the marker widened from
+`poison_recovery` to `poison`, and two `not package(...)` clauses, one for a
+workspace crate the model holds and one it does not. The first three keep the
+poisoned-lock name and the expected prefix; the two marker mutations keep the
+prefix but remove the exact marker the contract requires. The routing suite
+requires `assert_development_exclusion` to reject each mutation, once directly
+and once through the recipe — the mutated Makefile is read back with
+`make --dry-run`, so a filter the recipe quotes or escapes into something else
+cannot hide a contract that would have accepted it. That is what holds
+`dev-test` to giving up exactly the poison family. The end-to-end selection
+comparison would catch the same widening, but it is opt-in and never runs on
+CI, so this contract is the only thing standing in for it there.
 
 That assertion evaluates the expression against a small model of nextest's
 selection grammar, built from the documented operators rather than by calling
 nextest. The model lives in `dev_fast_expression_model.py` rather than in the
 contract, so the two readings can genuinely disagree: a model that shared the
 contract's code could not contradict it, and the property below would pass for
-either. The model's universe holds the poisoned-lock case, a benchmark in the
-same package, an unrelated case in each package, and one test name registered
-in both packages. Each entry is a `(package, name)` pair rather than a name,
-because a name alone cannot hold both registrations of the collision and so
-could not show what `package(...)` is for. nextest 0.9.143 compares
-`test(=name)` against the whole registered name, module path included, so this
-is an exact match and not a suffix match; `gw::collide::case` therefore matches
-both of its registrations, and only the package clause narrows that to one
-crate's copy. The same fail-if-reverted doctest that pins the exact match also
-pins the collision and its narrowing. The model rejects a `package(...)`
-argument it holds no entry for rather than reading it as an empty selection,
-which a `not` would then turn into a no-op. A Hypothesis property drives the
-assertion over generated filters built from the same pieces and requires the
-filter the contract accepts to select the intended set; the reverse does not
-hold, and that asymmetry is deliberate, because a filter naming a crate the
-model lacks is one only the exact-form comparison rejects. The property fails
-if the assertion is weakened to accept a filter that selects less than
-intended, which is the check that it is not merely restating itself.
+either. The model's universe holds the poisoned-lock case, a `poison_recovery`
+case in each package, a benchmark in the same package, an unrelated case in
+each package, and one test name registered in both packages. Each entry is a
+`(package, name)` pair rather than a name, because a name alone cannot hold
+both registrations of the collision and so could not show what `package(...)`
+is for. nextest 0.9.143 compares `test(=name)` against the whole registered
+name, module path included, so this is an exact match and not a suffix match;
+`gw::collide::case` therefore matches both of its registrations, and only the
+package clause narrows that to one crate's copy. The same fail-if-reverted
+doctest that pins the exact match also pins the collision and its narrowing.
+The model rejects a `package(...)` argument it holds no entry for rather than
+reading it as an empty selection, which a `not` would then turn into a no-op. A
+Hypothesis property drives the assertion over generated filters built from the
+same pieces and requires the filter the contract accepts to select the intended
+set; the reverse does not hold, and that asymmetry is deliberate, because a
+filter naming a crate the model lacks is one only the exact-form comparison
+rejects. The property fails if the assertion is weakened to accept a filter
+that selects less than intended, which is the check that it is not merely
+restating itself.
 
 The selection comparison is split the same way.
 `dev_fast_selection_contract.py` holds the decision — the development selection
-equals the standard selection minus exactly the one case — and
+equals the standard selection minus the poison family — and
 `dev_fast_selection_contract_test.py` exercises it on fabricated listings in
 the default suite. The live end-to-end test still supplies real selections, but
 the decision itself no longer depends on compiling the workspace to be tested.
 One fabricated row drops a root-level case, whose name carries no `::`, because
 a comparison keyed on that separator would agree with itself about the omission
-it exists to find. That row also keeps the poisoned-lock case out of its
-selection, so it clears the two assertions that precede the whole-selection
-comparison and fails on the comparison alone; otherwise the comparison could be
-deleted and the row would still pass.
+it exists to find. That row also keeps the poison family out of its selection,
+so it clears the family assertions and fails on the whole-selection comparison
+alone; otherwise the comparison could be deleted and the row would still pass.
 
 `dev_fast_linker_prefix_test.py` covers the other half of the install. Every
 other installer contract sets `MOLD_INSTALL_PREFIX`, so none of them exercises
@@ -2584,15 +2664,20 @@ inside a kill timer of any kind. `make prepare-nested-builds` runs
 `cargo bench --no-run` for the benchmark crate, then the compile-contract tests
 once and serially with all features (as `make test` does), then the same suite
 with default features (so a direct run without `--all-features` finds its
-feature-negative fixtures built). It has no wall-clock cap: on a host whose
-shared compile pool is saturated the wait for a compile slot can outlast any
-fixed allowance, which cancelled whole runs with no test executed when this ran
-as nextest setup scripts with `terminate-after`. The CI job ceiling and the 80 m
-`global-timeout` bound it instead, and a failing warm-up fails with its own
-error. `make test` depends on the target, which is split into
-`prepare-benches-build` and `prepare-compile-contracts` so a filtered run
-prepares only the group it starts. A direct or coverage `cargo nextest run` of
-either group runs a setup script that delegates to the matching target with
+feature-negative fixtures built), and builds the isolated Criterion fixture
+used by the benchmark baseline end-to-end test. It has no wall-clock cap: on a
+host whose shared compile pool is saturated the wait for a compile slot can
+outlast any fixed allowance, which cancelled whole runs with no test executed
+when this ran as nextest setup scripts with `terminate-after`. The CI job
+ceiling and the 80 m `global-timeout` bound it instead, and a failing warm-up
+fails with its own error. `make test` depends on the target, which is split into
+`prepare-benches-build`, `prepare-compile-contracts`, and
+`prepare-criterion-fixture` so a filtered run prepares only the group it
+starts. The fixture target reproduces the end-to-end test's own target
+directory and `-D warnings` rustflags exactly, including unsetting
+`CARGO_ENCODED_RUSTFLAGS`, so the test reuses the build instead of compiling
+inside its timed body. A direct or coverage `cargo nextest run` of any of these
+groups runs a setup script that delegates to the matching target with
 `NESTED_WARMUP_INHERIT=1` (so the warm-up builds under exactly the caller's
 `RUSTFLAGS`), unless `make test` already did the work (it sets
 `NESTED_BUILDS_PREPARED`); no manual pre-warming is needed. A run that reaches
@@ -2851,9 +2936,10 @@ section with it, and a lane appearing without an entry fails the contract too.
 
 ## Continuous integration
 
-`property-tests-pr` runs on `ubicloud-standard-2`, a 2-core Ubicloud runner,
-right-sized from eight cores on measured wall times. `property-tests-weekly`
-runs on GitHub-hosted `ubuntu-latest`; see
+`property-tests-pr` runs on GitHub-hosted `ubuntu-latest`: it is not a required
+check and nothing needs it. It was right-sized on a 2-core Ubicloud runner from
+eight cores on measured wall times. `property-tests-weekly` also runs on
+`ubuntu-latest`; see
 [GitHub Actions runner profiles](#github-actions-runner-profiles) for the
 placement rule that separates them.
 
@@ -2899,6 +2985,70 @@ hosted runner itself is not simulated.
 The stable portable-SIMD no-feature check invokes its isolated Cargo fixture
 manifest directly, clears `RUSTC_BOOTSTRAP`, and asserts the `E0658`
 diagnostic. This avoids trybuild's inherited feature set for that contract.
+
+### AArch64 NEON lint and runtime lanes
+
+`neon_simd.rs` compiles only for `arm` or `aarch64` with `simd_neon`, so the
+host-target workspace lint never measured it. The `Dense AArch64 NEON lint`
+step in `ci.yml`'s `build-test` job closes that blind spot: it installs the
+pinned toolchain's `aarch64-unknown-linux-gnu` target, Ubuntu's
+`gcc-aarch64-linux-gnu` cross compiler, the arm64 libc headers and `qemu-user`.
+Ubuntu's compiler package only recommends the headers, and
+`--no-install-recommends` omits them; without `libc6-dev-arm64-cross` the
+compiler falls back to the host's `/usr/include` and fails on
+`bits/libc-header-start.h`.
+
+The lint step runs the locked command below. `RUSTFLAGS` repeats the build
+standard's warning deny and linker flag, because assigning it replaces the
+`.cargo/config.toml` values:
+
+```sh
+RUSTFLAGS="-D warnings -Clink-arg=-fuse-ld=mold" \
+  cargo clippy --locked -p chutoro-providers-dense \
+    --lib --target aarch64-unknown-linux-gnu \
+    --no-default-features --features simd_neon -- -D warnings
+```
+
+Clippy checks the AArch64 metadata but executes no NEON code, so the lint step
+proves the module is lint-clean against the workspace policy. `parquet` still
+reaches `zstd-sys`, whose build script compiles C for the target even under
+`cargo clippy`, which is why the cross compiler is needed there.
+
+The `Dense AArch64 NEON runtime` step cross-links the dense test binary with
+`aarch64-linux-gnu-gcc` and executes it under
+`qemu-aarch64 -L /usr/aarch64-linux-gnu`. It runs the deterministic
+partial-lane table and the query-points parity property, which compares the
+NEON backend with the scalar oracle:
+
+```sh
+RUSTFLAGS="-D warnings" \
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64 -L /usr/aarch64-linux-gnu" \
+  cargo test --locked -p chutoro-providers-dense \
+    --lib --target aarch64-unknown-linux-gnu \
+    --no-default-features --features simd_neon -- partial_final_blocks
+```
+
+The runtime step deliberately omits `-Clink-arg=-fuse-ld=mold`: `mold` is a
+host linker, Ubuntu's cross GCC cannot resolve it with `-fuse-ld=mold`, and the
+cross toolchain's own linker is the supported route.
+`direct_cargo_steps_contract.rs` records that single exception. The step's
+second command runs the parity property with the filter
+`query_point_backends_match_scalar_oracle`. This is emulated execution on an
+AArch64 instruction set, not hardware parity; the lane makes no claim that the
+emulator matches a physical CPU's timing or numerical corner cases.
+
+The output-write half of the NEON query kernel is shared with the x86 kernels as
+`kernels::write_lane_outputs`, and a host-run `rstest` table executes it for
+point counts one through seven. That covers the partial final block on every
+host, while the runtime step covers the NEON accumulation itself under
+emulation.
+
+`coverage-main.yml`'s `coverage-upload` runs the same two steps under the same
+environment, because it is the sole writer of the compiler-cache key that
+`build-test` reads. `tests/workflow_contracts/aarch64_neon_lint_test.py` pins
+both commands, their target and feature set, the warning denial, the
+unconditional execution, and the provisioning steps in both jobs.
 
 The `shared_execution_config_reaches_batch_and_session_paths` property has a
 Nextest override inherited by the CI profile: `threads-required = 4` and a
@@ -3857,11 +4007,140 @@ Benchmark regression detection follows a two-tier strategy:
 - Pull request (PR) workflows run a fast benchmark smoke check using
   discovery mode (`--list`) to confirm that benchmark binaries still compile
   and enumerate benchmark cases.
-- A scheduled weekly workflow (plus manual `workflow_dispatch`) runs
-  Criterion baseline comparison by saving a reference baseline from `HEAD^` and
-  comparing the current revision with `--baseline`.
+- A scheduled weekly workflow (plus manual `workflow_dispatch`) measures the
+  previous commit and the current revision, transfers the reference data into
+  the current Criterion tree, compares the two, and classifies the result.
 
-Run the local baseline workflow for one benchmark from the repository root:
+#### Criterion's output layout
+
+Criterion does not write a baseline to one directory named after the baseline.
+It writes one directory per benchmark identifier beneath the output root and
+one directory per baseline name beneath that:
+
+```text
+<output-root>/<benchmark-id>/<baseline-name>/benchmark.json
+<output-root>/<benchmark-id>/<baseline-name>/estimates.json
+<output-root>/<benchmark-id>/<baseline-name>/sample.json
+```
+
+The identifier directory may itself contain separators, for example
+`hnsw_build/n=100,M=8,ef=16`, and Criterion appends a suffix such as `_2` when
+two identifiers sanitize to the same directory name. Reading
+`<output-root>/ci-reference` therefore never finds anything, which is why the
+scheduled lane failed before comparing on every run from its introduction until
+issue 261.
+
+The output root itself is resolved in this order, matching Criterion 0.5.1:
+
+1. `CRITERION_HOME`, resolved against the benchmark process's working
+   directory when relative.
+2. `CARGO_TARGET_DIR`, with `criterion` appended.
+3. The `target_directory` reported by `cargo metadata`, run from the benchmark
+   package's directory, with `criterion` appended.
+4. `./target/criterion`.
+
+The helper implements this precedence in `output_root::resolve_output_root`,
+and the workflow passes the resolved value through the inventory manifest
+rather than assuming `target/criterion`.
+
+#### The comparison helper
+
+`chutoro-test-support` provides `benchmark_baseline`, with one subcommand per
+stage. The scheduled lane runs them in this order for each benchmark target:
+
+| Stage       | What it does                                                                                                                                    | Evidence it writes                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| `inventory` | Walks the resolved output root, reads each per-identifier `benchmark.json`, and records tool versions, arguments, and `CHUTORO_BENCH_*` values. | `reference-manifest.json`, `current-manifest.json` |
+| `stage`     | Checks compatibility, copies comparable reference baselines into the current identifier directories, and emits an anchored filter.              | `preflight.json`, `filter.txt`                     |
+| `classify`  | Reads each comparable identifier's `change/estimates.json` and applies the regression policy.                                                   | `verdict.json`, the step summary                   |
+
+The comparison itself runs
+`cargo bench --locked … -- --load-baseline ci-current
+--baseline ci-reference --noplot --color never "<filter>"`,
+so the current measurement is sampled once and the comparison does not measure
+again. Every save, compare, and inventory Cargo invocation is locked, because
+an updated lockfile would make the manifest's revision SHA describe a different
+build.
+
+Staging is transactional across the whole comparison: every identifier is
+copied into a temporary sibling and validated before any destination changes. A
+later source failure therefore leaves every earlier destination untouched, and
+a failed commit rename restores the destinations already committed. The
+inventory additionally requires every recorded identifier — including one that
+exists on only one side — to carry complete `benchmark.json`, `estimates.json`,
+and `sample.json` files, and rejects measurement files whose JSON shape is not
+Criterion's, so an incomplete save is reported as a lane defect rather than
+hidden as an unverified or removed identifier. Baseline names are restricted to
+ASCII letters, digits, hyphens, and underscores, so a case-insensitive
+filesystem cannot alias two distinct names. It also rejects manifest
+directories that contain parent or root components, so a recorded path cannot
+escape its output root. The two saves must use distinct output roots: staging
+canonicalizes both and refuses equal or nested roots before any copy or
+removal, and an unattributable pending record fails closed as incomplete
+evidence rather than being guessed as removed. The emitted filter is anchored
+and regex-escaped, and names only comparable identifiers, because `--baseline`
+is strict and panics on any selected identifier without reference data. Do not
+add `--exact`: it matches the filter literally and would select nothing.
+
+#### Outcomes and exit codes
+
+The helper maps outcomes to exit codes in one place
+(`benchmark_baseline::exit_code`):
+
+| Outcome        | Exit code | Meaning                                                   |
+| -------------- | --------- | --------------------------------------------------------- |
+| `pass`         | 0         | Every comparable identifier stayed within noise.          |
+| `regression`   | 1         | At least one comparable identifier regressed.             |
+| `incomplete`   | 2         | The lane could not produce comparable evidence.           |
+| `incompatible` | 3         | The two sides used different tools, targets, or settings. |
+| `no_reference` | 4         | No previous revision existed to compare against.          |
+| usage          | 64        | Invalid helper arguments.                                 |
+
+External reads are explicit. `output_root::CommandRunner` runs `cargo metadata`
+and the version probes, `SystemRunner` is the production implementation, and the
+`*_with` variants accept a fake runner. Query tests assert that resolving an
+output root and inventorying a tree run only the expected commands and leave
+the files unchanged. A failure's outcome and exit-code policy lives in
+`verdict::projection`, so `BaselineError` carries facts and remedies rather
+than lane semantics.
+
+The threshold is a project decision, not a Criterion default. The default is
+`0.05`, supplied by `CHUTORO_BASELINE_THRESHOLD` in the workflow and recorded
+in every verdict, so changing it never silently reinterprets old evidence.
+
+The workflow's job-status policy:
+
+- `pass` succeeds.
+- `incompatible` and `no_reference` succeed with a `::warning::` naming the
+  outcome and reason.
+- `regression` fails with an error stating "performance regression" and
+  listing the regressed identifiers.
+- `incomplete`, and any subprocess failure, fails with an error stating "lane
+  defect, not a performance regression" and naming the failed stage.
+- A warning always names any `new_unverified` or `removed` identifiers, so a
+  passing comparison cannot hide evidence it did not assess. An `incompatible`
+  warning includes the recorded reason.
+
+A successful save, a successful comparison command, or a passing smoke job is
+not a pass. Only `classify` reporting `pass` is.
+
+#### Reading the evidence
+
+The initial verdict and evidence directory are created before checkout and Rust
+setup. Checkout and Rust setup are recorded as distinct stages; the failure
+handler uses the helper when it can run and otherwise falls back to a
+runner-provided Python interpreter, recording the failed stage in the same
+verdict. Every evidence pipeline checks the log writer as well as the command,
+so an unwritable log fails the lane as an incomplete-evidence defect rather
+than reporting success without evidence. Each matrix job uploads
+`benchmark-baseline-<bench>` with both manifests, the preflight report,
+`verdict.json`, and every stage log, including `reference-save.log`,
+`current-save.log`, `preflight.log`, `compare.log`, and `classify.log`. Staging
+and compatibility failures also write `preflight.json`, so a run that never
+reached the comparison still says which stage failed and why. The full
+Criterion trees are not uploaded.
+
+#### Running the comparison locally
 
 ```sh
 set -o pipefail
@@ -3883,6 +4162,9 @@ cargo bench -p chutoro-benches --bench hnsw_ef_sweep -- \
   2>&1 | tee /tmp/bench-hnsw-ef-sweep-compare.log
 ```
 
+That measures twice, which is fine for a one-off look; the scheduled lane
+measures each revision once and loads the current data for the comparison.
+
 Use `--list` for a quick discovery check only:
 
 ```sh
@@ -3890,6 +4172,13 @@ set -o pipefail
 cargo bench -p chutoro-benches --bench hnsw_ef_sweep -- --list \
   2>&1 | tee /tmp/bench-hnsw-ef-sweep-list.log
 ```
+
+#### Scope of the helper
+
+The helper lives in this repository. It moves to a shared-actions repository
+only after a second consumer demonstrates the same need; the generic heavy-lane
+evidence question is tracked in
+[shared-actions#592](https://github.com/leynos/shared-actions/issues/592).
 
 ### Whole-pipeline and stage-profile benchmarks
 
@@ -4090,7 +4379,9 @@ The exceptions are explicit rather than accidental:
 - **Poison recovery.** The graph and insertion mutexes report
   `HnswError::LockPoisoned`. The LRU usage mutex recovers with
   `PoisonError::into_inner` because each mutation it performs is atomic under
-  the guard, so a panic cannot leave the usage list half-updated.
+  the guard, so a panic cannot leave the usage list half-updated. Every
+  recovery of this kind reports through the warning described in
+  [poison-recovery observability](#poison-recovery-observability).
 - **Search re-entry.** `search` holds the graph read guard across `DataSource`
   callbacks. From a callback, a source must not call `insert` (which needs the
   write guard) or `search` again (which needs a read guard) on the same index.
@@ -4098,6 +4389,92 @@ The exceptions are explicit rather than accidental:
   never get the guard, while the outer search waits for the callback.
 - **LRU then DashMap.** That is the only permitted order. The reverse order is
   what would let a lookup and an eviction deadlock.
+
+### Poison-recovery observability
+
+Every acquisition that recovers a poisoned lock emits a `WARN` event on the
+`chutoro::poison_recovery` target. The message is fixed —
+`recovered from a poisoned lock` — and the `resource` field names the lock, so
+consumers can filter on either without parsing free text. No protected value,
+key, or source name is included.
+
+| Site                               | `resource`                            |
+| ---------------------------------- | ------------------------------------- |
+| `DistanceCache` LRU shard          | `distance_cache.lru_shard`            |
+| `HnswInvariantChecker` graph read  | `hnsw.invariants.graph`               |
+| `FixedMonotonicClock` seeded queue | `session.monotonic_clock`             |
+| `init_logging` guard               | `cli.logging.init_guard`              |
+| `RecordingLayer` span store        | `test_support.recording_layer.spans`  |
+| `RecordingLayer` event store       | `test_support.recording_layer.events` |
+
+The poison flag is never cleared, so repeated acquisitions of the same poisoned
+lock each report. A tracing warning is emitted only after the recovered guard
+has been released: the lock table above forbids callbacks while a cache lock is
+held, and a tracing subscriber is a callback.
+
+`RecordingLayer` is test support, so it cannot emit a tracing event from inside
+`on_close` or `on_event`: `tracing` suppresses events dispatched while a
+subscriber is already handling one. Instead it appends a synthetic
+`EventRecord` with the same target, level, and fields directly to its event
+store. The record carries `resource` and `operation`; `operation` is `spans`,
+`events`, `on_close`, or `on_event`, so a consumer can tell which acquisition
+recovered. The `spans` accessor releases the span guard before appending the
+recovery event; the `events` accessor appends the record before cloning, so the
+returned snapshot includes its own recovery warning.
+
+`init_logging` writes its warning to stderr after the initialization decision
+and after releasing its guard, because initialization can run before any
+tracing subscriber exists and the configuration-error path returns without
+installing one. The fixed line names the `chutoro::poison_recovery` target, the
+resource, and the operation.
+
+The invariant checker is deliberately different from ordinary graph access. A
+poisoned graph read means an earlier writer panicked, but the checker only
+reads, so it recovers and validates the graph it finds. `CpuHnsw::read_graph`,
+`write_graph`, and every search path still report `HnswError::LockPoisoned`;
+only the diagnostic pass reads through the poison. A consequence is that a
+poisoned graph can produce invariants that describe the state left by the
+panicking writer, which is why the warning names the resource rather than
+silently succeeding.
+
+The regression tests deliberately poison each lock and assert recovery. Their
+names carry `poison_recovery`, which is also the substring `make dev-test`
+excludes: the Cranelift development backend cannot unwind a deliberate panic,
+so the stable merge gate is the route that runs them. Keep new poison
+regressions inside that name family, and keep tests that merely observe the
+warnings outside it.
+
+### Bulk HNSW constructor telemetry
+
+`CpuHnsw::build`, `CpuHnsw::build_with_edges`, and `CpuHnsw::with_capacity` run
+through one synchronous wrapper. It records an INFO span named
+`hnsw.constructor` with three fields:
+
+- `operation`: `build`, `build_with_edges`, or `with_capacity`;
+- `outcome`: `ok` or `error`;
+- `duration_seconds`: wall time as an `f64` number of seconds.
+
+The same fields are carried by the INFO completion event
+`HNSW constructor completed` and, when the `metrics` feature is enabled, by one
+sample on `chutoro.hnsw.constructor.duration_seconds`. That histogram is
+labelled by `operation` and `outcome`; both are low-cardinality, fixed values.
+
+Outcome and duration are recorded after the constructor closure returns, so an
+early error — an empty source or zero capacity — is measured and labelled
+`error`. No per-node span and no source, parameter, or distance debug output is
+captured.
+
+`build` and `build_with_edges` reach `with_capacity` through their shared
+`build_initial` setup, so one successful build records a nested `with_capacity`
+span and histogram sample as well as its own. The nesting is visible in the
+span's context; the `operation` label is what lets a consumer select one level
+instead of summing both. `with_capacity` also records its own span when called
+directly.
+
+The span and event are INFO-level. The CLI's default filter is `warn`, so a
+normal run stays quiet; `RUST_LOG=info` opts in. The tests are named
+`constructor_telemetry` and are selected by the stable and Cranelift routes
+alike because they never induce a panic.
 
 ### How the scheduling contract is checked
 
@@ -4868,12 +5245,16 @@ on a Linux host, and the `setup-rust` steps of the CI workflows (each must pass
 `install-mold`), so a flag lost through a recipe or workflow edit fails there.
 `chutoro-test-support/tests/direct_cargo_steps_contract.rs` holds the steps
 that call `cargo` themselves, the nightly portable SIMD lane's test and lint
-steps, the property suite and the `Dense stable SIMD gating` step in `ci.yml`
-and `coverage-main.yml`: each must assign its own `RUSTFLAGS` with the warning
-deny and the linker flag, judged one step at a time, and the number of such
-steps is pinned so a renamed step cannot leave the check reading nothing. The
-gating step must assign the same value in both workflows, because the compiler
-cache entry that `coverage-main.yml` warms is keyed on it.
+steps, the property suite, and the `Dense stable SIMD gating`,
+`Dense AArch64 NEON lint` and `Dense AArch64 NEON runtime` steps in `ci.yml` and
+`coverage-main.yml`: each must assign its own `RUSTFLAGS` with the warning
+deny, judged one step at a time, and the number of such steps is pinned so a
+renamed step cannot leave the check reading nothing. Every step but the
+cross-linked runtime one must also carry the linker flag; that step is linked
+by the target cross toolchain, so `mold` is not the supported linker there and
+the single exemption is pinned by name. The three dense steps must assign the
+same value in both workflows, because the compiler cache entry that
+`coverage-main.yml` warms is keyed on it.
 `chutoro-test-support/tests/documentation_flags_contract.rs` holds the
 documentation-denial flags, `-Dmissing_docs` and `-Dmissing_crate_level_docs`:
 each `rustflags` source in `.cargo/config.toml`, and each `RUSTFLAGS` assignment

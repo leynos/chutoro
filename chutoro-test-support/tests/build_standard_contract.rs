@@ -295,6 +295,31 @@ fn development_targets_keep_the_frontend_but_not_the_linker_elsewhere() -> Resul
     none_of(&development_problems(real_make, Host::Darwin, Pin::read(TOOLCHAIN)?)?.0)
 }
 
+/// Scenario: the isolated Criterion fixture warm-up, which replaces the
+/// repository's rustflags instead of inheriting them, beside an ordinary
+/// command with the same literal boundary.
+///
+/// Invariant: the fixture warm-up is an isolation boundary and is not read as
+/// a development command that dropped the caller's flags; the same literal
+/// assignment without the fixture manifest is still read as one.
+#[test]
+fn the_isolated_criterion_fixture_is_an_isolation_boundary() {
+    let fixture = "env -u CARGO_ENCODED_RUSTFLAGS \
+        CARGO_TARGET_DIR=\"target/benchmark-baseline-fixture\" \
+        RUSTFLAGS=\"-D warnings\" cargo bench --offline --locked --no-run \
+        --manifest-path chutoro-test-support/tests/fixtures/criterion_baseline_fixture/Cargo.toml \
+        --bench baseline";
+    let commands = commands_from(fixture).expect("the fixture warm-up must parse");
+    assert_eq!(commands, [Assignment::Unassigned]);
+
+    let ordinary = "RUSTFLAGS=\"-D warnings\" cargo test";
+    let ordinary_commands = commands_from(ordinary).expect("the ordinary command must parse");
+    assert!(
+        matches!(ordinary_commands.as_slice(), [Assignment::Flags(_, false)]),
+        "{ordinary_commands:?}"
+    );
+}
+
 /// Coverage measures and release ships, so both stay on the default flags. A
 /// repository that lists no such target has nothing local to hold out, and the
 /// check then reads no commands; otherwise it must read at least one.

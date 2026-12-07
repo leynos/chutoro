@@ -52,7 +52,9 @@ from dev_fast_probe_support import (
     run_development_target,
     write_probe_repository,
 )
-from dev_fast_selection_contract import assert_development_selection_is_standard_minus_one
+from dev_fast_selection_contract import (
+    assert_development_selection_is_standard_minus_excluded,
+)
 
 #: The development filter, shaped like the production one but without the
 #: ``package(chutoro-core)`` scope. The probe crate is one synthetic package,
@@ -276,14 +278,14 @@ def dev_test_filter() -> str:
 
 
 @requires_repository_selection
-def test_development_selection_is_the_standard_selection_minus_one_case(
+def test_development_selection_is_the_standard_selection_minus_the_excluded_cases(
     dev_test_filter: str,
 ) -> None:
-    """The development route drops exactly the poisoned-lock regression.
+    """The development route drops exactly the poison family.
 
     This is the assertion the filter text cannot make. A rename that orphans
     the exclusion leaves the expression balanced, still excluding *nothing*
-    that exists, and ``make dev-test`` then runs the case that aborts the
+    that exists, and ``make dev-test`` then runs cases that abort the
     Cranelift process. Comparing live selections to live names catches it.
 
     Both selections are computed on the stable pin, which is deliberate: test
@@ -299,6 +301,6 @@ def test_development_selection_is_the_standard_selection_minus_one_case(
         filter_expression=STANDARD_FILTER
     )
 
-    assert_development_selection_is_standard_minus_one(
+    assert_development_selection_is_standard_minus_excluded(
         dev_selection, standard_selection
     )

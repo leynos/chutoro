@@ -53,12 +53,9 @@ from workflow_support import (
 #: needs a wall-time or disk measurement in the pull request that raises it.
 PAID_JOBS = {
     ("benchmark-regressions.yml", "benchmark-policy"): "ubicloud-standard-2",
-    ("benchmark-regressions.yml", "benchmark-smoke"): "ubicloud-standard-2",
     ("ci.yml", "build-test"): "ubicloud-standard-4",
     ("ci.yml", "verus-proofs"): "ubicloud-standard-2",
     ("coverage-main.yml", "coverage-upload"): "ubicloud-standard-4",
-    ("kani-pr.yml", "kani"): "ubicloud-standard-2",
-    ("property-tests.yml", "property-tests-pr"): "ubicloud-standard-2",
 }
 
 #: Event names that never represent a pull-request feedback loop. ``push``

@@ -18,8 +18,8 @@ use crate::test_utils::suite_proptest_config;
 use crate::{CandidateEdge, EdgeHarvest};
 
 use super::super::mutual_reachability_edges;
-use super::core_distance_support::with_pool;
 use super::reference::sequential_mutual_edges;
+use crate::test_utils::with_rayon_pool;
 
 /// Rayon thread counts the transform must agree on.
 const THREAD_COUNTS: [usize; 2] = [1, 8];
@@ -146,7 +146,7 @@ proptest! {
         })?;
 
         for threads in THREAD_COUNTS {
-            let message = with_pool(threads, || {
+            let message = with_rayon_pool(threads, || {
                 mutual_reachability_edges("fixture", harvest.as_slice(), &core_distances)
             })
             .map_err(|error| {
@@ -259,7 +259,7 @@ fn transform_error(
     harvest: &EdgeHarvest,
 ) -> Result<Option<String>, rayon::ThreadPoolBuildError> {
     let core_distances = vec![0.25; LOOKUP_NODE_COUNT];
-    let result = with_pool(threads, || {
+    let result = with_rayon_pool(threads, || {
         mutual_reachability_edges("fixture", harvest.as_slice(), &core_distances)
     })?;
     Ok(result.err().map(|error| error.to_string()))

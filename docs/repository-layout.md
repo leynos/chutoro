@@ -55,9 +55,18 @@ _Table 1: Top-level file responsibilities._
 | `chutoro-cli/`               | Command-line application crate and user-facing command orchestration. |
 | `chutoro-providers/`         | Provider implementations grouped by provider family.                  |
 | `chutoro-benches/`           | Benchmark crate, benchmark harnesses, and benchmark support code.     |
-| `chutoro-test-support/`      | Shared test utilities used by workspace tests.                        |
+| `chutoro-test-support/`      | Shared test utilities, CI gate binaries, and baseline comparison.     |
 
 _Table 2: Workspace crate responsibilities._
+
+`chutoro-test-support` holds more than shared fixtures. It carries the CI gate
+binaries (`benchmark_regression_gate`, `kani_nightly_gate`, and
+`benchmark_baseline`), the modules behind them under `src/ci/`, and the
+isolated Criterion fixture crate in
+`tests/fixtures/criterion_baseline_fixture/`. That fixture has its own
+`[workspace]` and lockfile so the benchmark baseline end-to-end test can build
+it offline against the pinned Criterion 0.5.1 without joining the main
+workspace's feature and lint unification.
 
 ## Documentation and planning
 
@@ -129,7 +138,7 @@ Table: Paths that own one layer of the telemetry pipeline.
 
 | Path                                                  | Responsibility                                                                                                             |
 | ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
-| `tools/ci-telemetry/lanes.toml`                       | The seven paid job definitions, their matrix axes, and the cache and disk evidence they promise                            |
+| `tools/ci-telemetry/lanes.toml`                       | The four paid job definitions and the cache and disk evidence they promise                                                 |
 | `chutoro-test-support/src/ci/ci_telemetry/`           | Pure schema, inventory, record, REST, sccache, join, health, and series modules                                            |
 | `chutoro-test-support/src/bin/ci_telemetry/`          | Adapter for `normalize`, `health`, `health-write`, `missing`, and `series`, with `path`, `presentation`, and `clock` units |
 | `chutoro-test-support/tests/ci_telemetry_cli.rs`      | Fixture-driven end-to-end tests for the collector binary                                                                   |
@@ -155,15 +164,28 @@ Session code is split by responsibility under `chutoro-core/src/session/`:
   boundary for CPU pipeline and session callers. It preserves data-source
   errors and classifies every other HNSW error as a CPU HNSW failure.
 - `core_distance.rs` owns the session-specific core-distance helpers and the
-  recompute workflow. The pure helpers must not depend on HNSW adapter
-  internals beyond the public `Neighbour` value.
+  recompute workflow. It delegates pooled search collection to
+  `ordered_results`. The pure helpers must not depend on HNSW adapter internals
+  beyond the public `Neighbour` value.
+- `core_updates.rs` owns the neighbour searches the recompute workflow drives:
+  the new points, the existing points their arrival disturbs, and the
+  core-distance extraction over each. Both search stages run on the caller's
+  Rayon pool. Keeping one stage per helper keeps the driver readable and each
+  search independently reviewable.
+- `clock.rs` is compiled only with the `metrics` feature and owns the
+  monotonic-clock support used for deterministic latency tests.
+
+## Shared core-distance support
+
+Two crate-level modules support both the batch CPU pipeline and the incremental
+session:
+
 - `chutoro-core/src/core_distance.rs` owns the shared `m`-th-neighbour
   selection rule, `core_distance_from_neighbours`. The batch pipeline, the
   session helpers, and the benchmark harness all call it, so no call site
   re-implements the fallbacks.
-- `core_updates.rs` owns the neighbour searches the recompute workflow drives:
-  the new points, the existing points their arrival disturbs, and the
-  core-distance extraction over each. Keeping one stage per helper keeps the
-  driver readable and each search independently reviewable.
-- `clock.rs` is compiled only with the `metrics` feature and owns the
-  monotonic-clock support used for deterministic latency tests.
+- `chutoro-core/src/ordered_results.rs` owns the order-preserving collector
+  used by every CPU-gated core-distance stage. It drains each indexed parallel
+  iterator completely, keeps results in index order, and returns the error at
+  the lowest failing index. Call sites must not collect directly into
+  `Result<Vec<_>, _>`, which would make error identity depend on scheduling.

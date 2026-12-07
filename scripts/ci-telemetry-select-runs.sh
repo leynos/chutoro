@@ -30,8 +30,6 @@ else
     ci.yml
     benchmark-regressions.yml
     coverage-main.yml
-    kani-pr.yml
-    property-tests.yml
   )
   for workflow in "${workflows[@]}"; do
     ids="$out/run-ids-$workflow"

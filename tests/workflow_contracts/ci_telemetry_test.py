@@ -328,15 +328,15 @@ def test_each_declared_disk_checkpoint_is_taken_once(
 
 
 def test_the_kani_lane_keeps_exactly_two_human_disk_readings() -> None:
-    """The issue's shape argument still relies on the two human `df` lines."""
+    """The shape argument still reads the two human `df` lines on that lane."""
     readings = [
         step
         for step in steps(job("kani-pr.yml", "kani"))
         if isinstance(step.get("run"), str) and step["run"].strip() == "df -h ."
     ]
     assert len(readings) == 2, (
-        "kani-pr.yml must keep exactly two 'df -h .' commands; the byte "
-        f"readings are additive. Found {len(readings)}"
+        "kani-pr.yml must keep exactly two 'df -h .' commands. Found "
+        f"{len(readings)}"
     )
 
 

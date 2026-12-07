@@ -214,6 +214,18 @@ count, but a run uses more threads than before. Set `RAYON_NUM_THREADS`, or run
 inside an explicit pool, to restrict it. See
 [Control parallelism](users-guide.md#control-parallelism).
 
+Incremental sessions use the same pool for `recompute_core_distances` and
+`recompute_core_distances_full`. The incremental pass writes nothing unless
+every search succeeds, so a failure leaves every dirty cell for a retry. It
+searches every target in the active stage even after an early failure, but a
+failed new-point search returns before existing-point targets are derived or
+searched. The full pass searches every inserted point, then applies the
+successful prefix before returning the error at the lowest failing index. A
+failing pass can therefore perform more work than before. The extra searches
+record query metrics and can emit failure warnings and error-counter increments
+when the `metrics` feature is enabled, and they populate the distance cache.
+None of these side effects changes clustering output.
+
 ## Expect separate clusters on exact stability ties
 
 Cluster selection now keeps the child clusters when a parent's stability
@@ -291,6 +303,15 @@ These changes are additive and need no migration:
   `core_distances` stage, and HNSW insertion records
   `chutoro.hnsw.trim.jobs_submitted_total` and
   `chutoro.hnsw.trim.duration_seconds`. None adds an unbounded label.
+- With the `metrics` feature, `chutoro.hnsw.constructor.duration_seconds` is a
+  new histogram labelled by `operation` and `outcome`; see
+  [Observe a run](users-guide.md#observe-a-run).
+- The `hnsw.constructor` INFO spans and the `chutoro::poison_recovery` WARN
+  events are new diagnostics, opt-in through `RUST_LOG` where they use tracing;
+  see [Observe a run](users-guide.md#observe-a-run).
+- `init_logging` writes a poison-recovery diagnostic to standard error when it
+  recovers a poisoned initialization guard; see
+  [Observe a run](users-guide.md#observe-a-run).
 
 The users' guide describes each one in context.
 

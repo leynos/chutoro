@@ -24,7 +24,7 @@ hand from a named run log. The figures decay as soon as the next change lands,
 and a future shape question, a queue-wait regression, or a compiler-cache key
 that quietly stops being read has to be rediscovered the same way.
 
-After this change, each of the seven paid job definitions emits a bounded
+After this change, each of the four paid job definitions emits a bounded
 machine-readable record from a step that runs even when the job fails. A
 collector workflow joins those records with GitHub's own job data and publishes
 one JSON Lines file per run attempt to an orphan `ci-telemetry` branch. A
@@ -217,6 +217,12 @@ scope growth.
   multiplication overflow cases, the matrix-name contract accepts only the
   exact parenthesized form, and the behaviour tests cover pre-, at-, and
   post-`ENFORCE_SINCE` enforcement.
+- [x] (2026-12-07 07:45Z) Merged main `a7287dd0` and reconciled the placement
+  change: resolved the workflow, Makefile, manifest, and lint conflicts, kept
+  both the resource sampler and lane telemetry steps, reduced the inventory and
+  collector workflow lists to the four paid lanes, removed telemetry from the
+  three now-hosted jobs, restored the strict Kani contract, and updated the
+  guide, layout, and this plan.
 - [ ] Delivery: validate the final commit with the full gates and hosted CI,
   complete the formal review, and merge at equilibrium.
 
@@ -455,6 +461,14 @@ scope growth.
   `SccacheStats` type, which is the domain representation, and ADR 0016 already
   treats external JSON translation into validated types as acceptable. An
   unknown conclusion is reported rather than rejected.
+- D28. Decision: reconcile with main's 2026-12-07 placement change by reducing
+  the inventory and lane wiring to the four remaining paid lanes. Rationale:
+  main moved `benchmark-smoke`, `kani`, and `property-tests-pr` to
+  `ubuntu-latest`; the inventory contract is the paid allowlist, so those lanes
+  and their telemetry steps were removed. The Kani lane's two human disk
+  readings and the strict `kani_pr_test` contract are restored, and
+  `kani_telemetry_test.py` is deleted because the lane no longer carries
+  telemetry.
 
 ## Outcomes & retrospective
 
@@ -469,16 +483,18 @@ rebase can collide with another ADR number taken on main.
 
 ## Context and orientation
 
-The seven paid job definitions are pinned in
+The four paid job definitions are pinned in
 `tests/workflow_contracts/runner_placement_test.py` as `PAID_JOBS`:
 
 - `benchmark-regressions.yml:benchmark-policy`
-- `benchmark-regressions.yml:benchmark-smoke` (matrix `bench`)
 - `ci.yml:build-test`
 - `ci.yml:verus-proofs`
 - `coverage-main.yml:coverage-upload`
-- `kani-pr.yml:kani`
-- `property-tests.yml:property-tests-pr` (matrix `suite`)
+
+The original scope covered seven lanes. On 2026-12-07 main moved
+`benchmark-smoke`, `kani`, and `property-tests-pr` to GitHub-hosted runners, so
+the inventory and lane wiring follow the four lanes that remain paid. The Kani
+lane's two human `df -h .` readings stay in place.
 
 The existing text reports live in the `Record compiler-cache statistics` steps
 of `ci.yml` and `coverage-main.yml` and the two `df -h .` steps of
@@ -493,11 +509,11 @@ invokes CV-005 checks and then pytest with doctests. The Rust gates are
 `make markdownlint` and `make nixie`.
 
 Budget survey: the change adds one Rust module family, one binary, two test
-files, one shell script, one workflow, seven lane wiring edits, one Python
+files, one shell script, one workflow, four lane wiring edits, one Python
 contract module, and documentation. Comparable ExecPlans in this repository
 (`issue-255`, `2-3-2`) ran to 200-400 lines of plan and 1,000-2,000 net lines
 of code without repeated budget increases. The tolerances above are sized on
-that history and on the need to touch five workflow files.
+that history and on the need to touch three workflow files.
 
 ## Conformance basis
 
@@ -505,7 +521,7 @@ No Terms of Reference or technical design governs this work. The authoritative
 inputs are issue #265, the coding plan supplied with the work request, and the
 existing contracts:
 
-- `REQ-INVENTORY`: the seven paid job definitions and their matrix axes are
+- `REQ-INVENTORY`: the four paid job definitions and their evidence are
   recorded in one inventory.
 - `REQ-CAPTURE`: every paid lane emits a bounded record from an `always()`
   step, and telemetry cannot fail the lane.
@@ -632,7 +648,7 @@ Feature: Durable runner-placement telemetry
 
 Add `tools/ci-telemetry/lanes.toml`, the pure
 `chutoro-test-support::ci::ci_telemetry` module and its closed schema,
-`scripts/ci-telemetry.sh`, and the telemetry steps in the seven lanes. Record
+`scripts/ci-telemetry.sh`, and the telemetry steps in the four lanes. Record
 the disk checkpoints for `build-test`, `coverage-upload`, and `kani`; record
 cache restore evidence for the two sccache lanes and the Verus archive lane.
 Keep every existing step, timeout, and runner expression unchanged.

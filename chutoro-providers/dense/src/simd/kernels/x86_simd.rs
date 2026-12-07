@@ -1,6 +1,18 @@
-//! x86 and `x86_64` SIMD kernel implementations.
+//! x86 and `x86_64` AVX2 and AVX-512 Euclidean kernels.
+//!
+//! The macros in this module generate the pairwise squared-L2 and
+//! query-to-points kernels for each enabled x86 SIMD width. They are
+//! instantiated for the `simd_avx2` and `simd_avx512` features, producing
+//! `squared_l2_avx2`, `euclidean_distance_avx2`,
+//! `euclidean_distance_query_points_avx2_entry` and their AVX-512
+//! counterparts. Each generated function carries the matching
+//! `target_feature` so its intrinsic calls are legal.
+//!
+//! `kernels/mod.rs` reaches these entries through the runtime dispatch in
+//! `dispatch.rs`. The kernels read the packed `DensePointView` layout, use
+//! `squared_l2_tail` for dimensions that do not fill a vector, and hand their
+//! lane results to `write_lane_outputs` for bounds-checked finalization.
 
-use super::super::lane_output_count;
 use super::{DensePointView, finalize_distance, squared_l2_tail};
 
 #[cfg(target_arch = "x86")]
@@ -94,12 +106,7 @@ macro_rules! impl_euclidean_distance_query_points_x86_simd {
                 }
                 let mut lane = [0.0_f32; $lanes];
                 unsafe { x86_arch::$storeu(lane.as_mut_ptr(), acc) };
-                let remaining = lane_output_count(out.len(), offset, $lanes);
-                for (output, lane_value) in
-                    out.iter_mut().skip(offset).zip(lane.iter()).take(remaining)
-                {
-                    *output = finalize_distance(lane_value.sqrt());
-                }
+                super::write_lane_outputs(out, offset, &lane);
             }
         }
     };

@@ -81,6 +81,10 @@ schedule, and dispatch joins those records with the REST job payload and
 publishes `runs/<run_id>/<attempt>.jsonl` plus `health/latest.json` to the
 orphan `ci-telemetry` branch.
 
+The inventory follows the paid allowlist. After main moved `benchmark-smoke`,
+`kani`, and `property-tests-pr` to GitHub-hosted runners on 2026-12-07, it
+covers the four lanes that remain paid.
+
 The event arm is a function of the event, the pull-request fork flag, and the
 pull-request author, never `github.actor`: the placement contract already
 treats the author as the stable identity, and the actor changes when somebody

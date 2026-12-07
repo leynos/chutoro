@@ -926,10 +926,28 @@ unchanged. On a four-thread pool the stage improved by 3.81x at 1,000 points
 and 3.66x at 10,000 points, close enough to linear that shard contention in the
 distance cache is not a limiting factor at this width; the whole-pipeline gain
 is smaller because HNSW construction still dominates. The incremental session
-path (`recompute_core_distances` and `recompute_core_distances_full`) remains
-serial: those methods interleave searches with writes to session state, so
-parallelizing them requires a separate ownership change and is tracked as
-follow-up work rather than folded into this stage.
+path (`recompute_core_distances` and `recompute_core_distances_full`) was left
+serial in that change; it was parallelized separately in the implementation
+update below.
+
+_Implementation update (2026-12-05)._ The incremental session path now runs its
+core-distance searches on the caller's Rayon pool through the same
+order-preserving collector. `recompute_core_distances` searches the dirty new
+points and the existing points their arrival disturbs as two ordered stages,
+then applies the collected values serially. It writes no session state unless
+every search succeeds, so a failure leaves every dirty cell dirty for a retry;
+the reported error is the lowest failing position in the stage that failed,
+with new points taking precedence over touched existing points. The former
+serial order imposed the same precedence. `recompute_core_distances_full`
+collects per-index outcomes instead of a whole-stage result, because it must
+preserve the serial loop's successful-prefix behaviour: results before the
+lowest failing index are applied, that index and every later one are left
+untouched, and the error is returned afterwards. Every inserted point is
+searched before that error is reported; the extra searches can emit failure
+warnings and record query and error metrics when that feature is enabled, and
+they populate the distance cache. None of these side effects changes clustering
+output. The shared collector lives in `chutoro-core/src/ordered_results.rs`, so
+the batch and session paths cannot drift in value order or error identity.
 
 - **Cluster Extraction:** The final stage, which involves processing the MST to
   build the cluster hierarchy and extract the stable clusters, is generally
@@ -3141,13 +3159,10 @@ Roadmap item 2.1.7 is implemented with a two-tier benchmark CI strategy in
 - A path-filtered pull request (PR) job runs benchmark discovery checks
   (`cargo bench ... -- --list`) across benchmark binaries. This keeps PR
   feedback fast while still validating benchmark harness health.
-- A scheduled weekly job (plus manual `workflow_dispatch`) runs Criterion
-  baseline comparison for each benchmark binary using the previous commit on
-  the same branch as the reference:
-  - in a temporary worktree at `HEAD^`, run
-    `cargo bench ... -- --save-baseline ci-reference --noplot`
-  - on the current commit, run
-    `cargo bench ... -- --baseline ci-reference --noplot`
+- A scheduled weekly job (plus manual `workflow_dispatch`) measures the
+  previous commit on the same branch and the current revision, transfers the
+  reference data into the current Criterion tree, compares the two, and
+  classifies the result.
 
 This avoids comparing a benchmark against a baseline generated from the same
 revision.
@@ -3168,6 +3183,57 @@ disable optional benchmark side reports:
 - `CHUTORO_BENCH_HNSW_MEMORY_PROFILE=0`
 - `CHUTORO_BENCH_HNSW_RECALL_REPORT=0`
 - `CHUTORO_BENCH_HNSW_CLUSTER_QUALITY_REPORT=0`
+
+**Baseline layout.** Criterion 0.5.1 stores each benchmark's data beneath
+`<output-root>/<benchmark-id>/<baseline-name>/`, where the identifier directory
+may contain separators and may carry a collision suffix. A single
+`<output-root>/ci-reference` directory therefore never holds a baseline, and
+the lane that assumed one failed before comparing on every scheduled run from
+its introduction until #261. The output root is resolved from `CRITERION_HOME`,
+then `CARGO_TARGET_DIR`, then `cargo metadata`, then `./target/criterion`,
+matching the pinned release rather than a later upstream source.
+
+**Comparison model.** The lane measures each revision once: the reference into
+`ci-reference` in a temporary worktree, the current into `ci-current` in the
+working tree. A local helper, `benchmark_baseline` in `chutoro-test-support`,
+inventories both trees from each per-identifier `benchmark.json`, copies the
+comparable reference baselines into the current identifier directories, and
+emits an anchored filter naming only those identifiers. The two saves must use
+distinct output roots: the temporary worktree supplies that separation, staging
+refuses manifests whose resolved roots overlap, and an unattributable pending
+record is reported as incomplete evidence rather than guessed as removed. The
+comparison then runs `--load-baseline ci-current --baseline ci-reference`, so
+it does not measure again. Every recorded identifier, including one that exists
+on only one side, must carry complete, well-formed Criterion files; staging
+prepares every copy before changing the current tree, so a later failure leaves
+earlier destinations untouched. Identifiers present on only one side are
+reported as `new_unverified` or `removed` and warned about, but do not fail the
+lane on their own; a shrinking benchmark set must be visible without being
+mistaken for a regression.
+
+**Policy.** Criterion reports significance from a t-test against a noise
+threshold. That is a statistical judgement, not a project policy, so the gate
+applies its own rule to the mean-change confidence interval in
+`change/estimates.json`: a lower bound strictly above the threshold is a
+regression, an upper bound strictly below its negation is an improvement, and
+anything else is within noise. The threshold is a project decision, defaults to
+`0.05` (`CHUTORO_BASELINE_THRESHOLD`), and is recorded in every verdict. The
+gate additionally requires the interval to have been computed at confidence
+level `0.95`, and treats any other level as incompatible evidence.
+
+**Job status.** Only `pass` confirms a successful comparison. `incompatible` and
+`no_reference` succeed with a warning naming the outcome and reason;
+`regression` fails with an error stating "performance regression" and listing
+the regressed identifiers; `incomplete` and subprocess failures fail with an
+error stating "lane defect, not a performance regression" and naming the failed
+stage, which is recorded in the verdict before the step exits. A successful
+save, a successful comparison command, or a passing smoke job does not satisfy
+the gate.
+
+**Scope.** The helper stays local to this repository until a tested second
+consumer demonstrates the same need; the generic heavy-lane evidence question
+is tracked in
+[shared-actions#592](https://github.com/leynos/shared-actions/issues/592).
 
 This strategy treats baseline comparison as a scheduled regression detector
 rather than a PR merge gate, matching the roadmap allowance for expensive
@@ -3572,7 +3638,10 @@ currently recomputes from scratch. Specifically:
   distance, and also recomputes existing points that appeared in those new
   points' non-self neighbour lists. Calling `recompute_core_distances_full()`
   searches every inserted point and mirrors only the batch core-distance loop.
-  It does not rebuild the minimum spanning tree (MST), labels, or snapshots;
+  Both calls run those searches on the caller's Rayon pool (§6.2). The
+  incremental pass writes nothing unless both search stages succeed, while the
+  full pass applies its successful prefix before the lowest failing index.
+  Neither call rebuilds the minimum spanning tree (MST), labels, or snapshots;
   later `refresh_full()` work will call this core-distance step and then
   separately rebuild the MST and publish a new snapshot. Dirty state is a
   `Vec<bool>` rather than `FixedBitSet` because the workspace did not already

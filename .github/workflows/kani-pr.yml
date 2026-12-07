@@ -36,15 +36,9 @@ jobs:
     # this shape has free. See "Lane wall times before and after the move"
     # in docs/developers-guide.md, and raise this only with a measurement
     # that moves the critical path.
-    # A pull request from a fork cannot obtain an Ubicloud runner, so it
-    # falls back to GitHub's hosted pool. Estate rule, 2026-09-15.
-    # Dependabot pull requests run on the hosted pool too (free on a public
-    # repository). The author is tested, not the actor, which changes when
-    # someone else pushes to the branch.
-    runs-on: >-
-      ${{ (github.event.pull_request.head.repo.fork
-      || github.event.pull_request.user.login == 'dependabot[bot]')
-      && 'ubuntu-latest' || 'ubicloud-standard-2' }}
+    # GitHub-hosted: not a required check and nothing needs it, so it spends no
+    # Ubicloud minutes (hosted minutes are free on a public repository).
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -83,47 +77,8 @@ jobs:
       # wall time alone.
       - name: Record disk headroom after the Kani install
         run: df -h .
-      # The human reading above is kept byte-for-byte; this bounded reading
-      # is what the published series compares across shapes.
-      - name: Record telemetry disk headroom after the install
-        if: ${{ always() }}
-        continue-on-error: true
-        timeout-minutes: 2
-        run: scripts/ci-telemetry.sh disk after-install
       - name: Run Kani practical suite
         run: make kani
-      - name: Record telemetry disk headroom after the suite
-        if: ${{ always() }}
-        continue-on-error: true
-        timeout-minutes: 2
-        run: scripts/ci-telemetry.sh disk after-suite
-      - name: Finalize lane telemetry
-        if: ${{ always() }}
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          TELEMETRY_WORKFLOW: kani-pr.yml
-          TELEMETRY_JOB: kani
-          TELEMETRY_MATRIX_AXIS: none
-          TELEMETRY_MATRIX_VALUE: none
-          TELEMETRY_EVENT_NAME: ${{ github.event_name }}
-          TELEMETRY_PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
-          TELEMETRY_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
-          TELEMETRY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
-          TELEMETRY_RUN_ID: ${{ github.run_id }}
-          TELEMETRY_RUN_ATTEMPT: ${{ github.run_attempt }}
-          TELEMETRY_CACHE_KIND: none
-        run: scripts/ci-telemetry.sh finalize
-      - name: Upload lane telemetry
-        if: ${{ always() }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: ci-telemetry-kani-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ci-telemetry
-          if-no-files-found: ignore
-          retention-days: 7
       - name: Record disk headroom after the suite
         if: ${{ always() }}
         run: df -h .

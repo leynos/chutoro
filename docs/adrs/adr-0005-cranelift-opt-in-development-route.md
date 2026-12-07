@@ -233,3 +233,15 @@ clause as an empty match and would otherwise silently run the aborting case.
 
 This narrows the development route's coverage; it does not narrow the gate's.
 The rule that no gate selects Cranelift is unchanged.
+
+## Addendum — 2026-12-07
+
+The `DEV_TEST_FILTER` exclusion widened after this decision. The
+poison-recovery regressions introduced for issue 166 each deliberately poison a
+lock and panic, so Cranelift cannot run them for the same reason as the
+graph-helper case. The filter now excludes the named `POISONED_LOCK_TEST` case
+and every test whose name carries the `poison_recovery` marker, while the stable
+`make test` gate still runs every case. The routing and selection contracts
+model the substring clause and require the standard selection to contain at
+least one marker case, so a typo cannot turn the exclusion into a silent no-op.
+The decision that no gate selects Cranelift is unchanged.

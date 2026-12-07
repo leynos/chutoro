@@ -848,7 +848,11 @@ minimum spanning tree on the Rayon thread pool it is called from. Set
 choose the width. The thread count does not change the result: core distances
 keep item order, and when several searches fail, the error reported is the one
 for the lowest item index. A failing run may still search every item before it
-reports the error. Incremental sessions search one item at a time.
+reports the error. Incremental sessions use the same pool.
+`recompute_core_distances` writes nothing unless every search succeeds, so a
+failure leaves all of its dirty cells for a retry.
+`recompute_core_distances_full` applies the successful prefix before the lowest
+failing index and then reports that error.
 
 ### Observe a run
 
@@ -856,6 +860,23 @@ Chutoro logs through `tracing` and, with the `metrics` feature, records through
 the `metrics` facade. As a library it never installs a subscriber or recorder;
 the application chooses where diagnostics go. Batch metrics and batch decision
 tracing never include source names, source paths, or item data.
+
+A bulk HNSW build emits one INFO span named `hnsw.constructor` per public
+constructor, carrying `operation`, `outcome`, and `duration_seconds`. `build`
+and `build_with_edges` nest a `with_capacity` span because they allocate
+through that constructor. The spans are opt-in at `info`; the default `warn`
+filter hides them.
+
+A panic that poisons an auxiliary lock is recovered rather than fatal. The
+distance cache, the diagnostic invariant pass, the fixed monotonic clock, and
+the recording layer record a `WARN` event on the `chutoro::poison_recovery`
+target with a fixed `resource` field naming the lock. The recording layer's
+synthetic records also carry an `operation` field naming the recovering
+accessor or callback. Logging initialization writes the same fixed diagnostic,
+including `operation=init_logging`, to standard error because it may run before
+a tracing subscriber exists. The graph and insertion locks keep their existing
+`LockPoisoned` error behaviour. No cached value, distance, or source data is
+included.
 
 Each `run` increments the counter `chutoro.batch.runs_total` once. Its labels
 are `backend` (`cpu`, `gpu`, or `unavailable`), `outcome` (`success` or
@@ -889,8 +910,13 @@ The HNSW index and its distance cache add the metrics in Table 10.
 | `chutoro.hnsw.reconciliation.orphan_scrubs_total` | Counter   | Removed orphaned edges, labelled `layer` = `base` or `upper`.          |
 | `chutoro.hnsw.trim.jobs_submitted_total`          | Counter   | Neighbour-list trims scored during insertion, including failed ones.   |
 | `chutoro.hnsw.trim.duration_seconds`              | Histogram | Seconds to score one non-empty batch of trims, including failed ones.  |
+| `chutoro.hnsw.constructor.duration_seconds`       | Histogram | Seconds per public constructor, labelled `operation` and `outcome`.    |
 
 _Table 10: HNSW and distance-cache metrics._
+
+A successful `build` or `build_with_edges` also records a nested
+`with_capacity` sample because it allocates the index through that constructor.
+Select one `operation` rather than summing both.
 
 Incremental sessions record their own metrics, listed in
 [Use incremental sessions](#use-incremental-sessions).
@@ -961,8 +987,13 @@ After `append`, the new items' core distances read as `None` until
 `recompute_core_distances()` runs. That call also refreshes existing items that
 the new ones landed near. Treat the values as provisional until each item has
 at least `min_cluster_size` other items in the session.
-`recompute_core_distances_full()` recomputes every item, matching what a fresh
-batch run would compute, at a higher cost.
+`recompute_core_distances_full()` recomputes every item from the session's
+current index. Its values match a fresh batch run only when both build
+equivalent indexes: the session's index follows its append history, while the
+batch build dispatches insertions to Rayon workers, so different construction
+can produce different results. It costs more than the incremental path. Calling
+either method searches on the calling thread's Rayon pool; see
+[Control parallelism](#control-parallelism) for the failure rules.
 
 #### Refresh labels
 

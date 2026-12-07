@@ -1,0 +1,354 @@
+"""Exercise the CI resource sampler's failure and recovery paths.
+
+These cases drive the real script through malformed readings, unwritable
+state, retained transfers and repeated reports. The healthy reductions are in
+``resource_sampler_script_test``; the process lifecycle is in
+``resource_sampler_lifecycle_test``.
+
+Run via ``make test-workflow-contracts``.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+import shlex
+import subprocess
+import time
+import typing as typ
+from pathlib import Path
+
+import pytest
+from resource_sampler_support import (
+    expect_in,
+    expect_match,
+    prepare,
+    require_write_denied,
+    run_action,
+    sampler_environment,
+    seed_state,
+    wait_for_value,
+    write_disk_reading,
+    write_meminfo,
+)
+
+
+def _drop_disk_line(tmp_path: Path) -> None:
+    """Leave the fake df with its header and no filesystem line."""
+    (tmp_path / "df-readings").write_text("", encoding="utf-8")
+
+
+def _drop_memavailable(tmp_path: Path) -> None:
+    """Leave MemTotal without the MemAvailable line the sampler needs."""
+    (tmp_path / "meminfo").write_text("MemTotal: 1000000 kB\n", encoding="utf-8")
+
+
+def _invalidate_memavailable(tmp_path: Path) -> None:
+    """Give MemAvailable a value that is not a number."""
+    (tmp_path / "meminfo").write_text(
+        "MemTotal: 1000000 kB\nMemAvailable: invalid kB\n", encoding="utf-8"
+    )
+
+
+def _drop_all_readings(tmp_path: Path) -> None:
+    """Make both the memory and the disk reading unusable."""
+    _drop_memavailable(tmp_path)
+    _drop_disk_line(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "corrupt",
+    (
+        pytest.param(_drop_disk_line, id="disk"),
+        pytest.param(_drop_memavailable, id="memory"),
+        pytest.param(_invalidate_memavailable, id="invalid-memory"),
+    ),
+)
+def test_a_malformed_reading_keeps_the_stored_peak(
+    tmp_path: Path,
+    corrupt: typ.Callable[[Path], None],
+    start_sampler: typ.Callable[..., dict[str, str]],
+) -> None:
+    """A malformed reading must not discard the measurement already taken.
+
+    The report says the final sample failed and still prints the peaks from
+    the last good sample, so a full disk or an old kernel leaves a gap in the
+    log rather than a missing or failing summary.
+    """
+    environment = start_sampler()
+    corrupt(tmp_path)
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("the final sample failed", reported.stderr)
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+    expect_in("| Peak disk used | 78 MiB of 195 MiB (40%) |", summary)
+
+
+def test_a_non_numeric_memory_value_is_not_a_sample(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """`MemAvailable: invalid` must not read as all memory in use.
+
+    awk converts a non-numeric field to zero, so without an explicit digit
+    check this would report a 100% peak from a reading that carries no
+    measurement at all.
+    """
+    environment = start_sampler(corrupt=_invalidate_memavailable)
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | unavailable |", summary)
+    expect_in("| Complete samples | 0 |", summary)
+    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+
+
+def test_every_failed_sample_is_reported_in_the_summary(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """A run that collected nothing must say so in the summary, not only the log."""
+    environment = start_sampler(corrupt=_drop_all_readings)
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("No samples were recorded", summary)
+    expect_match(r"[1-9][0-9]* incomplete", summary)
+
+
+def test_a_state_write_failure_is_an_incomplete_sample(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """A reading that cannot be persisted is a gap, not a measurement."""
+    environment = start_sampler()
+    state = tmp_path / "state" / "contract-job"
+    state.chmod(0o500)
+    try:
+        require_write_denied(state)
+        write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000)
+        reported = run_action("report", environment)
+    finally:
+        state.chmod(0o700)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("the final sample failed", reported.stderr)
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+    # The report's own gap cannot be persisted while the directory is
+    # read-only, so the count must be qualified.
+    expect_match(
+        r"\| Incomplete samples \(lower bound\) \| [1-9][0-9]* \|", summary
+    )
+
+
+def test_a_pending_gap_is_flushed_when_the_loop_stops(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """A gap kept in the loop's memory is persisted when the loop stops."""
+    marker = tmp_path / "gap-recorded"
+    environment = start_sampler(interval="0.1", gap_marker=str(marker))
+    state = tmp_path / "state" / "contract-job"
+    state.chmod(0o500)
+    try:
+        require_write_denied(state)
+        # Wait until the background loop has actually recorded a failed
+        # sample; the marker lives outside the unwritable job directory.
+        assert wait_for_value(marker, ""), "no background sample was recorded"
+    finally:
+        state.chmod(0o700)
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_match(r"\| Incomplete samples \| [1-9][0-9]* \|", summary)
+
+
+def test_an_untrusted_state_root_is_refused(tmp_path: Path) -> None:
+    """A symlinked state root is refused rather than written through."""
+    real = tmp_path / "real-state"
+    real.mkdir()
+    link = tmp_path / "state-link"
+    link.symlink_to(real, target_is_directory=True)
+    environment = sampler_environment(tmp_path)
+    environment["SAMPLER_STATE_ROOT"] = str(link)
+
+    started = run_action("start", environment)
+    reported = run_action("report", environment)
+
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("untrusted state", started.stderr + reported.stderr)
+    assert not any(real.iterdir()), "nothing may be written under a symlinked root"
+    expect_in(
+        "No measurement", (tmp_path / "summary.md").read_text(encoding="utf-8")
+    )
+
+
+def test_a_lower_bound_is_reported_when_the_job_state_is_unwritable(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """An unconfirmed loop leaves the count qualified, and the root records it."""
+    environment = start_sampler(interval="0.1")
+    root = tmp_path / "state"
+    state = root / "contract-job"
+    state.chmod(0o500)
+    try:
+        require_write_denied(state)
+        time.sleep(1.0)
+        reported = run_action("report", environment)
+    finally:
+        state.chmod(0o700)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_match(r"\| Incomplete samples \(lower bound\) \| [0-9]+ \|", summary)
+
+    # A repeated report has no pid file to prove the transfer was missing;
+    # the persisted qualification must keep the count a lower bound.
+    (tmp_path / "summary.md").write_text("", encoding="utf-8")
+    repeated = run_action("report", environment)
+    assert repeated.returncode == 0, repeated.stdout + repeated.stderr
+    repeated_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_match(r"\| Incomplete samples \(lower bound\) \|", repeated_summary)
+
+
+def test_a_consumed_transfer_is_not_counted_twice(tmp_path: Path) -> None:
+    """A transfer that cannot be removed must be merged only once."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    state = seed_state(tmp_path)
+    root = state.parent
+    (root / "incomplete-pending-contract-job").write_text("2\n", encoding="utf-8")
+    root.chmod(0o500)
+    try:
+        require_write_denied(root)
+        first = run_action("report", environment)
+        assert (root / "incomplete-pending-contract-job").exists(), (
+            "the first report was meant to leave the transfer unremoved"
+        )
+        first_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+        (tmp_path / "summary.md").write_text("", encoding="utf-8")
+        second = run_action("report", environment)
+        second_summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    finally:
+        root.chmod(0o700)
+
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert second.returncode == 0, second.stdout + second.stderr
+    expect_in("| Incomplete samples | 2 |", first_summary)
+    expect_in("| Incomplete samples | 2 |", second_summary)
+
+
+def test_recovered_storage_still_reports_a_final_sample(tmp_path: Path) -> None:
+    """A start that failed to create job state does not block a later reading."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    root = tmp_path / "state"
+    root.mkdir()
+    root.chmod(0o500)
+    try:
+        require_write_denied(root)
+        started = run_action("start", environment)
+    finally:
+        root.chmod(0o700)
+
+    reported = run_action("report", environment)
+
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+    expect_in("| Complete samples | 1 |", summary)
+    expect_in("The periodic sampler did not run", summary)
+
+
+def test_an_unconfirmed_start_without_a_transfer_is_a_lower_bound(
+    tmp_path: Path,
+) -> None:
+    """A loop that ran without a transfer leaves the count qualified."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "sampler.unconfirmed").write_text("1\n", encoding="utf-8")
+    stop_pipe = state / "sampler.stop"
+    os.mkfifo(stop_pipe)
+    stopped = state / "sampler.stopped"
+    command = (
+        f"exec 3<> {shlex.quote(str(stop_pipe))}; "
+        f"read -r -t 10 _ <&3; : > {shlex.quote(str(stopped))}"
+    )
+    victim = subprocess.Popen(["bash", "-c", command])
+    try:
+        reported = run_action("report", environment)
+
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+        expect_in("| Incomplete samples (lower bound) |", summary)
+        expect_in("The periodic sampler did not run", summary)
+    finally:
+        victim.kill()
+        victim.wait(timeout=10)
+
+
+def test_an_unconfirmed_start_blocks_the_final_sample(tmp_path: Path) -> None:
+    """A start that could not record its pid must stop before a reading."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "1"
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "sampler.unconfirmed").write_text("1\n", encoding="utf-8")
+    stop_pipe = state / "sampler.stop"
+    os.mkfifo(stop_pipe)
+    # Hold the pipe open without reading, so the stopped handshake cannot
+    # complete and the report must skip the final sample.
+    victim = subprocess.Popen(
+        ["bash", "-c", f"exec 3<> {shlex.quote(str(stop_pipe))}; sleep 30"]
+    )
+    try:
+        reported = run_action("report", environment)
+
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        expect_in("final sample skipped", reported.stderr)
+        summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+        expect_in("No samples were recorded", summary)
+        assert "| Peak memory used |" not in summary, (
+            "the report sampled despite skipping the final reading"
+        )
+    finally:
+        victim.kill()
+        victim.wait(timeout=10)
+
+
+def test_a_broken_state_directory_does_not_fail_the_step(tmp_path: Path) -> None:
+    """A sampler that cannot start is missing evidence, not a job failure."""
+    blocker = tmp_path / "not-a-directory"
+    blocker.write_text("", encoding="utf-8")
+    environment = sampler_environment(tmp_path)
+    environment["SAMPLER_STATE_ROOT"] = str(blocker / "state")
+
+    started = run_action("start", environment)
+    reported = run_action("report", environment)
+
+    assert started.returncode == 0, started.stdout + started.stderr
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("cannot create state directory", started.stderr)
+    expect_in("refusing to report from an untrusted state", reported.stderr)
+    expect_in(
+        "No measurement", (tmp_path / "summary.md").read_text(encoding="utf-8")
+    )

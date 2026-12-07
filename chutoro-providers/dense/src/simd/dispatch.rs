@@ -113,6 +113,13 @@ pub(super) const fn compiled_simd_support() -> CompiledSimdSupport {
 /// runtime on 32-bit ARM, and treats `AArch64` as NEON-capable because Advanced
 /// SIMD is part of the base architecture. Portable SIMD has no separate
 /// runtime probe beyond the compile-time nightly feature gate.
+#[cfg_attr(
+    target_arch = "aarch64",
+    expect(
+        clippy::missing_const_for_fn,
+        reason = "one selector serves targets whose runtime probes are not const; making this const would mean duplicating it per architecture"
+    )
+)]
 pub(super) fn runtime_simd_support() -> RuntimeSimdSupport {
     RuntimeSimdSupport::new(
         CpuSimdSupport::new(
@@ -196,7 +203,7 @@ fn runtime_avx2_support() -> bool {
 
 /// Report that AVX2 is unavailable on non-x86 targets.
 #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-fn runtime_avx2_support() -> bool {
+const fn runtime_avx2_support() -> bool {
     false
 }
 
@@ -208,7 +215,7 @@ fn runtime_avx512_support() -> bool {
 
 /// Report that AVX-512 is unavailable on non-x86 targets.
 #[cfg(not(any(target_arch = "x86", target_arch = "x86_64")))]
-fn runtime_avx512_support() -> bool {
+const fn runtime_avx512_support() -> bool {
     false
 }
 
@@ -218,10 +225,10 @@ fn runtime_neon_support() -> bool {
     std::arch::is_arm_feature_detected!("neon")
 }
 
-/// Report baseline NEON support on AArch64 targets.
+/// Report baseline NEON support on `AArch64` targets.
 #[cfg(target_arch = "aarch64")]
-fn runtime_neon_support() -> bool {
-    // AArch64 mandates Advanced SIMD, so there is no separate runtime probe.
+const fn runtime_neon_support() -> bool {
+    // `AArch64` mandates Advanced SIMD, so there is no separate runtime probe.
     true
 }
 

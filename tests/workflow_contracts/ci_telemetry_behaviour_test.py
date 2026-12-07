@@ -83,16 +83,15 @@ def test_select_runs_searches_the_window_and_refuses_saturation(
     sandbox: Sandbox,
 ) -> None:
     """The window searches every workflow and refuses a saturated result."""
-    workflows = ["ci.yml", "benchmark-regressions.yml", "coverage-main.yml",
-                 "kani-pr.yml", "property-tests.yml"]
+    workflows = ["ci.yml", "benchmark-regressions.yml", "coverage-main.yml"]
     _write_gh_control(sandbox, {"run_ids": {name: ["11", "12"] for name in workflows}})
     values = {"SOURCE_RUN": "", "INPUT_RUN": "", "WINDOW_HOURS": "48",
               "ENFORCE_SINCE": "2026-12-10T00:00:00Z"}
     completed = _run(SELECT_RUNS_SCRIPT_PATH, sandbox, **values)
     assert completed.returncode == 0, completed.stderr
     source = sandbox.runner / "ci-telemetry-source"
-    assert (source / "run-targets").read_text(encoding="utf-8") == "11\t\n12\t\n" * 5
-    assert _outputs(sandbox)["count"] == "10"
+    assert (source / "run-targets").read_text(encoding="utf-8") == "11\t\n12\t\n" * 3
+    assert _outputs(sandbox)["count"] == "6"
     sandbox.output.write_text("", encoding="utf-8")
     saturated = _run(SELECT_RUNS_SCRIPT_PATH, sandbox, **values, FAKE_GH_SATURATE="1")
     assert saturated.returncode == 1
