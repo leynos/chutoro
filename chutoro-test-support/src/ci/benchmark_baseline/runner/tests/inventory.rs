@@ -30,7 +30,8 @@ fn inventory_uses_the_injected_output_root() {
     });
     env.expect_all().returning(HashMap::new);
     env.expect_path_buf().returning(|_| None);
-    env.expect_string().returning(|_| None);
+    env.expect_string()
+        .returning(|key| (key == "HOME").then(|| "/nonexistent-cargo-home".to_owned()));
 
     let manifest = run_inventory_with_env(
         &InventoryArgs {

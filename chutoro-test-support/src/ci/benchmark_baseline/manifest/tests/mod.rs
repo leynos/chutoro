@@ -288,7 +288,8 @@ fn inventory_runs_only_version_commands_and_writes_nothing() {
     let runner = FakeRunner::succeeding("tool 1.0");
     let mut env = mockable::MockEnv::new();
     env.expect_path_buf().returning(|_| None);
-    env.expect_string().returning(|_| None);
+    env.expect_string()
+        .returning(|key| (key == "HOME").then(|| "/nonexistent-cargo-home".to_owned()));
     let arguments = vec!["--noplot".to_owned()];
     let environment = std::collections::BTreeMap::new();
     let workspace_before =

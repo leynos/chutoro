@@ -15,23 +15,41 @@ pub(super) fn compiler_override(workspace: &Path, env: &dyn Env) -> Result<bool,
     if env.string("CARGO_BUILD_RUSTC").is_some() {
         return Ok(true);
     }
-    // Cargo home is `CARGO_HOME`, or `$HOME/.cargo` when unset.
-    let cargo_home = env
-        .string("CARGO_HOME")
-        .or_else(|| env.string("HOME").map(|home| format!("{home}/.cargo")));
-    if let Some(home) = cargo_home
-        && cargo_config_sets_rustc(&resolve_cargo_home(workspace, &home))?
-    {
-        return Ok(true);
-    }
     let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
     for candidate in std::iter::successors(Some(start.as_path()), |path| path.parent()) {
         if cargo_config_sets_rustc(&candidate.join(".cargo"))? {
             return Ok(true);
         }
     }
+    let home = cargo_home(env, workspace)?;
+    if cargo_config_sets_rustc(&home)? {
+        return Ok(true);
+    }
 
     Ok(false)
+}
+
+/// Return the Cargo home Cargo would use.
+///
+/// An empty `CARGO_HOME` is unset, matching Cargo's `home` dependency, so the
+/// default `$HOME/.cargo` applies. When neither variable is usable the helper
+/// cannot establish compiler selection and fails closed.
+fn cargo_home(env: &dyn Env, workspace: &Path) -> Result<PathBuf, BaselineError> {
+    if let Some(home) = env.string("CARGO_HOME").filter(|value| !value.is_empty()) {
+        return Ok(resolve_cargo_home(workspace, &home));
+    }
+    env.string("HOME")
+        .filter(|value| !value.is_empty())
+        .map_or_else(
+            || {
+                Err(BaselineError::ToolVersion {
+                    tool: "rustc",
+                    message: "cannot determine the Cargo home".to_owned(),
+                    remedy: "set CARGO_HOME or HOME so compiler selection can be established",
+                })
+            },
+            |home| Ok(Path::new(&home).join(".cargo")),
+        )
 }
 
 /// Resolve Cargo home against the benchmark workspace when it is relative.
@@ -101,7 +119,8 @@ mod tests {
     /// An environment with no compiler overrides.
     fn clean_env() -> MockEnv {
         let mut env = MockEnv::new();
-        env.expect_string().returning(|_| None);
+        env.expect_string()
+            .returning(|key| (key == "HOME").then(|| "/nonexistent-cargo-home".to_owned()));
         env
     }
 
@@ -198,6 +217,40 @@ mod tests {
             !compiler_override(workspace.path(), &clean_env())
                 .expect("a shadowed file must be ignored")
         );
+    }
+
+    #[test]
+    fn an_empty_cargo_home_uses_the_default_home() {
+        use std::fs;
+
+        let home = tempfile::TempDir::new().expect("temporary home");
+        let config = home.path().join(".cargo");
+        fs::create_dir(&config).expect("configuration directory must be created");
+        fs::write(config.join("config"), "[build]\nrustc = \"custom-rustc\"\n")
+            .expect("configuration must be written");
+        let home_path = home.path().to_path_buf();
+        let mut env = MockEnv::new();
+        env.expect_string().returning(move |key| match key {
+            "CARGO_HOME" => Some(String::new()),
+            "HOME" => Some(home_path.display().to_string()),
+            _ => None,
+        });
+        let workspace = tempfile::TempDir::new().expect("temporary workspace");
+
+        assert!(compiler_override(workspace.path(), &env).expect("the check must run"));
+    }
+
+    #[test]
+    fn an_undeterminable_cargo_home_fails_closed() {
+        let mut env = MockEnv::new();
+        env.expect_string().returning(|_| None);
+        let workspace = tempfile::TempDir::new().expect("temporary workspace");
+
+        let error = compiler_override(workspace.path(), &env)
+            .expect_err("an unknown Cargo home must fail closed");
+
+        assert!(matches!(error, BaselineError::ToolVersion { .. }));
+        assert!(error.to_string().contains("Cargo home"), "{error}");
     }
 
     #[test]
