@@ -60,14 +60,15 @@ publish_unavailable_summary() {
     printf 'resource sampler: could not write the job summary\n' >&2
 }
 
-report_sampler() {
-  local peak_kib peak_total_kib peak_disk_kib disk_total_kib free_kib total_kib
-  local peak_mib peak_disk_mib disk_total_mib total_mib complete_samples
-  local memory_value disk_value free_value stop_status=0 start_missing=0
+# Command: stop the loop, take the final sample and reconcile the gap count.
+# Sets START_MISSING when no loop ever became ready. Returns 2 when the state
+# cannot be trusted, after publishing the reason.
+collect_report_measurements() {
+  local stop_status=0
   if ! ensure_state_dir "${STATE_ROOT}"; then
     printf 'resource sampler: refusing to report from an untrusted state\n' >&2
     publish_unavailable_summary "the state directory cannot be created"
-    return 0
+    return 2
   fi
   # Start may have failed before it could create the job directory. Create and
   # validate it now, so a volume that recovered can still take a final reading,
@@ -75,18 +76,18 @@ report_sampler() {
   # READY is written by the loop itself, unlike the seed files: a start that
   # failed after seeding but before the loop ran must still be flagged.
   if [[ ! -d "${JOB_STATE_DIR}" || ! -f "${READY_FILE}" ]]; then
-    start_missing=1
+    START_MISSING=1
   fi
   if ! ensure_state_dir "${JOB_STATE_DIR}"; then
     printf 'resource sampler: refusing to report from untrusted job state\n' >&2
     publish_unavailable_summary "the job state directory cannot be created"
-    return 0
+    return 2
   fi
   stop_sampler || stop_status=$?
   if ((stop_status == 2)); then
     printf 'resource sampler: refusing to report from an untrusted state\n' >&2
     publish_unavailable_summary "the state directory is untrusted"
-    return 0
+    return 2
   fi
   if ((stop_status == 0)); then
     # Take one final sample, so a job that finishes inside a single interval
@@ -99,6 +100,13 @@ report_sampler() {
       >&2
   fi
   collect_gaps "${stop_status}"
+}
+
+# Query: read the reconciled state and render the log lines and summary.
+render_report() {
+  local peak_kib peak_total_kib peak_disk_kib disk_total_kib free_kib total_kib
+  local peak_mib peak_disk_mib disk_total_mib total_mib complete_samples
+  local memory_value disk_value free_value start_missing="${START_MISSING}"
   complete_samples="$(read_number "${COMPLETE_FILE}" 0)"
   read -r peak_kib peak_total_kib \
     <<<"$(cat "${PEAK_FILE}" 2>/dev/null || true)"
@@ -160,4 +168,10 @@ report_sampler() {
     "${GAPS}" "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
   publish_summary "${memory_value}" "${disk_value}" "${free_value}" \
     "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}" "${start_missing}"
+}
+
+# The report action: collect the final measurement, then render it.
+report_sampler() {
+  collect_report_measurements || return 0
+  render_report
 }

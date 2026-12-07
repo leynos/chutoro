@@ -83,6 +83,8 @@ FREE_DISK_SEED_KIB="$((1 << 60))"
 PENDING_GAPS=0
 GAPS=0
 GAPS_LOWER_BOUND=0
+# Set by the report command when the loop never became ready.
+START_MISSING=0
 # Set by stop_sampler when this run actually had a sampler to stop.
 STOPPED_SAMPLER=0
 
