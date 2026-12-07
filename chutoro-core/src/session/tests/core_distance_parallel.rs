@@ -12,7 +12,7 @@ use crate::test_utils::with_rayon_pool;
 
 use super::core_distance_parallel_support::{
     POINT_COUNT, SEEDED_PREFIX, SelfFailingScenario, assert_all_core_distances_fresh,
-    build_full_fixture, build_incremental_fixture, build_self_failing_fixture,
+    assert_dirty_range, build_full_fixture, build_incremental_fixture, build_self_failing_fixture,
     data_source_error_index, observed_cell_values, points_in, serial_incremental_oracle,
 };
 use super::core_distance_support::{assert_core_distances_eq, expected_batch_cores};
@@ -120,6 +120,7 @@ fn full_recompute_keeps_the_successful_prefix_before_its_lowest_failure(#[case] 
             "point {point} must remain dirty at thread count {threads}"
         );
     }
+    assert_dirty_range(&trial, EARLY_FULL_FAILURE, POINT_COUNT);
     if threads > 1 {
         source.assert_rejected_in_reverse_order();
     }
@@ -180,6 +181,7 @@ fn incremental_failure_leaves_every_dirty_cell_dirty(#[case] threads: usize) {
             "new point {point} must remain dirty at thread count {threads}"
         );
     }
+    assert_dirty_range(&trial, SEEDED_PREFIX, POINT_COUNT);
     if threads > 1 {
         source.assert_rejected_in_reverse_order();
     }
@@ -253,6 +255,7 @@ fn incremental_failure_in_the_existing_stage_keeps_every_dirty_cell_dirty(#[case
             "new point {point} must remain dirty at thread count {threads}"
         );
     }
+    assert_dirty_range(&trial, SEEDED_PREFIX, POINT_COUNT);
     if threads > 1 {
         source.assert_rejected_in_reverse_order();
     }

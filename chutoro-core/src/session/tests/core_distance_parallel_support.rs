@@ -223,6 +223,27 @@ pub(super) fn assert_all_core_distances_fresh<D: DataSource + Send + Sync>(
     }
 }
 
+/// Panics unless every point in `start..end` is marked dirty.
+///
+/// The public [`ClusteringSession::core_distance`] accessor also hides a clean
+/// cell whose stored value is non-finite, so a regression that clears a dirty
+/// flag without writing a value would still read as `None`. This helper checks
+/// the state the next incremental pass actually consults.
+pub(super) fn assert_dirty_range<D: DataSource + Send + Sync>(
+    session: &ClusteringSession<D>,
+    start: usize,
+    end: usize,
+) {
+    for point in start..end {
+        let is_dirty = session
+            .dirty_core_distances
+            .get(point)
+            .copied()
+            .unwrap_or(false);
+        assert!(is_dirty, "point {point} must remain dirty");
+    }
+}
+
 /// Returns the index carried by a data-source error, if it has one.
 #[must_use]
 pub(super) fn data_source_error_index(error: &ChutoroError) -> Option<usize> {
