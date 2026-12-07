@@ -63,7 +63,7 @@ impl Sandbox {
         fs::write(path.join("estimates.json"), ESTIMATES_JSON)?;
         fs::write(
             path.join("sample.json"),
-            "{\"sampling_mode\":\"Linear\",\"iters\":[1],\"times\":[1.0]}",
+            "{\"sampling_mode\":\"Linear\",\"iters\":[1,1],\"times\":[1.0,1.0]}",
         )?;
         Ok(())
     }

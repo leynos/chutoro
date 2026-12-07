@@ -2243,8 +2243,8 @@ fails with its own error. `make test` depends on the target, which is split into
 starts. The fixture target reproduces the end-to-end test's own target
 directory and `-D warnings` rustflags exactly, including unsetting
 `CARGO_ENCODED_RUSTFLAGS`, so the test reuses the build instead of compiling
-inside its timed body. A direct or coverage `cargo nextest run` of either group
-runs a setup script that delegates to the matching target with
+inside its timed body. A direct or coverage `cargo nextest run` of any of these
+groups runs a setup script that delegates to the matching target with
 `NESTED_WARMUP_INHERIT=1` (so the warm-up builds under exactly the caller's
 `RUSTFLAGS`), unless `make test` already did the work (it sets
 `NESTED_BUILDS_PREPARED`); no manual pre-warming is needed. A run that reaches
@@ -3508,10 +3508,16 @@ inventory additionally requires every recorded identifier — including one that
 exists on only one side — to carry complete `benchmark.json`, `estimates.json`,
 and `sample.json` files, and rejects measurement files whose JSON shape is not
 Criterion's, so an incomplete save is reported as a lane defect rather than
-hidden as an unverified or removed identifier. The emitted filter is anchored
-and regex-escaped, and names only comparable identifiers, because `--baseline`
-is strict and panics on any selected identifier without reference data. Do not
-add `--exact`: it matches the filter literally and would select nothing.
+hidden as an unverified or removed identifier. It also rejects manifest
+directories that contain parent or root components, so a recorded path cannot
+escape its output root. The two saves must use distinct output roots: staging
+canonicalizes both and refuses equal or nested roots before any copy or
+removal, and discovery treats a pending record beside a complete baseline under
+another name as another producer's save rather than a failed one. The emitted
+filter is anchored and regex-escaped, and names only comparable identifiers,
+because `--baseline` is strict and panics on any selected identifier without
+reference data. Do not add `--exact`: it matches the filter literally and would
+select nothing.
 
 #### Outcomes and exit codes
 
@@ -3526,6 +3532,14 @@ The helper maps outcomes to exit codes in one place
 | `incompatible` | 3         | The two sides used different tools, targets, or settings. |
 | `no_reference` | 4         | No previous revision existed to compare against.          |
 | usage          | 64        | Invalid helper arguments.                                 |
+
+External reads are explicit. `output_root::CommandRunner` runs `cargo metadata`
+and the version probes, `SystemRunner` is the production implementation, and the
+`*_with` variants accept a fake runner. Query tests assert that resolving an
+output root and inventorying a tree run only the expected commands and leave
+the files unchanged. A failure's outcome and exit-code policy lives in
+`verdict::projection`, so `BaselineError` carries facts and remedies rather
+than lane semantics.
 
 The threshold is a project decision, not a Criterion default. The default is
 `0.05`, supplied by `CHUTORO_BASELINE_THRESHOLD` in the workflow and recorded

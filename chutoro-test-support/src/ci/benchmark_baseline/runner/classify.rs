@@ -7,7 +7,9 @@ use mockable::{DefaultEnv, Env};
 use super::super::args::{ClassifyArgs, NoReferenceReason};
 use super::super::classification::{Classification, read_case_change};
 use super::super::preflight::{ComparableCase, PreflightReport};
-use super::super::verdict::{BaselineVerdict, CaseClass, CaseVerdict, NoComparison};
+use super::super::verdict::{
+    BaselineVerdict, CaseClass, CaseVerdict, NoComparison, error_diagnostic, error_outcome,
+};
 use super::super::{BaselineDiagnostic, BaselineError, Outcome};
 
 /// Run `classify` and write the verdict.
@@ -253,14 +255,14 @@ fn record_classified_cases(
             Err(error) => {
                 // An incompatible confidence level is a different failure
                 // from unreadable evidence, and carries its own outcome.
-                if error.outcome() == Some(Outcome::Incompatible) {
+                if error_outcome(&error) == Some(Outcome::Incompatible) {
                     losses.incompatible = true;
                 } else {
                     losses.unreadable += 1;
                 }
                 verdict
                     .diagnostics
-                    .push(error.diagnostic().with_stage("classify"));
+                    .push(error_diagnostic(&error).with_stage("classify"));
                 verdict.cases.push(CaseVerdict::not_compared(
                     &case.full_id,
                     CaseClass::Unreadable,

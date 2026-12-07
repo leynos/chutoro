@@ -196,6 +196,7 @@ prepare-compile-contracts: ## Warm the nested builds the compile-contract tests 
 # still take precedence over RUSTFLAGS.
 CRITERION_FIXTURE_TARGET = $(CURDIR)/target/benchmark-baseline-fixture
 prepare-criterion-fixture: ## Warm the isolated Criterion fixture the baseline end-to-end test builds
+	$(CARGO) fetch --locked --manifest-path chutoro-test-support/tests/fixtures/criterion_baseline_fixture/Cargo.toml --target "$${CARGO_BUILD_TARGET:-host-tuple}"
 	env -u CARGO_ENCODED_RUSTFLAGS CARGO_TARGET_DIR="$(CRITERION_FIXTURE_TARGET)" RUSTFLAGS="-D warnings" \
 		$(CARGO) bench --offline --locked --no-run $(BUILD_JOBS) \
 		--manifest-path chutoro-test-support/tests/fixtures/criterion_baseline_fixture/Cargo.toml \

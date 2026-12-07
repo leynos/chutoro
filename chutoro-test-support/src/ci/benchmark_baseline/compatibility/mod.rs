@@ -217,10 +217,10 @@ fn check_reference_source_overlaps(
                     .join("change"),
             ),
         ];
-        for other in comparable {
+        for other in &reference.cases {
             let source = reference
                 .output_root
-                .join(&other.reference_directory)
+                .join(&other.relative_directory)
                 .join(&reference.baseline);
             // A case may copy its own reference data onto an identical
             // destination. Any other overlap, including strict containment,
@@ -232,10 +232,10 @@ fn check_reference_source_overlaps(
                 return Err(BaselineError::OverlappingPaths(Box::new(
                     DirectoryOverlap {
                         id: other.full_id.clone(),
-                        directory: other.reference_directory.clone(),
+                        directory: other.relative_directory.clone(),
                         other_id: case.full_id.clone(),
                         kind: "reference source",
-                        path: other.reference_directory.join(&reference.baseline),
+                        path: other.relative_directory.join(&reference.baseline),
                         remedy: "stage the two revisions into separate output roots, or \
                                  rename the benchmark group, function, or parameter so \
                                  the paths do not overlap",

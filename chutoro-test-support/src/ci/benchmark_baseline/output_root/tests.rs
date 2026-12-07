@@ -6,8 +6,9 @@ use mockable::MockEnv;
 
 use super::{
     OutputRootInputs, benchmark_package_from_metadata, parse_metadata, resolve_output_root,
-    resolve_workspace_output_root,
+    resolve_workspace_output_root, resolve_workspace_output_root_with,
 };
+use crate::ci::benchmark_baseline::test_support::{FakeRunner, snapshot_tree};
 
 fn resolve(
     criterion_home: Option<&Path>,
@@ -154,9 +155,28 @@ fn lockfile_comes_from_the_workspace_root_not_a_member() {
     fs::write(member.join("Cargo.lock"), "obsolete member lock")
         .expect("member lockfile must be written");
 
-    let found = super::lockfile::lockfile_path(&member);
+    let found =
+        super::lockfile::lockfile_path(&member).expect("the workspace lockfile must be located");
 
     assert_eq!(found, root.path().join("Cargo.lock"));
+}
+
+#[test]
+fn an_unparseable_workspace_manifest_is_reported() {
+    use std::fs;
+
+    let root = tempfile::TempDir::new().expect("temporary workspace");
+    fs::write(root.path().join("Cargo.toml"), "[workspace")
+        .expect("malformed manifest must be written");
+
+    let error = super::lockfile::lockfile_path(root.path())
+        .expect_err("a malformed manifest must fail the lockfile search");
+
+    assert!(matches!(
+        error,
+        super::super::BaselineError::WorkspaceManifest { .. }
+    ));
+    assert!(error.to_string().contains("Cargo.toml"), "{error}");
 }
 
 #[cfg(unix)]
@@ -203,4 +223,49 @@ fn metadata_without_a_target_directory_is_rejected() {
         .expect_err("missing target directory must fail");
 
     assert!(error.to_string().contains("target_directory"), "{error}");
+}
+
+#[test]
+fn resolving_the_output_root_runs_only_metadata_and_writes_nothing() {
+    use std::fs;
+
+    let root = tempfile::TempDir::new().expect("temporary workspace");
+    let member = root.path().join("member");
+    fs::create_dir_all(&member).expect("member directory must be created");
+    fs::write(
+        root.path().join("Cargo.toml"),
+        "[workspace]\nmembers = [\"member\"]\n",
+    )
+    .expect("workspace manifest must be written");
+    let metadata = format!(
+        "{{\"target_directory\":\"{}/target\",\"packages\":[{{\
+         \"manifest_path\":\"{}/member/Cargo.toml\",\
+         \"targets\":[{{\"name\":\"load\",\"kind\":[\"bench\"]}}]}}]}}",
+        root.path().display(),
+        root.path().display()
+    );
+    let runner = FakeRunner::succeeding(&metadata);
+    let mut env = MockEnv::new();
+    env.expect_raw()
+        .returning(|_| Err(std::env::VarError::NotPresent));
+    env.expect_path_buf().returning(|_| None);
+    env.expect_string().returning(|_| None);
+    let before = snapshot_tree(root.path());
+
+    let resolved = resolve_workspace_output_root_with(root.path(), "load", &env, &runner)
+        .expect("the output root must resolve");
+
+    assert_eq!(resolved, root.path().join("target/criterion"));
+    assert_eq!(snapshot_tree(root.path()), before);
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 2, "one metadata query per resolution step");
+    let expected = ["metadata", "--format-version", "1", "--locked", "--no-deps"];
+    for call in &calls {
+        assert_eq!(call.program, "cargo");
+        assert_eq!(call.arguments, expected);
+    }
+    let first = calls.first().expect("the workspace query must be recorded");
+    assert_eq!(first.directory, root.path());
+    let second = calls.get(1).expect("the package query must be recorded");
+    assert_eq!(second.directory, member);
 }

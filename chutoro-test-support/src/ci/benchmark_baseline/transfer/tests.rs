@@ -333,3 +333,52 @@ proptest! {
         }
     }
 }
+
+#[rstest]
+#[case::change("change")]
+#[case::new("NEW")]
+fn stage_rejects_reserved_baseline_names(#[case] baseline: &str) {
+    let reference = TempDir::new().expect("reference directory");
+    let current = TempDir::new().expect("current directory");
+    write_baseline(reference.path(), "fixture/alpha", baseline, "reference");
+    let case = comparable("fixture/alpha", "fixture/alpha", "fixture/alpha");
+
+    let error = stage(&StageRequest {
+        reference_root: reference.path(),
+        current_root: current.path(),
+        reference_baseline: baseline,
+        comparable: &[case],
+    })
+    .expect_err("a reserved baseline name must be refused");
+
+    assert!(matches!(error, BaselineError::Incompatible { .. }));
+    assert!(!current.path().join("fixture/alpha").exists());
+}
+
+#[rstest]
+fn a_cleanup_failure_restores_previous_destinations(
+    #[from(roots)] roots: (TempDir, TempDir),
+    #[from(alpha_case)] alpha_case: ComparableCase,
+) {
+    let (reference, current) = roots;
+    write_baseline(reference.path(), "fixture/alpha", "ci-reference", "new");
+    let destination = write_baseline(current.path(), "fixture/alpha", "ci-reference", "previous");
+    let before = fs::read(destination.join("estimates.json"))
+        .expect("the previous estimates must be readable");
+    // A regular file at `change` makes the stale-output removal fail.
+    fs::write(current.path().join("fixture/alpha/change"), "stale")
+        .expect("the blocking change file must be written");
+
+    let error = stage(&StageRequest {
+        reference_root: reference.path(),
+        current_root: current.path(),
+        reference_baseline: "ci-reference",
+        comparable: &[alpha_case],
+    })
+    .expect_err("a cleanup failure must fail staging");
+
+    assert!(matches!(error, BaselineError::Remove { .. }));
+    let after = fs::read(destination.join("estimates.json"))
+        .expect("the previous estimates must be restored");
+    assert_eq!(before, after);
+}

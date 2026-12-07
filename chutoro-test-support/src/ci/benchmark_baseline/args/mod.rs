@@ -167,11 +167,26 @@ pub fn parse(arguments: &[String]) -> Result<Command, BaselineError> {
 
     match subcommand.as_str() {
         "--help" | "-h" | "help" => Ok(Command::Help),
-        "inventory" => parse_inventory(rest),
-        "stage" => parse_stage(rest),
-        "classify" => parse_classify(rest),
+        "inventory" => parse_or_help(rest, parse_inventory),
+        "stage" => parse_or_help(rest, parse_stage),
+        "classify" => parse_or_help(rest, parse_classify),
         other => Err(usage(&format!("unknown subcommand `{other}`"))),
     }
+}
+
+/// Print help for a subcommand given only its help flag.
+///
+/// Scanning for `--help` anywhere would steal it from `--bench-argument`, so
+/// only the single-flag form is help; a valued option keeps its value.
+fn parse_or_help(
+    arguments: &[String],
+    parser: fn(&[String]) -> Result<Command, BaselineError>,
+) -> Result<Command, BaselineError> {
+    if matches!(arguments, [flag] if flag == "--help" || flag == "-h") {
+        return Ok(Command::Help);
+    }
+
+    parser(arguments)
 }
 
 /// Parse `inventory` arguments.

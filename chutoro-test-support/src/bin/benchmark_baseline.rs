@@ -13,6 +13,7 @@ use chutoro_test_support::ci::benchmark_baseline::args::{Command, parse};
 use chutoro_test_support::ci::benchmark_baseline::runner::{
     emit_github_output, run_classify, run_inventory, run_stage,
 };
+use chutoro_test_support::ci::benchmark_baseline::verdict::error_exit_code;
 use chutoro_test_support::ci::benchmark_baseline::{BaselineError, EXIT_PASS, exit_code};
 
 fn main() -> ExitCode {
@@ -20,7 +21,7 @@ fn main() -> ExitCode {
     match collect_arguments().and_then(|arguments| run(&arguments)) {
         Ok(code) => ExitCode::from(code),
         Err(error) => {
-            let code = error.exit_code();
+            let code = error_exit_code(&error);
             let _report = writeln!(std::io::stderr(), "error: {error}");
             ExitCode::from(u8::try_from(code).unwrap_or(u8::MAX))
         }

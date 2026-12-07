@@ -158,16 +158,35 @@ pub(super) fn validate_measurements(
         match sampling_mode {
             SamplingMode::Auto | SamplingMode::Linear | SamplingMode::Flat => {}
         }
-        if iters.is_empty() || iters.len() != times.len() {
+        if iters.len() < 2 || iters.len() != times.len() {
             return Err(BaselineError::MalformedMeasurement {
                 id: id.to_owned(),
-                path,
+                path: path.clone(),
                 message: format!(
-                    "sample.iters and sample.times must be non-empty and equal length, \
-                     found {} and {}",
+                    "sample.iters and sample.times must have at least two equal-length \
+                     entries, found {} and {}",
                     iters.len(),
                     times.len()
                 ),
+                remedy: "delete the malformed baseline and rerun the save step",
+            });
+        }
+        if iters
+            .iter()
+            .any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            return Err(BaselineError::MalformedMeasurement {
+                id: id.to_owned(),
+                path: path.clone(),
+                message: "sample.iters must contain positive finite counts".to_owned(),
+                remedy: "delete the malformed baseline and rerun the save step",
+            });
+        }
+        if times.iter().any(|value| !value.is_finite()) {
+            return Err(BaselineError::MalformedMeasurement {
+                id: id.to_owned(),
+                path,
+                message: "sample.times must be finite".to_owned(),
                 remedy: "delete the malformed baseline and rerun the save step",
             });
         }

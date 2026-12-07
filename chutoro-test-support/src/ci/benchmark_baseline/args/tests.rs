@@ -39,6 +39,43 @@ fn parse_usage_error(values: &[&str], expectation: &str) -> BaselineError {
 }
 
 #[test]
+fn subcommand_help_is_recognized() {
+    assert_eq!(
+        parse(&arguments(&["classify", "--help"])).expect("classify help parses"),
+        Command::Help
+    );
+    assert_eq!(
+        parse(&arguments(&["inventory", "-h"])).expect("inventory help parses"),
+        Command::Help
+    );
+}
+
+#[test]
+fn an_option_shaped_bench_argument_is_not_help() {
+    let command = parse(&arguments(&[
+        "inventory",
+        "--workspace",
+        ".",
+        "--bench",
+        "hnsw",
+        "--baseline",
+        "ci-reference",
+        "--revision",
+        "abc",
+        "--output",
+        "manifest.json",
+        "--bench-argument",
+        "--help",
+    ]))
+    .expect("the option-shaped value must parse");
+
+    let Command::Inventory(args) = command else {
+        panic!("expected an inventory command");
+    };
+    assert_eq!(args.bench_arguments, vec!["--help".to_owned()]);
+}
+
+#[test]
 fn no_subcommand_is_a_usage_error() {
     let error = parse(&[]).expect_err("an empty command line must fail");
 

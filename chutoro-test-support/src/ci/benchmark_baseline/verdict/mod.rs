@@ -14,9 +14,11 @@ use super::{BaselineDiagnostic, BaselineError, Outcome, SCHEMA_VERSION};
 
 mod case;
 mod presentation;
+mod projection;
 
 pub use case::CaseVerdict;
 pub use presentation::class_counts;
+pub use projection::{error_diagnostic, error_exit_code, error_outcome};
 
 /// Verdict class assigned to one benchmark identifier.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -220,11 +222,12 @@ impl BaselineVerdict {
     /// assert_eq!(verdict.failed_stage.as_deref(), Some("stage"));
     /// ```
     pub fn fail(&mut self, stage: &str, error: &BaselineError) {
-        self.outcome = error.outcome().unwrap_or(Outcome::Incomplete);
+        self.outcome = error_outcome(error).unwrap_or(Outcome::Incomplete);
         self.stage.clone_from(&stage.to_owned());
         self.failed_stage = Some(stage.to_owned());
         self.reason = Some(error.to_string());
-        self.diagnostics.push(error.diagnostic().with_stage(stage));
+        self.diagnostics
+            .push(error_diagnostic(error).with_stage(stage));
     }
 
     /// Return the identifiers classified as regressions.
@@ -319,6 +322,38 @@ impl BaselineVerdict {
     ///
     /// Returns an error when the verdict cannot be read or parsed.
     pub fn read(path: &std::path::Path) -> Result<Self, BaselineError> {
-        read_json(path)
+        let verdict: Self = read_json(path)?;
+        if verdict.schema_version != SCHEMA_VERSION {
+            return Err(BaselineError::Schema {
+                location: path.display().to_string(),
+                found: verdict.schema_version,
+                expected: SCHEMA_VERSION,
+                remedy: "regenerate the verdict with this helper version",
+            });
+        }
+
+        Ok(verdict)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests for verdict schema validation.
+
+    use super::BaselineVerdict;
+    use crate::ci::benchmark_baseline::BaselineError;
+
+    #[test]
+    fn an_unsupported_schema_is_rejected() {
+        let directory = tempfile::TempDir::new().expect("temporary directory");
+        let path = directory.path().join("verdict.json");
+        let mut verdict = BaselineVerdict::started("hnsw", 0.05);
+        verdict.schema_version = 2;
+        verdict.write(&path).expect("the verdict must be written");
+
+        let error = BaselineVerdict::read(&path).expect_err("schema 2 must be refused");
+
+        assert!(matches!(error, BaselineError::Schema { .. }));
+        assert!(error.to_string().contains("verdict.json"), "{error}");
     }
 }

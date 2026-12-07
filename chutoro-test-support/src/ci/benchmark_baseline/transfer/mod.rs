@@ -11,6 +11,7 @@
 use std::path::{Path, PathBuf};
 
 use super::error::BaselineError;
+use super::is_reserved_baseline_name;
 use super::preflight::ComparableCase;
 
 /// Files Criterion needs to compare one identifier.
@@ -77,26 +78,31 @@ pub struct StageOutcome {
 /// assert!(!outcome.filter.is_empty());
 /// ```
 pub fn stage(request: &StageRequest<'_>) -> Result<StageOutcome, BaselineError> {
-    stage_with_fault(request, StageFault::None)
+    stage_inner(request, &|_| None)
 }
 
-/// A copy fault used by unit tests to prove destination preservation.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum StageFault {
-    /// No fault is injected.
-    None,
-    /// Fail after the first file of the first identifier is copied.
-    AfterFirstCopy,
-}
+/// Return a diagnostic message when the copy at `index` must fail.
+///
+/// Production always passes a no-op injector; tests use it to prove that an
+/// interrupted copy preserves the existing destination.
+type FaultInjector<'a> = &'a dyn Fn(usize) -> Option<&'static str>;
 
 mod transaction;
 
-/// Shared staging implementation with a test-only fault injection point.
-fn stage_with_fault(
+/// Shared staging implementation with a fault injection point.
+fn stage_inner(
     request: &StageRequest<'_>,
-    fault: StageFault,
+    inject: FaultInjector<'_>,
 ) -> Result<StageOutcome, BaselineError> {
-    let staged = transaction::run(request, fault)?;
+    if is_reserved_baseline_name(request.reference_baseline) {
+        return Err(BaselineError::Incompatible {
+            field: "baseline name",
+            reference: request.reference_baseline.to_owned(),
+            current: request.reference_baseline.to_owned(),
+            remedy: "choose a baseline name other than `change` or `new`",
+        });
+    }
+    let staged = transaction::run(request, inject)?;
     let ids: Vec<String> = request
         .comparable
         .iter()
@@ -140,6 +146,29 @@ fn escape_regex(id: &str) -> String {
     }
 
     escaped
+}
+
+/// A copy fault used by unit tests to prove destination preservation.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum StageFault {
+    /// Fail after the first file of the first identifier is copied.
+    AfterFirstCopy,
+}
+
+/// Stage with a test-only fault injection point.
+#[cfg(test)]
+fn stage_with_fault(
+    request: &StageRequest<'_>,
+    fault: StageFault,
+) -> Result<StageOutcome, BaselineError> {
+    stage_inner(request, &move |index| {
+        if fault == StageFault::AfterFirstCopy && index == 0 {
+            Some("injected copy failure")
+        } else {
+            None
+        }
+    })
 }
 
 #[cfg(test)]

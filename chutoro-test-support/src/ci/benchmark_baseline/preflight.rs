@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::manifest::{BaselineManifest, read_json, write_json};
+use super::verdict::{error_diagnostic, error_outcome};
 use super::{BaselineDiagnostic, BaselineError, Outcome, SCHEMA_VERSION};
 
 /// Comparable facts about one side of a comparison.
@@ -151,8 +152,8 @@ impl PreflightReport {
     /// Build a report from a failure caught after both manifests were read.
     #[must_use]
     pub fn failure(stage: &str, bench: &str, error: &BaselineError) -> Self {
-        let outcome = error.outcome().unwrap_or(Outcome::Incomplete);
-        let diagnostic = error.diagnostic().with_stage(stage);
+        let outcome = error_outcome(error).unwrap_or(Outcome::Incomplete);
+        let diagnostic = error_diagnostic(error).with_stage(stage);
         Self {
             schema_version: SCHEMA_VERSION,
             stage: stage.to_owned(),

@@ -5,7 +5,8 @@ use std::path::PathBuf;
 use rstest::rstest;
 
 use super::{
-    assert_incompatible, case, case_at, check, check_pair_error, current, manifest, reference,
+    assert_incompatible, assert_mentions, assert_pair_incompatible, case, case_at, check,
+    check_pair_error, current, manifest, reference,
 };
 use crate::ci::benchmark_baseline::BaselineError;
 
@@ -94,4 +95,90 @@ fn separate_output_roots_keep_swapped_directories_comparable() {
         .expect("separate roots cannot share a source path");
 
     assert_eq!(compatibility.comparable.len(), 2);
+}
+
+#[test]
+fn a_staging_destination_cannot_cover_a_removed_reference_source() {
+    let reference_manifest = manifest(
+        "ci-reference",
+        vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
+    );
+    let current_manifest = manifest(
+        "ci-current",
+        vec![case_at("fixture/a", "x_2"), case_at("fixture/c", "x")],
+    );
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "a removed identifier's source must still be protected",
+    );
+
+    assert_incompatible(&error);
+    assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
+    assert!(error.to_string().contains("reference source"), "{error}");
+}
+
+#[test]
+fn identical_baseline_names_are_incompatible() {
+    let reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    let current_manifest = reference(vec![case("fixture/alpha", true)]);
+
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline names"]);
+}
+
+#[rstest]
+#[case::dot_prefix("./ci-current")]
+#[case::separator("nested/ci-current")]
+#[case::parent("..")]
+fn baseline_names_must_be_plain_directory_components(#[case] name: &str) {
+    let reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    let mut current_manifest = current(vec![case("fixture/alpha", true)]);
+    current_manifest.baseline = name.to_owned();
+
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline name"]);
+}
+
+#[test]
+fn a_baseline_alias_cannot_impersonate_the_current_baseline() {
+    let mut reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    reference_manifest.baseline = "./ci-current".to_owned();
+    let current_manifest = current(vec![case("fixture/alpha", true)]);
+
+    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline name"]);
+}
+
+#[test]
+fn baseline_names_differing_only_by_case_are_incompatible() {
+    let mut reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    reference_manifest.baseline = "ci-current".to_owned();
+    let mut current_manifest = current(vec![case("fixture/alpha", true)]);
+    current_manifest.baseline = "CI-CURRENT".to_owned();
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "case-only baseline aliases must be refused",
+    );
+
+    assert_incompatible(&error);
+    assert_mentions(&error, &["baseline names"]);
+}
+
+#[rstest]
+#[case::change("Change")]
+#[case::new("NEW")]
+fn reserved_baseline_names_are_case_insensitive(#[case] name: &str) {
+    let reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    let mut current_manifest = current(vec![case("fixture/alpha", true)]);
+    current_manifest.baseline = name.to_owned();
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "a reserved baseline name must be refused in any case",
+    );
+
+    assert_incompatible(&error);
+    assert_mentions(&error, &["baseline name"]);
 }

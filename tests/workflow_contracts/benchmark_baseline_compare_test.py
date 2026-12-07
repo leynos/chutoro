@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import json
 import re
+import shutil
 import subprocess
 import typing as typ
 
@@ -550,6 +551,52 @@ class StepRun:
     stage: str = "test"
 
 
+#: Tools the step scripts may invoke, deliberately excluding `cargo`.
+#:
+#: The harness gives the scripts a PATH built only from these symlinks, so a
+#: test that asks for no stub Cargo cannot accidentally resolve a host Cargo.
+STEP_TOOLS = (
+    "awk",
+    "bash",
+    "basename",
+    "cat",
+    "chmod",
+    "cp",
+    "cut",
+    "date",
+    "dirname",
+    "env",
+    "expr",
+    "grep",
+    "head",
+    "jq",
+    "mkdir",
+    "mktemp",
+    "paste",
+    "python3",
+    "rm",
+    "sed",
+    "sh",
+    "sort",
+    "tail",
+    "tee",
+    "touch",
+    "tr",
+    "wc",
+)
+
+
+def _tools_directory(tmp_path: Path) -> Path:
+    """Return a directory of symlinks to the tools the scripts use."""
+    directory = tmp_path / "tools"
+    directory.mkdir()
+    for tool in STEP_TOOLS:
+        source = shutil.which(tool)
+        assert source is not None, f"the host must provide {tool}"
+        (directory / tool).symlink_to(source)
+    return directory
+
+
 def _run_step(
     name: str,
     tmp_path: Path,
@@ -572,6 +619,7 @@ def _run_step(
         (evidence / log_path).mkdir()
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir()
+    tools = _tools_directory(tmp_path)
     if with_cargo:
         cargo = bin_directory / "cargo"
         cargo.write_text(
@@ -579,12 +627,15 @@ def _run_step(
             encoding="utf-8",
         )
         cargo.chmod(0o755)
+        path = f"{bin_directory}:{tools}"
+    else:
+        path = str(tools)
     github_output = tmp_path / "github-output"
     github_output.write_text("", encoding="utf-8")
     summary = tmp_path / "github-summary"
     summary.write_text("", encoding="utf-8")
     environment = {
-        "PATH": f"{bin_directory}:/usr/bin:/bin",
+        "PATH": path,
         "RUNNER_TEMP": str(tmp_path),
         "GITHUB_OUTPUT": str(github_output),
         "GITHUB_STEP_SUMMARY": str(summary),

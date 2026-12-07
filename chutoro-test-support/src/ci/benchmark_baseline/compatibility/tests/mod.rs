@@ -8,6 +8,7 @@ use std::path::Path;
 use rstest::rstest;
 
 use super::check;
+use crate::ci::benchmark_baseline::verdict::error_outcome;
 use crate::ci::benchmark_baseline::{
     BaselineCase, BaselineError, BaselineManifest, Outcome, RequiredFiles, ToolVersions,
 };
@@ -92,12 +93,12 @@ fn assert_mentions(error: &BaselineError, fragments: &[&str]) {
 
 /// Assert that a failure is reported as incompatible.
 fn assert_incompatible(error: &BaselineError) {
-    assert_eq!(error.outcome(), Some(Outcome::Incompatible));
+    assert_eq!(error_outcome(error), Some(Outcome::Incompatible));
 }
 
 /// Assert that a failure is reported as incomplete.
 fn assert_incomplete(error: &BaselineError) {
-    assert_eq!(error.outcome(), Some(Outcome::Incomplete));
+    assert_eq!(error_outcome(error), Some(Outcome::Incomplete));
 }
 
 /// Assert that a manifest pair is refused as incompatible.
@@ -283,35 +284,6 @@ fn differing_environment_values_name_the_key() {
             .contains("CHUTORO_BENCH_HNSW_MEMORY_PROFILE"),
         "{error}"
     );
-}
-
-#[test]
-fn identical_baseline_names_are_incompatible() {
-    let reference_manifest = reference(vec![case("fixture/alpha", true)]);
-    let current_manifest = reference(vec![case("fixture/alpha", true)]);
-
-    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline names"]);
-}
-
-#[rstest]
-#[case::dot_prefix("./ci-current")]
-#[case::separator("nested/ci-current")]
-#[case::parent("..")]
-fn baseline_names_must_be_plain_directory_components(#[case] name: &str) {
-    let reference_manifest = reference(vec![case("fixture/alpha", true)]);
-    let mut current_manifest = current(vec![case("fixture/alpha", true)]);
-    current_manifest.baseline = name.to_owned();
-
-    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline name"]);
-}
-
-#[test]
-fn a_baseline_alias_cannot_impersonate_the_current_baseline() {
-    let mut reference_manifest = reference(vec![case("fixture/alpha", true)]);
-    reference_manifest.baseline = "./ci-current".to_owned();
-    let current_manifest = current(vec![case("fixture/alpha", true)]);
-
-    assert_pair_incompatible(&reference_manifest, &current_manifest, &["baseline name"]);
 }
 
 #[test]

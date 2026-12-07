@@ -5,13 +5,13 @@
 //! crate cache and can block behind another build on a shared host.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use mockable::Env;
 use serde::Deserialize;
 
 use super::super::BaselineError;
 use super::absolute_path;
+use super::commands::{CommandRunner, SystemRunner};
 
 /// Parsed subset of `cargo metadata` output.
 #[derive(Debug, Deserialize)]
@@ -118,7 +118,20 @@ pub fn metadata_target_directory(
     workspace: &Path,
     env: &dyn Env,
 ) -> Result<PathBuf, BaselineError> {
-    let metadata = run_metadata(workspace, env)?;
+    metadata_target_directory_with(workspace, env, &SystemRunner)
+}
+
+/// Return Cargo's target directory using an explicit command runner.
+///
+/// # Errors
+///
+/// Returns an error when `cargo metadata` fails.
+pub fn metadata_target_directory_with(
+    workspace: &Path,
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+) -> Result<PathBuf, BaselineError> {
+    let metadata = run_metadata(workspace, env, runner)?;
     Ok(metadata.target_directory)
 }
 
@@ -126,12 +139,13 @@ pub fn metadata_target_directory(
 ///
 /// Cargo runs a benchmark binary with its package's directory as the working
 /// directory, so this is the base for Criterion's relative overrides.
-pub(super) fn benchmark_package_directory(
+pub(super) fn benchmark_package_directory_with(
     workspace: &Path,
     bench: &str,
     env: &dyn Env,
+    runner: &dyn CommandRunner,
 ) -> Result<PathBuf, BaselineError> {
-    let metadata = run_metadata(workspace, env)?;
+    let metadata = run_metadata(workspace, env, runner)?;
     let directory = benchmark_package_from_metadata(&metadata, bench).ok_or_else(|| {
         BaselineError::OutputRoot {
             reason: format!(
@@ -185,22 +199,28 @@ pub fn benchmark_package_from_metadata(metadata: &CargoMetadata, bench: &str) ->
 /// `--no-deps` is deliberate: only `target_directory` and the workspace
 /// members' targets are needed, and full metadata resolution needs the crate
 /// cache and can block behind another build on a shared host.
-fn run_metadata(workspace: &Path, env: &dyn Env) -> Result<CargoMetadata, BaselineError> {
+fn run_metadata(
+    workspace: &Path,
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+) -> Result<CargoMetadata, BaselineError> {
     // `path_buf` keeps a non-Unicode executable path; `string` would silently
     // fall back to the `cargo` on PATH and query a different toolchain.
     let cargo = env
         .path_buf("CARGO")
         .unwrap_or_else(|| PathBuf::from("cargo"));
-    let output = Command::new(cargo)
-        .args(["metadata", "--format-version", "1", "--locked", "--no-deps"])
-        .current_dir(workspace)
-        .output()
+    let output = runner
+        .run(
+            &cargo,
+            &["metadata", "--format-version", "1", "--locked", "--no-deps"],
+            workspace,
+        )
         .map_err(|error| BaselineError::MetadataCommand {
             workspace: workspace.to_path_buf(),
             message: error.to_string(),
             remedy: "make the Cargo binary named by `CARGO` available on PATH",
         })?;
-    if !output.status.success() {
+    if !output.success {
         return Err(BaselineError::MetadataCommand {
             workspace: workspace.to_path_buf(),
             message: captured_stderr(&output.stderr),

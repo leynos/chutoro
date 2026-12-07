@@ -109,7 +109,7 @@ pub(super) fn check_reserved_baseline_names(
     current: &BaselineManifest,
 ) -> Result<(), BaselineError> {
     for manifest in [reference, current] {
-        if matches!(manifest.baseline.as_str(), "change" | "new") {
+        if super::super::is_reserved_baseline_name(&manifest.baseline) {
             return Err(BaselineError::Incompatible {
                 field: "baseline name",
                 reference: reference.baseline.clone(),
@@ -140,7 +140,7 @@ pub(super) fn check_baseline_names(
             });
         }
     }
-    if reference.baseline == current.baseline {
+    if reference.baseline.eq_ignore_ascii_case(&current.baseline) {
         return Err(BaselineError::Incompatible {
             field: "baseline names",
             reference: reference.baseline.clone(),

@@ -14,15 +14,18 @@ use mockable::Env;
 
 use super::BaselineError;
 
+mod commands;
 mod lockfile;
 mod metadata;
 mod tools;
 
+pub use commands::{CommandOutput, CommandRunner, SystemRunner};
 pub use lockfile::{lockfile_package_version, lockfile_package_versions};
 pub use metadata::{
-    CargoMetadata, benchmark_package_from_metadata, metadata_target_directory, parse_metadata,
+    CargoMetadata, benchmark_package_from_metadata, metadata_target_directory,
+    metadata_target_directory_with, parse_metadata,
 };
-pub use tools::{RecordedTools, record_tool_versions};
+pub use tools::{RecordedTools, record_tool_versions, record_tool_versions_with};
 
 /// Environment variable that names Criterion's output root directly.
 pub const CRITERION_HOME_ENV: &str = "CRITERION_HOME";
@@ -117,6 +120,24 @@ pub fn resolve_workspace_output_root(
     bench: &str,
     env: &dyn Env,
 ) -> Result<PathBuf, BaselineError> {
+    resolve_workspace_output_root_with(workspace, bench, env, &SystemRunner)
+}
+
+/// Resolve the output root using an explicit command runner.
+///
+/// The runner executes `cargo metadata`; a fake runner lets a query test prove
+/// which commands the resolver runs and that it writes nothing.
+///
+/// # Errors
+///
+/// Returns an error when metadata fails, `bench` is not a benchmark target in
+/// the workspace, or a path cannot be made absolute.
+pub fn resolve_workspace_output_root_with(
+    workspace: &Path,
+    bench: &str,
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+) -> Result<PathBuf, BaselineError> {
     let criterion_home = path_override(env, CRITERION_HOME_ENV)?;
     // Criterion does not consult a lower-priority override once a higher one
     // is set, so neither does the helper. Reading it unconditionally would
@@ -130,8 +151,10 @@ pub fn resolve_workspace_output_root(
         // Criterion runs `cargo metadata` from the benchmark package, so a
         // package-local Cargo configuration can select a different target
         // directory than a query from the workspace root would report.
-        let package = metadata::benchmark_package_directory(workspace, bench, env)?;
-        Some(metadata::metadata_target_directory(&package, env)?)
+        let package = metadata::benchmark_package_directory_with(workspace, bench, env, runner)?;
+        Some(metadata::metadata_target_directory_with(
+            &package, env, runner,
+        )?)
     } else {
         None
     };
@@ -140,7 +163,7 @@ pub fn resolve_workspace_output_root(
     let has_relative_override = criterion_home.as_deref().is_some_and(Path::is_relative)
         || cargo_target_dir.as_deref().is_some_and(Path::is_relative);
     let working_directory = if has_relative_override {
-        metadata::benchmark_package_directory(workspace, bench, env)?
+        metadata::benchmark_package_directory_with(workspace, bench, env, runner)?
     } else {
         absolute_path(workspace, "workspace")?
     };

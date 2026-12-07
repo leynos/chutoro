@@ -149,5 +149,17 @@ pub const fn exit_code(outcome: Outcome) -> i32 {
     }
 }
 
+/// Return `true` when a baseline name aliases Criterion's reserved output.
+///
+/// Comparison output lives in `<identifier>/change` and the in-progress
+/// measurement in `<identifier>/new`; a baseline with either name would be
+/// deleted or overwritten by the comparison.
+pub(crate) const fn is_reserved_baseline_name(name: &str) -> bool {
+    name.eq_ignore_ascii_case("change") || name.eq_ignore_ascii_case("new")
+}
+
 /// Environment variable prefix recorded for comparison compatibility.
 pub(crate) const BENCH_ENV_PREFIX: &str = "CHUTORO_BENCH_";
+
+#[cfg(test)]
+mod test_support;

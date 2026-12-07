@@ -15,7 +15,7 @@ use mockable::Env;
 use serde::{Deserialize, Serialize};
 
 use super::error::BaselineError;
-use super::output_root::record_tool_versions;
+use super::output_root::{CommandRunner, SystemRunner, record_tool_versions_with};
 use super::{BENCH_ENV_PREFIX, SCHEMA_VERSION};
 
 /// Versioned record of one Criterion baseline tree.
@@ -155,7 +155,21 @@ pub fn inventory(
     request: &InventoryRequest<'_>,
     env: &dyn Env,
 ) -> Result<BaselineManifest, BaselineError> {
-    let tools = record_tool_versions(request.workspace, env)?;
+    inventory_with_runner(request, env, &SystemRunner)
+}
+
+/// Inventory a baseline tree using an explicit command runner.
+///
+/// # Errors
+///
+/// Returns an error when tool versions cannot be recorded or a recorded
+/// baseline is incomplete, stale, or malformed.
+pub fn inventory_with_runner(
+    request: &InventoryRequest<'_>,
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+) -> Result<BaselineManifest, BaselineError> {
+    let tools = record_tool_versions_with(request.workspace, env, runner)?;
     let cases = discover_cases(request.output_root, request.baseline, request.fresh_since)?;
 
     Ok(BaselineManifest {
@@ -247,6 +261,21 @@ pub fn read_manifest(path: &Path) -> Result<BaselineManifest, BaselineError> {
             expected: SCHEMA_VERSION,
             remedy: "regenerate the manifest with this helper version",
         });
+    }
+    for case in &manifest.cases {
+        let safe = !case.relative_directory.as_os_str().is_empty()
+            && case
+                .relative_directory
+                .components()
+                .all(|component| matches!(component, std::path::Component::Normal(_)));
+        if !safe {
+            return Err(BaselineError::UnsafeRelativePath {
+                manifest: path.to_path_buf(),
+                id: case.full_id.clone(),
+                relative_directory: case.relative_directory.clone(),
+                remedy: "regenerate the manifest with inventory; do not edit it by hand",
+            });
+        }
     }
     Ok(manifest)
 }

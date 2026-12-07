@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use tempfile::{Builder, TempDir};
 
 use super::super::error::BaselineError;
-use super::{StageFault, StageRequest, StagedCase};
+use super::{FaultInjector, StageRequest, StagedCase};
 
 /// Files Criterion needs to compare one identifier.
 const REQUIRED_FILES: [&str; 3] = ["benchmark.json", "estimates.json", "sample.json"];
@@ -19,13 +19,24 @@ const REQUIRED_FILES: [&str; 3] = ["benchmark.json", "estimates.json", "sample.j
 /// Prepare and commit every comparable baseline, then remove stale changes.
 pub(super) fn run(
     request: &StageRequest<'_>,
-    fault: StageFault,
+    inject: FaultInjector<'_>,
 ) -> Result<Vec<StagedCase>, BaselineError> {
-    let prepared = prepare_all(request, fault)?;
-    let staged = commit_all(prepared)?;
-    remove_stale_changes(request)?;
+    let prepared = prepare_all(request, inject)?;
+    let mut committed = commit_all(prepared)?;
+    // Keep the previous destinations until stale-change cleanup succeeds: a
+    // cleanup failure must not leave the tree half-transitioned.
+    if let Err(error) = remove_stale_changes(request) {
+        rollback(&mut committed);
+        return Err(error);
+    }
 
-    Ok(staged)
+    Ok(committed
+        .into_iter()
+        .map(|entry| StagedCase {
+            full_id: entry.pair.id,
+            destination: entry.pair.destination,
+        })
+        .collect())
 }
 
 /// One source and destination pair being staged.
@@ -58,7 +69,7 @@ struct Committed {
 /// Copy every comparable baseline into a temporary sibling.
 fn prepare_all(
     request: &StageRequest<'_>,
-    fault: StageFault,
+    inject: FaultInjector<'_>,
 ) -> Result<Vec<Prepared>, BaselineError> {
     let mut prepared = Vec::new();
     for case in request.comparable {
@@ -73,14 +84,14 @@ fn prepare_all(
                 .join(request.reference_baseline),
             id: case.full_id.clone(),
         };
-        prepared.push(prepare_one(pair, fault)?);
+        prepared.push(prepare_one(pair, inject)?);
     }
 
     Ok(prepared)
 }
 
 /// Stage one identifier into a temporary sibling directory.
-fn prepare_one(pair: StagePair, fault: StageFault) -> Result<Prepared, BaselineError> {
+fn prepare_one(pair: StagePair, inject: FaultInjector<'_>) -> Result<Prepared, BaselineError> {
     validate_files(&pair.source, &pair.id)?;
     let parent = pair
         .destination
@@ -101,14 +112,14 @@ fn prepare_one(pair: StagePair, fault: StageFault) -> Result<Prepared, BaselineE
     })?;
 
     let temporary = temporary_directory(parent, &pair.id)?;
-    copy_files(&pair, temporary.path(), fault)?;
+    copy_files(&pair, temporary.path(), inject)?;
     validate_files(temporary.path(), &pair.id)?;
 
     Ok(Prepared { pair, temporary })
 }
 
 /// Rename every prepared baseline into place, rolling back on failure.
-fn commit_all(prepared: Vec<Prepared>) -> Result<Vec<StagedCase>, BaselineError> {
+fn commit_all(prepared: Vec<Prepared>) -> Result<Vec<Committed>, BaselineError> {
     let mut committed: Vec<Committed> = Vec::new();
     for item in prepared {
         if let Err(error) = commit_one(item, &mut committed) {
@@ -117,13 +128,7 @@ fn commit_all(prepared: Vec<Prepared>) -> Result<Vec<StagedCase>, BaselineError>
         }
     }
 
-    Ok(committed
-        .into_iter()
-        .map(|entry| StagedCase {
-            full_id: entry.pair.id,
-            destination: entry.pair.destination,
-        })
-        .collect())
+    Ok(committed)
 }
 
 /// Commit one prepared baseline, retaining the destination it replaced.
@@ -224,7 +229,7 @@ fn temporary_directory(parent: &Path, id: &str) -> Result<TempDir, BaselineError
 fn copy_files(
     pair: &StagePair,
     destination: &Path,
-    fault: StageFault,
+    inject: FaultInjector<'_>,
 ) -> Result<(), BaselineError> {
     for (index, file) in REQUIRED_FILES.iter().enumerate() {
         let from = pair.source.join(file);
@@ -236,13 +241,13 @@ fn copy_files(
             message: error.to_string(),
             remedy: "check that the reference baseline files are readable",
         })?;
-        if fault == StageFault::AfterFirstCopy && index == 0 {
+        if let Some(message) = inject(index) {
             return Err(BaselineError::StageCopy {
                 id: pair.id.clone(),
                 source_directory: pair.source.clone(),
                 destination_directory: pair.destination.clone(),
-                message: "injected copy failure".to_owned(),
-                remedy: "this fault exists only to prove destination preservation",
+                message: message.to_owned(),
+                remedy: "check that the reference baseline files are readable",
             });
         }
     }

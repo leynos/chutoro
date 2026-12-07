@@ -1,17 +1,18 @@
 //! Staging-report tests that do not fit the compact runner suite.
 
 use std::fs;
-use std::path::Path;
 
 use tempfile::TempDir;
 
-use super::super::{stage_compatibility, stage_transfer, write_stage_filter};
+use super::super::artifacts::write_stage_filter;
+use super::super::{stage_compatibility, stage_transfer};
 use super::{manifest, write_baseline};
-use crate::ci::benchmark_baseline::BaselineError;
 use crate::ci::benchmark_baseline::compatibility::Compatibility;
 use crate::ci::benchmark_baseline::manifest::write_manifest;
 use crate::ci::benchmark_baseline::preflight::{ComparableCase, PreflightReport};
 use crate::ci::benchmark_baseline::runner::{PREFLIGHT_FILE, run_stage};
+use crate::ci::benchmark_baseline::verdict::error_outcome;
+use crate::ci::benchmark_baseline::{BaselineError, Outcome};
 
 #[test]
 fn a_missing_current_manifest_still_records_the_reference_summary() {
@@ -49,14 +50,16 @@ fn a_missing_current_manifest_still_records_the_reference_summary() {
 
 #[test]
 fn stage_compatibility_rejects_a_different_requested_bench() {
+    let reference_root = TempDir::new().expect("reference directory");
+    let current_root = TempDir::new().expect("current directory");
     let reference = manifest(
-        Path::new("/work/reference"),
+        reference_root.path(),
         "ci-reference",
         "aaa",
         &[("fixture/alpha", "fixture/alpha")],
     );
     let current = manifest(
-        Path::new("/work/current"),
+        current_root.path(),
         "ci-current",
         "bbb",
         &[("fixture/alpha", "fixture/alpha")],
@@ -114,4 +117,97 @@ fn write_stage_filter_writes_only_when_requested() {
         "^(fixture/alpha)$\n"
     );
     write_stage_filter(None, "^(fixture/alpha)$").expect("no filter is not an error");
+}
+
+#[test]
+fn stage_compatibility_rejects_a_shared_output_root() {
+    let shared = TempDir::new().expect("shared directory");
+    let reference = manifest(
+        shared.path(),
+        "ci-reference",
+        "aaa",
+        &[("fixture/alpha", "fixture/alpha")],
+    );
+    let current = manifest(
+        shared.path(),
+        "ci-current",
+        "bbb",
+        &[("fixture/alpha", "fixture/alpha")],
+    );
+
+    let error = stage_compatibility(&reference, &current, "hnsw")
+        .expect_err("a shared output root must be refused");
+
+    assert!(matches!(error, BaselineError::Incompatible { .. }));
+    assert!(error.to_string().contains("output roots"), "{error}");
+}
+
+#[test]
+fn stage_compatibility_rejects_nested_output_roots() {
+    let shared = TempDir::new().expect("shared directory");
+    let reference_root = shared.path().join("criterion");
+    let current_root = reference_root.join("current");
+    std::fs::create_dir_all(&current_root).expect("nested current root");
+    let reference = manifest(
+        &reference_root,
+        "ci-reference",
+        "aaa",
+        &[("fixture/alpha", "fixture/alpha")],
+    );
+    let current = manifest(
+        &current_root,
+        "ci-current",
+        "bbb",
+        &[("fixture/alpha", "fixture/alpha")],
+    );
+
+    let error = stage_compatibility(&reference, &current, "hnsw")
+        .expect_err("a nested output root must be refused");
+
+    assert!(matches!(error, BaselineError::Incompatible { .. }));
+    assert!(error.to_string().contains("output roots"), "{error}");
+}
+
+#[test]
+fn incompatible_manifests_fail_staging_with_a_preflight_report() {
+    let reference = TempDir::new().expect("reference directory");
+    let current = TempDir::new().expect("current directory");
+    let evidence = TempDir::new().expect("evidence directory");
+    write_baseline(reference.path(), "fixture/alpha", "ci-reference");
+    write_baseline(current.path(), "fixture/alpha", "ci-current");
+    let reference_path = evidence.path().join("reference-manifest.json");
+    let current_path = evidence.path().join("current-manifest.json");
+    let mut reference_manifest = manifest(
+        reference.path(),
+        "ci-reference",
+        "aaa",
+        &[("fixture/alpha", "fixture/alpha")],
+    );
+    reference_manifest.tool_versions.criterion = "0.4.0".to_owned();
+    write_manifest(&reference_path, &reference_manifest).expect("manifest must be written");
+    write_manifest(
+        &current_path,
+        &manifest(
+            current.path(),
+            "ci-current",
+            "bbb",
+            &[("fixture/alpha", "fixture/alpha")],
+        ),
+    )
+    .expect("manifest must be written");
+
+    let error = run_stage(&crate::ci::benchmark_baseline::args::StageArgs {
+        bench: "hnsw".to_owned(),
+        reference_manifest: reference_path,
+        current_manifest: current_path,
+        evidence: evidence.path().to_path_buf(),
+        filter_output: None,
+    })
+    .expect_err("incompatible manifests must fail staging");
+
+    assert_eq!(error_outcome(&error), Some(Outcome::Incompatible));
+    let report = PreflightReport::read(&evidence.path().join(PREFLIGHT_FILE))
+        .expect("a preflight report must be written on failure");
+    assert_eq!(report.outcome, Outcome::Incompatible);
+    assert_eq!(report.diagnostics.len(), 1);
 }

@@ -155,8 +155,8 @@ fn reject_partial_baseline(
             });
         }
     }
-    let has_measurement =
-        directory.join("sample.json").is_file() || directory.join("estimates.json").is_file();
+    let has_measurement = entry_exists(&directory.join("sample.json"))?
+        || entry_exists(&directory.join("estimates.json"))?;
     // Criterion creates the baseline directory before copying the first file,
     // so a failed first copy leaves an empty directory. The pending
     // measurement in `new/` identifies the attempt; without it an unrelated
@@ -302,18 +302,22 @@ fn consider_file(path: &Path, discovery: &mut Discovery<'_>) -> Result<(), Basel
     let recorded_baseline = path.parent().unwrap_or(path);
     let estimates = recorded_baseline.join("estimates.json");
     let sample = recorded_baseline.join("sample.json");
+    // Probe each file once: the same observation decides both freshness and
+    // the recorded presence, so a file cannot appear between two probes.
+    let has_estimates = entry_exists(&estimates)?;
+    let has_sample = entry_exists(&sample)?;
     // A stale sample would be handed to Criterion as comparison input, so
     // every present file must also be newer than the marker, not just the
     // metadata that names the case.
-    for present in [&estimates, &sample] {
-        if present.is_file() {
-            check_freshness(present, discovery.freshness)?;
+    for (present, file) in [(has_estimates, &estimates), (has_sample, &sample)] {
+        if present {
+            check_freshness(file, discovery.freshness)?;
         }
     }
     let required_files = RequiredFiles {
         benchmark: true,
-        estimates: estimates.is_file(),
-        sample: sample.is_file(),
+        estimates: has_estimates,
+        sample: has_sample,
     };
     validate_measurements(recorded_baseline, &record.full_id, required_files)?;
     discovery.cases.push(BaselineCase {
@@ -324,6 +328,22 @@ fn consider_file(path: &Path, discovery: &mut Discovery<'_>) -> Result<(), Basel
     });
 
     Ok(())
+}
+
+/// Return whether a measurement entry exists, without following symlinks.
+///
+/// An entry of any type counts as present: a directory or dangling symlink at
+/// `sample.json` is damaged evidence, not an absent measurement.
+fn entry_exists(path: &Path) -> Result<bool, BaselineError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(BaselineError::Read {
+            path: path.to_path_buf(),
+            source,
+            remedy: "check that the Criterion output tree is readable",
+        }),
+    }
 }
 
 /// Reject a baseline file older than the freshness marker.

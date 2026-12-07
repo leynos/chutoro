@@ -11,15 +11,17 @@ use std::path::Path;
 
 use mockable::{DefaultEnv, Env};
 
+use super::BaselineError;
 use super::args::{InventoryArgs, StageArgs};
 use super::compatibility::{Compatibility, check};
 use super::manifest::{
-    BaselineManifest, collect_bench_environment, inventory, read_manifest, write_manifest,
+    BaselineManifest, collect_bench_environment, inventory_with_runner, read_manifest,
+    write_manifest,
 };
-use super::output_root::resolve_workspace_output_root;
+use super::output_root::{CommandRunner, SystemRunner, resolve_workspace_output_root_with};
 use super::preflight::{ManifestSummary, PreflightReport};
 use super::transfer::{StageOutcome, StageRequest, stage};
-use super::{BaselineError, Outcome};
+use artifacts::{record_stage_failure, record_success, write_stage_filter};
 
 /// Name of the inventory manifest written into the evidence directory.
 pub const REFERENCE_MANIFEST_FILE: &str = "reference-manifest.json";
@@ -30,6 +32,7 @@ pub const CURRENT_MANIFEST_FILE: &str = "current-manifest.json";
 /// Name of the preflight report written by `stage`.
 pub const PREFLIGHT_FILE: &str = "preflight.json";
 
+mod artifacts;
 mod classify;
 mod output;
 
@@ -75,9 +78,28 @@ pub fn run_inventory_with_env(
     args: &InventoryArgs,
     env: &dyn Env,
 ) -> Result<BaselineManifest, BaselineError> {
-    let output_root = resolve_workspace_output_root(&args.workspace, &args.bench, env)?;
+    run_inventory_with(args, env, &SystemRunner)
+}
+
+/// Run `inventory` against explicit environment and command runner seams.
+///
+/// The runner executes `cargo metadata`, `cargo --version`, and `rustc -Vv`.
+/// A fake runner lets a test prove the exact command set and that inventory
+/// writes only its requested manifest.
+///
+/// # Errors
+///
+/// Returns an error when the output root cannot be resolved, tool versions
+/// cannot be recorded, or the manifest cannot be written.
+pub fn run_inventory_with(
+    args: &InventoryArgs,
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+) -> Result<BaselineManifest, BaselineError> {
+    let output_root =
+        resolve_workspace_output_root_with(&args.workspace, &args.bench, env, runner)?;
     let environment: BTreeMap<String, String> = collect_bench_environment(env);
-    let manifest = inventory(
+    let manifest = inventory_with_runner(
         &super::manifest::InventoryRequest {
             workspace: &args.workspace,
             bench: &args.bench,
@@ -89,6 +111,7 @@ pub fn run_inventory_with_env(
             environment: &environment,
         },
         env,
+        runner,
     )?;
     write_manifest(&args.output, &manifest)?;
 
@@ -201,8 +224,49 @@ fn stage_compatibility(
     current: &BaselineManifest,
     bench: &str,
 ) -> Result<Compatibility, BaselineError> {
+    ensure_distinct_output_roots(&reference.output_root, &current.output_root)?;
     check_requested_bench(reference, current, bench)?;
     check(reference, current)
+}
+
+/// Reject two manifests measured into overlapping physical output roots.
+///
+/// The comparison model stages reference data into the current tree, so both
+/// sides must have their own roots. Canonicalising resolves symlinked
+/// spellings of one directory, and nesting is rejected because a reference
+/// source one level above the current root could name a staging destination.
+fn ensure_distinct_output_roots(reference: &Path, current: &Path) -> Result<(), BaselineError> {
+    let reference_root =
+        std::fs::canonicalize(reference).map_err(|source| BaselineError::OutputRoot {
+            reason: format!(
+                "cannot resolve the reference output root {}: {source}",
+                reference.display()
+            ),
+            remedy: "measure the reference revision into an existing output root",
+        })?;
+    let current_root =
+        std::fs::canonicalize(current).map_err(|source| BaselineError::OutputRoot {
+            reason: format!(
+                "cannot resolve the current output root {}: {source}",
+                current.display()
+            ),
+            remedy: "measure the current revision into an existing output root",
+        })?;
+    if roots_overlap(&reference_root, &current_root) {
+        return Err(BaselineError::Incompatible {
+            field: "output roots",
+            reference: reference.display().to_string(),
+            current: current.display().to_string(),
+            remedy: "measure the reference and current revisions into separate output roots",
+        });
+    }
+
+    Ok(())
+}
+
+/// Return whether two canonical roots are equal or nested.
+fn roots_overlap(reference: &Path, current: &Path) -> bool {
+    reference == current || reference.starts_with(current) || current.starts_with(reference)
 }
 
 /// Transfer the comparable reference baselines into the current tree.
@@ -217,11 +281,6 @@ fn stage_transfer(
         reference_baseline: &reference.baseline,
         comparable: &compatibility.comparable,
     })
-}
-
-/// Write the emitted filter when the caller requested a filter file.
-fn write_stage_filter(path: Option<&Path>, filter: &str) -> Result<(), BaselineError> {
-    path.map_or(Ok(()), |target| write_filter(target, filter))
 }
 
 /// Reject manifests recorded for a different benchmark target.
@@ -252,83 +311,6 @@ fn read_stage_manifest(
     report_path: &Path,
 ) -> Result<BaselineManifest, BaselineError> {
     read_manifest(path).map_err(|error| record_stage_failure(report, report_path, side, error))
-}
-
-/// Record a staging failure in the preflight report and return the error.
-fn record_stage_failure(
-    report: &mut PreflightReport,
-    report_path: &Path,
-    stage: &str,
-    error: BaselineError,
-) -> BaselineError {
-    report.outcome = error.outcome().unwrap_or(Outcome::Incomplete);
-    report.reason = Some(error.to_string());
-    let diagnostic = error.diagnostic().with_stage(stage);
-    report.diagnostics.push(diagnostic);
-    // A failed evidence write must not mask the original failure, so the
-    // write error is logged rather than returned.
-    if let Err(write_error) = report.write(report_path) {
-        tracing::warn!(
-            path = %report_path.display(),
-            error = %write_error,
-            "could not write the preflight report for a failed stage",
-        );
-    }
-    error
-}
-
-/// Record a successful transfer in the preflight report.
-fn record_success(
-    report: &mut PreflightReport,
-    compatibility: &Compatibility,
-    outcome: &StageOutcome,
-) {
-    report.outcome = Outcome::Pass;
-    report.comparable.clone_from(&compatibility.comparable);
-    report
-        .new_unverified
-        .clone_from(&compatibility.new_unverified);
-    report.removed.clone_from(&compatibility.removed);
-    if !report.new_unverified.is_empty() {
-        report.diagnostics.push(super::BaselineDiagnostic {
-            stage: String::from("compatibility"),
-            outcome: Outcome::Pass,
-            id: None,
-            path: None,
-            expected: None,
-            remedy: String::from(
-                "save a reference baseline for these identifiers before relying on them",
-            ),
-            message: format!(
-                "{} current-only identifier(s) were not compared",
-                report.new_unverified.len()
-            ),
-        });
-    }
-    for case in &outcome.staged {
-        tracing::debug!(
-            id = %case.full_id,
-            destination = %case.destination.display(),
-            "staged reference baseline",
-        );
-    }
-}
-
-/// Write the comparison filter, appending a newline for shell substitution.
-fn write_filter(path: &Path, filter: &str) -> Result<(), BaselineError> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| BaselineError::Write {
-            path: parent.to_path_buf(),
-            source,
-            remedy: "ensure the evidence directory is writable",
-        })?;
-    }
-
-    std::fs::write(path, format!("{filter}\n")).map_err(|source| BaselineError::Write {
-        path: path.to_path_buf(),
-        source,
-        remedy: "ensure the evidence directory is writable",
-    })
 }
 
 /// Resolve the output root for a workspace using the process environment.
@@ -363,7 +345,24 @@ pub fn workspace_output_root_with_env(
     bench: &str,
     env: &dyn Env,
 ) -> Result<std::path::PathBuf, BaselineError> {
-    resolve_workspace_output_root(workspace, bench, env)
+    workspace_output_root_with_runner(workspace, bench, env, &SystemRunner)
+}
+
+/// Resolve the output root with an explicit command runner.
+///
+/// The runner executes `cargo metadata`; a fake runner proves the query's
+/// command set and read-only behaviour.
+///
+/// # Errors
+///
+/// Returns an error when the root cannot be resolved.
+pub fn workspace_output_root_with_runner(
+    workspace: &Path,
+    bench: &str,
+    env: &dyn Env,
+    runner: &dyn CommandRunner,
+) -> Result<std::path::PathBuf, BaselineError> {
+    resolve_workspace_output_root_with(workspace, bench, env, runner)
 }
 
 #[cfg(test)]

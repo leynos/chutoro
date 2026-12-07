@@ -1,16 +1,20 @@
 //! Unit tests for baseline discovery and manifest recording.
 
 mod measurement;
+mod save;
 
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
-use rstest::rstest;
 use tempfile::TempDir;
 
-use super::{BaselineManifest, ToolVersions, discover_cases, write_manifest};
+use super::{
+    BaselineCase, BaselineManifest, InventoryRequest, RequiredFiles, ToolVersions, discover_cases,
+    inventory_with_runner, read_manifest, write_manifest,
+};
 use crate::ci::benchmark_baseline::BaselineError;
+use crate::ci::benchmark_baseline::test_support::{FakeRunner, snapshot_tree};
 
 /// A complete Criterion 0.5.1 estimates file with zero-valued estimates.
 const ESTIMATES_JSON: &str = "{\"mean\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0},\"median\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0},\"median_abs_dev\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0},\"std_dev\":{\"confidence_interval\":{\"confidence_level\":0.95,\"lower_bound\":0.0,\"upper_bound\":0.0},\"point_estimate\":0.0,\"standard_error\":0.0}}";
@@ -74,7 +78,7 @@ fn write_case(root: &Path, baseline: &str, spec: &CaseSpec<'_>) -> PathBuf {
             .expect("estimates.json must be written");
         fs::write(
             baseline_directory.join("sample.json"),
-            "{\"sampling_mode\":\"Linear\",\"iters\":[1],\"times\":[1.0]}",
+            "{\"sampling_mode\":\"Linear\",\"iters\":[1,1],\"times\":[1.0,1.0]}",
         )
         .expect("sample.json must be written");
     }
@@ -190,150 +194,6 @@ fn an_unrelated_empty_baseline_directory_is_ignored() {
     assert_eq!(cases, []);
 }
 
-/// Create an identifier with a pending measurement and no baseline directory.
-fn pending_measurement(marker_seconds: u64, pending_seconds: u64) -> TempDir {
-    let directory = TempDir::new().expect("temporary directory");
-    let identifier = directory.path().join("fixture/beta");
-    fs::create_dir_all(identifier.join("new")).expect("new directory");
-    fs::write(
-        identifier.join("new/benchmark.json"),
-        "{\"full_id\":\"fixture/beta\",\"directory_name\":\"fixture/beta\"}",
-    )
-    .expect("pending benchmark.json must be written");
-    let marker = directory.path().join("verdict.json");
-    fs::write(&marker, "{}").expect("marker must be written");
-    set_modified(&marker, instant(marker_seconds));
-    set_modified(
-        &identifier.join("new/benchmark.json"),
-        instant(pending_seconds),
-    );
-    directory
-}
-
-#[rstest]
-#[case::absent_baseline(false)]
-#[case::baseline_is_a_file(true)]
-fn a_fresh_measurement_without_a_usable_baseline_directory_is_incomplete(
-    #[case] create_file: bool,
-) {
-    let directory = pending_measurement(1_000, 2_000);
-    if create_file {
-        fs::write(
-            directory.path().join("fixture/beta/ci-reference"),
-            "blocked",
-        )
-        .expect("blocking file must be written");
-    }
-    let marker = directory.path().join("verdict.json");
-
-    let error = discover_cases(directory.path(), "ci-reference", Some(&marker))
-        .expect_err("a fresh save without a baseline directory must fail");
-
-    assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
-    assert!(error.to_string().contains("fixture/beta"), "{error}");
-}
-
-#[test]
-fn a_stale_measurement_without_a_baseline_directory_is_historical() {
-    let directory = pending_measurement(2_000, 1_000);
-    let marker = directory.path().join("verdict.json");
-
-    let cases = discover_cases(directory.path(), "ci-reference", Some(&marker))
-        .expect("historical pending data must be ignored");
-
-    assert_eq!(cases, []);
-}
-
-#[test]
-fn malformed_benchmark_json_names_the_path() {
-    let directory = TempDir::new().expect("temporary directory");
-    let baseline_directory = single_case(directory.path());
-    fs::write(baseline_directory.join("benchmark.json"), "{not json")
-        .expect("malformed benchmark.json must be written");
-
-    let error = discover_error(directory.path(), None, "malformed metadata must fail");
-
-    let message = error.to_string();
-    assert!(message.contains("benchmark.json"), "{message}");
-}
-
-#[test]
-fn directory_name_mismatch_is_reported() {
-    let directory = TempDir::new().expect("temporary directory");
-    single_case(directory.path());
-    let other = directory.path().join("fixture/wrong");
-    let other_baseline = other.join("ci-reference");
-    fs::create_dir_all(&other_baseline).expect("directory must be created");
-    fs::write(
-        other_baseline.join("benchmark.json"),
-        "{\"full_id\":\"fixture/alpha/plain\",\"directory_name\":\"fixture/alpha/plain\"}",
-    )
-    .expect("benchmark.json must be written");
-
-    let error = discover_error(directory.path(), None, "mismatched directory must fail");
-
-    let message = error.to_string();
-    assert!(message.contains("records directory"), "{message}");
-}
-
-#[test]
-fn stale_baselines_are_rejected_against_the_marker() {
-    let directory = TempDir::new().expect("temporary directory");
-    let baseline_directory = single_case(directory.path());
-    // Explicit timestamps make the ordering unambiguous whatever the host's
-    // filesystem timestamp granularity is.
-    for file in ["benchmark.json", "estimates.json", "sample.json"] {
-        set_modified(&baseline_directory.join(file), instant(1_000));
-    }
-    let marker = directory.path().join("verdict.json");
-    fs::write(&marker, "{}").expect("marker must be written");
-    set_modified(&marker, instant(2_000));
-
-    let error = discover_cases(directory.path(), "ci-reference", Some(&marker))
-        .expect_err("stale baseline must fail");
-
-    assert!(matches!(error, BaselineError::StaleBaseline { .. }));
-    let message = error.to_string();
-    assert!(message.contains("older than"), "{message}");
-    assert!(baseline_directory.join("benchmark.json").is_file());
-}
-
-#[test]
-fn a_stale_sample_is_rejected_even_when_its_metadata_is_fresh() {
-    let directory = TempDir::new().expect("temporary directory");
-    let baseline_directory = single_case(directory.path());
-    let marker = directory.path().join("verdict.json");
-    fs::write(&marker, "{}").expect("marker must be written");
-    set_modified(&marker, instant(1_000));
-    for file in ["benchmark.json", "estimates.json"] {
-        set_modified(&baseline_directory.join(file), instant(2_000));
-    }
-    set_modified(&baseline_directory.join("sample.json"), instant(500));
-
-    let error = discover_cases(directory.path(), "ci-reference", Some(&marker))
-        .expect_err("a stale sample must fail");
-
-    assert!(matches!(error, BaselineError::StaleBaseline { .. }));
-    assert!(error.to_string().contains("sample.json"), "{error}");
-}
-
-#[test]
-fn fresh_baselines_pass_the_marker_check() {
-    let directory = TempDir::new().expect("temporary directory");
-    let marker = directory.path().join("verdict.json");
-    fs::write(&marker, "{}").expect("marker must be written");
-    set_modified(&marker, instant(1_000));
-    let baseline_directory = single_case(directory.path());
-    for file in ["benchmark.json", "estimates.json", "sample.json"] {
-        set_modified(&baseline_directory.join(file), instant(2_000));
-    }
-
-    let cases = discover_cases(directory.path(), "ci-reference", Some(&marker))
-        .expect("fresh baseline must be accepted");
-
-    assert_eq!(cases.len(), 1);
-}
-
 #[test]
 fn missing_marker_names_the_marker_path() {
     let directory = TempDir::new().expect("temporary directory");
@@ -345,6 +205,44 @@ fn missing_marker_names_the_marker_path() {
 
     let message = error.to_string();
     assert!(message.contains("missing-marker.json"), "{message}");
+}
+
+#[test]
+fn a_manifest_directory_that_escapes_the_root_is_rejected() {
+    let directory = TempDir::new().expect("temporary directory");
+    let manifest = BaselineManifest {
+        schema_version: 1,
+        revision: "abc".to_owned(),
+        bench: "hnsw".to_owned(),
+        baseline: "ci-reference".to_owned(),
+        output_root: PathBuf::from("/work/target/criterion"),
+        tool_versions: ToolVersions {
+            criterion: "0.5.1".to_owned(),
+            cargo: "cargo 1.99.1".to_owned(),
+            rustc: "rustc 1.99.1".to_owned(),
+        },
+        bench_arguments: vec!["--noplot".to_owned()],
+        environment: std::collections::BTreeMap::new(),
+        cases: vec![BaselineCase {
+            full_id: "fixture/alpha".to_owned(),
+            directory_name: "../escape".to_owned(),
+            relative_directory: PathBuf::from("../escape"),
+            required_files: RequiredFiles {
+                benchmark: true,
+                estimates: true,
+                sample: true,
+            },
+        }],
+    };
+    let path = directory.path().join("manifest.json");
+    write_manifest(&path, &manifest).expect("the manifest must be written");
+
+    let error = read_manifest(&path).expect_err("an escaping directory must be refused");
+
+    assert!(matches!(error, BaselineError::UnsafeRelativePath { .. }));
+    let message = error.to_string();
+    assert!(message.contains("fixture/alpha"), "{message}");
+    assert!(message.contains("../escape"), "{message}");
 }
 
 #[test]
@@ -369,7 +267,51 @@ fn manifest_is_written_as_readable_json() {
 
     write_manifest(&path, &manifest).expect("manifest must be written");
 
-    let text = fs::read_to_string(&path).expect("manifest must be readable");
-    assert!(text.contains("\"schema_version\": 1"));
-    assert!(text.contains("\"baseline\": \"ci-reference\""));
+    let read_back = read_manifest(&path).expect("the written manifest must parse");
+    assert_eq!(read_back, manifest);
+}
+
+#[test]
+fn inventory_runs_only_version_commands_and_writes_nothing() {
+    let directory = TempDir::new().expect("temporary directory");
+    single_case(directory.path());
+    fs::write(
+        directory.path().join("Cargo.lock"),
+        "[[package]]\nname = \"criterion\"\nversion = \"0.5.1\"\n",
+    )
+    .expect("the workspace lockfile must be written");
+    let runner = FakeRunner::succeeding("tool 1.0");
+    let mut env = mockable::MockEnv::new();
+    env.expect_path_buf().returning(|_| None);
+    env.expect_string().returning(|_| None);
+    let arguments = vec!["--noplot".to_owned()];
+    let environment = std::collections::BTreeMap::new();
+    let before = snapshot_tree(directory.path());
+
+    let manifest = inventory_with_runner(
+        &InventoryRequest {
+            workspace: directory.path(),
+            bench: "baseline",
+            baseline: "ci-reference",
+            revision: "abc",
+            output_root: directory.path(),
+            fresh_since: None,
+            bench_arguments: &arguments,
+            environment: &environment,
+        },
+        &env,
+        &runner,
+    )
+    .expect("inventory must succeed");
+
+    assert_eq!(manifest.cases.len(), 1);
+    assert_eq!(snapshot_tree(directory.path()), before);
+    let calls = runner.calls();
+    assert_eq!(calls.len(), 2, "only the two version commands may run");
+    let cargo = calls.first().expect("the cargo call must be recorded");
+    assert_eq!(cargo.program, "cargo");
+    assert_eq!(cargo.arguments, ["--version"]);
+    let rustc = calls.get(1).expect("the rustc call must be recorded");
+    assert_eq!(rustc.program, "rustc");
+    assert_eq!(rustc.arguments, ["-Vv"]);
 }

@@ -12,7 +12,6 @@ use std::path::PathBuf;
 use thiserror::Error;
 
 pub mod diagnostic;
-mod outcome;
 
 pub use diagnostic::BaselineDiagnostic;
 
@@ -100,6 +99,16 @@ pub enum BaselineError {
         /// Remedy for the maintainer.
         remedy: &'static str,
     },
+    /// A workspace or Cargo configuration manifest is not valid TOML.
+    #[error("cannot parse manifest {path}: {message}; {remedy}")]
+    WorkspaceManifest {
+        /// Manifest that could not be parsed.
+        path: PathBuf,
+        /// What is wrong with the manifest.
+        message: String,
+        /// Remedy for the maintainer.
+        remedy: &'static str,
+    },
     /// A file could not be read.
     #[error("cannot read {path}: {source}; {remedy}")]
     Read {
@@ -164,6 +173,21 @@ pub enum BaselineError {
         first: PathBuf,
         /// Second recorded location.
         second: PathBuf,
+        /// Remedy for the maintainer.
+        remedy: &'static str,
+    },
+    /// A manifest recorded a relative directory that escapes its output root.
+    #[error(
+        "manifest {manifest} records unsafe relative directory {relative_directory} for {id}; \
+         {remedy}"
+    )]
+    UnsafeRelativePath {
+        /// Manifest that recorded the directory.
+        manifest: PathBuf,
+        /// Benchmark identifier.
+        id: String,
+        /// Unsafe relative directory.
+        relative_directory: PathBuf,
         /// Remedy for the maintainer.
         remedy: &'static str,
     },

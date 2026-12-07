@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use super::super::BaselineError;
+
 /// Find the lockfile that governs `workspace`.
 ///
 /// Cargo resolves a member's dependencies from the workspace root's lockfile.
@@ -9,26 +11,23 @@ use std::path::{Path, PathBuf};
 /// search first walks up to the nearest manifest that declares `[workspace]`
 /// and uses that root's lockfile. This keeps `--workspace` usable for either a
 /// package directory or the workspace root.
-pub(super) fn lockfile_path(workspace: &Path) -> PathBuf {
+pub(super) fn lockfile_path(workspace: &Path) -> Result<PathBuf, BaselineError> {
     // A relative `--workspace .` would otherwise walk `./Cargo.lock` and an
     // empty path, never reaching the workspace root above it.
     let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    workspace_root(&start)
-        .map(|root| root.join("Cargo.lock"))
-        .or_else(|| nearest_lockfile(&start))
-        .unwrap_or_else(|| workspace.join("Cargo.lock"))
-}
+    for candidate in ancestors(&start) {
+        if declares_workspace(&candidate.join("Cargo.toml"))? {
+            return Ok(candidate.join("Cargo.lock"));
+        }
+    }
+    for candidate in ancestors(&start) {
+        let lockfile = candidate.join("Cargo.lock");
+        if lockfile.is_file() {
+            return Ok(lockfile);
+        }
+    }
 
-/// Walk up to the nearest directory whose manifest declares a workspace.
-fn workspace_root(start: &Path) -> Option<&Path> {
-    ancestors(start).find(|candidate| declares_workspace(&candidate.join("Cargo.toml")))
-}
-
-/// Walk up to the nearest existing lockfile.
-fn nearest_lockfile(start: &Path) -> Option<PathBuf> {
-    ancestors(start)
-        .map(|candidate| candidate.join("Cargo.lock"))
-        .find(|lockfile| lockfile.is_file())
+    Ok(workspace.join("Cargo.lock"))
 }
 
 /// Yield `start` followed by each of its ancestors.
@@ -37,11 +36,22 @@ fn ancestors(start: &Path) -> impl Iterator<Item = &Path> {
 }
 
 /// Return `true` when the manifest declares a `[workspace]` table.
-fn declares_workspace(manifest: &Path) -> bool {
-    std::fs::read_to_string(manifest)
-        .ok()
-        .and_then(|text| toml::from_str::<toml::Table>(&text).ok())
-        .is_some_and(|table| table.contains_key("workspace"))
+fn declares_workspace(manifest: &Path) -> Result<bool, BaselineError> {
+    match std::fs::read_to_string(manifest) {
+        Ok(text) => toml::from_str::<toml::Table>(&text)
+            .map(|table| table.contains_key("workspace"))
+            .map_err(|error| BaselineError::WorkspaceManifest {
+                path: manifest.to_path_buf(),
+                message: error.to_string(),
+                remedy: "fix the workspace manifest's TOML",
+            }),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(source) => Err(BaselineError::Read {
+            path: manifest.to_path_buf(),
+            source,
+            remedy: "check that the workspace manifest is readable",
+        }),
+    }
 }
 
 /// Return every distinct version a Cargo lockfile records for `package`.

@@ -1,5 +1,6 @@
 //! Unit tests for helper orchestration.
 
+mod classify;
 mod inventory;
 mod stage;
 
@@ -34,24 +35,53 @@ fn write_baseline(root: &Path, directory: &str, baseline: &str) {
     fs::write(path.join("estimates.json"), ESTIMATES_JSON).expect("estimates.json must be written");
     fs::write(
         path.join("sample.json"),
-        "{\"sampling_mode\":\"Linear\",\"iters\":[1],\"times\":[1.0]}",
+        "{\"sampling_mode\":\"Linear\",\"iters\":[1,1],\"times\":[1.0,1.0]}",
     )
     .expect("sample.json must be written");
 }
 
-/// Write change estimates with a supplied mean interval.
-fn write_change(root: &Path, directory: &str, lower: f64, upper: f64) {
+/// A mean change interval and the confidence level it was computed at.
+#[derive(Clone, Copy)]
+struct ChangeSpec {
+    /// Lower bound of the mean change.
+    lower: f64,
+    /// Upper bound of the mean change.
+    upper: f64,
+    /// Confidence level the interval was computed at.
+    confidence: f64,
+}
+
+/// Write change estimates with a supplied mean interval and confidence.
+fn write_change_with_confidence(root: &Path, directory: &str, spec: ChangeSpec) {
+    let ChangeSpec {
+        lower,
+        upper,
+        confidence,
+    } = spec;
     let change = root.join(directory).join("change");
     fs::create_dir_all(&change).expect("change directory must be created");
     fs::write(
         change.join("estimates.json"),
         format!(
-            "{{\"mean\":{{\"confidence_interval\":{{\"confidence_level\":0.95,\
+            "{{\"mean\":{{\"confidence_interval\":{{\"confidence_level\":{confidence},\
              \"lower_bound\":{lower},\"upper_bound\":{upper}}},\"point_estimate\":{lower},\
              \"standard_error\":0.01}}}}"
         ),
     )
     .expect("change estimates must be written");
+}
+
+/// Write change estimates at the required 0.95 confidence level.
+fn write_change(root: &Path, directory: &str, lower: f64, upper: f64) {
+    write_change_with_confidence(
+        root,
+        directory,
+        ChangeSpec {
+            lower,
+            upper,
+            confidence: 0.95,
+        },
+    );
 }
 
 /// Build a manifest for one side of a comparison.
@@ -293,50 +323,6 @@ fn missing_change_estimates_are_incomplete_not_a_pass(
         Some(CaseClass::Unreadable)
     );
     assert!(verdict.reason.is_some());
-}
-
-#[test]
-fn incompatible_manifests_fail_staging_with_a_preflight_report() {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
-    let evidence = TempDir::new().expect("evidence directory");
-    write_baseline(reference.path(), "fixture/alpha", "ci-reference");
-    write_baseline(current.path(), "fixture/alpha", "ci-current");
-    let reference_path = evidence.path().join("reference-manifest.json");
-    let current_path = evidence.path().join("current-manifest.json");
-    let mut reference_manifest = manifest(
-        reference.path(),
-        "ci-reference",
-        "aaa",
-        &[("fixture/alpha", "fixture/alpha")],
-    );
-    reference_manifest.tool_versions.criterion = "0.4.0".to_owned();
-    write_manifest(&reference_path, &reference_manifest).expect("manifest must be written");
-    write_manifest(
-        &current_path,
-        &manifest(
-            current.path(),
-            "ci-current",
-            "bbb",
-            &[("fixture/alpha", "fixture/alpha")],
-        ),
-    )
-    .expect("manifest must be written");
-
-    let error = run_stage(&crate::ci::benchmark_baseline::args::StageArgs {
-        bench: "hnsw".to_owned(),
-        reference_manifest: reference_path,
-        current_manifest: current_path,
-        evidence: evidence.path().to_path_buf(),
-        filter_output: None,
-    })
-    .expect_err("incompatible manifests must fail staging");
-
-    assert_eq!(error.outcome(), Some(Outcome::Incompatible));
-    let report = PreflightReport::read(&evidence.path().join(PREFLIGHT_FILE))
-        .expect("a preflight report must be written on failure");
-    assert_eq!(report.outcome, Outcome::Incompatible);
-    assert_eq!(report.diagnostics.len(), 1);
 }
 
 #[test]
