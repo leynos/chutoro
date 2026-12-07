@@ -112,8 +112,11 @@ fn constructor_telemetry_records_post_setup_source_error() {
     let result =
         tracing::subscriber::with_default(subscriber, || CpuHnsw::build(&FailingSource, params));
     assert!(
-        result.is_err(),
-        "a source error during bulk insertion must fail the build"
+        matches!(
+            &result,
+            Err(HnswError::DataSource(DataSourceError::OutOfBounds { .. }))
+        ),
+        "the build must retain the original source error; got {result:?}"
     );
 
     let spans = layer.spans();
