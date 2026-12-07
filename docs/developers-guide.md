@@ -424,18 +424,18 @@ Table: Every workflow job, the runner it uses, and what it does.
 | Workflow                    | Job                          | Runner                                                                                      | Purpose                                       |
 | --------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `benchmark-regressions.yml` | `benchmark-policy`           | `ubicloud-standard-2` on a non-fork, non-Dependabot pull request, `ubuntu-latest` otherwise | Resolve the benchmark mode and matrix         |
-| `benchmark-regressions.yml` | `benchmark-smoke`            | `ubicloud-standard-2` on a non-fork, non-Dependabot pull request, `ubuntu-latest` otherwise | Criterion discovery smoke check               |
+| `benchmark-regressions.yml` | `benchmark-smoke`            | `ubuntu-latest`                                                                             | Criterion discovery smoke check               |
 | `benchmark-regressions.yml` | `benchmark-baseline-compare` | `ubuntu-latest`                                                                             | Compare against the previous commit           |
 | `ci.yml`                    | `build-test`                 | `ubicloud-standard-4`, `ubuntu-latest` for a fork or Dependabot                             | Format, lint, spelling, contracts, coverage   |
 | `ci.yml`                    | `cargo-deny`                 | `ubuntu-latest`                                                                             | Advisory, licence and duplicate-crate policy  |
 | `ci.yml`                    | `verus-proofs`               | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Verus edge-harvest proofs                     |
 | `coverage-main.yml`         | `coverage-upload`            | `ubicloud-standard-4`                                                                       | Upload trunk coverage and advance the ratchet |
 | `dependabot-automerge.yml`  | `automerge`                  | callee-selected                                                                             | Reusable workflow, API-bound                  |
-| `kani-pr.yml`               | `kani`                       | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Kani practical harnesses                      |
+| `kani-pr.yml`               | `kani`                       | `ubuntu-latest`                                                                             | Kani practical harnesses                      |
 | `mutation-testing.yml`      | `mutation`                   | callee-selected                                                                             | Reusable workflow, scheduled                  |
 | `nightly-kani.yml`          | `kani-full`                  | `ubuntu-latest`                                                                             | Full Kani harness suite                       |
 | `nightly-portable-simd.yml` | `nightly-portable-simd`      | `ubuntu-latest`                                                                             | Nightly portable-SIMD backend                 |
-| `property-tests.yml`        | `property-tests-pr`          | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Pull-request property suites                  |
+| `property-tests.yml`        | `property-tests-pr`          | `ubuntu-latest`                                                                             | Pull-request property suites                  |
 | `property-tests.yml`        | `property-tests-weekly`      | `ubuntu-latest`                                                                             | Weekly deep property suites                   |
 
 ### Tool installers
@@ -2670,9 +2670,10 @@ section with it, and a lane appearing without an entry fails the contract too.
 
 ## Continuous integration
 
-`property-tests-pr` runs on `ubicloud-standard-2`, a 2-core Ubicloud runner,
-right-sized from eight cores on measured wall times. `property-tests-weekly`
-runs on GitHub-hosted `ubuntu-latest`; see
+`property-tests-pr` runs on GitHub-hosted `ubuntu-latest`: it is not a required
+check and nothing needs it. It was right-sized on a 2-core Ubicloud runner from
+eight cores on measured wall times. `property-tests-weekly` also runs on
+`ubuntu-latest`; see
 [GitHub Actions runner profiles](#github-actions-runner-profiles) for the
 placement rule that separates them.
 

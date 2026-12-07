@@ -72,17 +72,10 @@ jobs:
   benchmark-smoke:
     needs: benchmark-policy
     if: ${{ needs.benchmark-policy.outputs.mode != 'disabled' }}
-    # Paid on the feedback path only, for the same reason as
-    # benchmark-policy above: the weekly run of this matrix blocks nobody.
-    # A pull request from a fork cannot obtain an Ubicloud runner, so it
-    # falls back to GitHub's hosted pool. Estate rule, 2026-09-15. So does a
-    # Dependabot pull request, which hosted runners serve at no charge on a
-    # public repository; the author is tested, not the actor.
-    runs-on: >-
-      ${{ github.event_name == 'pull_request'
-      && !github.event.pull_request.head.repo.fork
-      && github.event.pull_request.user.login != 'dependabot[bot]'
-      && 'ubicloud-standard-2' || 'ubuntu-latest' }}
+    # GitHub-hosted: not a required check and nothing needs it, so it spends no
+    # Ubicloud minutes (hosted minutes are free on a public repository).
+    # `benchmark-policy` above stays paid on pull requests.
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
