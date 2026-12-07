@@ -217,6 +217,27 @@ fn health_refuses_to_write_an_output() {
 }
 
 #[test]
+fn a_read_failure_and_an_unhealthy_run_both_exit_one() {
+    let fixture = Fixture::new().expect("fixture");
+    let absent = run_binary(
+        &["health", "--records", &fixture.path_text("absent.jsonl")],
+        &[],
+    )
+    .expect("binary");
+    assert_eq!(code(&absent), 1);
+    assert!(String::from_utf8_lossy(&absent.stderr).contains("cannot read"));
+
+    // No record was uploaded, so the started lane is missing and enforced.
+    assert_eq!(code(&fixture.normalize(&[]).expect("normalize")), 0);
+    let unhealthy = fixture.health(true).expect("health");
+    assert_eq!(code(&unhealthy), 1);
+    assert!(
+        String::from_utf8_lossy(&unhealthy.stderr).is_empty(),
+        "an unhealthy verdict is not a read failure"
+    );
+}
+
+#[test]
 fn health_write_persists_the_summary() {
     let fixture = Fixture::new().expect("fixture");
     fixture.add_record(RECORD).expect("record");

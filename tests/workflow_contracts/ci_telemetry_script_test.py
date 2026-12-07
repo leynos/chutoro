@@ -61,6 +61,14 @@ def test_a_bounded_artefact_extracts(tmp_path: Path) -> None:
     assert (destination / "record.kv").read_bytes() == b"x"
 
 
+def test_an_empty_archive_leaves_an_existing_destination(tmp_path: Path) -> None:
+    """A valid ZIP with no entries must not abort the collector's measurement."""
+    completed, destination = _extract(tmp_path, [])
+    assert completed.returncode == 0, completed.stderr
+    assert destination.is_dir(), "a successful extraction must create its destination"
+    assert not list(destination.iterdir())
+
+
 def test_an_artefact_over_the_entry_bound_is_rejected(tmp_path: Path) -> None:
     """An archive with too many entries is refused before writing."""
     entries = [(f"entry-{index}.kv", b"x") for index in range(65)]

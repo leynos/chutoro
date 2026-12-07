@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Publish the collected attempts to the orphan telemetry branch.
+#
+# Inputs: the collected tree, the collector binary, and PRUNE and FAILED from
+# the collect job. Outputs: the per-attempt files and health/latest.json on
+# refs/heads/ci-telemetry, with recovered lanes merged before the final health
+# gate.
 set -euo pipefail
 chmod +x "$BIN"
 branch="ci-telemetry"

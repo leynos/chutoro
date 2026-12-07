@@ -104,6 +104,10 @@ def main() -> int:
                     file=sys.stderr,
                 )
                 return 1
+            # A valid ZIP with no entries must still leave an existing
+            # destination: the collector measures the directory after a
+            # successful extraction, and a missing path aborts the run.
+            destination.mkdir(parents=True, exist_ok=True)
             _extract(bundle, destination)
     except (OSError, ValueError, zipfile.BadZipFile) as error:
         print(f"ci-telemetry-extract: {error}", file=sys.stderr)

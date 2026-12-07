@@ -6,11 +6,11 @@
 //! [`crate::presentation`], and the "now" seam in [`crate::clock`]; this file
 //! only orchestrates them.
 //!
-//! Exit codes are the command's only verdict: zero for a successful query,
-//! one for a health failure the caller asked to enforce. `missing` also exits
-//! one when it lists a lane; that code is shared with data errors, so a caller
-//! that must distinguish a list from a read failure uses
-//! `health --fail-on-missing` instead.
+//! Exit codes are coarse: zero for a successful query and one for every
+//! failure, including a health verdict the caller asked to enforce. `missing`
+//! also exits one when it lists a lane, so code one alone does not distinguish
+//! a listed lane, an unhealthy run, or a read failure; the printed rows and
+//! the health JSON carry that distinction. Only a usage error exits two.
 
 use std::io::Write as _;
 use std::path::Path;

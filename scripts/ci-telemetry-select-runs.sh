@@ -1,4 +1,10 @@
 #!/usr/bin/env bash
+# Select the run attempts the collector will read.
+#
+# Inputs: SOURCE_RUN and SOURCE_ATTEMPT for a workflow_run event, INPUT_RUN
+# for a dispatch, or WINDOW_HOURS and ENFORCE_SINCE for a reconciliation.
+# Outputs: $RUNNER_TEMP/ci-telemetry-source/run-targets (one run id per line,
+# with an optional tab-separated attempt) and count in $GITHUB_OUTPUT.
 set -euo pipefail
 out="$RUNNER_TEMP/ci-telemetry-source"
 mkdir -p "$out"

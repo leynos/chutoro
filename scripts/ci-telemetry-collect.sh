@@ -1,4 +1,11 @@
 #!/usr/bin/env bash
+# Collect, extract, normalize, and reconcile one or more run attempts.
+#
+# Inputs: the selector's run-targets, the REST and artefact endpoints through
+# gh, the size and count bounds in the environment, ENFORCE_SINCE, and the
+# built collector binary at target/debug/ci_telemetry.
+# Outputs: $RUNNER_TEMP/ci-telemetry-collected/{runs,health,missing.txt,
+# reconciliation.txt} and collected, failed, and prune in $GITHUB_OUTPUT.
 set -euo pipefail
 bin="$GITHUB_WORKSPACE/target/debug/ci_telemetry"
 source_dir="$RUNNER_TEMP/ci-telemetry-source"

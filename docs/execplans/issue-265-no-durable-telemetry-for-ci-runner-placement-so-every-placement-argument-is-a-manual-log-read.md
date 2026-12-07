@@ -447,6 +447,14 @@ scope growth.
   when the added properties took the module past 400 lines. Rationale: the
   repository limit applies to a module file, and the split keeps selection
   logic and its tests separately reviewable.
+- D27. Decision: keep the REST status and conclusion strings and the sccache
+  payload parsing where they are. Rationale: `normalize` receives `Run` and
+  `Job` value objects that the REST adapter has already validated, and it
+  compares GitHub's open-ended status vocabulary only with the known values it
+  acts on. `sccache.rs` translates the raw payload into the bounded
+  `SccacheStats` type, which is the domain representation, and ADR 0016 already
+  treats external JSON translation into validated types as acceptable. An
+  unknown conclusion is reported rather than rejected.
 
 ## Outcomes & retrospective
 
