@@ -99,70 +99,57 @@ pub(super) fn quoted_arguments(arguments: &[String]) -> String {
     format!("[{}]", quoted.join(", "))
 }
 
-/// Reject Criterion's reserved baseline subdirectory names.
+/// Reject Criterion's reserved baseline subdirectory names and aliases.
 ///
 /// Criterion writes comparison output to `<identifier>/change` and the
 /// in-progress measurement to `<identifier>/new`. A baseline named either
-/// would be deleted or overwritten by the comparison itself.
-pub(super) fn check_reserved_baseline_names(
-    reference: &BaselineManifest,
-    current: &BaselineManifest,
-) -> Result<(), BaselineError> {
-    for manifest in [reference, current] {
-        if super::super::is_reserved_baseline_name(&manifest.baseline) {
-            return Err(BaselineError::Incompatible {
-                field: "baseline name",
-                reference: reference.baseline.clone(),
-                current: current.baseline.clone(),
-                remedy: "choose a baseline name other than `change` or `new`",
-            });
-        }
-    }
-
-    Ok(())
-}
-
-/// Reject staged data that would overwrite the current measurement.
+/// would be deleted or overwritten by the comparison itself, and a name that
+/// aliases another on the destination filesystem would overwrite the current
+/// measurement.
 pub(super) fn check_baseline_names(
     reference: &BaselineManifest,
     current: &BaselineManifest,
 ) -> Result<(), BaselineError> {
-    reject_non_plain_names(reference, current)?;
-    reject_non_portable_names(reference, current)?;
+    reject_names(
+        reference,
+        current,
+        "choose a baseline name other than `change` or `new`",
+        is_not_reserved,
+    )?;
+    reject_names(
+        reference,
+        current,
+        "use a single plain baseline name without separators, `.`, or `..`",
+        super::super::is_plain_baseline_name,
+    )?;
+    reject_names(
+        reference,
+        current,
+        "use ASCII letters, digits, hyphens, or underscores",
+        super::super::is_portable_baseline_name,
+    )?;
     reject_case_aliases(reference, current)
 }
 
-/// Reject names that are not one plain directory component.
-fn reject_non_plain_names(
-    reference: &BaselineManifest,
-    current: &BaselineManifest,
-) -> Result<(), BaselineError> {
-    for manifest in [reference, current] {
-        if !super::super::is_plain_baseline_name(&manifest.baseline) {
-            return Err(BaselineError::Incompatible {
-                field: "baseline name",
-                reference: reference.baseline.clone(),
-                current: current.baseline.clone(),
-                remedy: "use a single plain baseline name without separators, `.`, or `..`",
-            });
-        }
-    }
-
-    Ok(())
+/// Return `true` when `name` is not one of Criterion's reserved directories.
+const fn is_not_reserved(name: &str) -> bool {
+    !super::super::is_reserved_baseline_name(name)
 }
 
-/// Reject names that a case-insensitive filesystem may alias.
-fn reject_non_portable_names(
+/// Reject a baseline name that fails `is_allowed` on either side.
+fn reject_names(
     reference: &BaselineManifest,
     current: &BaselineManifest,
+    remedy: &'static str,
+    is_allowed: fn(&str) -> bool,
 ) -> Result<(), BaselineError> {
     for manifest in [reference, current] {
-        if !super::super::is_portable_baseline_name(&manifest.baseline) {
+        if !is_allowed(&manifest.baseline) {
             return Err(BaselineError::Incompatible {
                 field: "baseline name",
                 reference: reference.baseline.clone(),
                 current: current.baseline.clone(),
-                remedy: "use ASCII letters, digits, hyphens, or underscores",
+                remedy,
             });
         }
     }

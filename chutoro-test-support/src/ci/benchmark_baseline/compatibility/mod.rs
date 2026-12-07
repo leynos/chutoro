@@ -14,10 +14,7 @@ use std::path::{Path, PathBuf};
 
 mod fields;
 
-use fields::{
-    check_baseline_names, check_reserved_baseline_names, check_schemas, check_target,
-    check_tool_versions,
-};
+use fields::{check_baseline_names, check_schemas, check_target, check_tool_versions};
 
 use super::BaselineError;
 use super::error::DirectoryOverlap;
@@ -91,7 +88,6 @@ pub fn check(
     check_tool_versions(reference, current)?;
     check_target(reference, current)?;
     check_baseline_names(reference, current)?;
-    check_reserved_baseline_names(reference, current)?;
 
     let mut reference_cases = case_map(reference)?;
     let current_cases = case_map(current)?;
