@@ -81,5 +81,6 @@ excluded_crates = [
     # Integration tests for the collector binary stage fixture runs in
     # ambient temporary directories and spawn the binary against them.
     "ci_telemetry_cli",
+    "ci_telemetry_health_cli",
     "ci_telemetry_property",
 ]
