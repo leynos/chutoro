@@ -138,12 +138,27 @@ def wait_until_gone(pid: int, *, timeout: float = 5) -> bool:
     return not is_alive(pid)
 
 
-def wait_for_value(path: Path, expected: str, *, timeout: float = 10) -> bool:
-    """Wait for a state file to hold ``expected``, reporting whether it did."""
+def wait_for_value(
+    path: Path, expected: str, *, timeout: float = 10, field: int | None = None
+) -> bool:
+    """Wait for a state file to hold ``expected``, reporting whether it did.
+
+    ``field`` selects a zero-based whitespace-separated field of the file's
+    content, for records that carry more than one value. The default
+    compares the whole stripped content.
+    """
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if path.is_file() and path.read_text(encoding="utf-8").strip() == expected:
-            return True
+        if path.is_file():
+            content = path.read_text(encoding="utf-8")
+            fields = content.split()
+            actual = (
+                content.strip()
+                if field is None
+                else (fields[field] if field < len(fields) else "")
+            )
+            if actual == expected:
+                return True
         time.sleep(0.05)
     return False
 

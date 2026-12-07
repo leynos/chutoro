@@ -107,8 +107,11 @@ def test_the_background_loop_records_intermediate_extrema(
     state = tmp_path / "state" / "contract-job"
     write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000)
     write_disk_reading(tmp_path / "df-readings", free_kib=90_000)
-    assert wait_for_value(state / "peak-memory-kib", "400000"), (
+    assert wait_for_value(state / "peak-memory-kib", "400000", field=0), (
         "the background loop never recorded the higher memory reading"
+    )
+    assert wait_for_value(state / "peak-memory-kib", "1000000", field=1), (
+        "the loop did not record the capacity with the peak"
     )
     assert wait_for_value(state / "min-free-kib", "90000"), (
         "the background loop never recorded the lower free-disk reading"
@@ -123,6 +126,28 @@ def test_the_background_loop_records_intermediate_extrema(
     expect_in("| Peak memory used | 390 MiB of 976 MiB (40%) |", summary)
     expect_in("| Peak disk used | 107 MiB of 195 MiB (55%) |", summary)
     expect_in("| Minimum free disk | 87 MiB |", summary)
+
+
+def test_the_recorded_capacity_survives_a_lost_meminfo(
+    tmp_path: Path, start_sampler: typ.Callable[..., dict[str, str]]
+) -> None:
+    """The peak's percentage does not depend on reading meminfo again.
+
+    The capacity is stored with the peak, so a report that cannot read
+    /proc/meminfo still prints a share rather than degrading the row to
+    "total unavailable".
+    """
+    environment = start_sampler()
+    (tmp_path / "meminfo").write_text(
+        "MemTotal: unavailable kB\n", encoding="utf-8"
+    )
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    expect_in("the final sample failed", reported.stderr)
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
 
 
 def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:

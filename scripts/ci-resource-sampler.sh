@@ -12,9 +12,10 @@
 #   ci-resource-sampler.sh start    # begin sampling in the background
 #   ci-resource-sampler.sh report   # stop, print the peaks, write the summary
 #
-# This entrypoint owns the state layout and dispatch; the reading, gap and
-# summary codes live in `lib/ci-resource-sampler-readings.sh`, and the process
-# lifecycle in `lib/ci-resource-sampler-process.sh`. The script belongs to
+# This entrypoint owns the state layout and dispatch; the reading and gap
+# codes live in `lib/ci-resource-sampler-readings.sh`, the report action in
+# `lib/ci-resource-sampler-report.sh`, and the process lifecycle in
+# `lib/ci-resource-sampler-process.sh`. The script belongs to
 # `build-test` and `coverage-upload`: a job may call it only when its shape is
 # a sizing decision, and the benchmark jobs must not.
 #
@@ -40,6 +41,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${ROOT_DIR}/lib/ci-resource-sampler-readings.sh"
 # shellcheck source=scripts/lib/ci-resource-sampler-process.sh
 source "${ROOT_DIR}/lib/ci-resource-sampler-process.sh"
+# shellcheck source=scripts/lib/ci-resource-sampler-report.sh
+source "${ROOT_DIR}/lib/ci-resource-sampler-report.sh"
 
 STATE_ROOT="${SAMPLER_STATE_ROOT:-${RUNNER_TEMP:-${TMPDIR:-/tmp}}/ci-resource-sampler-${UID}}"
 JOB_STATE_DIR="${STATE_ROOT}/${GITHUB_JOB:-local}"
@@ -48,11 +51,13 @@ PEAK_FILE="${JOB_STATE_DIR}/peak-memory-kib"
 # written together, they cannot describe different samples.
 DISK_PEAK_FILE="${JOB_STATE_DIR}/peak-disk"
 FREE_FILE="${JOB_STATE_DIR}/min-free-kib"
+# The gap count and how much of the shutdown transfer it already includes are
+# one record: merged together, a crash before the transfer is removed cannot
+# count its gaps twice.
 GAPS_FILE="${JOB_STATE_DIR}/incomplete-samples"
 COMPLETE_FILE="${JOB_STATE_DIR}/complete-samples"
 LOWER_BOUND_FILE="${JOB_STATE_DIR}/incomplete-lower-bound"
 LOWER_BOUND_ROOT_FILE="${STATE_ROOT}/incomplete-lower-bound-${GITHUB_JOB:-local}"
-TRANSFER_CONSUMED_FILE="${JOB_STATE_DIR}/incomplete-transfer-consumed"
 PENDING_TRANSFER_FILE="${STATE_ROOT}/incomplete-pending-${GITHUB_JOB:-local}"
 PID_FILE="${JOB_STATE_DIR}/sampler.pid"
 STOP_PIPE="${JOB_STATE_DIR}/sampler.stop"

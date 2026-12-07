@@ -75,19 +75,24 @@ start_sampler() {
   # state files.
   stop_sampler || return 1
   ensure_state_dir "${JOB_STATE_DIR}" || return 1
-  # Transfers and their consumption marks belong to the previous measurement;
-  # leaving a mark behind would exclude the first gaps of this run.
-  rm -f "${PENDING_TRANSFER_FILE}" "${TRANSFER_CONSUMED_FILE}" \
-    "${LOWER_BOUND_FILE}" "${LOWER_BOUND_ROOT_FILE}" || true
-  rm -f "${READY_FILE}" "${STOPPED_FILE}" "${STOP_PIPE}" \
-    "${UNCONFIRMED_FILE}" || true
+  # A transfer or a qualification belongs to the previous measurement. The
+  # reset below drops the counts they describe, so refuse to start when one
+  # cannot be removed: a surviving transfer would otherwise be merged into
+  # this run's count, and a surviving ready marker would make a later start
+  # believe its own loop had become ready.
+  if ! rm -f "${PENDING_TRANSFER_FILE}" "${LOWER_BOUND_FILE}" \
+    "${LOWER_BOUND_ROOT_FILE}" || ! rm -f "${READY_FILE}" "${STOPPED_FILE}" \
+    "${STOP_PIPE}" "${UNCONFIRMED_FILE}"; then
+    printf 'resource sampler: cannot clear the previous measurement\n' >&2
+    return 1
+  fi
   if ! mkfifo -m 600 "${STOP_PIPE}"; then
     printf 'resource sampler: cannot create the stop pipe\n' >&2
     return 1
   fi
-  printf '0\n' > "${PEAK_FILE}"
+  printf '0 0\n' > "${PEAK_FILE}"
   printf '0 0\n' > "${DISK_PEAK_FILE}"
-  printf '0\n' > "${GAPS_FILE}"
+  printf '0 0\n' > "${GAPS_FILE}"
   printf '0\n' > "${COMPLETE_FILE}"
   printf '%s\n' "${FREE_DISK_SEED_KIB}" > "${FREE_FILE}"
   # Record the guard before the loop exists. If this write fails, no loop is

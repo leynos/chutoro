@@ -429,9 +429,10 @@ The script belongs to those two workflows. A job may call it only when its
 shape is a sizing decision, and the benchmark jobs must not; the contract in
 `tests/workflow_contracts/resource_sampler_test.py` holds the permitted call
 sites. A new caller adds the start and report steps and updates that contract.
-The entrypoint sources `scripts/lib/ci-resource-sampler-readings.sh` and
-`scripts/lib/ci-resource-sampler-process.sh`, which keep the state, reading,
-summary and process lifecycles in files below the repository's size limit.
+The entrypoint sources `scripts/lib/ci-resource-sampler-readings.sh`,
+`scripts/lib/ci-resource-sampler-report.sh` and
+`scripts/lib/ci-resource-sampler-process.sh`, which keep the reading, gap,
+report and process codes in files below the repository's size limit.
 
 The peaks are what a right-sizing decision rests on. A job on the critical path
 may move to a smaller shape only when the smaller shape's wall time is no more

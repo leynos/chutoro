@@ -1,10 +1,13 @@
 # shellcheck shell=bash
 #
-# Readings, gap accounting and summary rendering for the CI resource sampler.
+# Readings and gap accounting for the CI resource sampler.
 #
 # This file is sourced by `scripts/ci-resource-sampler.sh`; it owns the memory
-# and disk readings, the atomic state writes, the incomplete-sample count and
-# the job summary. The entrypoint owns the state layout and dispatch.
+# and disk readings, the atomic state writes and the incomplete-sample count.
+# The report action and summary rendering live in
+# `ci-resource-sampler-report.sh`, the loop lifecycle in
+# `ci-resource-sampler-process.sh`, and the entrypoint owns the state layout
+# and dispatch.
 
 # Memory in use is total minus available, not total minus free: page cache is
 # reclaimable, and counting it as used would report every job as near its
@@ -95,11 +98,28 @@ read_number() {
   fi
 }
 
+# The gap count and the transfer count it already includes are stored as one
+# record. They must be written together: merging the transfer into a count
+# stored in one file and marking the transfer consumed in another leaves a
+# crash window in which the next report adds the same gaps again. A record
+# written by an older version has only the count, and reads as "not consumed".
+read_gaps_record() {
+  local count consumed
+  read -r count consumed <<<"$(cat "${GAPS_FILE}" 2>/dev/null || true)"
+  if [[ ! "${count}" =~ ^[0-9]+$ ]]; then
+    count=0
+  fi
+  if [[ ! "${consumed}" =~ ^[0-9]+$ ]]; then
+    consumed=0
+  fi
+  printf '%s %s\n' "${count}" "${consumed}"
+}
+
 flush_pending_gaps() {
-  local persisted
+  local persisted consumed
   ((PENDING_GAPS > 0)) || return 0
-  persisted="$(read_number "${GAPS_FILE}" 0)"
-  if write_atomic "${GAPS_FILE}" "$((persisted + PENDING_GAPS))"; then
+  read -r persisted consumed <<<"$(read_gaps_record)"
+  if write_atomic "${GAPS_FILE}" "$((persisted + PENDING_GAPS)) ${consumed}"; then
     PENDING_GAPS=0
   fi
 }
@@ -116,7 +136,8 @@ record_gap() {
 # hide a valid memory peak, and a reading that could not be persisted is not
 # complete even when the value itself was readable.
 sample_once() {
-  local used disk total used_disk free previous previous_total complete=0 disk_ok
+  local used disk total used_disk free previous previous_total mem_total
+  local complete=0 disk_ok
   flush_pending_gaps
   if ! used="$(used_memory_kib 2>/dev/null)"; then
     used=""
@@ -126,9 +147,18 @@ sample_once() {
   fi
   read -r total used_disk free <<<"${disk}"
   if [[ "${used}" =~ ^[0-9]+$ ]]; then
-    previous="$(read_number "${PEAK_FILE}" 0)"
+    # The capacity is stored beside the peak, so the reported percentage
+    # still describes this sample if the report cannot read /proc/meminfo.
+    read -r previous _ <<<"$(cat "${PEAK_FILE}" 2>/dev/null || true)"
+    if [[ ! "${previous}" =~ ^[0-9]+$ ]]; then
+      previous=0
+    fi
     if ((used > previous)); then
-      if write_atomic "${PEAK_FILE}" "${used}"; then
+      mem_total="$(total_memory_kib 2>/dev/null || true)"
+      if [[ ! "${mem_total}" =~ ^[0-9]+$ ]]; then
+        mem_total=0
+      fi
+      if write_atomic "${PEAK_FILE}" "${used} ${mem_total}"; then
         complete=$((complete + 1))
       fi
     else
@@ -194,8 +224,9 @@ lower_bound_is_marked() {
 # shutdown transfer. `stop_status` is non-zero when the loop did not confirm a
 # clean stop, in which case the transfer is not final and is left alone.
 collect_gaps() {
-  local stop_status="${1:-0}" transferred consumed merged persisted
-  persisted="$(read_number "${GAPS_FILE}" 0)"
+  local stop_status="${1:-0}" transferred=0 consumed=0 merged persisted
+  local transfer_present=0
+  read -r persisted consumed <<<"$(read_gaps_record)"
   GAPS=$((persisted + PENDING_GAPS))
   merged="${GAPS}"
 
@@ -207,30 +238,32 @@ collect_gaps() {
   fi
 
   if [[ -f "${PENDING_TRANSFER_FILE}" ]]; then
+    transfer_present=1
     transferred="$(read_number "${PENDING_TRANSFER_FILE}" 0)"
-    consumed="$(read_number "${TRANSFER_CONSUMED_FILE}" 0)"
     if ((transferred > consumed)); then
       merged=$((GAPS + transferred - consumed))
     fi
   fi
 
-  # Persist the total, including this report's own pending gaps, before any
-  # recovery state is discarded: a later report that cannot see this process
-  # would otherwise read a count that omits them. A failed write keeps the
-  # qualification in writable storage so the next report stays honest.
-  if [[ "${merged}" != "${persisted}" ]] &&
-    ! write_atomic "${GAPS_FILE}" "${merged}"; then
-    GAPS="${merged}"
-    GAPS_LOWER_BOUND=1
-    mark_lower_bound
-    return 0
+  # Persist the total, including this report's own pending gaps and the part
+  # of the transfer not already counted, before any recovery state is
+  # discarded: a later report that cannot see this process would otherwise
+  # read a count that omits them. The merged count and the consumed transfer
+  # share one atomic record, so a crash before the transfer is removed cannot
+  # count the same gaps twice. A failed write keeps the qualification in
+  # writable storage so the next report stays honest.
+  if [[ "${merged}" != "${persisted}" ]] ||
+    [[ "${transfer_present}" -eq 1 && "${transferred}" != "${consumed}" ]]; then
+    if ! write_atomic "${GAPS_FILE}" "${merged} ${transferred}"; then
+      GAPS="${merged}"
+      GAPS_LOWER_BOUND=1
+      mark_lower_bound
+      return 0
+    fi
   fi
   GAPS="${merged}"
 
-  if [[ -f "${PENDING_TRANSFER_FILE}" ]]; then
-    if ((transferred > consumed)); then
-      write_atomic "${TRANSFER_CONSUMED_FILE}" "${transferred}" || true
-    fi
+  if ((transfer_present)); then
     rm -f "${PENDING_TRANSFER_FILE}" || true
     # A transfer proves the loop shut down cleanly enough to write its final
     # count; only an earlier qualification can still make this a lower bound.
@@ -247,149 +280,8 @@ collect_gaps() {
   elif lower_bound_is_marked; then
     GAPS_LOWER_BOUND=1
   else
+    # Read by the report library, which the entrypoint sources after this one.
+    # shellcheck disable=SC2034
     GAPS_LOWER_BOUND=0
   fi
-}
-
-publish_summary() {
-  local memory_value="$1" disk_value="$2" free_value="$3" gaps="$4"
-  local complete="$5" lower_bound="$6" start_missing="$7"
-  local label="Incomplete samples"
-  if ((lower_bound)); then
-    label="Incomplete samples (lower bound)"
-  fi
-  [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
-  {
-    printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
-    printf '| Measure | Value |\n| --- | --- |\n'
-    printf '| Peak memory used | %s |\n' "${memory_value}"
-    printf '| Peak disk used | %s |\n' "${disk_value}"
-    printf '| Minimum free disk | %s |\n' "${free_value}"
-    printf '| Complete samples | %s |\n' "${complete}"
-    printf '| %s | %s |\n' "${label}" "${gaps}"
-    if ((start_missing)); then
-      printf '\nThe periodic sampler did not run; this is the final sample only.\n'
-    fi
-  } >>"${GITHUB_STEP_SUMMARY}" ||
-    printf 'resource sampler: could not write the job summary\n' >&2
-}
-
-publish_empty_summary() {
-  local gaps="$1" complete="$2" lower_bound="$3" start_missing="$4"
-  [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
-  {
-    printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
-    if ((lower_bound)); then
-      printf 'No samples were recorded; %s complete, at least %s incomplete sample(s).\n' \
-        "${complete}" "${gaps}"
-    else
-      printf 'No samples were recorded; %s complete, %s incomplete sample(s).\n' \
-        "${complete}" "${gaps}"
-    fi
-    if ((start_missing)); then
-      printf '\nThe periodic sampler did not run.\n'
-    fi
-  } >>"${GITHUB_STEP_SUMMARY}" ||
-    printf 'resource sampler: could not write the job summary\n' >&2
-}
-
-publish_unavailable_summary() {
-  local reason="$1"
-  [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
-  {
-    printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
-    printf 'No measurement: %s.\n' "${reason}"
-  } >>"${GITHUB_STEP_SUMMARY}" ||
-    printf 'resource sampler: could not write the job summary\n' >&2
-}
-
-report_sampler() {
-  local peak_kib peak_disk_kib disk_total_kib free_kib total_kib
-  local peak_mib peak_disk_mib disk_total_mib total_mib complete_samples
-  local memory_value disk_value free_value stop_status=0 start_missing=0
-  if ! ensure_state_dir "${STATE_ROOT}"; then
-    printf 'resource sampler: refusing to report from an untrusted state\n' >&2
-    publish_unavailable_summary "the state directory cannot be created"
-    return 0
-  fi
-  # Start may have failed before it could create the job directory. Create and
-  # validate it now, so a volume that recovered can still take a final reading,
-  # but record that the periodic window never ran.
-  # READY is written by the loop itself, unlike the seed files: a start that
-  # failed after seeding but before the loop ran must still be flagged.
-  if [[ ! -d "${JOB_STATE_DIR}" || ! -f "${READY_FILE}" ]]; then
-    start_missing=1
-  fi
-  if ! ensure_state_dir "${JOB_STATE_DIR}"; then
-    printf 'resource sampler: refusing to report from untrusted job state\n' >&2
-    publish_unavailable_summary "the job state directory cannot be created"
-    return 0
-  fi
-  stop_sampler || stop_status=$?
-  if ((stop_status == 2)); then
-    printf 'resource sampler: refusing to report from an untrusted state\n' >&2
-    publish_unavailable_summary "the state directory is untrusted"
-    return 0
-  fi
-  if ((stop_status == 0)); then
-    # Take one final sample, so a job that finishes inside a single interval
-    # still reports a real figure rather than the seed values. Also covers the
-    # case where start could not persist its seeds but the volume has since
-    # recovered. No writer remains, so this cannot race.
-    sample_once || printf 'resource sampler: the final sample failed\n' >&2
-  else
-    printf 'resource sampler: final sample skipped; the sampler did not stop\n' \
-      >&2
-  fi
-  collect_gaps "${stop_status}"
-  complete_samples="$(read_number "${COMPLETE_FILE}" 0)"
-  peak_kib="$(read_number "${PEAK_FILE}" 0)"
-  read -r peak_disk_kib disk_total_kib \
-    <<<"$(cat "${DISK_PEAK_FILE}" 2>/dev/null || true)"
-  [[ "${peak_disk_kib}" =~ ^[0-9]+$ ]] || peak_disk_kib=0
-  [[ "${disk_total_kib}" =~ ^[0-9]+$ ]] || disk_total_kib=0
-  free_kib="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
-  if ((peak_kib == 0 && free_kib == FREE_DISK_SEED_KIB)); then
-    printf 'resource sampler: no samples recorded (%s complete, %s incomplete%s)\n' \
-      "${complete_samples}" "${GAPS}" \
-      "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
-    publish_empty_summary "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}" \
-      "${start_missing}"
-    return 0
-  fi
-  peak_mib="$((peak_kib / 1024))"
-  peak_disk_mib="$((peak_disk_kib / 1024))"
-  disk_total_mib="$((disk_total_kib / 1024))"
-  total_kib="$(total_memory_kib 2>/dev/null || true)"
-  if ((peak_kib > 0)) &&
-    [[ "${total_kib}" =~ ^[0-9]+$ ]] &&
-    ((total_kib > 0)); then
-    total_mib="$((total_kib / 1024))"
-    memory_value="$(printf '%s MiB of %s MiB (%s%%)' \
-      "${peak_mib}" "${total_mib}" "$((peak_kib * 100 / total_kib))")"
-  elif ((peak_kib > 0)); then
-    memory_value="$(printf '%s MiB (total unavailable)' "${peak_mib}")"
-  else
-    memory_value="unavailable"
-  fi
-  if ((disk_total_kib > 0)); then
-    disk_value="$(printf '%s MiB of %s MiB (%s%%)' \
-      "${peak_disk_mib}" "${disk_total_mib}" \
-      "$((peak_disk_kib * 100 / disk_total_kib))")"
-  else
-    disk_value="unavailable"
-  fi
-  if ((free_kib == FREE_DISK_SEED_KIB)); then
-    free_value="unavailable"
-  else
-    free_value="$(printf '%s MiB' "$((free_kib / 1024))")"
-  fi
-  printf 'resource sampler: peak memory used %s\n' "${memory_value}"
-  printf 'resource sampler: peak disk used %s\n' "${disk_value}"
-  printf 'resource sampler: minimum free disk %s\n' "${free_value}"
-  printf 'resource sampler: complete samples %s\n' "${complete_samples}"
-  printf 'resource sampler: incomplete samples %s%s\n' \
-    "${GAPS}" "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
-  publish_summary "${memory_value}" "${disk_value}" "${free_value}" \
-    "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}" "${start_missing}"
 }
