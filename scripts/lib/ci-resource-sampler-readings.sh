@@ -244,7 +244,8 @@ collect_gaps() {
 
 publish_summary() {
   local memory_value="$1" disk_value="$2" free_value="$3" gaps="$4"
-  local complete="$5" lower_bound="$6" label="Incomplete samples"
+  local complete="$5" lower_bound="$6" start_missing="$7"
+  local label="Incomplete samples"
   if ((lower_bound)); then
     label="Incomplete samples (lower bound)"
   fi
@@ -257,12 +258,15 @@ publish_summary() {
     printf '| Minimum free disk | %s |\n' "${free_value}"
     printf '| Complete samples | %s |\n' "${complete}"
     printf '| %s | %s |\n' "${label}" "${gaps}"
+    if ((start_missing)); then
+      printf '\nThe periodic sampler did not run; this is the final sample only.\n'
+    fi
   } >>"${GITHUB_STEP_SUMMARY}" ||
     printf 'resource sampler: could not write the job summary\n' >&2
 }
 
 publish_empty_summary() {
-  local gaps="$1" complete="$2" lower_bound="$3"
+  local gaps="$1" complete="$2" lower_bound="$3" start_missing="$4"
   [[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || return 0
   {
     printf '### Resource sampler (%s)\n\n' "${GITHUB_JOB:-job}"
@@ -272,6 +276,9 @@ publish_empty_summary() {
     else
       printf 'No samples were recorded; %s complete, %s incomplete sample(s).\n' \
         "${complete}" "${gaps}"
+    fi
+    if ((start_missing)); then
+      printf '\nThe periodic sampler did not run.\n'
     fi
   } >>"${GITHUB_STEP_SUMMARY}" ||
     printf 'resource sampler: could not write the job summary\n' >&2
@@ -290,14 +297,18 @@ publish_unavailable_summary() {
 report_sampler() {
   local peak_kib peak_disk_kib disk_total_kib free_kib total_kib
   local peak_mib peak_disk_mib disk_total_mib total_mib complete_samples
-  local memory_value disk_value free_value stop_status=0
+  local memory_value disk_value free_value stop_status=0 start_missing=0
   if ! ensure_state_dir "${STATE_ROOT}"; then
     printf 'resource sampler: refusing to report from an untrusted state\n' >&2
     publish_unavailable_summary "the state directory cannot be created"
     return 0
   fi
   # Start may have failed before it could create the job directory. Create and
-  # validate it now, so a volume that recovered can still take a final reading.
+  # validate it now, so a volume that recovered can still take a final reading,
+  # but record that the periodic window never ran.
+  if [[ ! -d "${JOB_STATE_DIR}" || ! -f "${COMPLETE_FILE}" ]]; then
+    start_missing=1
+  fi
   if ! ensure_state_dir "${JOB_STATE_DIR}"; then
     printf 'resource sampler: refusing to report from untrusted job state\n' >&2
     publish_unavailable_summary "the job state directory cannot be created"
@@ -331,7 +342,8 @@ report_sampler() {
     printf 'resource sampler: no samples recorded (%s complete, %s incomplete%s)\n' \
       "${complete_samples}" "${GAPS}" \
       "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
-    publish_empty_summary "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}"
+    publish_empty_summary "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}" \
+      "${start_missing}"
     return 0
   fi
   peak_mib="$((peak_kib / 1024))"
@@ -368,5 +380,5 @@ report_sampler() {
   printf 'resource sampler: incomplete samples %s%s\n' \
     "${GAPS}" "$([[ ${GAPS_LOWER_BOUND} -eq 1 ]] && printf ', lower bound')"
   publish_summary "${memory_value}" "${disk_value}" "${free_value}" \
-    "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}"
+    "${GAPS}" "${complete_samples}" "${GAPS_LOWER_BOUND}" "${start_missing}"
 }

@@ -300,6 +300,39 @@ def test_recovered_storage_still_reports_a_final_sample(tmp_path: Path) -> None:
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
     expect_in("| Complete samples | 1 |", summary)
+    expect_in("The periodic sampler did not run", summary)
+
+
+def test_an_unconfirmed_start_without_a_transfer_is_a_lower_bound(
+    tmp_path: Path,
+) -> None:
+    """A loop that ran without a transfer leaves the count qualified."""
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "sampler.unconfirmed").write_text("1\n", encoding="utf-8")
+    stop_pipe = state / "sampler.stop"
+    os.mkfifo(stop_pipe)
+    stopped = state / "sampler.stopped"
+    command = (
+        f"exec 3<> {shlex.quote(str(stop_pipe))}; "
+        f"read -r -t 10 _ <&3; : > {shlex.quote(str(stopped))}"
+    )
+    victim = subprocess.Popen(["bash", "-c", command])
+    try:
+        reported = run_action("report", environment)
+
+        assert reported.returncode == 0, reported.stdout + reported.stderr
+        summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+        expect_in("| Incomplete samples (lower bound) |", summary)
+        expect_in("The periodic sampler did not run", summary)
+    finally:
+        victim.kill()
+        victim.wait(timeout=10)
 
 
 def test_an_unconfirmed_start_blocks_the_final_sample(tmp_path: Path) -> None:

@@ -85,6 +85,12 @@ start_sampler() {
   printf '0\n' > "${GAPS_FILE}"
   printf '0\n' > "${COMPLETE_FILE}"
   printf '%s\n' "${FREE_DISK_SEED_KIB}" > "${FREE_FILE}"
+  # Record the guard before the loop exists. If this write fails, no loop is
+  # launched, so a later report can never sample beside an unrecorded writer.
+  if ! write_atomic "${UNCONFIRMED_FILE}" 1; then
+    printf 'resource sampler: cannot record the startup guard\n' >&2
+    return 1
+  fi
   # Take the first reading in the foreground. A job that finishes inside one
   # interval then still reports a real figure rather than the seed values.
   sample_once || true
@@ -112,6 +118,7 @@ start_sampler() {
       return 1
     fi
   done
+  rm -f "${UNCONFIRMED_FILE}" || true
   printf 'resource sampler: started, interval %ss, state %s\n' \
     "${INTERVAL}" "${JOB_STATE_DIR}"
 }
@@ -137,6 +144,9 @@ stop_sampler() {
         return 1
       fi
     done
+    # Read by collect_gaps in the readings library.
+    # shellcheck disable=SC2034
+    STOPPED_SAMPLER=1
     rm -f "${UNCONFIRMED_FILE}" "${PID_FILE}" || true
     return 0
   fi
