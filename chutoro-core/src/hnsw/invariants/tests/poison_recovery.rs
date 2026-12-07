@@ -2,8 +2,8 @@
 //!
 //! Normal graph access reports [`HnswError::LockPoisoned`]. The invariant
 //! checker is different: it only reads the graph, so a poisoned writer cannot
-//! corrupt the pass and the check recovers, emitting one observable warning
-//! per index.
+//! corrupt the pass and the check recovers, emitting an observable warning for
+//! each recovered acquisition.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -83,8 +83,8 @@ fn invariants_poison_recovery_reads_a_poisoned_graph() {
 
     assert_eq!(
         recovery_warnings(&layer),
-        1,
-        "one poisoned index must emit exactly one recovery warning; events: {:?}",
+        2,
+        "each recovered diagnostic pass must emit its own warning; events: {:?}",
         layer.events()
     );
 }

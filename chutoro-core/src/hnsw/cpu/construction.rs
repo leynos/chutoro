@@ -3,7 +3,7 @@
 use std::{
     sync::{
         Arc, Mutex, RwLock,
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
+        atomic::{AtomicU64, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -336,7 +336,6 @@ impl CpuHnsw {
                 insert_mutex: Mutex::new(()),
                 next_sequence: AtomicU64::new(0),
                 len: AtomicUsize::new(0),
-                graph_poison_reported: AtomicBool::new(false),
                 params,
             })
         })

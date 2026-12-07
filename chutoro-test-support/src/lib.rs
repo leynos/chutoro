@@ -5,10 +5,7 @@ pub mod tracing {
     mod field_recorder;
 
     use std::collections::HashMap;
-    use std::sync::{
-        Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
-    };
+    use std::sync::{Arc, Mutex, MutexGuard};
 
     use tracing::subscriber::NoSubscriber;
     use tracing::{Dispatch, Event, Level, Subscriber};
@@ -117,27 +114,15 @@ pub mod tracing {
         spans: Arc<Mutex<Vec<SpanRecord>>>,
         /// Events captured in emission order.
         events: Arc<Mutex<Vec<EventRecord>>>,
-        /// Whether a spans-lock recovery still needs to be reported.
-        ///
-        /// A recovery inside a layer callback cannot report itself: `tracing`
-        /// suppresses events emitted during dispatch, so the flag defers the
-        /// warning until an accessor runs outside dispatch.
-        spans_poison_pending: Arc<AtomicBool>,
-        /// Whether the spans lock has already reported poison recovery.
-        ///
-        /// Shared across clones because they capture into the same store, and
-        /// the poison flag survives recovery.
-        spans_poison_reported: Arc<AtomicBool>,
-        /// Whether an events-lock recovery still needs to be reported.
-        events_poison_pending: Arc<AtomicBool>,
-        /// Whether the events lock has already reported poison recovery.
-        events_poison_reported: Arc<AtomicBool>,
     }
 
     impl RecordingLayer {
         /// Returns a snapshot of the closed spans recorded by the layer in
         /// completion order so instrumentation can be asserted without holding
         /// the internal lock.
+        ///
+        /// A poisoned span store is recovered, and its recovery is recorded in
+        /// the event store after the span guard is released.
         ///
         /// # Examples
         /// ```
@@ -148,17 +133,20 @@ pub mod tracing {
         /// ```
         #[must_use]
         pub fn spans(&self) -> Vec<SpanRecord> {
-            let snapshot = self.lock_spans().clone();
-            report_pending_recovery(
-                "test_support.recording_layer.spans",
-                &self.spans_poison_pending,
-                &self.spans_poison_reported,
-            );
+            let (guard, recovered) = lock_store(&self.spans);
+            let snapshot = guard.clone();
+            drop(guard);
+            if recovered {
+                self.record_recovery("test_support.recording_layer.spans");
+            }
             snapshot
         }
 
         /// Returns a snapshot of the emitted events recorded by the layer in
         /// emission order for verifying structured diagnostics in tests.
+        ///
+        /// A poisoned event store is recovered, and the snapshot includes the
+        /// synthetic recovery record for that acquisition.
         ///
         /// # Examples
         /// ```
@@ -169,68 +157,53 @@ pub mod tracing {
         /// ```
         #[must_use]
         pub fn events(&self) -> Vec<EventRecord> {
-            let snapshot = self.lock_events().clone();
-            report_pending_recovery(
-                "test_support.recording_layer.events",
-                &self.events_poison_pending,
-                &self.events_poison_reported,
-            );
-            snapshot
+            let (mut guard, recovered) = lock_store(&self.events);
+            if recovered {
+                guard.push(recovery_event("test_support.recording_layer.events"));
+            }
+            guard.clone()
         }
 
-        /// Acquire the span store, recovering from poisoning.
+        /// Record a deferred recovery warning in the event store.
         ///
-        /// See [`lock_store`] for why the report is deferred.
-        fn lock_spans(&self) -> MutexGuard<'_, Vec<SpanRecord>> {
-            lock_store(&self.spans, &self.spans_poison_pending)
-        }
-
-        /// Acquire the event store, recovering from poisoning.
-        ///
-        /// See [`lock_store`] for why the report is deferred.
-        fn lock_events(&self) -> MutexGuard<'_, Vec<EventRecord>> {
-            lock_store(&self.events, &self.events_poison_pending)
+        /// The store is re-acquired after the caller has released any other
+        /// recording guard. If that store is itself poisoned, its own recovery
+        /// is recorded first.
+        fn record_recovery(&self, resource: &'static str) {
+            let (mut events, recovered) = lock_store(&self.events);
+            if recovered {
+                events.push(recovery_event("test_support.recording_layer.events"));
+            }
+            events.push(recovery_event(resource));
         }
     }
 
     /// Acquire a recording store, recovering from poisoning.
     ///
-    /// A poisoned store is recovered rather than propagated: refusing to
-    /// report diagnostics because an earlier panic poisoned the lock would
-    /// hide the failure. The warning cannot be emitted here when this runs
-    /// inside a layer callback, because `tracing` suppresses nested dispatch;
-    /// the pending flag lets the accessor emit it later. The guard is
-    /// re-acquired only after the poison guard is dropped.
-    fn lock_store<'a, T>(store: &'a Mutex<Vec<T>>, pending: &AtomicBool) -> MutexGuard<'a, Vec<T>> {
+    /// The returned flag records whether the guard came from a poisoned lock.
+    /// Callers release the guard before recording the recovery, because a
+    /// tracing event dispatched from inside a layer callback is suppressed;
+    /// recording a synthetic event directly in the buffer keeps the warning
+    /// observable even in the snapshot that the caller returns.
+    fn lock_store<'a, T>(store: &'a Mutex<Vec<T>>) -> (MutexGuard<'a, Vec<T>>, bool) {
         match store.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                drop(poisoned.into_inner());
-                pending.store(true, Ordering::Relaxed);
-                store
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-            }
+            Ok(guard) => (guard, false),
+            Err(poisoned) => (poisoned.into_inner(), true),
         }
     }
 
-    /// Emit a deferred poison-recovery warning once per lock.
-    ///
-    /// The poison flag is never cleared, so a second report would repeat on
-    /// every capture. Emitting from an accessor rather than from a layer
-    /// callback is what makes the event observable: `tracing` suppresses
-    /// events dispatched while a subscriber is already handling one.
-    fn report_pending_recovery(
-        resource: &'static str,
-        pending: &AtomicBool,
-        reported: &AtomicBool,
-    ) {
-        if pending.swap(false, Ordering::Relaxed) && !reported.swap(true, Ordering::Relaxed) {
-            tracing::warn!(
-                target: "chutoro::poison_recovery",
-                resource,
-                "recovered from a poisoned lock"
-            );
+    /// Build the synthetic event recorded when a store recovers from poison.
+    fn recovery_event(resource: &'static str) -> EventRecord {
+        let mut fields = HashMap::new();
+        fields.insert("resource".to_owned(), resource.to_owned());
+        fields.insert(
+            "message".to_owned(),
+            "recovered from a poisoned lock".to_owned(),
+        );
+        EventRecord {
+            level: Level::WARN,
+            target: "chutoro::poison_recovery".to_owned(),
+            fields,
         }
     }
 
@@ -308,16 +281,25 @@ pub mod tracing {
             let Some(data) = span.extensions_mut().remove::<SpanData>() else {
                 return;
             };
-            self.lock_spans().push(SpanRecord {
+            let (mut spans, recovered) = lock_store(&self.spans);
+            spans.push(SpanRecord {
                 name: data.name,
                 fields: data.fields,
             });
+            drop(spans);
+            if recovered {
+                self.record_recovery("test_support.recording_layer.spans");
+            }
         }
 
         fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
             let mut fields = HashMap::new();
             event.record(&mut FieldRecorder::new(&mut fields));
-            self.lock_events().push(EventRecord {
+            let (mut events, recovered) = lock_store(&self.events);
+            if recovered {
+                events.push(recovery_event("test_support.recording_layer.events"));
+            }
+            events.push(EventRecord {
                 level: *event.metadata().level(),
                 target: event.metadata().target().to_owned(),
                 fields,

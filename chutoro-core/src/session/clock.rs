@@ -7,12 +7,6 @@
 
 use std::time::Instant;
 
-#[cfg(test)]
-use std::sync::{
-    MutexGuard,
-    atomic::{AtomicBool, Ordering},
-};
-
 /// Abstracts monotonic time measurement for dependency injection.
 ///
 /// Implement this trait to replace wall-clock reads in
@@ -43,8 +37,6 @@ impl MonotonicClock for StdMonotonicClock {
 pub(super) struct FixedMonotonicClock {
     /// Seeded instants returned in call order.
     instants: std::sync::Mutex<std::collections::VecDeque<Instant>>,
-    /// Whether a poisoned queue has already emitted its recovery warning.
-    poison_reported: AtomicBool,
 }
 
 #[cfg(test)]
@@ -55,32 +47,6 @@ impl FixedMonotonicClock {
         let start = Instant::now();
         Self {
             instants: std::sync::Mutex::new([start, start + elapsed].into_iter().collect()),
-            poison_reported: AtomicBool::new(false),
-        }
-    }
-
-    /// Acquire the seeded-instant queue, recovering from poisoning.
-    ///
-    /// The queue is a test fixture and remains coherent across a panic, so the
-    /// poison is recovered rather than propagated. The warning is emitted
-    /// before the guard is re-acquired and once per clock, because the poison
-    /// flag survives recovery.
-    fn lock_instants(&self) -> MutexGuard<'_, std::collections::VecDeque<Instant>> {
-        match self.instants.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                drop(poisoned.into_inner());
-                if !self.poison_reported.swap(true, Ordering::Relaxed) {
-                    tracing::warn!(
-                        target: "chutoro::poison_recovery",
-                        resource = "session.monotonic_clock",
-                        "recovered from a poisoned lock"
-                    );
-                }
-                self.instants
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-            }
         }
     }
 }
@@ -88,7 +54,20 @@ impl FixedMonotonicClock {
 #[cfg(test)]
 impl MonotonicClock for FixedMonotonicClock {
     fn now(&self) -> Instant {
-        let next = self.lock_instants().pop_front();
+        let (next, recovered) = match self.instants.lock() {
+            Ok(mut guard) => (guard.pop_front(), false),
+            Err(poisoned) => {
+                let mut guard = poisoned.into_inner();
+                (guard.pop_front(), true)
+            }
+        };
+        if recovered {
+            tracing::warn!(
+                target: "chutoro::poison_recovery",
+                resource = "session.monotonic_clock",
+                "recovered from a poisoned lock"
+            );
+        }
         let Some(instant) = next else {
             panic!("FixedMonotonicClock: now() called more times than seeded instants");
         };
@@ -137,8 +116,9 @@ mod tests {
         );
 
         let events = layer.events();
-        assert!(
-            events.iter().any(|event| {
+        let recovery_warnings = events
+            .iter()
+            .filter(|event| {
                 event.level == Level::WARN
                     && event.target == "chutoro::poison_recovery"
                     && event
@@ -149,8 +129,11 @@ mod tests {
                         .fields
                         .get("message")
                         .is_some_and(|value| value == "recovered from a poisoned lock")
-            }),
-            "the poison recovery must be observable; events: {events:?}"
+            })
+            .count();
+        assert_eq!(
+            recovery_warnings, 2,
+            "each recovered clock acquisition must emit its own warning; events: {events:?}"
         );
     }
 }

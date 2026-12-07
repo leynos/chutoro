@@ -2,8 +2,9 @@
 //!
 //! The layer is test infrastructure, so a panic in one test must not stop it
 //! capturing diagnostics for the next. These tests deliberately poison each
-//! store and prove that recovery preserves retained records, that the warning
-//! is observable, and that reporting from inside a layer callback terminates.
+//! store and prove that recovery preserves retained records, records a
+//! synthetic recovery event per acquisition, and terminates from inside a
+//! layer callback.
 
 use std::{
     collections::HashMap,
@@ -48,6 +49,27 @@ fn has_recovery_warning(events: &[EventRecord], resource: &str) -> bool {
     })
 }
 
+/// Require exactly `expected` recovery warnings for `resource`.
+fn assert_recovery(events: &[EventRecord], resource: &str, expected: usize) {
+    assert!(
+        has_recovery_warning(events, resource),
+        "the recovery must be recorded; events: {events:?}"
+    );
+    let actual = events
+        .iter()
+        .filter(|event| {
+            event
+                .fields
+                .get("resource")
+                .is_some_and(|value| value == resource)
+        })
+        .count();
+    assert_eq!(
+        actual, expected,
+        "unexpected recovery count for {resource}; events: {events:?}"
+    );
+}
+
 /// Installs `layer` as a scoped subscriber and runs `f` under it.
 fn capture_with<R>(layer: &RecordingLayer, f: impl FnOnce() -> R) -> R {
     let subscriber = tracing_subscriber::registry().with(layer.clone());
@@ -78,9 +100,8 @@ fn recording_layer_poison_recovery_returns_retained_snapshots() {
     poison_lock(&subject.spans);
     poison_lock(&subject.events);
 
-    let _pin = pin_callsite_interest();
-    let capture = RecordingLayer::default();
-    let (spans, events) = capture_with(&capture, || (subject.spans(), subject.events()));
+    let spans = subject.spans();
+    let events = subject.events();
 
     assert_eq!(
         spans.first().map(|span| span.name.as_str()),
@@ -92,16 +113,8 @@ fn recording_layer_poison_recovery_returns_retained_snapshots() {
         Some("retained"),
         "recovery must preserve the retained event"
     );
-
-    let warnings = capture.events();
-    assert!(
-        has_recovery_warning(&warnings, "test_support.recording_layer.spans"),
-        "the span-store recovery must be observable; events: {warnings:?}"
-    );
-    assert!(
-        has_recovery_warning(&warnings, "test_support.recording_layer.events"),
-        "the event-store recovery must be observable; events: {warnings:?}"
-    );
+    assert_recovery(&events, "test_support.recording_layer.spans", 1);
+    assert_recovery(&events, "test_support.recording_layer.events", 2);
 }
 
 #[test]
@@ -110,16 +123,11 @@ fn recording_layer_poison_recovery_in_event_callback_is_observable() {
     poison_lock(&subject.events);
 
     let _pin = pin_callsite_interest();
-    // `tracing` suppresses events dispatched while a subscriber is already
-    // handling one, so the callback can only mark the recovery as pending.
     capture_with(&subject, || {
         tracing::warn!("captured while the event store is poisoned");
     });
 
-    // Reading the snapshot outside dispatch reports the deferred recovery to
-    // whichever subscriber is installed for the read.
-    let capture = RecordingLayer::default();
-    let events = capture_with(&capture, || subject.events());
+    let events = subject.events();
     assert!(
         events.iter().any(|event| event
             .fields
@@ -127,23 +135,7 @@ fn recording_layer_poison_recovery_in_event_callback_is_observable() {
             .is_some_and(|value| value == "captured while the event store is poisoned")),
         "the original event must still be recorded; events: {events:?}"
     );
-
-    let warnings = capture.events();
-    assert!(
-        has_recovery_warning(&warnings, "test_support.recording_layer.events"),
-        "the deferred callback recovery must be observable; events: {warnings:?}"
-    );
-    assert_eq!(
-        warnings
-            .iter()
-            .filter(|event| event
-                .fields
-                .get("resource")
-                .is_some_and(|value| value == "test_support.recording_layer.events"))
-            .count(),
-        1,
-        "the recovery must be reported once, not once per capture"
-    );
+    assert_recovery(&events, "test_support.recording_layer.events", 2);
 }
 
 #[test]
@@ -156,17 +148,13 @@ fn recording_layer_poison_recovery_in_span_callback_preserves_the_span() {
         tracing::info_span!("span_while_store_is_poisoned").in_scope(|| {});
     });
 
-    let capture = RecordingLayer::default();
-    let spans = capture_with(&capture, || subject.spans());
+    let spans = subject.spans();
     assert!(
         spans
             .iter()
             .any(|span| span.name == "span_while_store_is_poisoned"),
         "the closed span must survive recovery; spans: {spans:?}"
     );
-    let warnings = capture.events();
-    assert!(
-        has_recovery_warning(&warnings, "test_support.recording_layer.spans"),
-        "the deferred span-store recovery must be observable; events: {warnings:?}"
-    );
+    let events = subject.events();
+    assert_recovery(&events, "test_support.recording_layer.spans", 2);
 }

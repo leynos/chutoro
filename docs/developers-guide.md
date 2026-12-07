@@ -3864,7 +3864,7 @@ The exceptions are explicit rather than accidental:
 
 ### Poison-recovery observability
 
-Every recovery from a poisoned lock emits a `WARN` event on the
+Every acquisition that recovers a poisoned lock emits a `WARN` event on the
 `chutoro::poison_recovery` target. The message is fixed —
 `recovered from a poisoned lock` — and the `resource` field names the lock, so
 consumers can filter on either without parsing free text. No protected value,
@@ -3879,19 +3879,24 @@ key, or source name is included.
 | `RecordingLayer` span store        | `test_support.recording_layer.spans`  |
 | `RecordingLayer` event store       | `test_support.recording_layer.events` |
 
-The poison flag is never cleared. Each long-lived owner therefore reports a
-given lock once: a second report would repeat on every lookup after one panic.
-`init_logging` is the exception; the guard is process-global and initialization
-is a cold path, so every recovery attempt reports, and the attempt that runs
-after the subscriber is installed is the observable one.
+The poison flag is never cleared, so repeated acquisitions of the same poisoned
+lock each report. A tracing warning is emitted only after the recovered guard
+has been released: the lock table above forbids callbacks while a cache lock is
+held, and a tracing subscriber is a callback.
 
-A warning is emitted outside the recovered guard. The lock table above forbids
-callbacks while a cache lock is held, and a tracing subscriber is a callback.
-`RecordingLayer` needs one more step: `tracing` suppresses events dispatched
-while a subscriber is already handling one, so a recovery inside `on_close` or
-`on_event` marks the report pending and the `spans` or `events` accessor emits
-it. Do not add a direct `warn!` to those callbacks; it would either disappear
-or recurse if the suppression changed.
+`RecordingLayer` is test support, so it cannot emit a tracing event from inside
+`on_close` or `on_event`: `tracing` suppresses events dispatched while a
+subscriber is already handling one. Instead it appends a synthetic
+`EventRecord` with the same target, level, and fields directly to its event
+store. The `spans` accessor releases the span guard before appending the
+recovery event; the `events` accessor appends the record before cloning, so the
+returned snapshot includes its own recovery warning.
+
+`init_logging` reports after the initialization decision and after releasing
+its guard, so the warning is observable on the path that installs the
+subscriber. A recovery on the configuration-error path runs before any
+subscriber exists, so that warning has no observer; the caller still receives
+the configuration error.
 
 The invariant checker is deliberately different from ordinary graph access. A
 poisoned graph read means an earlier writer panicked, but the checker only

@@ -776,7 +776,7 @@ filter hides them.
 
 A panic that poisons an auxiliary lock is recovered rather than fatal. The
 distance cache, the diagnostic invariant pass, the fixed monotonic clock,
-logging initialization, and the recording layer emit a `WARN` event on the
+logging initialization, and the recording layer record a `WARN` event on the
 `chutoro::poison_recovery` target with a fixed `resource` field naming the
 lock. The graph and insertion locks keep their existing `LockPoisoned` error
 behaviour. No cached value, distance, or source data is included.

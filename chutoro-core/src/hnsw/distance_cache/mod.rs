@@ -8,10 +8,7 @@ use std::{
     collections::hash_map::DefaultHasher,
     hash::{Hash, Hasher},
     num::NonZeroUsize,
-    sync::{
-        Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Mutex,
     time::Instant,
 };
 
@@ -110,11 +107,6 @@ pub(crate) struct DistanceCache {
     shards: Vec<LruShard>,
     /// Capacity and expiry policy applied to this cache.
     config: DistanceCacheConfig,
-    /// Whether a poisoned LRU shard has already emitted its recovery warning.
-    ///
-    /// The poison flag is never cleared, so a per-cache report avoids warning
-    /// again on every lookup once a panic has poisoned one shard.
-    poison_reported: AtomicBool,
 }
 
 impl DistanceCache {
@@ -145,7 +137,6 @@ impl DistanceCache {
             entries: DashMap::with_capacity(cap_usize),
             shards,
             config,
-            poison_reported: AtomicBool::new(false),
         }
     }
 
@@ -266,41 +257,25 @@ impl DistanceCache {
         let Some(shard) = self.shard_for_key(key) else {
             return;
         };
-        let mut usage = self.lock_usage_shard(shard);
+        let (mut usage, recovered) = match shard.usage.lock() {
+            Ok(guard) => (guard, false),
+            Err(poisoned) => (poisoned.into_inner(), true),
+        };
+        // Eviction removal stays under the usage guard: a concurrent insert of
+        // the evicted key must not race the removal. The warning is emitted
+        // only after the guard drops, because the scheduling contract forbids
+        // callbacks while the LRU lock is held.
         if let Some(evicted) = operation(self, &mut usage, key) {
             self.entries.remove(&evicted);
             metric_hooks::record_eviction();
         }
-    }
-
-    /// Acquire one shard's usage lock, recovering from poisoning.
-    ///
-    /// The LRU usage list stays coherent because each mutation is applied
-    /// atomically under the guard, so recovery cannot expose a torn list. The
-    /// warning is emitted before the guard is re-acquired: the lock and
-    /// scheduling contract forbids callbacks while this lock is held, and a
-    /// tracing subscriber is a callback. One report per cache is enough
-    /// because the poison flag survives recovery.
-    fn lock_usage_shard<'a>(
-        &self,
-        shard: &'a LruShard,
-    ) -> MutexGuard<'a, LruCache<DistanceKey, ()>> {
-        match shard.usage.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => {
-                drop(poisoned.into_inner());
-                if !self.poison_reported.swap(true, Ordering::Relaxed) {
-                    tracing::warn!(
-                        target: "chutoro::poison_recovery",
-                        resource = "distance_cache.lru_shard",
-                        "recovered from a poisoned lock"
-                    );
-                }
-                shard
-                    .usage
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-            }
+        drop(usage);
+        if recovered {
+            tracing::warn!(
+                target: "chutoro::poison_recovery",
+                resource = "distance_cache.lru_shard",
+                "recovered from a poisoned lock"
+            );
         }
     }
 

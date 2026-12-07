@@ -8,6 +8,7 @@
 use std::{
     num::NonZeroUsize,
     panic::{AssertUnwindSafe, catch_unwind},
+    time::{Duration, Instant},
 };
 
 use chutoro_test_support::tracing::{RecordingLayer, pin_callsite_interest};
@@ -48,6 +49,27 @@ fn cached_distance(cache: &DistanceCache, metric: &MetricDescriptor) -> f32 {
             cache.entries.len()
         ),
     }
+}
+
+/// Caches one finite distance for the pair.
+fn cache_pair(
+    cache: &DistanceCache,
+    metric: &MetricDescriptor,
+    (left, right): (usize, usize),
+    value: f32,
+) {
+    let miss = match cache.begin_lookup(metric, left, right) {
+        LookupOutcome::Miss(miss) => miss,
+        LookupOutcome::Hit(_) => panic!("a fresh pair must miss"),
+    };
+    cache
+        .complete_miss(miss, value)
+        .expect("the distance is finite");
+}
+
+/// Returns the canonical key for the pair.
+fn key_for(metric: &MetricDescriptor, left: usize, right: usize) -> DistanceKey {
+    DistanceKey::new(metric.clone(), left, right)
 }
 
 /// Counts the recovery warnings recorded by the capture layer.
@@ -114,8 +136,8 @@ fn distance_cache_poison_recovery_preserves_cached_entries() {
         layer.events()
     );
 
-    // A second lookup recovers again; the once-only report keeps the log from
-    // repeating on every cache operation.
+    // Every acquisition that recovers emits its own warning, so a second hit
+    // on the still-poisoned shard adds a second record.
     let recovered_again = tracing::subscriber::with_default(
         tracing_subscriber::registry().with(layer.clone()),
         || cached_distance(&cache, &metric),
@@ -123,7 +145,79 @@ fn distance_cache_poison_recovery_preserves_cached_entries() {
     assert_eq!(recovered_again, 1.5);
     assert_eq!(
         recovery_warnings(&layer),
+        2,
+        "a second recovery must emit its own warning"
+    );
+}
+
+#[test]
+fn distance_cache_poison_recovery_removes_an_expired_entry() {
+    let metric = MetricDescriptor::new("poison-expiry");
+    let config = DistanceCacheConfig::new(NonZeroUsize::new(4).expect("capacity is non-zero"))
+        .with_ttl(Some(Duration::from_secs(1)));
+    let cache = DistanceCache::new(config);
+    cache_pair(&cache, &metric, (0, 1), 1.5);
+
+    let key = key_for(&metric, 0, 1);
+    cache
+        .entries
+        .get_mut(&key)
+        .expect("the fixture must cache the entry")
+        .inserted = Instant::now()
+        .checked_sub(Duration::from_secs(2))
+        .expect("the clock must support a two-second step back");
+    poison_first_shard(&cache);
+
+    let _pin = pin_callsite_interest();
+    let layer = RecordingLayer::default();
+    let subscriber = tracing_subscriber::registry().with(layer.clone());
+    let outcome =
+        tracing::subscriber::with_default(subscriber, || cache.begin_lookup(&metric, 0, 1));
+
+    assert!(
+        matches!(outcome, LookupOutcome::Miss(_)),
+        "an expired entry must be removed after recovery"
+    );
+    assert_eq!(cache.entries.len(), 0, "the expired entry must be gone");
+    assert_eq!(
+        recovery_warnings(&layer),
         1,
-        "a second recovery must not repeat the warning"
+        "expiry removal must emit one recovery warning"
+    );
+}
+
+#[test]
+fn distance_cache_poison_recovery_evicts_at_capacity() {
+    let metric = MetricDescriptor::new("poison-eviction");
+    let config = DistanceCacheConfig::new(NonZeroUsize::new(2).expect("capacity is non-zero"));
+    let cache = DistanceCache::new(config);
+    cache_pair(&cache, &metric, (0, 1), 1.0);
+    cache_pair(&cache, &metric, (0, 2), 2.0);
+    poison_first_shard(&cache);
+
+    let _pin = pin_callsite_interest();
+    let layer = RecordingLayer::default();
+    let subscriber = tracing_subscriber::registry().with(layer.clone());
+    let inserted = tracing::subscriber::with_default(subscriber, || {
+        let miss = match cache.begin_lookup(&metric, 0, 3) {
+            LookupOutcome::Miss(miss) => miss,
+            LookupOutcome::Hit(_) => panic!("a new pair must miss"),
+        };
+        cache.complete_miss(miss, 3.0)
+    });
+    inserted.expect("the third distance is finite");
+
+    assert!(
+        matches!(cache.begin_lookup(&metric, 0, 1), LookupOutcome::Miss(_)),
+        "the least-recently-used entry must be evicted after recovery"
+    );
+    assert!(
+        matches!(cache.begin_lookup(&metric, 0, 3), LookupOutcome::Hit(_)),
+        "the newest entry must survive the eviction"
+    );
+    assert_eq!(
+        recovery_warnings(&layer),
+        1,
+        "the evicting insertion must emit one recovery warning"
     );
 }
