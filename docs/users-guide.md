@@ -848,7 +848,11 @@ minimum spanning tree on the Rayon thread pool it is called from. Set
 choose the width. The thread count does not change the result: core distances
 keep item order, and when several searches fail, the error reported is the one
 for the lowest item index. A failing run may still search every item before it
-reports the error. Incremental sessions search one item at a time.
+reports the error. Incremental sessions use the same pool.
+`recompute_core_distances` writes nothing unless every search succeeds, so a
+failure leaves all of its dirty cells for a retry.
+`recompute_core_distances_full` applies the successful prefix before the lowest
+failing index and then reports that error.
 
 ### Observe a run
 
@@ -961,8 +965,13 @@ After `append`, the new items' core distances read as `None` until
 `recompute_core_distances()` runs. That call also refreshes existing items that
 the new ones landed near. Treat the values as provisional until each item has
 at least `min_cluster_size` other items in the session.
-`recompute_core_distances_full()` recomputes every item, matching what a fresh
-batch run would compute, at a higher cost.
+`recompute_core_distances_full()` recomputes every item from the session's
+current index. Its values match a fresh batch run only when both build
+equivalent indexes: the session's index follows its append history, while the
+batch build dispatches insertions to Rayon workers, so different construction
+can produce different results. It costs more than the incremental path. Calling
+either method searches on the calling thread's Rayon pool; see
+[Control parallelism](#control-parallelism) for the failure rules.
 
 #### Refresh labels
 

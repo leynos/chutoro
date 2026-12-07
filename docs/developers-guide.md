@@ -965,15 +965,16 @@ harvested edges remain pending.
 source indices and for existing points that appear in those new points'
 non-self HNSW neighbour lists. `recompute_core_distances_full` searches every
 inserted point and applies the same selection rule as the batch CPU
-core-distance stage, but it still walks its targets serially because the
-session mutates its own state between searches. Parallelizing that path is a
-separate change; do not assume the batch stage's pooling or error-ordering
-contracts already apply to the session. The `core_distance(i)` accessor returns
-`None` for cells that are dirty, unset, or outside the source-indexed storage,
-and it also treats non-finite cells as unavailable. Callers that need to
-distinguish an out-of-range read from a dirty inserted point should check their
-own source index bookkeeping; `point_count()` reports the number of inserted
-points, not a maximum source index.
+core-distance stage. Both methods run their searches on the caller's Rayon pool
+through the shared ordered-results seam. The incremental pass applies no writes
+until both search stages succeed; the full pass applies its successful prefix
+before reporting the lowest failing index. Their pooled error and
+partial-progress contracts are recorded under "Core-distance stages" below. The
+`core_distance(i)` accessor returns `None` for cells that are dirty, unset, or
+outside the source-indexed storage, and it also treats non-finite cells as
+unavailable. Callers that need to distinguish an out-of-range read from a dirty
+inserted point should check their own source index bookkeeping; `point_count()`
+reports the number of inserted points, not a maximum source index.
 
 Session construction allocates HNSW capacity from `source.len().max(1)` while
 still leaving the index empty. `append` prevalidates each requested index
@@ -1138,26 +1139,43 @@ Stage timings are read once on the orchestration thread with `Instant` and
 recorded only after the stage returns `Ok`, so a failed stage contributes no
 sample and the clock never sits inside a worker.
 
-### Batch core-distance stage
+### Core-distance stages
 
-`compute_core_distances` searches HNSW once per source index with an indexed
-`rayon` parallel iterator, so it runs on the caller's pool rather than a pool
-of its own. Two contracts follow from that:
+Both the one-shot CPU pipeline and the incremental session run one HNSW search
+per target index on the caller's Rayon pool, never a pool of their own. The
+order-preserving collector lives in `ordered_results`, and both paths use it so
+value order and error identity follow one rule. Do not collect directly into
+`Result<Vec<_>, _>`: the short-circuiting form returns whichever error Rayon
+observes first, which is nondeterministic above one thread.
 
-- Results are returned in source index order. The indexed collect preserves
-  order even when the searches finish out of order.
-- When several searches fail, the returned error belongs to the lowest source
-  index, not whichever worker reported first. The stage collects
-  `Vec<Result<T, E>>` and then scans it serially. Do not "simplify" that to
-  `collect::<Result<Vec<_>>>()`: the short-circuiting form returns a
-  nondeterministic error at thread counts above one.
+`compute_core_distances` searches every source index and returns one core
+distance per index. Results stay in source-index order, and when several
+searches fail the reported error belongs to the lowest source index. An early
+failure does not stop later searches; their only effect is populating the
+shared distance cache, which is a lookup accelerator. The parity tests in
+`cpu_pipeline/tests/core_distances.rs` compare one- and eight-thread pools
+against an independent sequential oracle; keep the oracle separate from the
+production helper so a shared defect cannot hide.
 
-Unlike the previous serial loop, an early failure does not stop later searches.
-Those later results only populate the shared distance cache, which is a lookup
-accelerator, so clustering output is unaffected while every index is still
-exercised. The parity tests in `cpu_pipeline/tests/core_distances.rs` compare
-one- and eight-thread pools against an independent sequential oracle; keep the
-oracle separate from the production helper so a shared defect cannot hide.
+The session methods have different partial-progress contracts:
+
+- `recompute_core_distances` searches dirty new points first, derives the
+  existing points touched by their arrival, and searches those in a second
+  ordered stage. It writes no session state until both stages succeed, so a
+  failure leaves every dirty cell dirty and a retry repeats the whole pass. The
+  reported error belongs to the lowest failing position in the stage that
+  failed; new points take precedence over touched existing points, matching the
+  former serial order.
+- `recompute_core_distances_full` collects per-index outcomes rather than a
+  whole-stage result, because it must apply the successful prefix before
+  reporting a failure. Every inserted point is searched before the first error
+  is returned. Results are applied in index order until the lowest failing
+  index, which is the same partial-progress contract as the former serial loop.
+
+The incremental and full parity suites in
+`session/tests/core_distance_parallel.rs` replay one- and eight-thread pools
+against an independent serial oracle and a self-pair failure source. Keep that
+oracle independent of the shared collector and selector.
 
 The selection rule itself lives in
 `chutoro_core::core_distance_from_neighbours` and is shared with the session
@@ -1880,13 +1898,13 @@ extra flag because `cpu` is a default feature.
 ### Support-module boundaries
 
 Keep shared fixtures inside the narrowest owner that has multiple consumers.
-The core's crate-internal numeric source is in
-`chutoro-core/src/test_utils.rs`: use `NumericTestSource` for deterministic
-scalar absolute distances, and wrap it with `CountingSource` only when a test
-needs to inspect distance-call counts. Session tests use
-`session_test_source_with_len` to preserve their common name and
-`session-test:abs` metric descriptor. These fixtures are not public crate APIs
-and must not migrate into the dependency-free `chutoro-test-support` leaf.
+The core's crate-internal fixtures live under `chutoro-core/src/test_utils/`:
+use `NumericTestSource` for deterministic scalar absolute distances, and wrap
+it with `CountingSource` only when a test needs to inspect distance-call
+counts. Session tests use `session_test_source_with_len` to preserve their
+common name and `session-test:abs` metric descriptor. These fixtures are not
+public crate APIs and must not migrate into the dependency-free
+`chutoro-test-support` leaf.
 
 The dense provider owns reusable Arrow and Parquet fixtures in its public,
 non-default `testing` feature. A dependent crate enables it only in
@@ -1906,9 +1924,11 @@ two test targets need the same fixture, keeping the test file focused on the
 behaviour under test. Current examples:
 
 - `chutoro-core/src/session/tests/common.rs` — session builder setup and
-  batch-oracle helpers, composed with `NumericTestSource` from `test_utils.rs`.
+  batch-oracle helpers, composed with `NumericTestSource` from `test_utils/`.
 - `chutoro-core/src/session/tests/core_distance_support.rs` — batch-oracle
   helpers for core-distance tests.
+- `chutoro-core/src/test_utils/self_failing_source.rs` — the self-pair failure
+  source shared by the batch and session core-distance ordering tests.
 - `chutoro-core/src/hnsw/tests/property/test_runner_support/` — proptest
   runner configuration.
 - `chutoro-providers/dense/src/testing/mod.rs` — shared feature-gated Arrow and

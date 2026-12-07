@@ -214,6 +214,18 @@ count, but a run uses more threads than before. Set `RAYON_NUM_THREADS`, or run
 inside an explicit pool, to restrict it. See
 [Control parallelism](users-guide.md#control-parallelism).
 
+Incremental sessions use the same pool for `recompute_core_distances` and
+`recompute_core_distances_full`. The incremental pass writes nothing unless
+every search succeeds, so a failure leaves every dirty cell for a retry. It
+searches every target in the active stage even after an early failure, but a
+failed new-point search returns before existing-point targets are derived or
+searched. The full pass searches every inserted point, then applies the
+successful prefix before returning the error at the lowest failing index. A
+failing pass can therefore perform more work than before. The extra searches
+record query metrics and can emit failure warnings and error-counter increments
+when the `metrics` feature is enabled, and they populate the distance cache.
+None of these side effects changes clustering output.
+
 ## Expect separate clusters on exact stability ties
 
 Cluster selection now keeps the child clusters when a parent's stability

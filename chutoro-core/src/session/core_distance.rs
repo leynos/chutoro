@@ -9,9 +9,14 @@
 
 use std::{collections::BTreeSet, num::NonZeroUsize};
 
-use super::ClusteringSession;
-use crate::{DataSource, Neighbour, Result, core_distance::core_distance_from_neighbours};
+use rayon::prelude::*;
 use tracing::{instrument, warn};
+
+use super::ClusteringSession;
+use crate::{
+    DataSource, Neighbour, Result, core_distance::core_distance_from_neighbours,
+    ordered_results::collect_ordered_outcomes,
+};
 
 /// Computes the HNSW `ef` used for core-distance neighbour searches.
 ///
@@ -128,12 +133,6 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             .collect())
     }
 
-    /// Derive and store `point`'s core distance from sorted neighbours.
-    fn write_core_distance(&mut self, point: usize, neighbours: &[Neighbour]) {
-        let core = core_distance_from_neighbours(neighbours, self.config.min_cluster_size());
-        self.write_core_distance_value(point, core);
-    }
-
     /// Store a recomputed core distance and clear its dirty flag.
     fn write_core_distance_value(&mut self, point: usize, core: f32) {
         if let Some(core_distance) = self.core_distances.get_mut(point) {
@@ -150,6 +149,14 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// recomputed when they appear in a newly appended point's non-self
     /// neighbour list, which is the cheap incremental approximation used by
     /// roadmap item 11.1.4.
+    ///
+    /// Searches run on the caller's Rayon pool. The new points and the existing
+    /// points their arrival disturbs are searched as two ordered stages, and no
+    /// session state is written until both stages succeed. A failure therefore
+    /// leaves every dirty cell dirty, so a retry recomputes the whole pass. The
+    /// reported error belongs to the lowest failing position in the stage that
+    /// failed: new points take precedence over touched existing points, which
+    /// is the order the former serial loop inspected them in.
     ///
     /// # Examples
     ///
@@ -258,6 +265,17 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// This mirrors the batch CPU pipeline's core-distance loop and clears all
     /// dirty cells that correspond to inserted points.
     ///
+    /// Searches run on the caller's Rayon pool, and every inserted point is
+    /// searched before any error is reported. Each worker reduces its neighbour
+    /// list to one core distance, so the pass retains one scalar per point
+    /// rather than every neighbour list at once. Results are applied in index
+    /// order, so a failure preserves the successful prefix that precedes the
+    /// lowest failing index, exactly as the former serial loop did. Searches
+    /// after that index still ran; they can emit failure warnings and record
+    /// query and error metrics when that feature is enabled, and they populate
+    /// the distance cache. None of these side effects changes clustering
+    /// output.
+    ///
     /// # Examples
     ///
     /// ```rust,no_run
@@ -311,9 +329,13 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             return Ok(());
         };
         let indices = self.inserted_core_distance_indices().collect::<Vec<_>>();
-        for point in indices {
-            let neighbours = self.search_non_self_neighbours(point, ef)?;
-            self.write_core_distance(point, &neighbours);
+        let min_cluster_size = self.config.min_cluster_size();
+        let outcomes = collect_ordered_outcomes(indices.par_iter().map(|&point| {
+            self.search_non_self_neighbours(point, ef)
+                .map(|neighbours| core_distance_from_neighbours(&neighbours, min_cluster_size))
+        }));
+        for (point, outcome) in indices.into_iter().zip(outcomes) {
+            self.write_core_distance_value(point, outcome?);
         }
 
         #[cfg(feature = "metrics")]

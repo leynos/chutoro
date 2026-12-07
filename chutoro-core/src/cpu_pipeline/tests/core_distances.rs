@@ -7,7 +7,10 @@
 
 use std::{
     num::NonZeroUsize,
-    sync::atomic::{AtomicUsize, Ordering},
+    sync::{
+        Condvar, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -16,22 +19,35 @@ use proptest::test_runner::TestCaseError;
 use rayon::ThreadPoolBuilder;
 use rayon::prelude::*;
 
-use crate::test_utils::{NumericTestSource, suite_proptest_config};
+use crate::ordered_results::collect_ordered_results;
+use crate::test_utils::{NumericTestSource, suite_proptest_config, with_rayon_pool};
 use crate::{CpuHnsw, DataSource, HnswParams, MetricDescriptor};
 
-use super::super::{CoreDistanceInputs, collect_ordered_results, compute_core_distances};
+use super::super::{CoreDistanceInputs, compute_core_distances};
 use super::core_distance_support::{
-    build_fixture_index, distinct_values, generated_source, sequential_core_distances, with_pool,
+    build_fixture_index, distinct_values, generated_source, sequential_core_distances,
 };
 
 /// Rayon thread counts every result must agree on.
 const THREAD_COUNTS: [usize; 2] = [1, 8];
 
+/// Failing index whose error must be reported at every thread count.
+const EARLY_FAILURE_INDEX: usize = 3;
+
+/// Failing index that must complete first in the eight-thread pool.
+const LATE_FAILURE_INDEX: usize = 7;
+
 /// Synthetic indices whose `Err` results must not change the reported error.
-const FAILING_INDICES: [usize; 3] = [3, 7, 11];
+const FAILING_INDICES: [usize; 2] = [EARLY_FAILURE_INDEX, LATE_FAILURE_INDEX];
 
 /// Item count of the synthetic ordering fixture.
-const SYNTHETIC_ITEMS: usize = 16;
+///
+/// Equals the widest test pool so every synthetic search can start at once.
+const SYNTHETIC_ITEMS: usize = 8;
+
+/// Upper bound on the coordination wait, so a stalled test fails rather than
+/// hanging the suite.
+const COORDINATION_WAIT: Duration = Duration::from_secs(5);
 
 #[rstest::rstest]
 #[case::distinct_points("parity", distinct_values(24), 3)]
@@ -65,7 +81,7 @@ fn parallel_searches_match_the_sequential_reference(
 
     let trial = NumericTestSource::new(name, values)
         .using_metric_descriptor(MetricDescriptor::new(format!("{name}:trial")));
-    let actual = with_pool(threads, || compute_core_distances(&trial, &index, &inputs))
+    let actual = with_rayon_pool(threads, || compute_core_distances(&trial, &index, &inputs))
         .expect("thread pool must build")
         .expect("parallel computation must succeed");
 
@@ -83,7 +99,7 @@ fn sparse_and_singleton_sources_keep_their_fallbacks(#[case] threads: usize) {
         NonZeroUsize::new(5).expect("five is non-zero"),
         sparse_ef,
     );
-    let sparse_result = with_pool(threads, || {
+    let sparse_result = with_rayon_pool(threads, || {
         compute_core_distances(&sparse, &sparse_index, &sparse_inputs)
     })
     .expect("thread pool must build")
@@ -98,7 +114,7 @@ fn sparse_and_singleton_sources_keep_their_fallbacks(#[case] threads: usize) {
         NonZeroUsize::new(2).expect("two is non-zero"),
         singleton_ef,
     );
-    let singleton_result = with_pool(threads, || {
+    let singleton_result = with_rayon_pool(threads, || {
         compute_core_distances(&singleton, &singleton_index, &singleton_inputs)
     })
     .expect("thread pool must build")
@@ -118,7 +134,7 @@ fn empty_input_produces_no_results(#[case] threads: usize) {
     let (index, ef) = build_fixture_index(&source).expect("fixture index must build");
     let inputs = CoreDistanceInputs::new(0, NonZeroUsize::new(2).expect("two is non-zero"), ef);
 
-    let actual = with_pool(threads, || compute_core_distances(&source, &index, &inputs))
+    let actual = with_rayon_pool(threads, || compute_core_distances(&source, &index, &inputs))
         .expect("thread pool must build")
         .expect("empty computation must succeed");
 
@@ -129,14 +145,34 @@ fn empty_input_produces_no_results(#[case] threads: usize) {
 #[case::single_thread(1)]
 #[case::eight_threads(8)]
 fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
-    // Lower indices sleep longest, so the higher-index failures finish first
-    // and a completion-ordered collector would report index 11.
-    let (result, completed) = with_pool(threads, || {
+    // At eight threads the higher-index failure releases the lower one before
+    // either returns, so a completion-ordered collector is tempted to report
+    // the higher index. The wait is bounded so a coordination bug fails the
+    // test rather than hanging it, and a single worker takes no such wait.
+    let release_state = Mutex::new(false);
+    let release_signal = Condvar::new();
+    let (result, completed) = with_rayon_pool(threads, || {
         let completed = AtomicUsize::new(0);
         let result = collect_ordered_results((0..SYNTHETIC_ITEMS).into_par_iter().map(|index| {
             completed.fetch_add(1, Ordering::SeqCst);
-            let delay = u64::try_from(SYNTHETIC_ITEMS - index).unwrap_or(0);
-            std::thread::sleep(Duration::from_millis(delay));
+            if threads > 1 && index == EARLY_FAILURE_INDEX {
+                let guard = release_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let (_guard, timeout) = release_signal
+                    .wait_timeout_while(guard, COORDINATION_WAIT, |is_released| !*is_released)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                assert!(
+                    !timeout.timed_out(),
+                    "index {LATE_FAILURE_INDEX} must release index {EARLY_FAILURE_INDEX}"
+                );
+            }
+            if index == LATE_FAILURE_INDEX {
+                *release_state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+                release_signal.notify_all();
+            }
             if FAILING_INDICES.contains(&index) {
                 Err(index)
             } else {
@@ -147,7 +183,7 @@ fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
     })
     .expect("thread pool must build");
 
-    assert_eq!(result, Err(3), "thread count {threads}");
+    assert_eq!(result, Err(EARLY_FAILURE_INDEX), "thread count {threads}");
     assert_eq!(
         completed, SYNTHETIC_ITEMS,
         "every index must run even after a failure (thread count {threads})"
@@ -158,7 +194,7 @@ fn synthetic_failures_report_the_lowest_index(#[case] threads: usize) {
 #[case::single_thread(1)]
 #[case::eight_threads(8)]
 fn successful_results_keep_source_order(#[case] threads: usize) {
-    let actual = with_pool(threads, || {
+    let actual = with_rayon_pool(threads, || {
         collect_ordered_results((0..8usize).into_par_iter().map(|index| {
             // Reverse the completion order relative to the index order.
             std::thread::sleep(Duration::from_millis(u64::try_from(8 - index).unwrap_or(0)));
