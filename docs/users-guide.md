@@ -1065,6 +1065,8 @@ _Table 11: Session metrics._
 not borrow the session. Give clones to worker threads while the writer keeps
 calling `append` and `refresh`:
 
+<!-- tested-example: guide-snapshot-reader -->
+
 ```rust,ignore
 let reader = session.snapshot_reader();
 let worker = reader.clone();
