@@ -108,7 +108,8 @@ report_sampler() {
   [[ "${peak_disk_kib}" =~ ^[0-9]+$ ]] || peak_disk_kib=0
   [[ "${disk_total_kib}" =~ ^[0-9]+$ ]] || disk_total_kib=0
   free_kib="$(read_number "${FREE_FILE}" "${FREE_DISK_SEED_KIB}")"
-  if ((peak_kib == 0 && free_kib == FREE_DISK_SEED_KIB)); then
+  if ((peak_kib == 0 && peak_disk_kib == 0 &&
+    free_kib == FREE_DISK_SEED_KIB)); then
     # GAPS is assigned by the readings library, which the entrypoint sources
     # before this file.
     # shellcheck disable=SC2153

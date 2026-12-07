@@ -17,6 +17,7 @@ from pathlib import Path
 
 from resource_sampler_support import (
     expect_in,
+    prepare,
     run_action,
     sampler_environment,
     wait_for_value,
@@ -148,6 +149,40 @@ def test_the_recorded_capacity_survives_a_lost_meminfo(
     expect_in("the final sample failed", reported.stderr)
     summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
     expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+
+
+def test_a_persisted_disk_peak_is_reported_without_a_memory_peak(
+    tmp_path: Path,
+) -> None:
+    """A disk peak alone is a measurement, not an empty run.
+
+    The free-space write can fail after the disk pair lands, and the memory
+    reading can fail in the same run; the report must print the disk peak
+    rather than declaring that nothing was recorded.
+    """
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "peak-memory-kib").write_text("0 0\n", encoding="utf-8")
+    (state / "peak-disk").write_text("80000 200000\n", encoding="utf-8")
+    (state / "min-free-kib").write_text(f"{1 << 60}\n", encoding="utf-8")
+    (state / "incomplete-samples").write_text("1 0\n", encoding="utf-8")
+    # Fail the report's own final sample, so only the seeded record remains.
+    (tmp_path / "meminfo").write_text("MemTotal: unavailable kB\n", encoding="utf-8")
+    (tmp_path / "df-readings").write_text("", encoding="utf-8")
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | unavailable |", summary)
+    expect_in("| Peak disk used | 78 MiB of 195 MiB (40%) |", summary)
+    expect_in("| Minimum free disk | unavailable |", summary)
+    assert "No samples were recorded" not in summary
 
 
 def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:
