@@ -3130,16 +3130,16 @@ inventories both trees from each per-identifier `benchmark.json`, copies the
 comparable reference baselines into the current identifier directories, and
 emits an anchored filter naming only those identifiers. The two saves must use
 distinct output roots: the temporary worktree supplies that separation, staging
-refuses manifests whose resolved roots overlap, and a pending record beside a
-complete baseline under another name is treated as a different producer's save.
-The comparison then runs `--load-baseline ci-current --baseline ci-reference`,
-so it does not measure again. Every recorded identifier, including one that
-exists on only one side, must carry complete, well-formed Criterion files;
-staging prepares every copy before changing the current tree, so a later
-failure leaves earlier destinations untouched. Identifiers present on only one
-side are reported as `new_unverified` or `removed` and warned about, but do not
-fail the lane on their own; a shrinking benchmark set must be visible without
-being mistaken for a regression.
+refuses manifests whose resolved roots overlap, and an unattributable pending
+record is reported as incomplete evidence rather than guessed as removed. The
+comparison then runs `--load-baseline ci-current --baseline ci-reference`, so
+it does not measure again. Every recorded identifier, including one that exists
+on only one side, must carry complete, well-formed Criterion files; staging
+prepares every copy before changing the current tree, so a later failure leaves
+earlier destinations untouched. Identifiers present on only one side are
+reported as `new_unverified` or `removed` and warned about, but do not fail the
+lane on their own; a shrinking benchmark set must be visible without being
+mistaken for a regression.
 
 **Policy.** Criterion reports significance from a t-test against a noise
 threshold. That is a statistical judgement, not a project policy, so the gate

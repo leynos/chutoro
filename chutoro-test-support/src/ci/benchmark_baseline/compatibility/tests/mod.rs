@@ -286,6 +286,26 @@ fn differing_environment_values_name_the_key() {
     );
 }
 
+#[rstest]
+#[case::unicode_upper("Ä")]
+#[case::unicode_lower("ä")]
+#[case::space("ci reference")]
+#[case::dot("ci.reference")]
+fn non_portable_baseline_names_are_incompatible(#[case] name: &str) {
+    let reference_manifest = reference(vec![case("fixture/alpha", true)]);
+    let mut current_manifest = current(vec![case("fixture/alpha", true)]);
+    current_manifest.baseline = name.to_owned();
+
+    let error = check_pair_error(
+        &reference_manifest,
+        &current_manifest,
+        "a non-portable baseline name must be refused",
+    );
+
+    assert_incompatible(&error);
+    assert_mentions(&error, &["baseline name"]);
+}
+
 #[test]
 fn empty_comparable_set_is_incomplete() {
     let error = check_cases_error(

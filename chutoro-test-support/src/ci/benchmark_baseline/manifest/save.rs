@@ -37,12 +37,9 @@ pub(super) fn reject_missing_baseline(
     if !pending.matches_root(directory, root) {
         return Ok(());
     }
-    // Paired reference and current saves must use distinct output roots. When
-    // they share one, the pending record may belong to the other save, so an
-    // identifier this save did not measure is `removed`, not a failed save.
-    if has_other_complete_baseline(directory, baseline)? {
-        return Ok(());
-    }
+    // Paired reference and current saves must use distinct output roots; when
+    // they share one, a pending record cannot be attributed to either save,
+    // so report incomplete evidence rather than guessing.
 
     Err(BaselineError::MissingRequiredFile {
         id: pending.record.full_id,
@@ -86,59 +83,6 @@ fn pending_save(directory: &Path) -> Result<Option<PendingSave>, BaselineError> 
     Ok(serde_json::from_slice(&bytes)
         .ok()
         .map(|record| PendingSave { path, record }))
-}
-
-/// Directories Criterion writes that are not saved baselines.
-const NON_BASELINE_DIRECTORIES: [&str; 2] = ["new", "change"];
-
-/// Return whether `name` is a saved baseline other than `requested`.
-fn is_other_baseline_name(name: &str, requested: &str) -> bool {
-    name != requested && !NON_BASELINE_DIRECTORIES.contains(&name)
-}
-
-/// Return `true` when the identifier holds a complete baseline under another
-/// name in the same output root.
-///
-/// The pending `new/` directory is not attributed to a particular save, so a
-/// complete baseline beside it is the only evidence that another producer may
-/// have written the record.
-fn has_other_complete_baseline(directory: &Path, requested: &str) -> Result<bool, BaselineError> {
-    let entries = fs::read_dir(directory).map_err(|source| BaselineError::Read {
-        path: directory.to_path_buf(),
-        source,
-        remedy: "check that the Criterion output tree is readable",
-    })?;
-    for entry_result in entries {
-        let entry = entry_result.map_err(|source| BaselineError::Read {
-            path: directory.to_path_buf(),
-            source,
-            remedy: "check that the Criterion output tree is readable",
-        })?;
-        let file_name = entry.file_name();
-        let Some(name) = file_name.to_str() else {
-            continue;
-        };
-        if !is_other_baseline_name(name, requested) {
-            continue;
-        }
-        let file_type = entry.file_type().map_err(|source| BaselineError::Read {
-            path: entry.path(),
-            source,
-            remedy: "check that the Criterion output tree is readable",
-        })?;
-        if !file_type.is_dir() {
-            continue;
-        }
-        let candidate = entry.path();
-        let is_complete = ["benchmark.json", "estimates.json", "sample.json"]
-            .iter()
-            .all(|file| candidate.join(file).is_file());
-        if is_complete {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
 }
 
 /// Return `true` when `path` is a traversable, non-symlink directory.

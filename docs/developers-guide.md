@@ -3508,16 +3508,17 @@ inventory additionally requires every recorded identifier — including one that
 exists on only one side — to carry complete `benchmark.json`, `estimates.json`,
 and `sample.json` files, and rejects measurement files whose JSON shape is not
 Criterion's, so an incomplete save is reported as a lane defect rather than
-hidden as an unverified or removed identifier. It also rejects manifest
+hidden as an unverified or removed identifier. Baseline names are restricted to
+ASCII letters, digits, hyphens, and underscores, so a case-insensitive
+filesystem cannot alias two distinct names. It also rejects manifest
 directories that contain parent or root components, so a recorded path cannot
 escape its output root. The two saves must use distinct output roots: staging
 canonicalizes both and refuses equal or nested roots before any copy or
-removal, and discovery treats a pending record beside a complete baseline under
-another name as another producer's save rather than a failed one. The emitted
-filter is anchored and regex-escaped, and names only comparable identifiers,
-because `--baseline` is strict and panics on any selected identifier without
-reference data. Do not add `--exact`: it matches the filter literally and would
-select nothing.
+removal, and an unattributable pending record fails closed as incomplete
+evidence rather than being guessed as removed. The emitted filter is anchored
+and regex-escaped, and names only comparable identifiers, because `--baseline`
+is strict and panics on any selected identifier without reference data. Do not
+add `--exact`: it matches the filter literally and would select nothing.
 
 #### Outcomes and exit codes
 

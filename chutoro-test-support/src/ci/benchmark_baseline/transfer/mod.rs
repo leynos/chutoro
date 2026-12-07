@@ -11,8 +11,8 @@
 use std::path::{Path, PathBuf};
 
 use super::error::BaselineError;
-use super::is_reserved_baseline_name;
 use super::preflight::ComparableCase;
+use super::{is_portable_baseline_name, is_reserved_baseline_name};
 
 /// Files Criterion needs to compare one identifier.
 /// Inputs to the staging transfer.
@@ -94,14 +94,8 @@ fn stage_inner(
     request: &StageRequest<'_>,
     inject: FaultInjector<'_>,
 ) -> Result<StageOutcome, BaselineError> {
-    if is_reserved_baseline_name(request.reference_baseline) {
-        return Err(BaselineError::Incompatible {
-            field: "baseline name",
-            reference: request.reference_baseline.to_owned(),
-            current: request.reference_baseline.to_owned(),
-            remedy: "choose a baseline name other than `change` or `new`",
-        });
-    }
+    validate_reference_baseline(request.reference_baseline)?;
+    ensure_distinct_output_roots(request.reference_root, request.current_root)?;
     let staged = transaction::run(request, inject)?;
     let ids: Vec<String> = request
         .comparable
@@ -112,6 +106,70 @@ fn stage_inner(
         staged,
         filter: build_filter(&ids),
     })
+}
+
+/// Reject a baseline name that is reserved, aliased, or non-portable.
+fn validate_reference_baseline(name: &str) -> Result<(), BaselineError> {
+    let incompatible = |remedy: &'static str| BaselineError::Incompatible {
+        field: "baseline name",
+        reference: name.to_owned(),
+        current: name.to_owned(),
+        remedy,
+    };
+    if is_reserved_baseline_name(name) {
+        return Err(incompatible(
+            "choose a baseline name other than `change` or `new`",
+        ));
+    }
+    if !is_portable_baseline_name(name) {
+        return Err(incompatible(
+            "use a single ASCII baseline name of letters, digits, hyphens, or underscores",
+        ));
+    }
+
+    Ok(())
+}
+
+/// Reject output roots that are equal, symlink-aliased, or nested.
+///
+/// Staging copies into the current root and removes stale `change`
+/// directories there, so the reference root must be disjoint from it. Every
+/// exposed staging path calls this before touching the filesystem.
+pub(crate) fn ensure_distinct_output_roots(
+    reference: &Path,
+    current: &Path,
+) -> Result<(), BaselineError> {
+    let reference_root =
+        std::fs::canonicalize(reference).map_err(|source| BaselineError::OutputRoot {
+            reason: format!(
+                "cannot resolve the reference output root {}: {source}",
+                reference.display()
+            ),
+            remedy: "measure the reference revision into an existing output root",
+        })?;
+    let current_root =
+        std::fs::canonicalize(current).map_err(|source| BaselineError::OutputRoot {
+            reason: format!(
+                "cannot resolve the current output root {}: {source}",
+                current.display()
+            ),
+            remedy: "measure the current revision into an existing output root",
+        })?;
+    if roots_overlap(&reference_root, &current_root) {
+        return Err(BaselineError::Incompatible {
+            field: "output roots",
+            reference: reference.display().to_string(),
+            current: current.display().to_string(),
+            remedy: "measure the reference and current revisions into separate output roots",
+        });
+    }
+
+    Ok(())
+}
+
+/// Return whether two canonical roots are equal or nested.
+fn roots_overlap(reference: &Path, current: &Path) -> bool {
+    reference == current || reference.starts_with(current) || current.starts_with(reference)
 }
 
 /// Build an anchored, escaped regular expression selecting exactly `ids`.

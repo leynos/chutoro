@@ -273,28 +273,35 @@ fn manifest_is_written_as_readable_json() {
 
 #[test]
 fn inventory_runs_only_version_commands_and_writes_nothing() {
-    let directory = TempDir::new().expect("temporary directory");
-    single_case(directory.path());
+    let workspace = TempDir::new().expect("temporary workspace");
+    let output = TempDir::new().expect("temporary output root");
+    single_case(output.path());
     fs::write(
-        directory.path().join("Cargo.lock"),
+        workspace.path().join("Cargo.lock"),
         "[[package]]\nname = \"criterion\"\nversion = \"0.5.1\"\n",
     )
     .expect("the workspace lockfile must be written");
+    fs::write(workspace.path().join("marker.txt"), "workspace")
+        .expect("the workspace marker must be written");
+    fs::write(output.path().join("marker.txt"), "output")
+        .expect("the output marker must be written");
     let runner = FakeRunner::succeeding("tool 1.0");
     let mut env = mockable::MockEnv::new();
     env.expect_path_buf().returning(|_| None);
     env.expect_string().returning(|_| None);
     let arguments = vec!["--noplot".to_owned()];
     let environment = std::collections::BTreeMap::new();
-    let before = snapshot_tree(directory.path());
+    let workspace_before =
+        snapshot_tree(workspace.path()).expect("the workspace snapshot must succeed");
+    let output_before = snapshot_tree(output.path()).expect("the output snapshot must succeed");
 
     let manifest = inventory_with_runner(
         &InventoryRequest {
-            workspace: directory.path(),
+            workspace: workspace.path(),
             bench: "baseline",
             baseline: "ci-reference",
             revision: "abc",
-            output_root: directory.path(),
+            output_root: output.path(),
             fresh_since: None,
             bench_arguments: &arguments,
             environment: &environment,
@@ -305,7 +312,14 @@ fn inventory_runs_only_version_commands_and_writes_nothing() {
     .expect("inventory must succeed");
 
     assert_eq!(manifest.cases.len(), 1);
-    assert_eq!(snapshot_tree(directory.path()), before);
+    assert_eq!(
+        snapshot_tree(workspace.path()).expect("the workspace snapshot must succeed"),
+        workspace_before
+    );
+    assert_eq!(
+        snapshot_tree(output.path()).expect("the output snapshot must succeed"),
+        output_before
+    );
     let calls = runner.calls();
     assert_eq!(calls.len(), 2, "only the two version commands may run");
     let cargo = calls.first().expect("the cargo call must be recorded");

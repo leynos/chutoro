@@ -20,7 +20,7 @@ use super::manifest::{
 };
 use super::output_root::{CommandRunner, SystemRunner, resolve_workspace_output_root_with};
 use super::preflight::{ManifestSummary, PreflightReport};
-use super::transfer::{StageOutcome, StageRequest, stage};
+use super::transfer::{StageOutcome, StageRequest, ensure_distinct_output_roots, stage};
 use artifacts::{record_stage_failure, record_success, write_stage_filter};
 
 /// Name of the inventory manifest written into the evidence directory.
@@ -227,46 +227,6 @@ fn stage_compatibility(
     ensure_distinct_output_roots(&reference.output_root, &current.output_root)?;
     check_requested_bench(reference, current, bench)?;
     check(reference, current)
-}
-
-/// Reject two manifests measured into overlapping physical output roots.
-///
-/// The comparison model stages reference data into the current tree, so both
-/// sides must have their own roots. Canonicalising resolves symlinked
-/// spellings of one directory, and nesting is rejected because a reference
-/// source one level above the current root could name a staging destination.
-fn ensure_distinct_output_roots(reference: &Path, current: &Path) -> Result<(), BaselineError> {
-    let reference_root =
-        std::fs::canonicalize(reference).map_err(|source| BaselineError::OutputRoot {
-            reason: format!(
-                "cannot resolve the reference output root {}: {source}",
-                reference.display()
-            ),
-            remedy: "measure the reference revision into an existing output root",
-        })?;
-    let current_root =
-        std::fs::canonicalize(current).map_err(|source| BaselineError::OutputRoot {
-            reason: format!(
-                "cannot resolve the current output root {}: {source}",
-                current.display()
-            ),
-            remedy: "measure the current revision into an existing output root",
-        })?;
-    if roots_overlap(&reference_root, &current_root) {
-        return Err(BaselineError::Incompatible {
-            field: "output roots",
-            reference: reference.display().to_string(),
-            current: current.display().to_string(),
-            remedy: "measure the reference and current revisions into separate output roots",
-        });
-    }
-
-    Ok(())
-}
-
-/// Return whether two canonical roots are equal or nested.
-fn roots_overlap(reference: &Path, current: &Path) -> bool {
-    reference == current || reference.starts_with(current) || current.starts_with(reference)
 }
 
 /// Transfer the comparable reference baselines into the current tree.

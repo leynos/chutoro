@@ -158,6 +158,23 @@ pub(crate) const fn is_reserved_baseline_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("change") || name.eq_ignore_ascii_case("new")
 }
 
+/// Return `true` when `name` is a single plain path component.
+pub(crate) fn is_plain_baseline_name(name: &str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\', '\0'])
+}
+
+/// Return `true` when `name` is portable across case-insensitive filesystems.
+///
+/// Baseline names become directory names. Restricting them to ASCII letters,
+/// digits, hyphens, and underscores rejects Unicode aliases such as `Ä` and
+/// `ä`, which ASCII case folding cannot see but APFS-equivalent matching can.
+pub(crate) fn is_portable_baseline_name(name: &str) -> bool {
+    is_plain_baseline_name(name)
+        && name.chars().all(|character| {
+            character.is_ascii_alphanumeric() || character == '-' || character == '_'
+        })
+}
+
 /// Environment variable prefix recorded for comparison compatibility.
 pub(crate) const BENCH_ENV_PREFIX: &str = "CHUTORO_BENCH_";
 

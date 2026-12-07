@@ -53,11 +53,10 @@ fn a_fresh_measurement_without_a_usable_baseline_directory_is_incomplete(
 }
 
 #[test]
-fn a_pending_record_in_a_shared_root_reports_the_identifier_as_absent() {
+fn a_pending_record_beside_an_older_baseline_fails_closed() {
     let directory = TempDir::new().expect("temporary directory");
-    // A complete baseline under another name shares this root. In that
-    // configuration the pending `new/` record may belong to the other save,
-    // so the identifier is absent from this save rather than a failed save.
+    // An older complete baseline shares the root. Attribution is unsafe, so
+    // discovery must report incomplete evidence rather than a removed id.
     write_case(
         directory.path(),
         "ci-reference",
@@ -79,10 +78,30 @@ fn a_pending_record_in_a_shared_root_reports_the_identifier_as_absent() {
     set_modified(&marker, instant(1_000));
     set_modified(&pending.join("benchmark.json"), instant(2_000));
 
-    let cases = discover_cases(directory.path(), "ci-current", Some(&marker))
-        .expect("a shared root's other baseline must not look like a failed save");
+    let error = discover_cases(directory.path(), "ci-current", Some(&marker))
+        .expect_err("an unattributable pending record must fail closed");
 
-    assert_eq!(cases, []);
+    assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
+    assert!(error.to_string().contains("fixture/beta"), "{error}");
+}
+
+#[rstest]
+#[case::sample("sample.json")]
+#[case::estimates("estimates.json")]
+fn a_measurement_entry_without_metadata_is_incomplete(#[case] entry: &str) {
+    let directory = TempDir::new().expect("temporary directory");
+    // A valid baseline keeps the failure specific to the damaged identifier.
+    single_case(directory.path());
+    let damaged = directory.path().join("fixture/beta/ci-reference");
+    fs::create_dir_all(&damaged).expect("damaged baseline directory");
+    fs::create_dir(damaged.join(entry)).expect("a directory must stand in for the entry");
+
+    let error = discover_cases(directory.path(), "ci-reference", None)
+        .expect_err("a measurement entry without metadata must fail");
+
+    assert!(matches!(error, BaselineError::MissingRequiredFile { .. }));
+    let message = error.to_string();
+    assert!(message.contains("fixture/beta"), "{message}");
 }
 
 #[test]

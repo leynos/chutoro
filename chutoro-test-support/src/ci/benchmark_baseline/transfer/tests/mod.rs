@@ -9,6 +9,8 @@ use rstest::{fixture, rstest};
 use tempfile::TempDir;
 
 use super::{StageFault, StageRequest, build_filter, stage, stage_with_fault};
+
+mod validation;
 use crate::ci::benchmark_baseline::BaselineError;
 use crate::ci::benchmark_baseline::preflight::ComparableCase;
 
@@ -332,27 +334,6 @@ proptest! {
             );
         }
     }
-}
-
-#[rstest]
-#[case::change("change")]
-#[case::new("NEW")]
-fn stage_rejects_reserved_baseline_names(#[case] baseline: &str) {
-    let reference = TempDir::new().expect("reference directory");
-    let current = TempDir::new().expect("current directory");
-    write_baseline(reference.path(), "fixture/alpha", baseline, "reference");
-    let case = comparable("fixture/alpha", "fixture/alpha", "fixture/alpha");
-
-    let error = stage(&StageRequest {
-        reference_root: reference.path(),
-        current_root: current.path(),
-        reference_baseline: baseline,
-        comparable: &[case],
-    })
-    .expect_err("a reserved baseline name must be refused");
-
-    assert!(matches!(error, BaselineError::Incompatible { .. }));
-    assert!(!current.path().join("fixture/alpha").exists());
 }
 
 #[rstest]

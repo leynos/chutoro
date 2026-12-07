@@ -250,13 +250,16 @@ fn resolving_the_output_root_runs_only_metadata_and_writes_nothing() {
         .returning(|_| Err(std::env::VarError::NotPresent));
     env.expect_path_buf().returning(|_| None);
     env.expect_string().returning(|_| None);
-    let before = snapshot_tree(root.path());
+    let before = snapshot_tree(root.path()).expect("the workspace snapshot must succeed");
 
     let resolved = resolve_workspace_output_root_with(root.path(), "load", &env, &runner)
         .expect("the output root must resolve");
 
     assert_eq!(resolved, root.path().join("target/criterion"));
-    assert_eq!(snapshot_tree(root.path()), before);
+    assert_eq!(
+        snapshot_tree(root.path()).expect("the workspace snapshot must succeed"),
+        before
+    );
     let calls = runner.calls();
     assert_eq!(calls.len(), 2, "one metadata query per resolution step");
     let expected = ["metadata", "--format-version", "1", "--locked", "--no-deps"];
@@ -268,4 +271,48 @@ fn resolving_the_output_root_runs_only_metadata_and_writes_nothing() {
     assert_eq!(first.directory, root.path());
     let second = calls.get(1).expect("the package query must be recorded");
     assert_eq!(second.directory, member);
+}
+
+#[test]
+fn resolving_an_explicit_distinct_root_writes_nothing() {
+    use std::fs;
+
+    let workspace = tempfile::TempDir::new().expect("temporary workspace");
+    let output = tempfile::TempDir::new().expect("temporary output root");
+    fs::write(workspace.path().join("marker.txt"), "workspace")
+        .expect("the workspace marker must be written");
+    fs::write(output.path().join("marker.txt"), "output")
+        .expect("the output marker must be written");
+    let output_path = output.path().to_path_buf();
+    let mut env = MockEnv::new();
+    env.expect_raw().returning(move |key| {
+        if key == "CRITERION_HOME" {
+            Ok(output_path.display().to_string())
+        } else {
+            Err(std::env::VarError::NotPresent)
+        }
+    });
+    env.expect_path_buf().returning(|_| None);
+    env.expect_string().returning(|_| None);
+    let runner = FakeRunner::succeeding("unused");
+    let workspace_before =
+        snapshot_tree(workspace.path()).expect("the workspace snapshot must succeed");
+    let output_before = snapshot_tree(output.path()).expect("the output snapshot must succeed");
+
+    let resolved = resolve_workspace_output_root_with(workspace.path(), "load", &env, &runner)
+        .expect("the explicit root must resolve");
+
+    assert_eq!(resolved, output.path());
+    assert_eq!(
+        snapshot_tree(workspace.path()).expect("the workspace snapshot must succeed"),
+        workspace_before
+    );
+    assert_eq!(
+        snapshot_tree(output.path()).expect("the output snapshot must succeed"),
+        output_before
+    );
+    assert!(
+        runner.calls().is_empty(),
+        "an explicit root needs no command"
+    );
 }

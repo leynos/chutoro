@@ -143,18 +143,34 @@ fn compiler_override(workspace: &Path, env: &dyn Env) -> Result<bool, BaselineEr
     if env.string("CARGO_BUILD_RUSTC").is_some() {
         return Ok(true);
     }
-    let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    for candidate in std::iter::successors(Some(start.as_path()), |path| path.parent()) {
-        for name in [".cargo/config.toml", ".cargo/config"] {
-            if config_sets_rustc(&candidate.join(name))? {
-                return Ok(true);
-            }
-        }
-    }
-    if let Some(home) = env.string("CARGO_HOME")
-        && config_sets_rustc(&Path::new(&home).join("config.toml"))?
+    // Cargo home is `CARGO_HOME`, or `$HOME/.cargo` when unset.
+    let cargo_home = env
+        .string("CARGO_HOME")
+        .or_else(|| env.string("HOME").map(|home| format!("{home}/.cargo")));
+    if let Some(home) = cargo_home
+        && cargo_config_sets_rustc(Path::new(&home))?
     {
         return Ok(true);
+    }
+    let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
+    for candidate in std::iter::successors(Some(start.as_path()), |path| path.parent()) {
+        if cargo_config_sets_rustc(&candidate.join(".cargo"))? {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
+}
+
+/// Return `true` when either Cargo configuration filename selects a compiler.
+///
+/// Cargo prefers `config` over `config.toml`; either file can set
+/// `build.rustc`, so both are inspected.
+fn cargo_config_sets_rustc(directory: &Path) -> Result<bool, BaselineError> {
+    for name in ["config", "config.toml"] {
+        if config_sets_rustc(&directory.join(name))? {
+            return Ok(true);
+        }
     }
 
     Ok(false)
@@ -311,6 +327,43 @@ version = "0.5.1"
         assert!(
             compiler_override(workspace.path(), &clean_env()).expect("the override check must run")
         );
+    }
+
+    #[test]
+    fn a_default_cargo_home_override_is_detected() {
+        use std::fs;
+
+        let home = tempfile::TempDir::new().expect("temporary home");
+        let config = home.path().join(".cargo");
+        fs::create_dir(&config).expect("configuration directory must be created");
+        fs::write(config.join("config"), "[build]\nrustc = \"custom-rustc\"\n")
+            .expect("configuration must be written");
+        let home_path = home.path().to_path_buf();
+        let mut env = MockEnv::new();
+        env.expect_string()
+            .returning(move |key| (key == "HOME").then(|| home_path.display().to_string()));
+        let workspace = tempfile::TempDir::new().expect("temporary workspace");
+
+        assert!(compiler_override(workspace.path(), &env).expect("the override check must run"));
+    }
+
+    #[test]
+    fn an_explicit_cargo_home_override_is_detected() {
+        use std::fs;
+
+        let home = tempfile::TempDir::new().expect("temporary cargo home");
+        fs::write(
+            home.path().join("config.toml"),
+            "[build]\nrustc = \"custom-rustc\"\n",
+        )
+        .expect("configuration must be written");
+        let home_path = home.path().to_path_buf();
+        let mut env = MockEnv::new();
+        env.expect_string()
+            .returning(move |key| (key == "CARGO_HOME").then(|| home_path.display().to_string()));
+        let workspace = tempfile::TempDir::new().expect("temporary workspace");
+
+        assert!(compiler_override(workspace.path(), &env).expect("the override check must run"));
     }
 
     #[test]
