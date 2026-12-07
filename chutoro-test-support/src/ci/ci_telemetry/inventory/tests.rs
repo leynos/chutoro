@@ -30,8 +30,8 @@ fn a_minimal_inventory_parses() {
 fn the_repository_inventory_parses() {
     let document = include_str!("../../../../../tools/ci-telemetry/lanes.toml");
     let inventory = Inventory::parse(document).expect("repository inventory must parse");
-    assert_eq!(inventory.lanes().count(), 7);
-    assert_eq!(inventory.workflow.len(), 5);
+    assert_eq!(inventory.lanes().count(), 4);
+    assert_eq!(inventory.workflow.len(), 3);
 }
 
 #[rstest::rstest]

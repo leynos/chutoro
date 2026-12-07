@@ -10,11 +10,24 @@ pub(super) fn first(normalized: &NormalizedRun) -> Option<&Observation> {
     normalized.observations.first()
 }
 
-const LANES: &str = include_str!("../../../../../../tools/ci-telemetry/lanes.toml");
+const REPOSITORY_LANES: &str = include_str!("../../../../../../tools/ci-telemetry/lanes.toml");
+
+/// Synthetic lanes appended to the repository inventory.
+///
+/// The paid inventory no longer contains a matrix lane or a disk-only lane,
+/// so the join tests keep their own declarations. They exercise the real
+/// matcher and evidence rules without asserting that the repository still
+/// carries those shapes.
+const SYNTHETIC_LANES: &str = "\n[[workflow]]\nfile = \"property-tests.yml\"\n\
+name = \"Property Tests\"\n\n\
+[[workflow.lane]]\njob = \"property-tests-pr\"\nmatrix_axis = \"suite\"\n\n\
+[[workflow]]\nfile = \"kani-pr.yml\"\nname = \"Kani PR\"\n\n\
+[[workflow.lane]]\njob = \"kani\"\ndisk_checkpoints = [\"after-install\", \"after-suite\"]\n";
 
 /// The repository inventory.
 pub(super) fn inventory() -> Result<Inventory, String> {
-    Inventory::parse(LANES).map_err(|error| error.to_string())
+    Inventory::parse(&format!("{REPOSITORY_LANES}{SYNTHETIC_LANES}"))
+        .map_err(|error| error.to_string())
 }
 
 /// A completed run of `name`.
