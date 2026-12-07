@@ -33,40 +33,30 @@ fn poison_lock<T>(mutex: &Mutex<T>) {
     assert!(mutex.is_poisoned(), "the fixture must poison the lock");
 }
 
-/// Returns whether `events` contains a recovery warning for `resource`.
-fn has_recovery_warning(events: &[EventRecord], resource: &str) -> bool {
-    events.iter().any(|event| {
-        event.level == Level::WARN
-            && event.target == TARGET
-            && event
-                .fields
-                .get("resource")
-                .is_some_and(|value| value == resource)
-            && event
-                .fields
-                .get("message")
-                .is_some_and(|value| value == MESSAGE)
-    })
-}
-
-/// Require exactly `expected` recovery warnings for `resource`.
-fn assert_recovery(events: &[EventRecord], resource: &str, expected: usize) {
-    assert!(
-        has_recovery_warning(events, resource),
-        "the recovery must be recorded; events: {events:?}"
-    );
+/// Require exactly `expected` recovery warnings for a resource and operation.
+fn assert_recovery(events: &[EventRecord], resource: &str, operation: &str, expected: usize) {
     let actual = events
         .iter()
         .filter(|event| {
-            event
-                .fields
-                .get("resource")
-                .is_some_and(|value| value == resource)
+            event.level == Level::WARN
+                && event.target == TARGET
+                && event
+                    .fields
+                    .get("resource")
+                    .is_some_and(|value| value == resource)
+                && event
+                    .fields
+                    .get("operation")
+                    .is_some_and(|value| value == operation)
+                && event
+                    .fields
+                    .get("message")
+                    .is_some_and(|value| value == MESSAGE)
         })
         .count();
     assert_eq!(
         actual, expected,
-        "unexpected recovery count for {resource}; events: {events:?}"
+        "unexpected recovery count for {resource}/{operation}; events: {events:?}"
     );
 }
 
@@ -113,8 +103,8 @@ fn recording_layer_poison_recovery_returns_retained_snapshots() {
         Some("retained"),
         "recovery must preserve the retained event"
     );
-    assert_recovery(&events, "test_support.recording_layer.spans", 1);
-    assert_recovery(&events, "test_support.recording_layer.events", 2);
+    assert_recovery(&events, "test_support.recording_layer.spans", "spans", 1);
+    assert_recovery(&events, "test_support.recording_layer.events", "events", 2);
 }
 
 #[test]
@@ -135,7 +125,13 @@ fn recording_layer_poison_recovery_in_event_callback_is_observable() {
             .is_some_and(|value| value == "captured while the event store is poisoned")),
         "the original event must still be recorded; events: {events:?}"
     );
-    assert_recovery(&events, "test_support.recording_layer.events", 2);
+    assert_recovery(
+        &events,
+        "test_support.recording_layer.events",
+        "on_event",
+        1,
+    );
+    assert_recovery(&events, "test_support.recording_layer.events", "events", 1);
 }
 
 #[test]
@@ -156,5 +152,6 @@ fn recording_layer_poison_recovery_in_span_callback_preserves_the_span() {
         "the closed span must survive recovery; spans: {spans:?}"
     );
     let events = subject.events();
-    assert_recovery(&events, "test_support.recording_layer.spans", 2);
+    assert_recovery(&events, "test_support.recording_layer.spans", "on_close", 1);
+    assert_recovery(&events, "test_support.recording_layer.spans", "spans", 1);
 }

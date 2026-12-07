@@ -137,7 +137,7 @@ pub mod tracing {
             let snapshot = guard.clone();
             drop(guard);
             if recovered {
-                self.record_recovery("test_support.recording_layer.spans");
+                self.record_recovery("test_support.recording_layer.spans", "spans");
             }
             snapshot
         }
@@ -159,7 +159,10 @@ pub mod tracing {
         pub fn events(&self) -> Vec<EventRecord> {
             let (mut guard, recovered) = lock_store(&self.events);
             if recovered {
-                guard.push(recovery_event("test_support.recording_layer.events"));
+                guard.push(recovery_event(
+                    "test_support.recording_layer.events",
+                    "events",
+                ));
             }
             guard.clone()
         }
@@ -168,13 +171,17 @@ pub mod tracing {
         ///
         /// The store is re-acquired after the caller has released any other
         /// recording guard. If that store is itself poisoned, its own recovery
-        /// is recorded first.
-        fn record_recovery(&self, resource: &'static str) {
+        /// is recorded first. `operation` names the accessor or callback that
+        /// recovered the outer store.
+        fn record_recovery(&self, resource: &'static str, operation: &'static str) {
             let (mut events, recovered) = lock_store(&self.events);
             if recovered {
-                events.push(recovery_event("test_support.recording_layer.events"));
+                events.push(recovery_event(
+                    "test_support.recording_layer.events",
+                    "events",
+                ));
             }
-            events.push(recovery_event(resource));
+            events.push(recovery_event(resource, operation));
         }
     }
 
@@ -185,7 +192,7 @@ pub mod tracing {
     /// tracing event dispatched from inside a layer callback is suppressed;
     /// recording a synthetic event directly in the buffer keeps the warning
     /// observable even in the snapshot that the caller returns.
-    fn lock_store<'a, T>(store: &'a Mutex<Vec<T>>) -> (MutexGuard<'a, Vec<T>>, bool) {
+    fn lock_store<T>(store: &Mutex<Vec<T>>) -> (MutexGuard<'_, Vec<T>>, bool) {
         match store.lock() {
             Ok(guard) => (guard, false),
             Err(poisoned) => (poisoned.into_inner(), true),
@@ -193,9 +200,10 @@ pub mod tracing {
     }
 
     /// Build the synthetic event recorded when a store recovers from poison.
-    fn recovery_event(resource: &'static str) -> EventRecord {
+    fn recovery_event(resource: &'static str, operation: &'static str) -> EventRecord {
         let mut fields = HashMap::new();
         fields.insert("resource".to_owned(), resource.to_owned());
+        fields.insert("operation".to_owned(), operation.to_owned());
         fields.insert(
             "message".to_owned(),
             "recovered from a poisoned lock".to_owned(),
@@ -288,7 +296,7 @@ pub mod tracing {
             });
             drop(spans);
             if recovered {
-                self.record_recovery("test_support.recording_layer.spans");
+                self.record_recovery("test_support.recording_layer.spans", "on_close");
             }
         }
 
@@ -297,7 +305,10 @@ pub mod tracing {
             event.record(&mut FieldRecorder::new(&mut fields));
             let (mut events, recovered) = lock_store(&self.events);
             if recovered {
-                events.push(recovery_event("test_support.recording_layer.events"));
+                events.push(recovery_event(
+                    "test_support.recording_layer.events",
+                    "on_event",
+                ));
             }
             events.push(EventRecord {
                 level: *event.metadata().level(),

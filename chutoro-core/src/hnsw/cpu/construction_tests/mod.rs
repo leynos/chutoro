@@ -5,6 +5,8 @@
 //! `build_with_edges` nest a `with_capacity` span because their shared initial
 //! setup allocates the index through that constructor.
 
+mod errors;
+
 use std::collections::HashMap;
 
 #[cfg(feature = "metrics")]
@@ -17,7 +19,7 @@ use tracing::Level;
 use tracing_subscriber::layer::SubscriberExt;
 
 use super::CpuHnsw;
-use crate::{DataSource, DataSourceError, HnswError, HnswParams, MetricDescriptor};
+use crate::{DataSource, DataSourceError, HnswParams, MetricDescriptor};
 
 /// Span name shared by every constructor operation.
 const SPAN_NAME: &str = "hnsw.constructor";
@@ -28,10 +30,6 @@ const COMPLETION_MESSAGE: &str = "HNSW constructor completed";
 /// Minimal in-memory source over evenly spaced scalars.
 #[derive(Clone)]
 struct Dummy(Vec<f32>);
-
-/// Source that fails for every distinct pair after the self-distance check.
-#[derive(Clone, Copy)]
-struct FailingSource;
 
 impl DataSource for Dummy {
     fn len(&self) -> usize {
@@ -59,28 +57,6 @@ impl DataSource for Dummy {
     }
 }
 
-impl DataSource for FailingSource {
-    fn len(&self) -> usize {
-        3
-    }
-
-    fn name(&self) -> &'static str {
-        "constructor-failure"
-    }
-
-    fn distance(&self, i: usize, j: usize) -> Result<f32, DataSourceError> {
-        if i == j {
-            Ok(0.0)
-        } else {
-            Err(DataSourceError::OutOfBounds { index: i.max(j) })
-        }
-    }
-
-    fn metric_descriptor(&self) -> MetricDescriptor {
-        MetricDescriptor::new("constructor-failure")
-    }
-}
-
 /// Returns a structured field as text.
 fn field<'a>(fields: &'a HashMap<String, String>, name: &str) -> Option<&'a str> {
     fields.get(name).map(String::as_str)
@@ -91,6 +67,16 @@ fn constructor_span<'a>(spans: &'a [SpanRecord], operation: &str) -> Option<&'a 
     spans
         .iter()
         .find(|span| span.name == SPAN_NAME && field(&span.fields, "operation") == Some(operation))
+}
+
+/// Counts the constructor spans recorded for `operation`.
+fn constructor_span_count(spans: &[SpanRecord], operation: &str) -> usize {
+    spans
+        .iter()
+        .filter(|span| {
+            span.name == SPAN_NAME && field(&span.fields, "operation") == Some(operation)
+        })
+        .count()
 }
 
 /// Returns the position of a constructor span in completion order.
@@ -166,100 +152,6 @@ fn constructor_telemetry_records_build_span_and_nested_capacity_span() {
 }
 
 #[test]
-fn constructor_telemetry_records_early_error_outcome() {
-    let empty = Dummy(Vec::new());
-    let params = HnswParams::new(2, 4).expect("parameters must be valid");
-    let _pin = pin_callsite_interest();
-    let layer = RecordingLayer::default();
-    let subscriber = tracing_subscriber::registry().with(layer.clone());
-    let result =
-        tracing::subscriber::with_default(subscriber, || CpuHnsw::build(&empty, params.clone()));
-    assert!(
-        matches!(result, Err(HnswError::EmptyBuild)),
-        "an empty source must be rejected before any graph work"
-    );
-
-    let spans = layer.spans();
-    let build = constructor_span(&spans, "build").expect("the failed build span must be recorded");
-    assert_eq!(field(&build.fields, "outcome"), Some("error"));
-    assert!(
-        duration_seconds(build).is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0),
-        "an early error must still record a finite, non-negative duration"
-    );
-    assert!(
-        constructor_span(&spans, "with_capacity").is_none(),
-        "an empty build must fail before the nested capacity constructor runs"
-    );
-
-    let zero = tracing::subscriber::with_default(
-        tracing_subscriber::registry().with(layer.clone()),
-        || CpuHnsw::with_capacity(params, 0),
-    );
-    assert!(
-        matches!(zero, Err(HnswError::InvalidParameters { .. })),
-        "zero capacity must be rejected"
-    );
-    let capacity_spans = layer.spans();
-    let capacity = constructor_span(&capacity_spans, "with_capacity")
-        .expect("the rejected capacity call must record a span");
-    assert_eq!(field(&capacity.fields, "outcome"), Some("error"));
-}
-
-#[test]
-fn constructor_telemetry_records_empty_edge_build_error() {
-    let empty = Dummy(Vec::new());
-    let params = HnswParams::new(2, 4).expect("parameters must be valid");
-    let _pin = pin_callsite_interest();
-    let layer = RecordingLayer::default();
-    let subscriber = tracing_subscriber::registry().with(layer.clone());
-    let result =
-        tracing::subscriber::with_default(subscriber, || CpuHnsw::build_with_edges(&empty, params));
-    assert!(
-        matches!(result, Err(HnswError::EmptyBuild)),
-        "an empty edge-harvesting build must be rejected"
-    );
-
-    let spans = layer.spans();
-    let build = constructor_span(&spans, "build_with_edges")
-        .expect("the failed edge-harvesting span must be recorded");
-    assert_eq!(field(&build.fields, "outcome"), Some("error"));
-    assert!(
-        duration_seconds(build).is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0),
-        "an empty edge-harvesting build must record a valid duration"
-    );
-    assert!(
-        constructor_span(&spans, "with_capacity").is_none(),
-        "an empty source must fail before capacity allocation"
-    );
-}
-
-#[test]
-fn constructor_telemetry_records_post_setup_source_error() {
-    let params = HnswParams::new(2, 4).expect("parameters must be valid");
-    let _pin = pin_callsite_interest();
-    let layer = RecordingLayer::default();
-    let subscriber = tracing_subscriber::registry().with(layer.clone());
-    let result =
-        tracing::subscriber::with_default(subscriber, || CpuHnsw::build(&FailingSource, params));
-    assert!(
-        result.is_err(),
-        "a source error during bulk insertion must fail the build"
-    );
-
-    let spans = layer.spans();
-    let build = constructor_span(&spans, "build").expect("the failed build span must be recorded");
-    assert_eq!(field(&build.fields, "outcome"), Some("error"));
-    assert!(
-        duration_seconds(build).is_some_and(|seconds| seconds.is_finite() && seconds >= 0.0),
-        "a post-setup error must still record a valid duration"
-    );
-    assert!(
-        constructor_span(&spans, "with_capacity").is_some(),
-        "the failure happens after the nested capacity constructor ran"
-    );
-}
-
-#[test]
 fn constructor_telemetry_records_direct_capacity_span() {
     let params = HnswParams::new(2, 4).expect("parameters must be valid");
     let _pin = pin_callsite_interest();
@@ -298,13 +190,24 @@ fn constructor_telemetry_records_build_with_edges() {
     );
 
     let spans = layer.spans();
+    assert_eq!(
+        constructor_span_count(&spans, "build_with_edges"),
+        1,
+        "one edge-harvesting build must record exactly one top-level span"
+    );
+    assert_eq!(
+        constructor_span_count(&spans, "with_capacity"),
+        1,
+        "one edge-harvesting build must record exactly one nested capacity span"
+    );
+    assert_eq!(
+        constructor_span_count(&spans, "build"),
+        0,
+        "an edge-harvesting build must not also record a plain build span"
+    );
     let build = constructor_span(&spans, "build_with_edges")
         .expect("the build_with_edges span must be recorded");
     assert_eq!(field(&build.fields, "outcome"), Some("ok"));
-    assert!(
-        constructor_span(&spans, "with_capacity").is_some(),
-        "the edge-harvesting build must record its nested capacity span"
-    );
     assert!(
         layer
             .events()

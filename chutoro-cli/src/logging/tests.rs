@@ -5,6 +5,12 @@ use super::*;
 use mockable::MockEnv;
 use rstest::rstest;
 
+/// Environment variable selecting the child-process poison scenario.
+const POISON_CHILD_ENV: &str = "CHUTORO_INIT_LOGGING_POISON_CHILD";
+
+/// Fully qualified name of the child test, as libtest reports it.
+const POISON_TEST_NAME: &str = "logging::tests::init_logging_poison_recovery_warning_is_observable";
+
 #[rstest]
 #[case("human", false)]
 #[case("HUMAN", false)]
@@ -123,43 +129,45 @@ fn install_reports_a_conflict_when_a_dispatcher_is_already_set() {
 
 #[test]
 fn init_logging_poison_recovery_warning_is_observable() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
+    use mockable::{DefaultEnv, Env};
 
-    use chutoro_test_support::tracing::{RecordingLayer, pin_callsite_interest};
-    use tracing::Level;
+    if DefaultEnv.raw(POISON_CHILD_ENV).is_ok() {
+        use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    let mutex = INIT_GUARD.get_or_init(|| Mutex::new(()));
-    let poisoned = catch_unwind(AssertUnwindSafe(|| {
-        let _guard = mutex.lock().expect("fresh init guard must be available");
-        panic!("poison the logging init guard for this test");
-    }));
-    assert!(poisoned.is_err(), "the poisoning panic must unwind");
+        let mutex = INIT_GUARD.get_or_init(|| Mutex::new(()));
+        let poisoned = catch_unwind(AssertUnwindSafe(|| {
+            let _guard = mutex.lock().expect("fresh init guard must be available");
+            panic!("poison the logging init guard for this test");
+        }));
+        assert!(poisoned.is_err(), "the poisoning panic must unwind");
+        assert!(
+            mutex.is_poisoned(),
+            "the fixture must actually poison the init guard"
+        );
+
+        init_logging().expect("the first call must recover");
+        init_logging().expect("the idempotent retry must recover");
+        return;
+    }
+
+    let executable = std::env::current_exe().expect("the test binary path must resolve");
+    let output = std::process::Command::new(executable)
+        .args(["--exact", POISON_TEST_NAME, "--nocapture"])
+        .env(POISON_CHILD_ENV, "1")
+        .env_remove("CHUTORO_LOG_FORMAT")
+        .output()
+        .expect("the child test must run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        mutex.is_poisoned(),
-        "the fixture must actually poison the init guard"
+        output.status.success(),
+        "the child test must succeed; stderr: {stderr}"
     );
-
-    let _pin = pin_callsite_interest();
-    let layer = RecordingLayer::default();
-    let subscriber = tracing_subscriber::registry().with(layer.clone());
-    tracing::subscriber::with_default(subscriber, || {
-        init_logging().expect("poison recovery must not fail logging initialization");
-    });
-
-    let events = layer.events();
     assert!(
-        events.iter().any(|event| {
-            event.level == Level::WARN
-                && event.target == "chutoro::poison_recovery"
-                && event
-                    .fields
-                    .get("resource")
-                    .is_some_and(|value| value == "cli.logging.init_guard")
-                && event
-                    .fields
-                    .get("message")
-                    .is_some_and(|value| value == "recovered from a poisoned lock")
-        }),
-        "the init-guard recovery must be observable; events: {events:?}"
+        stderr.contains("resource=cli.logging.init_guard"),
+        "the child must report the init-guard resource; stderr: {stderr}"
+    );
+    assert!(
+        stderr.contains("recovered from a poisoned lock"),
+        "the child must report the recovery; stderr: {stderr}"
     );
 }

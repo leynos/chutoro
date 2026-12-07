@@ -118,16 +118,20 @@ fn lock_init_guard() -> (MutexGuard<'static, ()>, bool) {
 
 /// Emit the init-guard recovery warning after the guard has been released.
 ///
-/// A recovery on the configuration-error path runs before any subscriber is
-/// installed, so that warning has no observer; the caller still receives the
-/// configuration error. A later successful call reports again because the
-/// poison flag persists.
+/// Initialization may run before any tracing subscriber exists, and a
+/// configuration error returns before installing one, so tracing cannot carry
+/// this diagnostic on every path. The existing narrow pre-initialization
+/// stderr exception applies. The caller has released the guard before this
+/// runs, and a later call reports again because the poison flag persists.
+#[expect(
+    clippy::print_stderr,
+    reason = "pre-initialization diagnostic; tracing may have no subscriber; stderr is the only guaranteed channel"
+)]
 fn warn_init_guard_recovery(recovered: bool) {
     if recovered {
-        tracing::warn!(
-            target: "chutoro::poison_recovery",
-            resource = "cli.logging.init_guard",
-            "recovered from a poisoned lock"
+        eprintln!(
+            "chutoro::poison_recovery: recovered from a poisoned lock \
+             (resource=cli.logging.init_guard, operation=init_logging)"
         );
     }
 }

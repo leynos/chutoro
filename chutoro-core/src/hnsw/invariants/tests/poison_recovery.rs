@@ -88,3 +88,57 @@ fn invariants_poison_recovery_reads_a_poisoned_graph() {
         layer.events()
     );
 }
+
+#[test]
+fn invariants_poison_recovery_preserves_violation_results() {
+    let (index, _data) = valid_index().expect("the fixture must build a valid index");
+    index
+        .write_graph(|graph| {
+            graph
+                .node_mut(0)
+                .expect("the entry node must exist")
+                .neighbours_mut(0)
+                .expect("the entry must expose level 0")
+                .push(99);
+            Ok(())
+        })
+        .expect("the graph must accept the invalid reference before poisoning");
+
+    let check_before = index.invariants().check_all();
+    let collected_before = index.invariants().collect_all();
+    assert!(
+        check_before.is_err(),
+        "the missing-node reference must violate an invariant"
+    );
+    assert!(
+        !collected_before.is_empty(),
+        "the checker must collect the violation"
+    );
+
+    poison_graph(&index);
+
+    let _pin = pin_callsite_interest();
+    let layer = RecordingLayer::default();
+    let subscriber = tracing_subscriber::registry().with(layer.clone());
+    let (check_after, collected_after) = tracing::subscriber::with_default(subscriber, || {
+        (
+            index.invariants().check_all(),
+            index.invariants().collect_all(),
+        )
+    });
+
+    assert_eq!(
+        check_after, check_before,
+        "recovery must preserve the first violation"
+    );
+    assert_eq!(
+        collected_after, collected_before,
+        "recovery must preserve every collected violation"
+    );
+    assert_eq!(
+        recovery_warnings(&layer),
+        2,
+        "both recovered passes must emit a warning; events: {:?}",
+        layer.events()
+    );
+}

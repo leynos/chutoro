@@ -3888,15 +3888,17 @@ held, and a tracing subscriber is a callback.
 `on_close` or `on_event`: `tracing` suppresses events dispatched while a
 subscriber is already handling one. Instead it appends a synthetic
 `EventRecord` with the same target, level, and fields directly to its event
-store. The `spans` accessor releases the span guard before appending the
+store. The record carries `resource` and `operation`; `operation` is `spans`,
+`events`, `on_close`, or `on_event`, so a consumer can tell which acquisition
+recovered. The `spans` accessor releases the span guard before appending the
 recovery event; the `events` accessor appends the record before cloning, so the
 returned snapshot includes its own recovery warning.
 
-`init_logging` reports after the initialization decision and after releasing
-its guard, so the warning is observable on the path that installs the
-subscriber. A recovery on the configuration-error path runs before any
-subscriber exists, so that warning has no observer; the caller still receives
-the configuration error.
+`init_logging` writes its warning to stderr after the initialization decision
+and after releasing its guard, because initialization can run before any
+tracing subscriber exists and the configuration-error path returns without
+installing one. The fixed line names the `chutoro::poison_recovery` target, the
+resource, and the operation.
 
 The invariant checker is deliberately different from ordinary graph access. A
 poisoned graph read means an earlier writer panicked, but the checker only

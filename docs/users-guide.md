@@ -775,11 +775,13 @@ through that constructor. The spans are opt-in at `info`; the default `warn`
 filter hides them.
 
 A panic that poisons an auxiliary lock is recovered rather than fatal. The
-distance cache, the diagnostic invariant pass, the fixed monotonic clock,
-logging initialization, and the recording layer record a `WARN` event on the
-`chutoro::poison_recovery` target with a fixed `resource` field naming the
-lock. The graph and insertion locks keep their existing `LockPoisoned` error
-behaviour. No cached value, distance, or source data is included.
+distance cache, the diagnostic invariant pass, the fixed monotonic clock, and
+the recording layer record a `WARN` event on the `chutoro::poison_recovery`
+target with fixed `resource` and `operation` fields naming the lock and the
+recovering operation. Logging initialization writes the same fixed diagnostic
+to standard error, because it may run before a tracing subscriber exists. The
+graph and insertion locks keep their existing `LockPoisoned` error behaviour.
+No cached value, distance, or source data is included.
 
 Each `run` increments the counter `chutoro.batch.runs_total` once. Its labels
 are `backend` (`cpu`, `gpu`, or `unavailable`), `outcome` (`success` or
