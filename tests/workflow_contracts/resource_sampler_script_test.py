@@ -21,6 +21,7 @@ from resource_sampler_support import (
     prepare,
     run_action,
     sampler_environment,
+    seed_state,
     wait_for_value,
     wait_until_gone,
     write_disk_reading,
@@ -170,12 +171,8 @@ def test_a_persisted_disk_peak_is_reported_without_a_memory_peak(
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
-    state = tmp_path / "state" / "contract-job"
-    state.mkdir(parents=True)
-    state.chmod(0o700)
-    state.parent.chmod(0o700)
+    state = seed_state(tmp_path)
     (state / "peak-memory-kib").write_text("0 0\n", encoding="utf-8")
-    (state / "peak-disk").write_text("80000 200000\n", encoding="utf-8")
     (state / "min-free-kib").write_text(f"{1 << 60}\n", encoding="utf-8")
     (state / "incomplete-samples").write_text("1 0\n", encoding="utf-8")
     # Fail the report's own final sample, so only the seeded record remains.
@@ -189,7 +186,9 @@ def test_a_persisted_disk_peak_is_reported_without_a_memory_peak(
     expect_in("| Peak memory used | unavailable |", summary)
     expect_in("| Peak disk used | 78 MiB of 195 MiB (40%) |", summary)
     expect_in("| Minimum free disk | unavailable |", summary)
-    assert "No samples were recorded" not in summary
+    assert "No samples were recorded" not in summary, (
+        f"the disk peak was dropped from the summary: {summary}"
+    )
 
 
 def test_reporting_without_a_start_is_not_a_failure(tmp_path: Path) -> None:

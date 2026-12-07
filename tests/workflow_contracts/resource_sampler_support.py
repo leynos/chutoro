@@ -16,6 +16,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ci-resource-sampler.sh"
 START_STEP = "Start the resource sampler"
@@ -177,6 +179,34 @@ def write_is_denied(directory: Path) -> bool:
         return True
     probe.unlink(missing_ok=True)
     return False
+
+
+def require_write_denied(directory: Path) -> None:
+    """Skip the case unless ``directory`` genuinely denies writes.
+
+    ``CAP_DAC_OVERRIDE`` defeats the ``chmod`` a permission case relies on, so
+    every such case probes the denial it intends to exercise and skips with a
+    named reason rather than assuming the mode alone is enough.
+    """
+    if not write_is_denied(directory):
+        pytest.skip(
+            "the test process can write a 0500 directory; "
+            "CAP_DAC_OVERRIDE is in effect"
+        )
+
+
+def seed_state(tmp_path: Path) -> Path:
+    """Write the state files a completed start would leave behind."""
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "peak-memory-kib").write_text("300000 1000000\n", encoding="utf-8")
+    (state / "peak-disk").write_text("80000 200000\n", encoding="utf-8")
+    (state / "min-free-kib").write_text("120000\n", encoding="utf-8")
+    (state / "incomplete-samples").write_text("0 0\n", encoding="utf-8")
+    (state / "complete-samples").write_text("0\n", encoding="utf-8")
+    return state
 
 
 def expect_in(needle: str, text: str) -> None:

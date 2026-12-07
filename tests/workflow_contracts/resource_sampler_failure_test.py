@@ -23,11 +23,12 @@ from resource_sampler_support import (
     expect_in,
     expect_match,
     prepare,
+    require_write_denied,
     run_action,
     sampler_environment,
+    seed_state,
     wait_for_value,
     write_disk_reading,
-    write_is_denied,
     write_meminfo,
 )
 
@@ -128,11 +129,7 @@ def test_a_state_write_failure_is_an_incomplete_sample(
     state = tmp_path / "state" / "contract-job"
     state.chmod(0o500)
     try:
-        if not write_is_denied(state):
-            pytest.skip(
-                "the test process can write a 0500 directory; "
-                "CAP_DAC_OVERRIDE is in effect"
-            )
+        require_write_denied(state)
         write_meminfo(tmp_path / "meminfo", total_kib=1_000_000, available_kib=600_000)
         reported = run_action("report", environment)
     finally:
@@ -158,11 +155,7 @@ def test_a_pending_gap_is_flushed_when_the_loop_stops(
     state = tmp_path / "state" / "contract-job"
     state.chmod(0o500)
     try:
-        if not write_is_denied(state):
-            pytest.skip(
-                "the test process can write a 0500 directory; "
-                "CAP_DAC_OVERRIDE is in effect"
-            )
+        require_write_denied(state)
         # Wait until the background loop has actually recorded a failed
         # sample; the marker lives outside the unwritable job directory.
         assert wait_for_value(marker, ""), "no background sample was recorded"
@@ -206,11 +199,7 @@ def test_a_lower_bound_is_reported_when_the_job_state_is_unwritable(
     state = root / "contract-job"
     state.chmod(0o500)
     try:
-        if not write_is_denied(state):
-            pytest.skip(
-                "the test process can write a 0500 directory; "
-                "CAP_DAC_OVERRIDE is in effect"
-            )
+        require_write_denied(state)
         time.sleep(1.0)
         reported = run_action("report", environment)
     finally:
@@ -234,24 +223,12 @@ def test_a_consumed_transfer_is_not_counted_twice(tmp_path: Path) -> None:
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
-    root = tmp_path / "state"
-    state = root / "contract-job"
-    state.mkdir(parents=True)
-    state.chmod(0o700)
-    root.chmod(0o700)
-    (state / "peak-memory-kib").write_text("300000\n", encoding="utf-8")
-    (state / "peak-disk").write_text("80000 200000\n", encoding="utf-8")
-    (state / "min-free-kib").write_text("120000\n", encoding="utf-8")
-    (state / "incomplete-samples").write_text("0\n", encoding="utf-8")
-    (state / "complete-samples").write_text("0\n", encoding="utf-8")
+    state = seed_state(tmp_path)
+    root = state.parent
     (root / "incomplete-pending-contract-job").write_text("2\n", encoding="utf-8")
     root.chmod(0o500)
     try:
-        if not write_is_denied(root):
-            pytest.skip(
-                "the test process can write a 0500 directory; "
-                "CAP_DAC_OVERRIDE is in effect"
-            )
+        require_write_denied(root)
         first = run_action("report", environment)
         assert (root / "incomplete-pending-contract-job").exists(), (
             "the first report was meant to leave the transfer unremoved"
@@ -278,11 +255,7 @@ def test_recovered_storage_still_reports_a_final_sample(tmp_path: Path) -> None:
     root.mkdir()
     root.chmod(0o500)
     try:
-        if not write_is_denied(root):
-            pytest.skip(
-                "the test process can write a 0500 directory; "
-                "CAP_DAC_OVERRIDE is in effect"
-            )
+        require_write_denied(root)
         started = run_action("start", environment)
     finally:
         root.chmod(0o700)

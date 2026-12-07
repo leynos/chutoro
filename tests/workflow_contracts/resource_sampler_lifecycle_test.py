@@ -22,10 +22,11 @@ from resource_sampler_support import (
     expect_in,
     is_alive,
     prepare,
+    require_write_denied,
     run_action,
+    seed_state,
     wait_for_value,
     wait_until_gone,
-    write_is_denied,
 )
 
 
@@ -95,7 +96,7 @@ def test_the_report_leaves_an_unrelated_process_alone(tmp_path: Path) -> None:
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
     environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "1"
-    state = _seed_state(tmp_path)
+    state = seed_state(tmp_path)
     victim = subprocess.Popen(["sleep", "30"])
     try:
         (state / "sampler.pid").write_text(f"{victim.pid}\n", encoding="utf-8")
@@ -142,11 +143,7 @@ def test_start_refuses_an_undeletable_previous_transfer(tmp_path: Path) -> None:
     )
     state.parent.chmod(0o500)
     try:
-        if not write_is_denied(state.parent):
-            pytest.skip(
-                "the test process can write a 0500 directory; "
-                "CAP_DAC_OVERRIDE is in effect"
-            )
+        require_write_denied(state.parent)
         started = run_action("start", environment)
     finally:
         state.parent.chmod(0o700)
@@ -154,20 +151,6 @@ def test_start_refuses_an_undeletable_previous_transfer(tmp_path: Path) -> None:
     assert started.returncode == 0, started.stdout + started.stderr
     expect_in("cannot clear the previous measurement", started.stderr)
     assert not (state / "sampler.pid").exists(), "no loop may be started"
-
-
-def _seed_state(tmp_path: Path) -> Path:
-    """Write the state files a completed start would leave behind."""
-    state = tmp_path / "state" / "contract-job"
-    state.mkdir(parents=True)
-    state.chmod(0o700)
-    state.parent.chmod(0o700)
-    (state / "peak-memory-kib").write_text("300000\n", encoding="utf-8")
-    (state / "peak-disk").write_text("80000 200000\n", encoding="utf-8")
-    (state / "min-free-kib").write_text("120000\n", encoding="utf-8")
-    (state / "incomplete-samples").write_text("0\n", encoding="utf-8")
-    (state / "complete-samples").write_text("0\n", encoding="utf-8")
-    return state
 
 
 def test_a_transfer_already_merged_is_not_counted_twice(tmp_path: Path) -> None:
@@ -179,7 +162,7 @@ def test_a_transfer_already_merged_is_not_counted_twice(tmp_path: Path) -> None:
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
-    state = _seed_state(tmp_path)
+    state = seed_state(tmp_path)
     (state / "incomplete-samples").write_text("2 2\n", encoding="utf-8")
     (state.parent / "incomplete-pending-contract-job").write_text(
         "2\n", encoding="utf-8"
