@@ -48,7 +48,7 @@ fn cargo_home(env: &dyn Env, workspace: &Path) -> Result<PathBuf, BaselineError>
                     remedy: "set CARGO_HOME or HOME so compiler selection can be established",
                 })
             },
-            |home| Ok(Path::new(&home).join(".cargo")),
+            |home| Ok(resolve_cargo_home(workspace, &home).join(".cargo")),
         )
 }
 
@@ -217,6 +217,22 @@ mod tests {
             !compiler_override(workspace.path(), &clean_env())
                 .expect("a shadowed file must be ignored")
         );
+    }
+
+    #[test]
+    fn a_relative_home_is_resolved_against_the_workspace() {
+        use std::fs;
+
+        let workspace = tempfile::TempDir::new().expect("temporary workspace");
+        let config = workspace.path().join("home").join(".cargo");
+        fs::create_dir_all(&config).expect("configuration directory must be created");
+        fs::write(config.join("config"), "[build]\nrustc = \"custom-rustc\"\n")
+            .expect("configuration must be written");
+        let mut env = MockEnv::new();
+        env.expect_string()
+            .returning(|key| (key == "HOME").then(|| "home".to_owned()));
+
+        assert!(compiler_override(workspace.path(), &env).expect("the check must run"));
     }
 
     #[test]
