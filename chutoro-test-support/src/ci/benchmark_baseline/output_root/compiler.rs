@@ -181,22 +181,35 @@ mod tests {
         assert!(home_config_override("CARGO_HOME", "config.toml"));
     }
 
-    #[test]
-    fn a_relative_cargo_home_is_resolved_against_the_workspace() {
+    /// Return whether a relative home with an override is detected.
+    fn relative_home_override(
+        key: &'static str,
+        home_value: &'static str,
+        config_relative: &str,
+    ) -> bool {
         use std::fs;
 
         let workspace = tempfile::TempDir::new().expect("temporary workspace");
-        let config = workspace.path().join("cargo-home");
-        fs::create_dir(&config).expect("configuration directory must be created");
+        let config = workspace.path().join(config_relative);
+        fs::create_dir_all(&config).expect("configuration directory must be created");
         fs::write(config.join("config"), "[build]\nrustc = \"custom-rustc\"\n")
             .expect("configuration must be written");
         // The helper's own working directory is this repository, which has no
-        // `cargo-home`, so only workspace-relative resolution can find it.
+        // relative home, so only workspace-relative resolution can find it.
         let mut env = MockEnv::new();
         env.expect_string()
-            .returning(|key| (key == "CARGO_HOME").then(|| "cargo-home".to_owned()));
+            .returning(move |name| (name == key).then(|| home_value.to_owned()));
 
-        assert!(compiler_override(workspace.path(), &env).expect("the check must run"));
+        compiler_override(workspace.path(), &env).expect("the check must run")
+    }
+
+    #[test]
+    fn a_relative_cargo_home_is_resolved_against_the_workspace() {
+        assert!(relative_home_override(
+            "CARGO_HOME",
+            "cargo-home",
+            "cargo-home"
+        ));
     }
 
     #[rstest]
@@ -221,18 +234,7 @@ mod tests {
 
     #[test]
     fn a_relative_home_is_resolved_against_the_workspace() {
-        use std::fs;
-
-        let workspace = tempfile::TempDir::new().expect("temporary workspace");
-        let config = workspace.path().join("home").join(".cargo");
-        fs::create_dir_all(&config).expect("configuration directory must be created");
-        fs::write(config.join("config"), "[build]\nrustc = \"custom-rustc\"\n")
-            .expect("configuration must be written");
-        let mut env = MockEnv::new();
-        env.expect_string()
-            .returning(|key| (key == "HOME").then(|| "home".to_owned()));
-
-        assert!(compiler_override(workspace.path(), &env).expect("the check must run"));
+        assert!(relative_home_override("HOME", "home", "home/.cargo"));
     }
 
     #[test]
