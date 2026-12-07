@@ -38,26 +38,30 @@ fn nested_identifiers_without_a_path_collision_are_comparable() {
     assert_eq!(compatibility.comparable.len(), 2);
 }
 
-#[test]
-fn a_staging_destination_cannot_cover_another_reference_source() {
-    let reference_manifest = manifest(
-        "ci-reference",
-        vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
-    );
-    let current_manifest = manifest(
-        "ci-current",
-        vec![case_at("fixture/a", "x_2"), case_at("fixture/b", "x")],
-    );
-
+/// Assert that staging `current` over `reference` collides with a source.
+fn assert_reference_source_collision(
+    reference: Vec<crate::ci::benchmark_baseline::BaselineCase>,
+    current: Vec<crate::ci::benchmark_baseline::BaselineCase>,
+    expectation: &str,
+) {
     let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
-        "a staging destination on another reference source must be refused",
+        &manifest("ci-reference", reference),
+        &manifest("ci-current", current),
+        expectation,
     );
 
     assert_incompatible(&error);
     assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
     assert!(error.to_string().contains("reference source"), "{error}");
+}
+
+#[test]
+fn a_staging_destination_cannot_cover_another_reference_source() {
+    assert_reference_source_collision(
+        vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
+        vec![case_at("fixture/a", "x_2"), case_at("fixture/b", "x")],
+        "a staging destination on another reference source must be refused",
+    );
 }
 
 #[test]
@@ -99,24 +103,11 @@ fn separate_output_roots_keep_swapped_directories_comparable() {
 
 #[test]
 fn a_staging_destination_cannot_cover_a_removed_reference_source() {
-    let reference_manifest = manifest(
-        "ci-reference",
+    assert_reference_source_collision(
         vec![case_at("fixture/a", "x"), case_at("fixture/b", "x_2")],
-    );
-    let current_manifest = manifest(
-        "ci-current",
         vec![case_at("fixture/a", "x_2"), case_at("fixture/c", "x")],
-    );
-
-    let error = check_pair_error(
-        &reference_manifest,
-        &current_manifest,
         "a removed identifier's source must still be protected",
     );
-
-    assert_incompatible(&error);
-    assert!(matches!(error, BaselineError::OverlappingPaths { .. }));
-    assert!(error.to_string().contains("reference source"), "{error}");
 }
 
 #[test]

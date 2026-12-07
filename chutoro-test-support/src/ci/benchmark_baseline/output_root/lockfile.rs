@@ -15,19 +15,33 @@ pub(super) fn lockfile_path(workspace: &Path) -> Result<PathBuf, BaselineError> 
     // A relative `--workspace .` would otherwise walk `./Cargo.lock` and an
     // empty path, never reaching the workspace root above it.
     let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    for candidate in ancestors(&start) {
-        if declares_workspace(&candidate.join("Cargo.toml"))? {
-            return Ok(candidate.join("Cargo.lock"));
-        }
+    if let Some(lockfile) = workspace_root_lockfile(&start)? {
+        return Ok(lockfile);
     }
-    for candidate in ancestors(&start) {
-        let lockfile = candidate.join("Cargo.lock");
-        if lockfile.is_file() {
-            return Ok(lockfile);
-        }
+    if let Some(lockfile) = nearest_lockfile(&start) {
+        return Ok(lockfile);
     }
 
     Ok(workspace.join("Cargo.lock"))
+}
+
+/// Return the lockfile at the nearest directory whose manifest declares a
+/// workspace.
+fn workspace_root_lockfile(start: &Path) -> Result<Option<PathBuf>, BaselineError> {
+    for candidate in ancestors(start) {
+        if declares_workspace(&candidate.join("Cargo.toml"))? {
+            return Ok(Some(candidate.join("Cargo.lock")));
+        }
+    }
+
+    Ok(None)
+}
+
+/// Return the nearest existing lockfile.
+fn nearest_lockfile(start: &Path) -> Option<PathBuf> {
+    ancestors(start)
+        .map(|candidate| candidate.join("Cargo.lock"))
+        .find(|lockfile| lockfile.is_file())
 }
 
 /// Yield `start` followed by each of its ancestors.
