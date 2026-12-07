@@ -15,6 +15,7 @@ use mockable::Env;
 use super::BaselineError;
 
 mod commands;
+mod compiler;
 mod lockfile;
 mod metadata;
 mod tools;

@@ -6,6 +6,7 @@ use mockable::Env;
 
 use super::super::BaselineError;
 use super::commands::{CommandRunner, SystemRunner};
+use super::compiler::compiler_override;
 use super::lockfile::{lockfile_package_versions, lockfile_path};
 use super::metadata::captured_stderr;
 
@@ -134,72 +135,6 @@ pub fn record_tool_versions_with(
     })
 }
 
-/// Return `true` when Cargo's compiler selection is overridden.
-///
-/// The probe runs `rustc` from `RUSTC` or `PATH`; a `build.rustc` setting or
-/// `CARGO_BUILD_RUSTC` can make Cargo use a different compiler, so accepting
-/// either would record provenance that does not describe the build.
-fn compiler_override(workspace: &Path, env: &dyn Env) -> Result<bool, BaselineError> {
-    if env.string("CARGO_BUILD_RUSTC").is_some() {
-        return Ok(true);
-    }
-    // Cargo home is `CARGO_HOME`, or `$HOME/.cargo` when unset.
-    let cargo_home = env
-        .string("CARGO_HOME")
-        .or_else(|| env.string("HOME").map(|home| format!("{home}/.cargo")));
-    if let Some(home) = cargo_home
-        && cargo_config_sets_rustc(Path::new(&home))?
-    {
-        return Ok(true);
-    }
-    let start = std::path::absolute(workspace).unwrap_or_else(|_| workspace.to_path_buf());
-    for candidate in std::iter::successors(Some(start.as_path()), |path| path.parent()) {
-        if cargo_config_sets_rustc(&candidate.join(".cargo"))? {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
-}
-
-/// Return `true` when either Cargo configuration filename selects a compiler.
-///
-/// Cargo prefers `config` over `config.toml`; either file can set
-/// `build.rustc`, so both are inspected.
-fn cargo_config_sets_rustc(directory: &Path) -> Result<bool, BaselineError> {
-    for name in ["config", "config.toml"] {
-        if config_sets_rustc(&directory.join(name))? {
-            return Ok(true);
-        }
-    }
-
-    Ok(false)
-}
-
-/// Return `true` when a Cargo configuration file sets `build.rustc`.
-fn config_sets_rustc(path: &Path) -> Result<bool, BaselineError> {
-    match std::fs::read_to_string(path) {
-        Ok(text) => toml::from_str::<toml::Table>(&text)
-            .map(|table| {
-                table
-                    .get("build")
-                    .and_then(|build| build.get("rustc"))
-                    .is_some()
-            })
-            .map_err(|error| BaselineError::WorkspaceManifest {
-                path: path.to_path_buf(),
-                message: error.to_string(),
-                remedy: "fix the Cargo configuration's TOML",
-            }),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(source) => Err(BaselineError::Read {
-            path: path.to_path_buf(),
-            source,
-            remedy: "check that the Cargo configuration is readable",
-        }),
-    }
-}
-
 /// One tool version query.
 #[derive(Clone, Copy)]
 struct ToolProbe {
@@ -252,9 +187,7 @@ mod tests {
 
     use std::path::Path;
 
-    use mockable::MockEnv;
-
-    use super::{compiler_override, criterion_version_from_text};
+    use super::criterion_version_from_text;
     use crate::ci::benchmark_baseline::BaselineError;
 
     /// A lockfile resolving two Criterion versions.
@@ -292,96 +225,5 @@ version = "0.5.1"
             .expect("an unambiguous lockfile must record its version");
 
         assert_eq!(version, "0.5.1");
-    }
-
-    /// An environment with no compiler overrides.
-    fn clean_env() -> MockEnv {
-        let mut env = MockEnv::new();
-        env.expect_string().returning(|_| None);
-        env
-    }
-
-    #[test]
-    fn a_cargo_build_rustc_override_is_detected() {
-        let mut env = MockEnv::new();
-        env.expect_string()
-            .returning(|key| (key == "CARGO_BUILD_RUSTC").then(|| "custom-rustc".to_owned()));
-        let workspace = tempfile::TempDir::new().expect("temporary workspace");
-
-        assert!(compiler_override(workspace.path(), &env).expect("the override check must run"));
-    }
-
-    #[test]
-    fn a_cargo_config_rustc_override_is_detected() {
-        use std::fs;
-
-        let workspace = tempfile::TempDir::new().expect("temporary workspace");
-        let config = workspace.path().join(".cargo");
-        fs::create_dir(&config).expect("configuration directory must be created");
-        fs::write(
-            config.join("config.toml"),
-            "[build]\nrustc = \"custom-rustc\"\n",
-        )
-        .expect("configuration must be written");
-
-        assert!(
-            compiler_override(workspace.path(), &clean_env()).expect("the override check must run")
-        );
-    }
-
-    /// Return whether an override in `home_key`'s configuration is detected.
-    fn home_config_override(home_key: &'static str, config_relative: &str) -> bool {
-        use std::fs;
-
-        let home = tempfile::TempDir::new().expect("temporary home");
-        let config = home.path().join(config_relative);
-        fs::create_dir_all(config.parent().expect("config parent"))
-            .expect("configuration directory must be created");
-        fs::write(&config, "[build]\nrustc = \"custom-rustc\"\n")
-            .expect("configuration must be written");
-        let home_path = home.path().to_path_buf();
-        let mut env = MockEnv::new();
-        env.expect_string()
-            .returning(move |key| (key == home_key).then(|| home_path.display().to_string()));
-        let workspace = tempfile::TempDir::new().expect("temporary workspace");
-
-        compiler_override(workspace.path(), &env).expect("the override check must run")
-    }
-
-    #[test]
-    fn a_default_cargo_home_override_is_detected() {
-        assert!(home_config_override("HOME", ".cargo/config"));
-    }
-
-    #[test]
-    fn an_explicit_cargo_home_override_is_detected() {
-        assert!(home_config_override("CARGO_HOME", "config.toml"));
-    }
-
-    #[test]
-    fn an_absent_override_is_accepted() {
-        let workspace = tempfile::TempDir::new().expect("temporary workspace");
-
-        assert!(
-            !compiler_override(workspace.path(), &clean_env())
-                .expect("the override check must run")
-        );
-    }
-
-    #[test]
-    fn a_malformed_cargo_configuration_is_reported() {
-        use std::fs;
-
-        let workspace = tempfile::TempDir::new().expect("temporary workspace");
-        let config = workspace.path().join(".cargo");
-        fs::create_dir(&config).expect("configuration directory must be created");
-        fs::write(config.join("config.toml"), "[build")
-            .expect("malformed configuration must be written");
-
-        let error = compiler_override(workspace.path(), &clean_env())
-            .expect_err("a malformed configuration must fail");
-
-        assert!(matches!(error, BaselineError::WorkspaceManifest { .. }));
-        assert!(error.to_string().contains("config.toml"), "{error}");
     }
 }
