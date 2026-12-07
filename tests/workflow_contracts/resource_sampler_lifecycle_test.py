@@ -108,17 +108,22 @@ def test_the_report_leaves_an_unrelated_process_alone(tmp_path: Path) -> None:
         victim.wait(timeout=10)
 
 
-def test_start_rejects_a_non_positive_interval(tmp_path: Path) -> None:
-    """A zero interval would make the stop-pipe wait return immediately and spin."""
+@pytest.mark.parametrize("interval", ("0", "15s"))
+def test_start_rejects_an_invalid_interval(tmp_path: Path, interval: str) -> None:
+    """A wait the loop cannot perform would spin it and never read the stop pipe.
+
+    Zero makes the stop-pipe wait return immediately; a suffix such as ``15s``
+    makes the wait fail at once, which spins the loop in the same way.
+    """
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
-    environment["SAMPLER_INTERVAL_SECONDS"] = "0"
+    environment["SAMPLER_INTERVAL_SECONDS"] = interval
 
     started = run_action("start", environment)
 
     assert started.returncode == 0, started.stdout + started.stderr
-    expect_in("the interval must be positive", started.stderr)
+    expect_in("the interval must be a positive number of seconds", started.stderr)
     state = tmp_path / "state" / "contract-job"
     assert not (state / "sampler.pid").exists(), "no loop may be started"
 

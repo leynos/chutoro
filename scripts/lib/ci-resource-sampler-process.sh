@@ -65,9 +65,13 @@ sampling_loop() {
 
 start_sampler() {
   local pid waited
-  # A zero interval would make the FIFO check return immediately and spin.
-  if ! awk -v value="${INTERVAL}" 'BEGIN { exit !(value + 0 > 0) }'; then
-    printf 'resource sampler: the interval must be positive\n' >&2
+  # `read -t` rejects a suffix such as `15s` and returns at once, which would
+  # spin the loop without ever reading the stop pipe. Require a plain decimal
+  # number of seconds, and require it to be positive so the wait has a point.
+  if ! [[ "${INTERVAL}" =~ ^[0-9]+([.][0-9]+)?$ ]] ||
+    ! awk -v value="${INTERVAL}" 'BEGIN { exit !(value + 0 > 0) }'; then
+    printf 'resource sampler: the interval must be a positive number of seconds\n' \
+      >&2
     return 1
   fi
   ensure_state_dir "${STATE_ROOT}" || return 1
