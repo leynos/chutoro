@@ -11,6 +11,9 @@ use std::path::{Component, Path, PathBuf};
 
 use crate::error::CliError;
 
+/// Largest number of dangling symlink hops followed for one path.
+const MAX_SYMLINK_HOPS: usize = 40;
+
 /// Return whether two output paths name the same filesystem destination.
 ///
 /// Existing files are compared by identity first, then after resolving
@@ -63,10 +66,29 @@ fn is_same_file(_left: &Path, _right: &Path) -> bool {
 /// is applied; a `..` therefore removes the directory the link really names
 /// rather than the lexical parent of the link. Components below the deepest
 /// existing ancestor stay unresolved, so a file that does not exist yet is
-/// still compared by its real destination.
+/// still compared by its real destination. A final symlink whose target does
+/// not exist is followed explicitly, because `write_text` will follow it and
+/// create the target when the file is written.
 fn resolve_destination(path: &Path) -> Result<PathBuf, CliError> {
     let absolute =
         std::path::absolute(path).map_err(|_| CliError::Input("an output path is invalid"))?;
+    let mut resolved = absolute;
+    let mut hops = 0;
+    loop {
+        resolved = resolve_components(&resolved);
+        let Some(target) = dangling_link_target(&resolved) else {
+            return Ok(resolved);
+        };
+        hops += 1;
+        if hops > MAX_SYMLINK_HOPS {
+            return Ok(resolved);
+        }
+        resolved = target;
+    }
+}
+
+/// Follow every component of an absolute path that exists.
+fn resolve_components(absolute: &Path) -> PathBuf {
     let mut resolved = PathBuf::new();
     for component in absolute.components() {
         match component {
@@ -85,7 +107,22 @@ fn resolve_destination(path: &Path) -> Result<PathBuf, CliError> {
             }
         }
     }
-    Ok(resolved)
+    resolved
+}
+
+/// Return the target of a final symlink whose target does not exist.
+fn dangling_link_target(path: &Path) -> Option<PathBuf> {
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.file_type().is_symlink() {
+        return None;
+    }
+    let target = std::fs::read_link(path).ok()?;
+    let parent = path.parent()?;
+    Some(if target.is_absolute() {
+        target
+    } else {
+        parent.join(target)
+    })
 }
 
 #[cfg(test)]
@@ -150,6 +187,19 @@ mod tests {
         assert!(
             same_destination(&text(&through_alias), &text(&direct)).expect("paths must resolve"),
             "a parent component after a symlink must remove the real directory"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_dangling_final_symlink_is_followed_to_its_target() {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let target = dir.path().join("records.jsonl");
+        let alias = dir.path().join("alias.jsonl");
+        std::os::unix::fs::symlink("records.jsonl", &alias).expect("symlink");
+        assert!(
+            same_destination(&text(&alias), &text(&target)).expect("paths must resolve"),
+            "a dangling output symlink still writes through to its target"
         );
     }
 

@@ -4,6 +4,13 @@
 //! inventory, one REST run, one jobs page, and a lane artefact directory. The
 //! helpers keep the entrypoint focused on the assertions.
 
+// Each CLI test binary includes this shared module but uses only the helpers
+// its own assertions need, so the rest are intentionally unused in that crate.
+#![allow(
+    dead_code,
+    reason = "each CLI test crate uses only the shared helpers it needs"
+)]
+
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
