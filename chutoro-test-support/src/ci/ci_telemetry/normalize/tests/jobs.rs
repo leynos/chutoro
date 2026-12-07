@@ -117,6 +117,28 @@ fn an_unrepresentable_matrix_value_is_invalid() {
 }
 
 #[test]
+fn a_cancelled_unrepresentable_matrix_value_is_skipped() {
+    let jobs = vec![job("property-tests-pr (hnsw,mst)", "cancelled", &[], true).expect("job")];
+    let normalized = normalize(
+        &inventory().expect("inventory"),
+        &run("Property Tests", "pull_request", 1).expect("run"),
+        &jobs,
+        &[],
+    )
+    .expect("join must succeed");
+    let observation = first(&normalized).expect("one observation");
+    assert_eq!(
+        observation.state,
+        RecordState::Skipped,
+        "cancellation keeps its documented exception"
+    );
+    assert!(
+        normalized.health().ok,
+        "cancellation is not a health failure"
+    );
+}
+
+#[test]
 fn a_long_matrix_name_still_matches_its_lane() {
     let matrix = "a".repeat(50);
     let name = format!("property-tests-pr ({matrix})");

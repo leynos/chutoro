@@ -305,12 +305,15 @@ fn observe(join: &Join<'_>, instance: &Instance<'_>, candidates: &Candidates) ->
     let mut observation = Observation::empty(identity, join.run, join.event);
     fill_rest(&mut observation, instance.job);
 
-    if let Some(problem) = instance.invalid {
-        return invalidate(observation, vec![problem.to_owned()]);
-    }
     if is_skipped(instance.job) {
+        // Cancellation deliberately abandons evidence and keeps its
+        // documented `skipped` exception even when the reported identity
+        // cannot be represented.
         observation.state = RecordState::Skipped;
         return observation;
+    }
+    if let Some(problem) = instance.invalid {
+        return invalidate(observation, vec![problem.to_owned()]);
     }
     if candidates.duplicate.contains(&key) {
         return invalidate(
