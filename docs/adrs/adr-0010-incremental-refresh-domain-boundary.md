@@ -6,8 +6,8 @@ Accepted - 2026-11-23: `ClusteringSession::refresh` runs a pure
 merge-reweight-extract pipeline over a raw retained MST backbone, with the
 HNSW-backed core-distance recompute kept outside it.
 
-Amended by ADR-0014 (2026-12-03): roadmap item 11.2.2 refined the "never blocks
-a writer" property to the publication guarantee recorded in ADR-0014. The
+Amended by ADR-0017 (2026-12-03): roadmap item 11.2.2 refined the "never blocks
+a writer" property to the publication guarantee recorded in ADR-0017. The
 decision above is unchanged.
 
 ## Date
@@ -164,4 +164,4 @@ raw inputs by `(source, target, sequence)`.
   `ClusteringSnapshot` and `SnapshotReader`. The decision above is unchanged:
   publication is still one all-or-nothing commit block, and `labels()` keeps
   its signature. The "never blocks a writer" claim is now specified exactly in
-  [ADR-0014](adr-0014-session-snapshot-publication.md).
+  [ADR-0017](adr-0017-session-snapshot-publication.md).

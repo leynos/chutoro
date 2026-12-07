@@ -3829,7 +3829,7 @@ reweight work runs, rather than panicking or mislabelling.
 multi-reader contract: `ClusteringSnapshot` pairs the version with the labels,
 and `SnapshotReader` handles observe publications without borrowing the session.
 `labels()` keeps its signature and reads the writer-local copy of the same
-publication. See [ADR-0014](adrs/adr-0014-session-snapshot-publication.md).
+publication. See [ADR-0017](adrs/adr-0017-session-snapshot-publication.md).
 
 This strategy produces a high-quality approximate MST rather than a universally
 exact one. Kruskal's algorithm is exact over its input edge set, so the output
@@ -3878,7 +3878,7 @@ The `ClusteringSession` uses a single-writer, multiple-reader concurrency model:
     refresh, and can wait only for the writer's pointer replacement.
   - **Why the lock is acceptable.** This refines "never blocks" to that exact
     guarantee. A lock-free reader cell would need a dependency with its own
-    `unsafe` surface; ADR-0014 records the alternatives and the measurement
+    `unsafe` surface; ADR-0017 records the alternatives and the measurement
     that would justify revisiting the choice.
   - **Monotonicity sketch.** Publications form one sequence because only
     `publish_next(&mut self)` writes the cell; each load reads one element of

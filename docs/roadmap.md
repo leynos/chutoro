@@ -985,7 +985,7 @@ ______________________________________________________________________
   - The reader contract: `SnapshotReader` handles never wait for refresh
     computation, but may briefly wait while the writer replaces the published
     pointer; a `ClusteringSnapshot` pairs the version with the labels. See
-    [ADR-0014](adrs/adr-0014-session-snapshot-publication.md).
+    [ADR-0017](adrs/adr-0017-session-snapshot-publication.md).
 - [ ] 11.2.3. Add count-triggered refresh policy: configure
   `SessionConfig` with an optional `refresh_every_n` threshold so that `append`
   automatically triggers `refresh` after every N accumulated points. Requires

@@ -98,10 +98,6 @@ open each document.
   dependency](adrs/adr-0013-codescene-coverage-gate-boundary.md): accepted
   guidance for keeping coverage publication on the trunk workflow and treating
   hosted coverage gates as owner-managed reporting.
-- [ADR 0014: session snapshot
-  publication](adrs/adr-0014-session-snapshot-publication.md): accepted
-  single-writer `RwLock<Arc<ClusteringSnapshot>>` publication, the refined
-  "without blocking" guarantee, and the cases against lock-free reader cells.
 - [ADR 015: layered CLI configuration through
   OrthoConfig](adrs/adr-0015-cli-configuration-layering.md): accepted guidance
   for the application-only dependency, configurable settings, discovery and
@@ -110,6 +106,10 @@ open each document.
   telemetry](adrs/adr-0016-ci-runner-placement-telemetry.md): accepted guidance
   for bounded lane records, the default-branch collector, and per-attempt
   publication to the `ci-telemetry` branch.
+- [ADR 0017: session snapshot
+  publication](adrs/adr-0017-session-snapshot-publication.md): accepted
+  single-writer `RwLock<Arc<ClusteringSnapshot>>` publication, the refined
+  "without blocking" guarantee, and the cases against lock-free reader cells.
 
 ## Requests for comments
 
