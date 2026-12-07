@@ -127,9 +127,16 @@ pub(super) fn check_baseline_names(
     reference: &BaselineManifest,
     current: &BaselineManifest,
 ) -> Result<(), BaselineError> {
-    // Two spellings such as `./ci-current` and `ci-current` name the same
-    // directory, so distinct strings are not sufficient. A baseline name is
-    // one plain directory component.
+    reject_non_plain_names(reference, current)?;
+    reject_non_portable_names(reference, current)?;
+    reject_case_aliases(reference, current)
+}
+
+/// Reject names that are not one plain directory component.
+fn reject_non_plain_names(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+) -> Result<(), BaselineError> {
     for manifest in [reference, current] {
         if !super::super::is_plain_baseline_name(&manifest.baseline) {
             return Err(BaselineError::Incompatible {
@@ -140,6 +147,15 @@ pub(super) fn check_baseline_names(
             });
         }
     }
+
+    Ok(())
+}
+
+/// Reject names that a case-insensitive filesystem may alias.
+fn reject_non_portable_names(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+) -> Result<(), BaselineError> {
     for manifest in [reference, current] {
         if !super::super::is_portable_baseline_name(&manifest.baseline) {
             return Err(BaselineError::Incompatible {
@@ -150,6 +166,15 @@ pub(super) fn check_baseline_names(
             });
         }
     }
+
+    Ok(())
+}
+
+/// Reject two names that differ only by ASCII case.
+fn reject_case_aliases(
+    reference: &BaselineManifest,
+    current: &BaselineManifest,
+) -> Result<(), BaselineError> {
     if reference.baseline.eq_ignore_ascii_case(&current.baseline) {
         return Err(BaselineError::Incompatible {
             field: "baseline names",
@@ -162,7 +187,7 @@ pub(super) fn check_baseline_names(
     Ok(())
 }
 
-/// Return an error when two values differ.
+/// Return an error when two values differ./// Return an error when two values differ.
 pub(super) fn require_equal(
     field: &'static str,
     reference: &str,

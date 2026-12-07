@@ -329,41 +329,33 @@ version = "0.5.1"
         );
     }
 
-    #[test]
-    fn a_default_cargo_home_override_is_detected() {
+    /// Return whether an override in `home_key`'s configuration is detected.
+    fn home_config_override(home_key: &'static str, config_relative: &str) -> bool {
         use std::fs;
 
         let home = tempfile::TempDir::new().expect("temporary home");
-        let config = home.path().join(".cargo");
-        fs::create_dir(&config).expect("configuration directory must be created");
-        fs::write(config.join("config"), "[build]\nrustc = \"custom-rustc\"\n")
+        let config = home.path().join(config_relative);
+        fs::create_dir_all(config.parent().expect("config parent"))
+            .expect("configuration directory must be created");
+        fs::write(&config, "[build]\nrustc = \"custom-rustc\"\n")
             .expect("configuration must be written");
         let home_path = home.path().to_path_buf();
         let mut env = MockEnv::new();
         env.expect_string()
-            .returning(move |key| (key == "HOME").then(|| home_path.display().to_string()));
+            .returning(move |key| (key == home_key).then(|| home_path.display().to_string()));
         let workspace = tempfile::TempDir::new().expect("temporary workspace");
 
-        assert!(compiler_override(workspace.path(), &env).expect("the override check must run"));
+        compiler_override(workspace.path(), &env).expect("the override check must run")
+    }
+
+    #[test]
+    fn a_default_cargo_home_override_is_detected() {
+        assert!(home_config_override("HOME", ".cargo/config"));
     }
 
     #[test]
     fn an_explicit_cargo_home_override_is_detected() {
-        use std::fs;
-
-        let home = tempfile::TempDir::new().expect("temporary cargo home");
-        fs::write(
-            home.path().join("config.toml"),
-            "[build]\nrustc = \"custom-rustc\"\n",
-        )
-        .expect("configuration must be written");
-        let home_path = home.path().to_path_buf();
-        let mut env = MockEnv::new();
-        env.expect_string()
-            .returning(move |key| (key == "CARGO_HOME").then(|| home_path.display().to_string()));
-        let workspace = tempfile::TempDir::new().expect("temporary workspace");
-
-        assert!(compiler_override(workspace.path(), &env).expect("the override check must run"));
+        assert!(home_config_override("CARGO_HOME", "config.toml"));
     }
 
     #[test]
