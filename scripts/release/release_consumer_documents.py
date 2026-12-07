@@ -29,6 +29,7 @@ RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
     "guide-error-codes",
     "guide-memory-limit",
     "guide-session",
+    "guide-snapshot-reader",
     "guide-cpu-hnsw",
     "guide-mst-hierarchy",
     "guide-distance-helpers",

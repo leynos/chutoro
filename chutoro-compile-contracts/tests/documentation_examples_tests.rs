@@ -44,6 +44,7 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
     "guide-mst-hierarchy",
     "guide-quality-score",
     "guide-session",
+    "guide-snapshot-reader",
     "guide-text-provider",
     "migration-bench-datasets",
     "migration-cli-verbose",

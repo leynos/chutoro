@@ -1067,19 +1067,58 @@ calling `append` and `refresh`:
 
 <!-- tested-example: guide-snapshot-reader -->
 
-```rust,ignore
-let reader = session.snapshot_reader();
-let worker = reader.clone();
-let handle = std::thread::spawn(move || {
-    let snapshot = worker.snapshot();
-    (snapshot.version(), snapshot.label_slice().len())
-});
-// Readers never wait for refresh computation. The writer computes on its
-// own thread before publication and never waits for the worker's code, but
-// publishing may briefly wait for an in-progress snapshot clone.
-session.append(&[4, 5])?;
-session.refresh()?;
-let observed = handle.join().expect("the worker must finish");
+```rust
+use std::sync::{mpsc, Arc};
+
+use chutoro_core::{ChutoroBuilder, DataSource, DataSourceError, MetricDescriptor};
+
+struct Numbers(Vec<f32>);
+
+impl DataSource for Numbers {
+    fn len(&self) -> usize { self.0.len() }
+    fn name(&self) -> &'static str { "numbers" }
+    fn distance(&self, i: usize, j: usize) -> Result<f32, DataSourceError> {
+        let a = self.0.get(i).ok_or(DataSourceError::OutOfBounds { index: i })?;
+        let b = self.0.get(j).ok_or(DataSourceError::OutOfBounds { index: j })?;
+        Ok((a - b).abs())
+    }
+    fn metric_descriptor(&self) -> MetricDescriptor {
+        MetricDescriptor::new("numbers:abs")
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let source = Arc::new(Numbers(vec![0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0]));
+    let mut session = ChutoroBuilder::new()
+        .with_min_cluster_size(2)
+        .build_session(source)?;
+    session.append(&[0, 1, 2, 3])?;
+    session.refresh()?;
+
+    let reader = session.snapshot_reader();
+    let worker = reader.clone();
+    let (tx, rx) = mpsc::channel();
+    let handle = std::thread::spawn(move || {
+        let held = worker.snapshot();
+        tx.send((held.version(), held.label_slice().len()))
+            .expect("the writer receives");
+        held
+    });
+
+    let before = rx.recv()?;
+    session.append(&[4, 5, 6, 7])?;
+    session.refresh()?;
+
+    // Readers never wait for refresh computation. The writer computes on its
+    // own thread before publication and never waits for the worker's code, but
+    // publishing may briefly wait for an in-progress snapshot clone.
+    let held = handle.join().expect("the worker must finish");
+    let after = reader.snapshot();
+    assert_eq!(before, (1, 4));
+    assert_eq!((after.version(), after.label_slice().len()), (2, 8));
+    assert_eq!(held.label_slice().len(), 4, "the held snapshot never changes");
+    Ok(())
+}
 ```
 
 Call `snapshot()` once when version and labels are both needed: it returns the
