@@ -1,228 +1,45 @@
-"""Execute the telemetry collector's shell programs against controlled stubs.
+"""Execute the telemetry selector and collector against controlled stubs.
 
-The collector's three scripts decide which runs to reconcile, which attempts
-to keep, and what the published branch holds. These tests run the real
-programs with a temporary ``PATH`` holding ``gh`` and ``git`` stubs and a
-fake ``ci_telemetry`` binary, so a control-flow, output, or exit-status
-regression fails here rather than during the nightly reconciliation.
+The selector decides which runs to reconcile and the collector decides which
+attempts to keep. These tests run the real shell programs with a temporary
+``PATH`` holding ``gh`` and ``git`` stubs and a fake ``ci_telemetry`` binary,
+so a control-flow, output, or exit-status regression fails here rather than
+during the nightly reconciliation. The publish behaviour lives in
+``ci_telemetry_publish_test``.
 
 Run via ``make test-workflow-contracts``.
 """
 
 from __future__ import annotations
 
-import json
-import os
-import subprocess
 import typing as typ
 import zipfile
 from pathlib import Path
 
 import pytest
 
+from ci_telemetry_behaviour_support import (
+    COMPLETED,
+    Sandbox,
+    _collect,
+    _outputs,
+    _run,
+    _run_targets,
+    _write_gh_control,
+    build_sandbox,
+)
 from ci_telemetry_shell_reading import (
     INTERPRETER_COMMANDS,
     TRUSTED_INTERPRETER_SCRIPTS,
     command_words,
 )
-from ci_telemetry_support import (
-    COLLECT_SCRIPT_PATH,
-    PUBLISH_SCRIPT_PATH,
-    SELECT_RUNS_SCRIPT_PATH,
-)
-from workflow_support import ROOT
-
-#: A completed attempt payload the collector accepts.
-COMPLETED = {"status": "completed", "created_at": "2026-12-11T00:00:00Z"}
-
-_FAKE_BINARY = r'''#!/usr/bin/env python3
-import json, os, sys
-from pathlib import Path
-
-def option(name):
-    return sys.argv[sys.argv.index(name) + 1] if name in sys.argv[1:] else ""
-
-def matches(name, value):
-    return any(part and part in value for part in os.environ.get(name, "").split(","))
-
-args = sys.argv[1:]
-unhealthy = matches("FAKE_CT_UNHEALTHY", option("--records"))
-if args[:1] == ["normalize"]:
-    output = option("--output")
-    record = {"workflow": "ci.yml", "job": "build-test", "matrix_axis": "-",
-              "matrix_value": "-", "state": "completed-with-record",
-              "run_created_at": "2026-12-11T00:00:00Z"}
-    if matches("FAKE_CT_NORMALIZE_FAIL", output):
-        # A real failing normalizer can write one output before it reports
-        # the failure; the collector must remove both.
-        Path(output).write_text(json.dumps(record) + "\n", encoding="utf-8")
-        Path(option("--health")).write_text('{"ok": false}', encoding="utf-8")
-        sys.exit(1)
-    Path(output).write_text(json.dumps(record) + "\n", encoding="utf-8")
-    Path(option("--health")).write_text('{"ok": true}', encoding="utf-8")
-elif args[:1] == ["missing"] and unhealthy:
-    print(option("--records") + "\tcompleted-without-record")
-    sys.exit(1)
-elif args[:1] in (["health"], ["health-write"]):
-    if output := option("--output"):
-        Path(output).write_text(json.dumps({"ok": not unhealthy}), encoding="utf-8")
-    if "--fail-on-missing" in args and unhealthy:
-        sys.exit(1)
-sys.exit(0)
-'''
-
-_FAKE_GH = r'''#!/usr/bin/env python3
-import json, os, re, sys
-from pathlib import Path
-
-args = sys.argv[1:]
-control = json.loads(Path(os.environ["FAKE_GH_CONTROL"]).read_text(encoding="utf-8"))
-jq = args[args.index("--jq") + 1] if "--jq" in args else ""
-url = [arg for arg in args[1:] if not arg.startswith("--") and arg != jq][-1]
-
-def compact(value): return json.dumps(value, separators=(",", ":"))
-
-if found := re.search(r"/workflows/([^/]+)/runs\?", url):
-    ids = (range(1, 1001) if os.environ.get("FAKE_GH_SATURATE") == "1"
-           else control.get("run_ids", {}).get(found.group(1), []))
-    print("\n".join(map(str, ids)))
-elif found := re.search(r"/artifacts/(\d+)/zip$", url):
-    if path := control.get("archives", {}).get(found.group(1)):
-        sys.stdout.buffer.write(Path(path).read_bytes())
-elif found := re.search(r"/runs/(\d+)/artifacts\?", url):
-    attempt = re.search(r'endswith\("-([0-9]+)"\)', jq)
-    for entry in control.get("artifacts", {}).get(found.group(1), []):
-        if not attempt or entry["name"].endswith("-" + attempt.group(1)):
-            print(str(entry["id"]) + "\t" + entry["name"])
-elif "/jobs?" in url:
-    print(compact({"total_count": 0, "jobs": []}))
-elif found := re.search(r"/runs/(\d+)/attempts/(\d+)$", url):
-    key = found.group(1) + "/" + found.group(2)
-    print(compact(control.get("attempts", {}).get(key, {})))
-elif found := re.search(r"/runs/(\d+)$", url):
-    print(control.get("attempt_counts", {}).get(found.group(1), 1))
-else:
-    sys.exit("unhandled gh call: " + url)
-'''
-
-_FAKE_GIT = r'''#!/usr/bin/env bash
-case "$1" in
-  ls-remote) [[ "${FAKE_GIT_BRANCH_EXISTS:-0}" == "1" ]] && exit 0; exit 2 ;;
-  worktree)
-    if [[ "$2" == "add" ]]; then
-      mkdir -p "$4"
-      [[ -n "${FAKE_GIT_FIXTURE:-}" ]] && cp -a "$FAKE_GIT_FIXTURE/." "$4/"
-    fi
-    exit 0 ;;
-  diff) exit 1 ;;
-esac
-exit 0
-'''
-
-
-class Sandbox(typ.NamedTuple):
-    """One test's stub toolchain, output files, and base environment."""
-
-    root: Path
-    runner: Path
-    collected: Path
-    workspace: Path
-    output: Path
-    gh_control: Path
-    env: dict[str, str]
+from ci_telemetry_support import SELECT_RUNS_SCRIPT_PATH
 
 
 @pytest.fixture
 def sandbox(tmp_path: Path) -> Sandbox:
     """Create a stub PATH, a collector binary, and the script outputs."""
-    root = tmp_path / "sandbox"
-    bin_dir, runner = root / "bin", root / "runner"
-    workspace = root / "workspace"
-    collected = runner / "ci-telemetry-collected"
-    for directory in (bin_dir, workspace / "target" / "debug", runner, collected):
-        directory.mkdir(parents=True)
-    stubs = ((bin_dir / "gh", _FAKE_GH), (bin_dir / "git", _FAKE_GIT),
-             (workspace / "target" / "debug" / "ci_telemetry", _FAKE_BINARY))
-    for path, source in stubs:
-        path.write_text(source, encoding="utf-8")
-        path.chmod(0o755)
-    control = root / "gh-control.json"
-    control.write_text("{}", encoding="utf-8")
-    output = root / "github-output"
-    output.write_text("", encoding="utf-8")
-    (root / "step-summary").write_text("", encoding="utf-8")
-    env = {
-        "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
-        "HOME": str(root), "REPOSITORY": "owner/repo", "GH_TOKEN": "dummy-token",
-        "RUNNER_TEMP": str(runner), "GITHUB_WORKSPACE": str(workspace),
-        "GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(root / "step-summary"),
-        "FAKE_GH_CONTROL": str(control),
-    }
-    return Sandbox(root, runner, collected, workspace, output, control, env)
-
-
-def _run(
-    script: Path, sandbox: Sandbox, **environment: str
-) -> subprocess.CompletedProcess[str]:
-    """Run one collector script with the sandbox environment."""
-    return subprocess.run(
-        ["bash", str(script)], cwd=ROOT, env=sandbox.env | environment,
-        capture_output=True, text=True, check=False)
-
-
-def _outputs(sandbox: Sandbox) -> dict[str, str]:
-    """Return the collector step outputs written so far."""
-    text = sandbox.output.read_text(encoding="utf-8")
-    return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
-
-
-def _write_gh_control(sandbox: Sandbox, control: dict[str, typ.Any]) -> None:
-    """Install the gh stub's answers for one test."""
-    sandbox.gh_control.write_text(json.dumps(control), encoding="utf-8")
-
-
-def _run_targets(sandbox: Sandbox, *rows: str) -> None:
-    """Write the selected run-target rows the collector reads."""
-    source = sandbox.runner / "ci-telemetry-source"
-    source.mkdir(parents=True, exist_ok=True)
-    (source / "run-targets").write_text(
-        "".join(f"{row}\n" for row in rows), encoding="utf-8")
-
-
-def _collect(sandbox: Sandbox, **environment: str) -> subprocess.CompletedProcess[str]:
-    """Run the collector with its required bounds."""
-    bounds = {"EVENT_NAME": "workflow_run", "ENFORCE_SINCE": "2026-12-10T00:00:00Z",
-              "MAX_ARCHIVE_BYTES": "1048576", "MAX_ARTEFACTS_PER_ATTEMPT": "16",
-              "MAX_EXTRACTED_BYTES": "1048576"}
-    return _run(COLLECT_SCRIPT_PATH, sandbox, **(bounds | environment))
-
-
-def _publish(sandbox: Sandbox, **environment: str) -> subprocess.CompletedProcess[str]:
-    """Run the publisher against the sandbox branch worktree."""
-    values = {"PRUNE": "false", "FAILED": "0",
-              "COLLECTED": str(sandbox.collected),
-              "BIN": str(sandbox.workspace / "target" / "debug" / "ci_telemetry")}
-    return _run(PUBLISH_SCRIPT_PATH, sandbox, **(values | environment))
-
-
-def _prepare_collected(
-    sandbox: Sandbox, rows: typ.Iterable[str] = (), missing: str = ""
-) -> None:
-    """Create the collected directory the publisher consumes."""
-    for name in ("runs", "health"):
-        (sandbox.collected / name).mkdir(parents=True, exist_ok=True)
-    (sandbox.collected / "reconciliation.txt").write_text(
-        "".join(f"{row}\n" for row in rows), encoding="utf-8")
-    (sandbox.collected / "missing.txt").write_text(missing, encoding="utf-8")
-
-
-def _records(*lanes: tuple[str, str, str, str, str]) -> str:
-    """Render JSON Lines for ``(workflow, job, axis, value, state)`` lanes."""
-    fields = ("workflow", "job", "matrix_axis", "matrix_value", "state")
-    return "".join(
-        json.dumps(dict(zip(fields, lane, strict=True))
-                   | {"run_created_at": "2026-12-11T00:00:00Z"}) + "\n"
-        for lane in lanes)
+    return build_sandbox(tmp_path)
 
 
 @pytest.mark.parametrize("line", ["python3 x", "if python3 x", "if ! python3 x"])
@@ -308,6 +125,34 @@ def test_collect_records_a_rejected_artefact_as_missing(sandbox: Sandbox) -> Non
     assert _outputs(sandbox) == {"collected": "2", "failed": "0", "prune": "false"}
 
 
+def test_collect_continues_after_a_valid_archive_with_no_entries(
+    sandbox: Sandbox,
+) -> None:
+    """A valid ZIP with zero entries must leave its destination measurable.
+
+    The collector measures the extracted directory with ``du`` immediately
+    after a successful extraction, so an extractor that skips creating the
+    destination aborts the whole run under ``set -e`` and loses attempt 2.
+    """
+    archive = sandbox.root / "attempt-1.zip"
+    zipfile.ZipFile(archive, "w").close()
+    _write_gh_control(sandbox, {
+        "attempts": {"42/1": COMPLETED, "42/2": COMPLETED},
+        "artifacts": {"42": [
+            {"id": 900, "name": "ci-telemetry-build-test-1"}]},
+        "archives": {"900": str(archive)}})
+    _run_targets(sandbox, "42\t1", "42\t2")
+    completed = _collect(sandbox)
+    assert completed.returncode == 0, completed.stderr
+    assert "was rejected; skipping" not in completed.stderr
+    collected = sandbox.collected
+    assert (collected / "runs/42/1.jsonl").is_file()
+    assert (collected / "runs/42/2.jsonl").is_file()
+    reconciliation = (collected / "reconciliation.txt").read_text(encoding="utf-8")
+    assert "42\t1\ttrue" in reconciliation and "42\t2\ttrue" in reconciliation
+    assert _outputs(sandbox) == {"collected": "2", "failed": "0", "prune": "false"}
+
+
 def test_collect_discards_a_failed_normalisation(sandbox: Sandbox) -> None:
     """A failed normalisation counts as failed and releases its inputs."""
     _write_gh_control(sandbox, {
@@ -365,58 +210,3 @@ def test_collect_defers_an_incomplete_attempt(sandbox: Sandbox) -> None:
     assert not (collected / "runs/88/1.jsonl").exists()
     assert (collected / "runs/88/2.jsonl").is_file()
     assert _outputs(sandbox)["collected"] == "1"
-
-
-def test_publish_merges_recovered_lanes(sandbox: Sandbox) -> None:
-    """A recovered lane is merged into the stored file and health is rebuilt."""
-    fixture = sandbox.root / "branch"
-    (fixture / "runs/42").mkdir(parents=True)
-    (fixture / "runs/42/1.jsonl").write_text(_records(
-        ("ci.yml", "build-test", "-", "-", "completed-with-record"),
-        ("ci.yml", "verus-proofs", "-", "-", "completed-with-record")),
-        encoding="utf-8")
-    _prepare_collected(sandbox, ["42\t1\ttrue"])
-    (sandbox.collected / "runs/42").mkdir()
-    (sandbox.collected / "runs/42/1.jsonl").write_text(_records(
-        ("ci.yml", "build-test", "-", "-", "completed-with-record"),
-        ("ci.yml", "verus-proofs", "-", "-", "completed-without-record"),
-        ("coverage-main.yml", "coverage-upload", "-", "-", "completed-with-record")),
-        encoding="utf-8")
-    completed = _publish(
-        sandbox, FAKE_GIT_BRANCH_EXISTS="1", FAKE_GIT_FIXTURE=str(fixture))
-    assert completed.returncode == 0, completed.stderr
-    assert "merged recovered lanes into runs/42/1.jsonl" in completed.stderr
-    branch = sandbox.runner / "ci-telemetry-branch"
-    merged = {(record["workflow"], record["job"]): record["state"]
-              for record in map(json.loads,
-                                (branch / "runs/42/1.jsonl").read_text().splitlines())}
-    assert merged == {("ci.yml", "build-test"): "completed-with-record",
-                      ("ci.yml", "verus-proofs"): "completed-with-record",
-                      ("coverage-main.yml", "coverage-upload"): "completed-with-record"}
-    # The collected tree held no health summary, so this content can only
-    # come from the binary the publisher invoked.
-    health = branch / "health/42-1.json"
-    assert health.read_text(encoding="utf-8") == '{"ok": true}'
-
-
-def test_publish_fails_when_a_normalisation_failed(sandbox: Sandbox) -> None:
-    """A failed normalisation fails publication even with no new records."""
-    _prepare_collected(sandbox, ["42\t1\ttrue"])
-    completed = _publish(sandbox, FAILED="1")
-    assert completed.returncode == 1
-    assert "1 attempt(s) could not be normalized" in completed.stderr
-
-
-def test_publish_fails_when_the_published_run_is_unhealthy(sandbox: Sandbox) -> None:
-    """A stored run that still misses a lane fails the publication gate."""
-    _prepare_collected(sandbox, ["42\t1\tfalse"], missing="ci.yml\tbuild-test\t-\n")
-    (sandbox.collected / "runs/42").mkdir()
-    (sandbox.collected / "runs/42/1.jsonl").write_text(
-        _records(("ci.yml", "build-test", "-", "-", "completed-without-record")),
-        encoding="utf-8")
-    (sandbox.collected / "health/42-1.json").write_text("{}", encoding="utf-8")
-    completed = _publish(sandbox, FAKE_CT_UNHEALTHY="runs/42/1.jsonl")
-    assert completed.returncode == 1
-    assert "is missing lane records" in completed.stderr
-    assert "an unhealthy run was collected" in completed.stderr
-    assert "ci.yml\tbuild-test\t-" in completed.stderr
