@@ -861,6 +861,23 @@ the `metrics` facade. As a library it never installs a subscriber or recorder;
 the application chooses where diagnostics go. Batch metrics and batch decision
 tracing never include source names, source paths, or item data.
 
+A bulk HNSW build emits one INFO span named `hnsw.constructor` per public
+constructor, carrying `operation`, `outcome`, and `duration_seconds`. `build`
+and `build_with_edges` nest a `with_capacity` span because they allocate
+through that constructor. The spans are opt-in at `info`; the default `warn`
+filter hides them.
+
+A panic that poisons an auxiliary lock is recovered rather than fatal. The
+distance cache, the diagnostic invariant pass, the fixed monotonic clock, and
+the recording layer record a `WARN` event on the `chutoro::poison_recovery`
+target with a fixed `resource` field naming the lock. The recording layer's
+synthetic records also carry an `operation` field naming the recovering
+accessor or callback. Logging initialization writes the same fixed diagnostic,
+including `operation=init_logging`, to standard error because it may run before
+a tracing subscriber exists. The graph and insertion locks keep their existing
+`LockPoisoned` error behaviour. No cached value, distance, or source data is
+included.
+
 Each `run` increments the counter `chutoro.batch.runs_total` once. Its labels
 are `backend` (`cpu`, `gpu`, or `unavailable`), `outcome` (`success` or
 `error`), and `error_code` (`none`, or a code from Table 4). Runs that pass the
@@ -893,8 +910,13 @@ The HNSW index and its distance cache add the metrics in Table 10.
 | `chutoro.hnsw.reconciliation.orphan_scrubs_total` | Counter   | Removed orphaned edges, labelled `layer` = `base` or `upper`.          |
 | `chutoro.hnsw.trim.jobs_submitted_total`          | Counter   | Neighbour-list trims scored during insertion, including failed ones.   |
 | `chutoro.hnsw.trim.duration_seconds`              | Histogram | Seconds to score one non-empty batch of trims, including failed ones.  |
+| `chutoro.hnsw.constructor.duration_seconds`       | Histogram | Seconds per public constructor, labelled `operation` and `outcome`.    |
 
 _Table 10: HNSW and distance-cache metrics._
+
+A successful `build` or `build_with_edges` also records a nested
+`with_capacity` sample because it allocates the index through that constructor.
+Select one `operation` rather than summing both.
 
 Incremental sessions record their own metrics, listed in
 [Use incremental sessions](#use-incremental-sessions).

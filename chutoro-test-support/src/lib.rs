@@ -2,16 +2,18 @@
 
 pub mod tracing {
     //! Recording layer utilities for capturing spans and events in tests.
-    use std::collections::HashMap;
-    use std::fmt;
-    use std::sync::{Arc, Mutex};
+    mod field_recorder;
 
-    use tracing::field::{Field, Visit};
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex, MutexGuard};
+
     use tracing::subscriber::NoSubscriber;
     use tracing::{Dispatch, Event, Level, Subscriber};
     use tracing_subscriber::Layer;
     use tracing_subscriber::layer::Context;
     use tracing_subscriber::registry::LookupSpan;
+
+    use self::field_recorder::FieldRecorder;
 
     /// Keeps a callsite's cached interest from being fixed at `never` by a
     /// first touch from a thread with no recording subscriber installed.
@@ -119,6 +121,9 @@ pub mod tracing {
         /// completion order so instrumentation can be asserted without holding
         /// the internal lock.
         ///
+        /// A poisoned span store is recovered, and its recovery is recorded in
+        /// the event store after the span guard is released.
+        ///
         /// # Examples
         /// ```
         /// use chutoro_test_support::tracing::RecordingLayer;
@@ -128,14 +133,20 @@ pub mod tracing {
         /// ```
         #[must_use]
         pub fn spans(&self) -> Vec<SpanRecord> {
-            self.spans
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
+            let (guard, recovered) = lock_store(&self.spans);
+            let snapshot = guard.clone();
+            drop(guard);
+            if recovered {
+                self.record_recovery("test_support.recording_layer.spans", "spans");
+            }
+            snapshot
         }
 
         /// Returns a snapshot of the emitted events recorded by the layer in
         /// emission order for verifying structured diagnostics in tests.
+        ///
+        /// A poisoned event store is recovered, and the snapshot includes the
+        /// synthetic recovery record for that acquisition.
         ///
         /// # Examples
         /// ```
@@ -146,10 +157,61 @@ pub mod tracing {
         /// ```
         #[must_use]
         pub fn events(&self) -> Vec<EventRecord> {
-            self.events
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone()
+            let (mut guard, recovered) = lock_store(&self.events);
+            if recovered {
+                guard.push(recovery_event(
+                    "test_support.recording_layer.events",
+                    "events",
+                ));
+            }
+            guard.clone()
+        }
+
+        /// Record a deferred recovery warning in the event store.
+        ///
+        /// The store is re-acquired after the caller has released any other
+        /// recording guard. If that store is itself poisoned, its own recovery
+        /// is recorded first. `operation` names the accessor or callback that
+        /// recovered the outer store.
+        fn record_recovery(&self, resource: &'static str, operation: &'static str) {
+            let (mut events, recovered) = lock_store(&self.events);
+            if recovered {
+                events.push(recovery_event(
+                    "test_support.recording_layer.events",
+                    "events",
+                ));
+            }
+            events.push(recovery_event(resource, operation));
+        }
+    }
+
+    /// Acquire a recording store, recovering from poisoning.
+    ///
+    /// The returned flag records whether the guard came from a poisoned lock.
+    /// Callers release the guard before recording the recovery, because a
+    /// tracing event dispatched from inside a layer callback is suppressed;
+    /// recording a synthetic event directly in the buffer keeps the warning
+    /// observable even in the snapshot that the caller returns.
+    fn lock_store<T>(store: &Mutex<Vec<T>>) -> (MutexGuard<'_, Vec<T>>, bool) {
+        match store.lock() {
+            Ok(guard) => (guard, false),
+            Err(poisoned) => (poisoned.into_inner(), true),
+        }
+    }
+
+    /// Build the synthetic event recorded when a store recovers from poison.
+    fn recovery_event(resource: &'static str, operation: &'static str) -> EventRecord {
+        let mut fields = HashMap::new();
+        fields.insert("resource".to_owned(), resource.to_owned());
+        fields.insert("operation".to_owned(), operation.to_owned());
+        fields.insert(
+            "message".to_owned(),
+            "recovered from a poisoned lock".to_owned(),
+        );
+        EventRecord {
+            level: Level::WARN,
+            target: "chutoro::poison_recovery".to_owned(),
+            fields,
         }
     }
 
@@ -199,9 +261,7 @@ pub mod tracing {
                     name: attrs.metadata().name().to_owned(),
                     fields: HashMap::new(),
                 };
-                attrs.record(&mut FieldRecorder {
-                    fields: &mut data.fields,
-                });
+                attrs.record(&mut FieldRecorder::new(&mut data.fields));
                 span.extensions_mut().insert(data);
             }
         }
@@ -219,9 +279,7 @@ pub mod tracing {
             let Some(data) = extensions.get_mut::<SpanData>() else {
                 return;
             };
-            values.record(&mut FieldRecorder {
-                fields: &mut data.fields,
-            });
+            values.record(&mut FieldRecorder::new(&mut data.fields));
         }
 
         fn on_close(&self, id: tracing::span::Id, ctx: Context<'_, S>) {
@@ -231,95 +289,37 @@ pub mod tracing {
             let Some(data) = span.extensions_mut().remove::<SpanData>() else {
                 return;
             };
-            self.spans
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(SpanRecord {
-                    name: data.name,
-                    fields: data.fields,
-                });
+            let (mut spans, recovered) = lock_store(&self.spans);
+            spans.push(SpanRecord {
+                name: data.name,
+                fields: data.fields,
+            });
+            drop(spans);
+            if recovered {
+                self.record_recovery("test_support.recording_layer.spans", "on_close");
+            }
         }
 
         fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
             let mut fields = HashMap::new();
-            event.record(&mut FieldRecorder {
-                fields: &mut fields,
+            event.record(&mut FieldRecorder::new(&mut fields));
+            let (mut events, recovered) = lock_store(&self.events);
+            if recovered {
+                events.push(recovery_event(
+                    "test_support.recording_layer.events",
+                    "on_event",
+                ));
+            }
+            events.push(EventRecord {
+                level: *event.metadata().level(),
+                target: event.metadata().target().to_owned(),
+                fields,
             });
-            self.events
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(EventRecord {
-                    level: *event.metadata().level(),
-                    target: event.metadata().target().to_owned(),
-                    fields,
-                });
         }
     }
 
-    /// Visitor that writes tracing fields into a string-valued map.
-    struct FieldRecorder<'a> {
-        /// Map receiving the serialized field values.
-        fields: &'a mut HashMap<String, String>,
-    }
-
-    impl Visit for FieldRecorder<'_> {
-        fn record_bytes(&mut self, field: &Field, value: &[u8]) {
-            let encoded = value.iter().fold(
-                String::with_capacity(value.len() * 2),
-                |mut encoded, byte| {
-                    use std::fmt::Write as _;
-                    let _write_result = write!(&mut encoded, "{byte:02x}");
-                    encoded
-                },
-            );
-            self.fields.insert(field.name().to_owned(), encoded);
-        }
-
-        fn record_debug(&mut self, field: &Field, value: &dyn fmt::Debug) {
-            self.fields
-                .insert(field.name().to_owned(), format!("{value:?}"));
-        }
-
-        fn record_str(&mut self, field: &Field, value: &str) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_owned());
-        }
-
-        fn record_error(&mut self, field: &Field, value: &(dyn std::error::Error + 'static)) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_string());
-        }
-
-        fn record_bool(&mut self, field: &Field, value: bool) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_string());
-        }
-
-        fn record_i64(&mut self, field: &Field, value: i64) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_string());
-        }
-
-        fn record_u64(&mut self, field: &Field, value: u64) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_string());
-        }
-
-        fn record_i128(&mut self, field: &Field, value: i128) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_string());
-        }
-
-        fn record_u128(&mut self, field: &Field, value: u128) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_string());
-        }
-
-        fn record_f64(&mut self, field: &Field, value: f64) {
-            self.fields
-                .insert(field.name().to_owned(), value.to_string());
-        }
-    }
+    #[cfg(test)]
+    mod tests;
 }
 
 pub mod ci;

@@ -6,7 +6,7 @@
 use mockable::{DefaultEnv, Env};
 use std::{
     env,
-    sync::{Mutex, OnceLock},
+    sync::{Mutex, MutexGuard, OnceLock},
 };
 use thiserror::Error;
 use tracing::subscriber::SetGlobalDefaultError;
@@ -72,14 +72,11 @@ pub enum LoggingError {
 /// failures (for example, when another global logger is already registered)
 /// are reported to `stderr` but do not cause this function to return an error.
 pub fn init_logging() -> Result<(), LoggingError> {
-    // Recover from a poisoned lock: initialization state is tracked by the
-    // `INITIALIZED` cell, so a poisoned guard cannot corrupt it.
-    let guard = INIT_GUARD
-        .get_or_init(|| Mutex::new(()))
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (guard, recovered) = lock_init_guard();
 
     if INITIALIZED.get().is_some() {
+        drop(guard);
+        warn_init_guard_recovery(recovered);
         return Ok(());
     }
 
@@ -95,11 +92,48 @@ pub fn init_logging() -> Result<(), LoggingError> {
         }
         Err(err) => {
             drop(guard);
+            warn_init_guard_recovery(recovered);
             return Err(err);
         }
     }
 
+    drop(guard);
+    warn_init_guard_recovery(recovered);
     Ok(())
+}
+
+/// Acquire the logging-initialization guard, recovering from poisoning.
+///
+/// Initialization state is tracked by the [`INITIALIZED`] cell, so a poisoned
+/// guard cannot corrupt it. The returned flag records whether this acquisition
+/// recovered a poisoned lock; [`init_logging`] emits the warning after it has
+/// released the guard and, on the success path, after the subscriber exists.
+fn lock_init_guard() -> (MutexGuard<'static, ()>, bool) {
+    let mutex = INIT_GUARD.get_or_init(|| Mutex::new(()));
+    match mutex.lock() {
+        Ok(guard) => (guard, false),
+        Err(poisoned) => (poisoned.into_inner(), true),
+    }
+}
+
+/// Emit the init-guard recovery warning after the guard has been released.
+///
+/// Initialization may run before any tracing subscriber exists, and a
+/// configuration error returns before installing one, so tracing cannot carry
+/// this diagnostic on every path. The existing narrow pre-initialization
+/// stderr exception applies. The caller has released the guard before this
+/// runs, and a later call reports again because the poison flag persists.
+#[expect(
+    clippy::print_stderr,
+    reason = "pre-initialization diagnostic; tracing may have no subscriber; stderr is the only guaranteed channel"
+)]
+fn warn_init_guard_recovery(recovered: bool) {
+    if recovered {
+        eprintln!(
+            "chutoro::poison_recovery: recovered from a poisoned lock \
+             (resource=cli.logging.init_guard, operation=init_logging)"
+        );
+    }
 }
 
 /// Record that logging initialization has completed.
@@ -207,127 +241,4 @@ fn parse_log_format(raw: &str) -> Result<bool, LoggingError> {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Unit tests for logging initialization.
-
-    use super::*;
-
-    use mockable::MockEnv;
-    use rstest::rstest;
-
-    #[rstest]
-    #[case("human", false)]
-    #[case("HUMAN", false)]
-    #[case(" json ", true)]
-    fn parse_log_format_accepts_supported_values(#[case] raw: &str, #[case] expected: bool) {
-        let format = parse_log_format(raw).expect("format must parse");
-        assert_eq!(format, expected);
-    }
-
-    #[test]
-    fn parse_log_format_rejects_unknown_values() {
-        let err = parse_log_format("xml").expect_err("xml is not supported");
-        match err {
-            LoggingError::UnsupportedFormat { provided } => assert_eq!(provided, "xml"),
-            other => panic!("unexpected error: {other:?}"),
-        }
-    }
-
-    #[rstest]
-    #[case(Ok("human".to_owned()), false)]
-    #[case(Ok("json".to_owned()), true)]
-    #[case(Err(env::VarError::NotPresent), false)]
-    fn log_format_uses_injected_environment(
-        #[case] value: Result<String, env::VarError>,
-        #[case] expected: bool,
-    ) {
-        let mut env = MockEnv::new();
-        env.expect_raw().returning(move |key| {
-            assert_eq!(key, LOG_FORMAT_ENV);
-            value.clone()
-        });
-
-        let result = log_format_from_env(&env).expect("format must resolve");
-        assert_eq!(result, expected);
-    }
-
-    #[test]
-    fn log_format_rejects_invalid_injected_value() {
-        let mut env = MockEnv::new();
-        env.expect_raw().returning(|key| {
-            assert_eq!(key, LOG_FORMAT_ENV);
-            Ok("xml".to_owned())
-        });
-
-        let error = log_format_from_env(&env).expect_err("invalid format must fail");
-        assert!(matches!(error, LoggingError::UnsupportedFormat { .. }));
-    }
-
-    #[test]
-    fn env_filter_uses_injected_rust_log() {
-        let mut env = MockEnv::new();
-        env.expect_raw().returning(|key| {
-            assert_eq!(key, RUST_LOG_ENV);
-            Ok("debug".to_owned())
-        });
-
-        assert_eq!(env_filter_from_env(&env).to_string(), "debug");
-    }
-
-    /// Assert that a resolved filter is the documented `warn` default.
-    ///
-    /// Comparing against [`DEFAULT_FILTER`] keeps these tests in step with the
-    /// intended policy, while the literal pins the level users actually
-    /// observe. Without the literal, changing the constant to `error` would
-    /// keep every fallback test green.
-    fn assert_default_filter(filter: &str) {
-        assert_eq!(filter, DEFAULT_FILTER);
-        assert_eq!(filter, "warn");
-    }
-
-    #[test]
-    fn env_filter_defaults_when_rust_log_is_unavailable() {
-        let mut env = MockEnv::new();
-        env.expect_raw().returning(|key| {
-            assert_eq!(key, RUST_LOG_ENV);
-            Err(env::VarError::NotPresent)
-        });
-
-        assert_default_filter(&env_filter_from_env(&env).to_string());
-    }
-
-    #[test]
-    fn env_filter_defaults_when_rust_log_is_invalid() {
-        let mut env = MockEnv::new();
-        env.expect_raw().returning(|key| {
-            assert_eq!(key, RUST_LOG_ENV);
-            Ok("chutoro=not-a-level".to_owned())
-        });
-
-        assert_default_filter(&env_filter_from_env(&env).to_string());
-    }
-
-    #[test]
-    fn init_logging_is_idempotent() {
-        init_logging().expect("logging must initialize");
-        init_logging().expect("subsequent calls must be no-ops");
-    }
-
-    #[test]
-    fn install_reports_a_conflict_when_a_dispatcher_is_already_set() {
-        // Take the dispatcher slot the way an embedding caller would. The
-        // result is ignored because another test in this binary may have taken
-        // it first; either way the slot is occupied before installation runs.
-        drop(tracing::subscriber::set_global_default(
-            tracing_subscriber::registry(),
-        ));
-
-        let mut env = MockEnv::new();
-        env.expect_raw()
-            .returning(|_| Err(env::VarError::NotPresent));
-
-        let error = install_subscriber_with_env(&env)
-            .expect_err("installing over an existing dispatcher must fail");
-        assert!(matches!(error, LoggingError::InstallFailed { .. }));
-    }
-}
+mod tests;

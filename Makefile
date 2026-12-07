@@ -69,14 +69,17 @@ DEV_FRAGMENT_RUSTFLAGS = $(strip -Dmissing_docs \
 	-Dmissing_crate_level_docs \
 	$(if $(filter Linux,$(DEV_FAST_HOST_OS)),-Clink-arg=-fuse-ld=mold))
 DEV_TEST_RUSTFLAGS = $(strip -D warnings $(DEV_FRAGMENT_RUSTFLAGS))
-# The poisoned-lock regression panics while a graph write guard is alive, then
-# inspects the poison through `catch_unwind`. That needs a backend that can
-# unwind a panic; the opt-in Cranelift route aborts the process instead
-# ("failed to initiate panic, error 5"). `dev-test` therefore excludes exactly
-# this case, and the standard `test` gate - which stays on the stable pin -
-# deliberately does not, so the regression still runs at the merge gate.
+# The poisoned-lock regressions panic while a lock guard is alive, then inspect
+# the poison. That needs a backend that can unwind a panic; the opt-in
+# Cranelift route aborts the process instead ("failed to initiate panic, error
+# 5"). `dev-test` therefore excludes the named graph helper case and every case
+# whose name carries the `poison_recovery` marker. The marker is a bare
+# `test(...)` predicate, which nextest treats as a substring match, so one
+# clause covers the regression family across crates. The standard `test` gate -
+# which stays on the stable pin - deliberately excludes none of them, so every
+# regression still runs at the merge gate.
 POISONED_LOCK_TEST = hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring
-DEV_TEST_FILTER = not kind(bench) & not (package(chutoro-core) & test(=$(POISONED_LOCK_TEST)))
+DEV_TEST_FILTER = not kind(bench) & not ((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | test(poison_recovery))
 WHITAKER ?= whitaker
 BUILD_JOBS ?=
 CLIPPY_FLAGS ?= --all-targets --all-features -- -D warnings

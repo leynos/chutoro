@@ -1,4 +1,4 @@
-"""The decision that `dev-test` selects the standard set minus one case.
+"""The decision that `dev-test` selects the standard set minus the poison family.
 
 The end-to-end suite can only make this decision after compiling the
 workspace, which is why it is opt-in. The decision itself needs no build, so
@@ -18,6 +18,11 @@ POISONED_LOCK_TEST = (
     "hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring"
 )
 
+#: The name fragment shared by the newer poison-recovery regressions. Nextest
+#: reads a bare ``test(...)`` predicate as a substring match, so the
+#: development filter removes every case carrying this fragment.
+POISON_RECOVERY_MARKER = "poison_recovery"
+
 
 def selected(selection: set[str], test_name: str) -> set[str]:
     """Return the selection entries naming ``test_name``.
@@ -31,20 +36,46 @@ def selected(selection: set[str], test_name: str) -> set[str]:
     return {entry for entry in selection if entry.endswith(test_name)}
 
 
-def assert_development_selection_is_standard_minus_one(
+def poison_recovery_cases(selection: set[str]) -> set[str]:
+    """Return the entries whose test-name half carries the marker.
+
+    A listing entry is ``<binary-id> <test-name>``, and nextest matches the
+    substring against the test name alone. Splitting at the first space keeps
+    the comparison from matching a binary id by accident.
+
+    >>> sorted(poison_recovery_cases({"p before_case", "p a_poison_recovery_case"}))
+    ['p a_poison_recovery_case']
+    """
+    return {
+        entry
+        for entry in selection
+        if POISON_RECOVERY_MARKER in entry.partition(" ")[2]
+    }
+
+
+def _excluded_cases(selection: set[str]) -> set[str]:
+    """Return every case the development filter must remove from ``selection``."""
+    return selected(selection, POISONED_LOCK_TEST) | poison_recovery_cases(selection)
+
+
+def assert_development_selection_is_standard_minus_excluded(
     dev_selection: set[str], standard_selection: set[str]
 ) -> None:
-    """Require ``dev_selection`` to be the standard set minus one case.
+    """Require ``dev_selection`` to be the standard set minus the poison family.
 
     An entry is matched by suffix, so a root-level case — one whose name has no
     module path — is compared like any other. Dropping it from the development
-    side alone must fail, even though such a name carries no ``::``.
+    side alone must fail, even though such a name carries no ``::``. The
+    standard side must contain at least one marker case, or an exclusion that
+    matches nothing would silently satisfy the comparison while `dev-test`
+    went on to run the aborting regressions.
 
     >>> standard = {
     ...     "p root_case",
     ...     f"chutoro-core {POISONED_LOCK_TEST}",
+    ...     "p suite a_poison_recovery_case",
     ... }
-    >>> assert_development_selection_is_standard_minus_one(
+    >>> assert_development_selection_is_standard_minus_excluded(
     ...     {"p root_case"}, standard
     ... ) is None
     True
@@ -55,10 +86,15 @@ def assert_development_selection_is_standard_minus_one(
     assert len(selected(standard_selection, POISONED_LOCK_TEST)) == 1, (
         "the standard gate must select the poisoned-lock regression"
     )
-    assert dev_selection == standard_selection - selected(
-        standard_selection, POISONED_LOCK_TEST
-    ), (
-        "dev-test must select every standard case except the poisoned-lock "
-        f"regression; unexpected difference: "
-        f"{dev_selection ^ standard_selection}"
+    assert poison_recovery_cases(dev_selection) == set(), (
+        "dev-test must not select a poison-recovery regression"
+    )
+    assert poison_recovery_cases(standard_selection), (
+        "the standard gate must contain a poison-recovery regression, or the "
+        "marker clause excludes nothing"
+    )
+    excluded = _excluded_cases(standard_selection)
+    assert dev_selection == standard_selection - excluded, (
+        "dev-test must select every standard case except the poison family; "
+        f"unexpected difference: {dev_selection ^ standard_selection}"
     )

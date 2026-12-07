@@ -303,6 +303,15 @@ These changes are additive and need no migration:
   `core_distances` stage, and HNSW insertion records
   `chutoro.hnsw.trim.jobs_submitted_total` and
   `chutoro.hnsw.trim.duration_seconds`. None adds an unbounded label.
+- With the `metrics` feature, `chutoro.hnsw.constructor.duration_seconds` is a
+  new histogram labelled by `operation` and `outcome`; see
+  [Observe a run](users-guide.md#observe-a-run).
+- The `hnsw.constructor` INFO spans and the `chutoro::poison_recovery` WARN
+  events are new diagnostics, opt-in through `RUST_LOG` where they use tracing;
+  see [Observe a run](users-guide.md#observe-a-run).
+- `init_logging` writes a poison-recovery diagnostic to standard error when it
+  recovers a poisoned initialization guard; see
+  [Observe a run](users-guide.md#observe-a-run).
 
 The users' guide describes each one in context.
 

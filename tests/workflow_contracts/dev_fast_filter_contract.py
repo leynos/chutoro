@@ -24,6 +24,7 @@ from __future__ import annotations
 
 from dev_fast_expression_model import (
     POISONED_LOCK_TEST,
+    POISON_RECOVERY_MARKER,
     intended_selection,
     selection_of,
 )
@@ -39,21 +40,22 @@ __all__ = [
 def expected_development_filter() -> str:
     """Return the one filter `make dev-test` should pass to nextest.
 
-    Built from `POISONED_LOCK_TEST` rather than restated, so the expected form
-    tracks a renamed case and cannot drift from the name the routing suite
-    checks against the Rust source.
+    Built from `POISONED_LOCK_TEST` and `POISON_RECOVERY_MARKER` rather than
+    restated, so the expected form tracks a renamed case and cannot drift from
+    the names the routing suite checks against the Rust source. The marker is a
+    bare ``test(...)`` predicate, which nextest reads as a substring match.
 
     >>> expected_development_filter()
-    'not kind(bench) & not (package(chutoro-core) & test(=hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring))'
+    'not kind(bench) & not ((package(chutoro-core) & test(=hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring)) | test(poison_recovery))'
     """
     return (
-        "not kind(bench) & not "
-        f"(package(chutoro-core) & test(={POISONED_LOCK_TEST}))"
+        "not kind(bench) & not ((package(chutoro-core) & "
+        f"test(={POISONED_LOCK_TEST})) | test({POISON_RECOVERY_MARKER}))"
     )
 
 
 def assert_development_exclusion(expression: str) -> None:
-    """Require the development filter to exclude exactly the poisoned-lock case.
+    """Require the development filter to exclude exactly the poison family.
 
     A missing close parenthesis is the failure mode this guards against: the
     expression still *reads* correctly, but nextest rejects it outright with
@@ -73,10 +75,10 @@ def assert_development_exclusion(expression: str) -> None:
     clause, so a substring check accepts a filter that adds a second exclusion
     — ``... & test(=other)`` outside the group, or ``... | test(=other)``
     inside it — and also one that drops the package clause instead of adding
-    anything. Each silently narrows `dev-test` past the single case it is
-    meant to give up, which is the same class of omission the selection
-    contract exists to catch. Only the end-to-end comparison would notice
-    otherwise, and that is opt-in, so it never runs on CI.
+    anything. Each silently narrows `dev-test` past the family it is meant to
+    give up, which is the same class of omission the selection contract exists
+    to catch. Only the end-to-end comparison would notice otherwise, and that
+    is opt-in, so it never runs on CI.
 
     Equality against the expected form is what makes this complete. A
     selection comparison alone is not: it can only see tests the model knows,
@@ -132,31 +134,38 @@ def _assert_balanced(expression: str) -> None:
 
 
 def _assert_exclusion_present(expression: str) -> None:
-    """Require the negated, package-scoped clause the filter exists to carry.
+    """Require the negated group carrying both exclusion clauses.
 
     Presence alone is not enough, so the polarity and the leading clause are
     checked with it. A negated case clause — ``... & not test(=...)`` — keeps
     every string the positive filter contains and still starts with the
     expected prefix, so a presence-only check accepts it; what `make
-    dev-test` would then run is the poisoned-lock regression and nothing
-    else.
+    dev-test` would then run is the poison family and nothing else. The
+    substring marker clause is checked with the same polarity.
 
     >>> _assert_exclusion_present(expected_development_filter())
     """
     assert f"test(={POISONED_LOCK_TEST})" in expression, (
         f"dev-test must exclude the poisoned-lock regression: {expression!r}"
     )
+    assert f"test({POISON_RECOVERY_MARKER})" in expression, (
+        f"dev-test must exclude the poison-recovery family: {expression!r}"
+    )
     assert expression.startswith("not kind(bench) & not ("), (
-        f"dev-test must filter benchmarks and then one named case: {expression!r}"
+        f"dev-test must filter benchmarks and then the poison family: {expression!r}"
     )
     assert f"not test(={POISONED_LOCK_TEST})" not in expression, (
         "dev-test must exclude the poisoned-lock regression, not select it "
         f"alone: {expression!r}"
     )
+    assert f"not test({POISON_RECOVERY_MARKER})" not in expression, (
+        "dev-test must exclude the poison-recovery family, not select it "
+        f"alone: {expression!r}"
+    )
 
 
 def _assert_selection_is_intended(expression: str) -> None:
-    """Require the modelled selection to be the standard set minus one case.
+    """Require the modelled selection to be the standard set minus the family.
 
     The model raises rather than returning an empty set for a crate it holds
     no entry for, so that failure is translated here: a caller of this
@@ -172,17 +181,20 @@ def _assert_selection_is_intended(expression: str) -> None:
             f"dev-test filter names a crate the model cannot place: {unmodelled}"
         ) from unmodelled
     assert selection == intended_selection, (
-        "dev-test must select the standard set minus the poisoned-lock case: "
+        "dev-test must select the standard set minus the poison family: "
         f"{expression!r} selects {sorted(selection)!r}"
     )
 
 
 def wider_development_filters() -> tuple[tuple[str, str], ...]:
-    """Return filters that each exclude more than the single intended case.
+    """Return filters that each exclude more than the intended family.
 
-    Every entry keeps the poisoned-lock clause and the expected prefix, so
-    each one passes a presence-and-prefix check; they differ only in how they
-    admit more exclusion, which is what the exact comparison must catch.
+    Every entry keeps at least the poisoned-lock clause and the expected
+    prefix, so each one passes a presence-and-prefix check; they differ only
+    in how they admit more exclusion, which is what the exact comparison must
+    catch. ``dropped-marker`` and ``widened-marker`` remove or widen the
+    substring clause instead; they are rejected because the family clause is
+    required to name the marker exactly.
 
     The two ``*-package`` cases name crates the model holds no entry for, so
     each drops a real crate's tests in the workspace while the modelled set is
@@ -191,19 +203,26 @@ def wider_development_filters() -> tuple[tuple[str, str], ...]:
 
     >>> [(case, expr != expected_development_filter())
     ...  for case, expr in wider_development_filters()]
-    [('appended-clause', True), ('widened-group', True), ('dropped-package', True), ('extra-package', True), ('unmodelled-package', True)]
+    [('appended-clause', True), ('widened-group', True), ('dropped-package', True), ('dropped-marker', True), ('widened-marker', True), ('extra-package', True), ('unmodelled-package', True)]
     """
     expected = expected_development_filter()
+    marker_clause = f"test({POISON_RECOVERY_MARKER})"
     return (
         ("appended-clause", f"{expected} & test(=other)"),
         (
             "widened-group",
             expected.replace(
-                f"test(={POISONED_LOCK_TEST}))",
-                f"test(={POISONED_LOCK_TEST}) | test(=other))",
+                f"| {marker_clause})",
+                f"| {marker_clause} | test(=other))",
             ),
         ),
-        ("dropped-package", f"not kind(bench) & not (test(={POISONED_LOCK_TEST}))"),
+        (
+            "dropped-package",
+            "not kind(bench) & not "
+            f"(test(={POISONED_LOCK_TEST}) | {marker_clause})",
+        ),
+        ("dropped-marker", expected.replace(f" | {marker_clause}", "")),
+        ("widened-marker", expected.replace(marker_clause, "test(poison)")),
         ("extra-package", f"{expected} & not package(chutoro-providers-text)"),
         ("unmodelled-package", f"{expected} & not package(chutoro-providers-dense)"),
     )
