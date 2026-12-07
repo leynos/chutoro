@@ -192,6 +192,60 @@ def test_a_pid_write_failure_stops_the_launched_loop(tmp_path: Path) -> None:
     )
 
 
+def test_a_slow_loop_keeps_the_guard_after_a_pid_write_failure(
+    tmp_path: Path,
+) -> None:
+    """A loop that outlives the startup wait leaves its guard in place.
+
+    The stop request is buffered in the pipe while the loop is busy in its
+    first sample. The bounded startup wait gives up while the loop is still
+    running, so the unconfirmed marker must remain until a report completes
+    the handshake.
+    """
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "20"
+    slow_df = tmp_path / "slow-df"
+    slow_df.write_text(
+        "#!/usr/bin/env bash\n"
+        f"sleep 12\ncat {shlex.quote(str(tmp_path / 'df-readings'))}\n",
+        encoding="utf-8",
+    )
+    slow_df.chmod(0o755)
+    environment["SAMPLER_DF"] = str(slow_df)
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "sampler.pid").mkdir()
+
+    started = run_action("start", environment)
+
+    assert started.returncode == 0, started.stdout + started.stderr
+    expect_in("start failed", started.stderr)
+    assert (state / "sampler.ready").exists(), "the loop must have started"
+    assert (state / "sampler.unconfirmed").exists(), (
+        "the guard must remain while the loop is still running"
+    )
+    assert not (state / "sampler.stopped").exists(), (
+        "the slow loop cannot have stopped before the bounded wait expired"
+    )
+
+    # Let the report finish the handshake and take a final reading with the
+    # fast stand-in.
+    environment["SAMPLER_DF"] = str(tmp_path / "df")
+    reported = run_action("report", environment, timeout=60)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    assert (state / "sampler.stopped").exists(), "the handshake must complete"
+    assert not (state / "sampler.unconfirmed").exists(), (
+        "the guard must be cleared once the loop is gone"
+    )
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("| Peak memory used | 292 MiB of 976 MiB (30%) |", summary)
+
+
 def test_start_refuses_an_undeletable_previous_transfer(tmp_path: Path) -> None:
     """Resetting the counts while an old transfer survives merges it into the new run."""
     environment = prepare(
