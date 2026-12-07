@@ -103,8 +103,7 @@ def _declaration_lines(
 ) -> tuple[str, ...]:
     """Return the attribute and signature lines that open a generated test.
 
-    The generic bound takes a concrete type, because a trait such as `Copy`
-    cannot be a type argument: only `Into<Option<..<u32>..>>` is real Rust.
+    The bound is `Into<...>` over a concrete type, never a trait as a type.
     """
     bound = "u32"
     for _ in range(generic_depth):
@@ -121,7 +120,9 @@ def _declaration_lines(
             "#[rstest]", "// a note between the attributes", "#[case(",
             '    "a value"', ")]", f"fn {name}(#[case] value: &str) {{",
         ),
-        "rstest-generic": ("#[rstest]", f"fn {name}<T: {bound}>(value: T) {{"),
+        "rstest-generic": (
+            "#[rstest]", f"fn {name}<T: Into<{bound}>>(value: T) {{",
+        ),
         "rstest-lifetime": (
             "#[rstest]", f"fn {name}<'a>(value: &'a str) {{ let brace = '}}';",
         ),
@@ -189,9 +190,7 @@ def _discovery_plan(draw) -> _DiscoveryPlan:
     """Return a plan with two costly tests, a comment decoy and a helper."""
     return _DiscoveryPlan(
         suffix=draw(_NAME),
-        declarations=tuple(
-            draw(st.sampled_from(_DECLARATIONS)) for _ in range(3)
-        ),
+        declarations=tuple(draw(st.sampled_from(_DECLARATIONS)) for _ in range(3)),
         spacings=tuple(draw(_SPACINGS) for _ in range(3)),
         bodies=tuple(draw(_body_spec()) for _ in range(2)),
         comment_kind=draw(st.sampled_from(("line", "nested-block"))),
@@ -232,9 +231,7 @@ def _discovery_source(plan: _DiscoveryPlan, marker_kind: str) -> _Generated:
     return _Generated("\n\n".join(units[i] for i in plan.order), expected)
 
 
-#: A plan that runs whatever the sampler draws: a marker after the inner
-#: closes of a three-deep block comment, a costly helper below a test, and
-#: both positive declarations carrying noise.
+#: A marker after inner closes, a costly helper below a test, noisy bodies.
 _DISCOVERY_LOAD_BEARING: typ.Final[_DiscoveryPlan] = _DiscoveryPlan(
     suffix="nested",
     declarations=("rstest-generic", "commented-secondary", "plain"),
@@ -271,6 +268,16 @@ def test_discovery_finds_proper_tests_and_only_their_bodies(
     )
 
 
+@pytest.mark.parametrize("depth", range(5))
+def test_generated_generic_bounds_wrap_a_concrete_type(depth: int) -> None:
+    """A trait bound needs `Into<T>`; `T: u32` is not a trait bound."""
+    inner = "u32"
+    for _ in range(depth):
+        inner = f"Option<{inner}>"
+    signature = _declaration_lines("rstest-generic", "generated", depth)[1]
+    assert signature == f"fn generated<T: Into<{inner}>>(value: T) {{"
+
+
 @st.composite
 def _brace_literal(draw) -> str:
     """Return a Rust literal carrying braces that a naive scan would count."""
@@ -298,12 +305,10 @@ def _brace_literal(draw) -> str:
 def _boundary_plan(draw) -> _BoundaryPlan:
     """Return a plan whose costly marker lies beyond generated decoys."""
     return _BoundaryPlan(
-        suffix=draw(_NAME),
-        declaration=draw(st.sampled_from(_DECLARATIONS)),
+        suffix=draw(_NAME), declaration=draw(st.sampled_from(_DECLARATIONS)),
         generic_depth=draw(st.integers(0, 4)),
         decoys=tuple(
-            draw(_brace_literal())
-            for _ in range(draw(st.integers(1, 4)))
+            draw(_brace_literal()) for _ in range(draw(st.integers(1, 4)))
         ),
         depth=draw(st.integers(0, 4)),
         marker_inside=draw(st.booleans()),
