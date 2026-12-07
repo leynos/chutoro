@@ -84,18 +84,19 @@ _Table 3: Documentation and planning responsibilities._
 
 ## Tooling and verification
 
-| Path                   | Responsibility                                                         |
-| ---------------------- | ---------------------------------------------------------------------- |
-| `.cargo/`              | Workspace-local Cargo configuration.                                   |
-| `.config/nextest.toml` | `cargo-nextest` profiles and test-runner configuration.                |
-| `.github/`             | GitHub workflows, Dependabot configuration, and repository automation. |
-| `.codescene/`          | CodeScene code health rule configuration.                              |
-| `scripts/`             | Maintainer scripts for proof tooling, releases, and operations.        |
-| `tools/cargo-deny/`    | `cargo-deny` version and checksum pins for the supply-chain installer. |
-| `tools/dev-fast/`      | Pinned nightly and explicit Cargo fragment for debug Make targets.     |
-| `tools/mold/`          | Linux `mold` version and checksum pins for the installer.              |
-| `tools/`               | Other tool-specific support files that do not belong to a Rust crate.  |
-| `verus/`               | Verus proof sources for formally verified properties.                  |
+| Path                   | Responsibility                                                             |
+| ---------------------- | -------------------------------------------------------------------------- |
+| `.cargo/`              | Workspace-local Cargo configuration.                                       |
+| `.config/nextest.toml` | `cargo-nextest` profiles and test-runner configuration.                    |
+| `.github/`             | GitHub workflows, Dependabot configuration, and repository automation.     |
+| `.codescene/`          | CodeScene code health rule configuration.                                  |
+| `scripts/`             | Maintainer scripts for proof tooling, telemetry, releases, and operations. |
+| `tools/cargo-deny/`    | `cargo-deny` version and checksum pins for the supply-chain installer.     |
+| `tools/ci-telemetry/`  | Paid-lane inventory for the runner-placement telemetry pipeline.           |
+| `tools/dev-fast/`      | Pinned nightly and explicit Cargo fragment for debug Make targets.         |
+| `tools/mold/`          | Linux `mold` version and checksum pins for the installer.                  |
+| `tools/`               | Other tool-specific support files that do not belong to a Rust crate.      |
+| `verus/`               | Verus proof sources for formally verified properties.                      |
 
 _Table 4: Tooling and verification path responsibilities._
 
@@ -126,6 +127,28 @@ Generated tooling directories must not be edited by hand:
   `src/lib.rs` runs every Rust example in `README.md`, `docs/users-guide.md`,
   and `docs/v0-1-0-migration-guide.md` as a doctest, and
   `tests/documentation_examples_tests.rs` checks every other fenced example.
+
+## CI telemetry
+
+The runner-placement series is layered so the schema and join stay pure and the
+filesystem and lane environment stay at the edges. See "Runner-placement
+telemetry" in `docs/developers-guide.md` and ADR 0016.
+
+Table: Paths that own one layer of the telemetry pipeline.
+
+| Path                                                  | Responsibility                                                                                                             |
+| ----------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `tools/ci-telemetry/lanes.toml`                       | The four paid job definitions and the cache and disk evidence they promise                                                 |
+| `chutoro-test-support/src/ci/ci_telemetry/`           | Pure schema, inventory, record, REST, sccache, join, health, and series modules                                            |
+| `chutoro-test-support/src/bin/ci_telemetry/`          | Adapter for `normalize`, `health`, `health-write`, `missing`, and `series`, with `path`, `presentation`, and `clock` units |
+| `chutoro-test-support/tests/ci_telemetry_cli.rs`      | Fixture-driven end-to-end tests for the collector binary                                                                   |
+| `chutoro-test-support/tests/ci_telemetry_property.rs` | Arbitrary-artefact property tests over the hostile-input boundary                                                          |
+| `scripts/ci-telemetry.sh`                             | Lane adapter that writes `record.kv` and the raw sccache payload under `$RUNNER_TEMP`                                      |
+| `scripts/ci-telemetry-select-runs.sh`                 | Default-branch source selection: one attempt per source run or a bounded reconciliation window                             |
+| `scripts/ci-telemetry-collect.sh`                     | Bounded artefact download, extraction, normalization, and missing-lane reporting per attempt                               |
+| `scripts/ci-telemetry-publish.sh`                     | Idempotent per-attempt publication, lane merge, health recomputation, and pruning                                          |
+| `.github/workflows/ci-telemetry.yml`                  | Thin orchestration file for the default-branch collector                                                                   |
+| `tests/workflow_contracts/ci_telemetry_*_test.py`     | Static contracts for the inventory, lane steps, collector shape, and cache-key boundary                                    |
 
 ## Core session module
 

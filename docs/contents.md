@@ -102,6 +102,10 @@ open each document.
   OrthoConfig](adrs/adr-0015-cli-configuration-layering.md): accepted guidance
   for the application-only dependency, configurable settings, discovery and
   environment namespaces, precedence, and the deliberate exclusions.
+- [ADR 0016: durable CI runner-placement
+  telemetry](adrs/adr-0016-ci-runner-placement-telemetry.md): accepted guidance
+  for bounded lane records, the default-branch collector, and per-attempt
+  publication to the `ci-telemetry` branch.
 
 ## Requests for comments
 
@@ -170,6 +174,10 @@ open each document.
   - [Issue 255 tractable Kani coverage for connectivity
     healing](execplans/issue-255-investigate-tractable-kani-coverage-for-connectivityhealer-base-layer-healing.md):
     investigation and proof of the base-layer healing path.
+  - [Issue 265 durable runner-placement
+    telemetry](execplans/issue-265-no-durable-telemetry-for-ci-runner-placement-so-every-placement-argument-is-a-manual-log-read.md):
+    lane capture, the default-branch collector, per-attempt publication, and
+    the series target.
   - [Issue 362 adopt OrthoConfig for the chutoro
     CLI](execplans/issue-362-adopt-ortho-config-v0-10-0-for-the-chutoro-cli.md):
     layered configuration for the existing application with no-configuration

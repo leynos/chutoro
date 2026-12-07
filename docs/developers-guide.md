@@ -494,6 +494,186 @@ Table: Every workflow job, the runner it uses, and what it does.
 | `property-tests.yml`        | `property-tests-pr`          | `ubuntu-latest`                                                                             | Pull-request property suites                  |
 | `property-tests.yml`        | `property-tests-weekly`      | `ubuntu-latest`                                                                             | Weekly deep property suites                   |
 
+### Runner-placement telemetry
+
+Placement decisions in this repository are argued from measurement, but until
+issue #265 every figure came from a named run log read by hand. The telemetry
+series is the durable replacement: each paid lane emits a bounded record, a
+collector joins it with GitHub's authoritative job data, and one JSON Lines
+file per run attempt is published to an orphan branch. ADR 0016 records the
+decision and its alternatives.
+
+#### What a lane records
+
+`tools/ci-telemetry/lanes.toml` is the inventory. It names the four paid job
+definitions and the cache and disk evidence each promises.
+
+Table: The paid lanes and the evidence each promises.
+
+| Workflow file               | Job                | Cache     | Disk checkpoints |
+| --------------------------- | ------------------ | --------- | ---------------- |
+| `benchmark-regressions.yml` | `benchmark-policy` | none      | none             |
+| `ci.yml`                    | `build-test`       | `sccache` | `start`, `end`   |
+| `ci.yml`                    | `verus-proofs`     | `archive` | none             |
+| `coverage-main.yml`         | `coverage-upload`  | `sccache` | `start`, `end`   |
+
+`scripts/ci-telemetry.sh` writes the record only under
+`$RUNNER_TEMP/ci-telemetry/`, and the workflow uploads that directory. Every
+record line is `key=value` with a closed key set and a value from a closed
+enumeration or a bounded integer. The fields are:
+
+- Identity: `schema_version`, `workflow`, `job`, `matrix_axis`,
+  `matrix_value`, `run_id`, `run_attempt`.
+- Arm: `event`, `event_arm`, `runner_class`, `runner_environment`. The arm is
+  derived from `github.event.pull_request.head.repo.fork` and
+  `github.event.pull_request.user.login`; `github.actor` is never read, because
+  the actor changes when somebody pushes to the branch.
+- Cache: `cache_kind`, `cache_restore`, `cache_reset`, `sccache_status`. The
+  restore is classified from the step outcome, `cache-hit`,
+  `cache-matched-key`, and `cache-primary-key`. The key values are used only
+  for that comparison and are never written: the record carries `exact-hit`,
+  `prefix-hit`, `miss`, or `failed`.
+- Disk: `disk_<checkpoint>_total_bytes` and
+  `disk_<checkpoint>_available_bytes` for every checkpoint the inventory
+  declares. The script reads the bytes with `df -P -B1 .`; the two human
+  `df -h .` readings in `kani-pr.yml` are unchanged, and a contract holds that
+  count at exactly two.
+
+Every telemetry step sets `continue-on-error: true` and a two-minute timeout,
+so a broken measurement cannot fail the lane it measures. The finalizer and the
+artefact upload run on `always()`, so a failed suite still reports.
+
+#### Record states
+
+Table: The four states the collector publishes for a lane instance.
+
+| State                      | Meaning                                                 |
+| -------------------------- | ------------------------------------------------------- |
+| `completed-with-record`    | The lane started and its record is present and valid    |
+| `completed-without-record` | The lane started and left no record                     |
+| `record-invalid`           | A record exists but fails identity, evidence, or bounds |
+| `skipped`                  | GitHub did not start the lane, or it was cancelled      |
+
+Cancellation maps to `skipped` rather than a missing record: a cancelled run
+deliberately abandons its evidence, and failing reconciliation for it would
+make an ordinary superseded pull-request push look like telemetry loss. A
+started lane that finished with a verdict must produce a valid record. Every
+collection enforces that rule: the completion event fails its own workflow run
+immediately, and the scheduled reconciliation fails when any run in its window
+did not report. A rerun of an older run is enforced through its completion
+event, so the original creation time does not hide it. If that completion event
+is lost and the rerun's original run was created outside the reconciliation
+window, the attempt is not backfilled and no missing-record alarm is raised;
+the scheduler seeds its window from the run's creation time, and the runs API
+exposes no updated-time filter. While the attempt's artefacts remain within the
+seven-day retention, recover it with a `workflow_dispatch` run that supplies
+the run id: dispatch collects that run's completed attempts directly. A run
+created before `ENFORCE_SINCE` is collected but not enforced, so the rollout
+gap cannot look like telemetry loss.
+
+#### The collector
+
+`.github/workflows/ci-telemetry.yml` runs for `workflow_run: completed` on the
+three inventoried workflow display names, on an off-the-hour daily cron, and on
+dispatch. The workflow grants nothing at the top level. The `collect` job has
+`actions: read` and `contents: read`; the `publish` job has `contents: write`.
+Both run on `ubuntu-latest`, so the collector never becomes a paid lane or a
+candidate for one.
+
+The workflow is a thin orchestration file. Selecting source runs, collecting
+attempts, and publishing live in `scripts/ci-telemetry-select-runs.sh`,
+`scripts/ci-telemetry-collect.sh`, and `scripts/ci-telemetry-publish.sh`. The
+workflow-contract tests follow those scripts, so the rule that no downloaded
+content reaches an interpreter still covers the shell after it leaves the
+workflow.
+
+The collector checks out `github.event.repository.default_branch` and never the
+event head. It downloads each matching artefact through a byte-capped API
+stream, checks the compressed size, and extracts it with
+`scripts/ci-telemetry-extract.py`. That extractor refuses an archive with too
+many entries, more than 32 MiB of expanded data, a traversal path, or a
+symlink; the attempt also stops at 16 artefacts or 128 MiB of extracted data.
+An oversized or malformed artefact is skipped, so its lane reports missing
+rather than consuming the runner's disk, and each attempt's extracted input is
+released after normalization. The `ci_telemetry` binary then reads only regular
+files with bounded prefix reads and never executes their content. Queue wait is
+computed from the REST job's `created_at` to `started_at`; duration is
+`started_at` to `completed_at`; conclusion and requested labels come from REST,
+which is authoritative for them.
+
+Publication is idempotent per attempt: `runs/<run_id>/<attempt>.jsonl`,
+`health/<run_id>-<attempt>.json`, and `health/latest.json` are written to the
+orphan `ci-telemetry` branch, and a file is committed only when its content
+changed. The publish step regenerates a merged attempt's health summary with
+`health-write`; the read-only `health` query, including `--fail-on-missing`, is
+the verdict the final gate evaluates. A push that loses a race is retried five
+times, resetting to the latest remote head before re-copying the deterministic
+files. Reconciliation reads a bounded window shorter than the seven-day
+artefact retention, merges any recovered lanes into the published per-attempt
+file, and fails after publishing when a started lane still has no valid record.
+
+#### Reading the series
+
+```sh
+make ci-telemetry-series
+CI_TELEMETRY_WINDOW=30d make ci-telemetry-series
+```
+
+The target fetches `origin/ci-telemetry`, extracts it under
+`target/ci-telemetry-series/`, and prints a tab-separated table with one row
+per lane instance. The columns are the workflow, job, matrix value, run and
+attempt, state, event and arm, runner class, requested runner shape, queue
+wait, duration, conclusion, cache restore, the sccache request/hit/miss counts
+and hit rate, and the disk readings as `checkpoint:available/total`. The
+requested shape is derived from the REST labels (`ubicloud-standard-2`,
+`ubicloud-standard-4`, `self-hosted`, `github-hosted`, or `unknown`), so two
+paid shapes remain distinguishable. A zero denominator publishes a null hit
+rate rather than a misleading zero.
+
+#### Administrative prerequisites
+
+- The collector workflow must be on the default branch before `workflow_run`
+  will start it.
+- `ENFORCE_SINCE` is `2026-12-10T00:00:00Z`, the first full day after the
+  instrumented workflows are expected to reach the default branch. Runs created
+  before that bound are ignored by reconciliation, because no lane could have
+  reported; moving the bound earlier would make runs from the rollout gap look
+  like telemetry loss. If the merge slips past the bound, move it forward to
+  the first full day after the instrumented workflows actually land.
+- The `ci-telemetry` branch is created by the first successful publish. It must
+  not be protected against the Actions bot, or the publish job cannot push.
+- The job that publishes needs `contents: write` from the repository's default
+  workflow token. If the organization restricts the token's write access, the
+  branch falls back to no publication and the workflow reports the failure.
+- Lane artefact retention is seven days and the reconciliation window is 48
+  hours by default (168 at most), so every run in the window still has its
+  artefacts when reconciliation reads it.
+
+#### Known limits
+
+- The series is per run attempt. A rerun produces a second file rather than
+  replacing the first, and the attempt field distinguishes them. A lost
+  completion event for a rerun whose original run was created outside the
+  reconciliation window leaves that attempt unpublished without an alarm;
+  recover it with `workflow_dispatch` and the run id while the artefacts remain
+  within retention.
+- The collector supports one matrix axis per lane. A second axis would need a
+  schema change and a new artefact-name dimension.
+- The runner label cross-check is applied only when the REST label array names
+  a pool (`self-hosted` or a GitHub-hosted label). An empty or estate-specific
+  label list carries no information and is not treated as a mismatch.
+- The `ci-telemetry` branch keeps 180 days of run attempts. Scheduled
+  reconciliation prunes older attempt and health files during publication, and
+  the series reader bounds one query at 16,384 files, 64 MiB of JSONL, 131,072
+  observations, and 65,536 visited entries. A re-collection that would lose a
+  valid lane merges the recovered lanes into the published record and
+  recomputes health from the merge, so a transient or expired artefact download
+  cannot remove earlier evidence; a re-collection that contains all existing
+  evidence replaces the record whole.
+- The lane record reports the runner environment the job observed. REST
+  requested labels remain the authority for what the lane asked for, and both
+  are published so a disagreement is visible.
+
 ### Tool installers
 
 Continuous integration (CI) never builds a tool from source. A source build

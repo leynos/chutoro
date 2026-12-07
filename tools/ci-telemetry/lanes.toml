@@ -1,0 +1,47 @@
+# The paid job definitions and the telemetry evidence each one promises.
+#
+# This file is the inventory the lane capture, the collector, and the workflow
+# contract all read. A job appears here only when
+# `tests/workflow_contracts/runner_placement_test.py` authorises it to leave
+# GitHub hosting, and the contract tests fail if this list and that allowlist
+# drift apart.
+#
+# `cache` names the cache evidence a lane records:
+#   - "sccache": compiler-cache restore and sccache statistics.
+#   - "archive": a tool archive restore (Verus), with no sccache statistics.
+#   - "none": no cache evidence.
+#
+# `disk_checkpoints` names the disk readings a lane takes. The names are
+# closed per lane, so a renamed checkpoint fails the lane record rather than
+# silently disappearing from the series.
+
+schema_version = 1
+
+[[workflow]]
+file = "benchmark-regressions.yml"
+name = "Benchmark Regressions"
+
+[[workflow.lane]]
+job = "benchmark-policy"
+
+[[workflow]]
+file = "ci.yml"
+name = "CI"
+
+[[workflow.lane]]
+job = "build-test"
+cache = "sccache"
+disk_checkpoints = ["start", "end"]
+
+[[workflow.lane]]
+job = "verus-proofs"
+cache = "archive"
+
+[[workflow]]
+file = "coverage-main.yml"
+name = "Coverage (main)"
+
+[[workflow.lane]]
+job = "coverage-upload"
+cache = "sccache"
+disk_checkpoints = ["start", "end"]

@@ -81,6 +81,13 @@ jobs:
         env:
           SAMPLER_INTERVAL_SECONDS: '15'
         run: scripts/ci-resource-sampler.sh start
+      # The runner shape is chosen for its disk, so the headroom is measured
+      # before the build and again at the end. The readings are bounded byte
+      # counts in the lane record, not the human summary below.
+      - name: Record telemetry disk baseline
+        continue-on-error: true
+        timeout-minutes: 2
+        run: scripts/ci-telemetry.sh disk start
       - name: Setup Rust
         uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
@@ -125,6 +132,7 @@ jobs:
       # Starts the server against SCCACHE_DIR and resets the counters, so
       # the statistics below describe this run alone.
       - name: Reset compiler-cache counters
+        id: sccache-reset
         run: sccache --zero-stats
       - name: Fetch locked dependencies
         # Before any step that runs tests, so a nested Cargo build in a test does
@@ -329,6 +337,48 @@ jobs:
             du -sh target 2>/dev/null || true
             printf '```\n'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Record telemetry disk headroom
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: scripts/ci-telemetry.sh disk end
+      - name: Record telemetry cache statistics
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: scripts/ci-telemetry.sh sccache-stats
+      - name: Finalize lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TELEMETRY_WORKFLOW: ci.yml
+          TELEMETRY_JOB: build-test
+          TELEMETRY_MATRIX_AXIS: none
+          TELEMETRY_MATRIX_VALUE: none
+          TELEMETRY_EVENT_NAME: ${{ github.event_name }}
+          TELEMETRY_PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          TELEMETRY_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          TELEMETRY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TELEMETRY_RUN_ID: ${{ github.run_id }}
+          TELEMETRY_RUN_ATTEMPT: ${{ github.run_attempt }}
+          TELEMETRY_CACHE_KIND: sccache
+          TELEMETRY_CACHE_RESTORE_OUTCOME: ${{ steps.sccache-restore.outcome }}
+          TELEMETRY_CACHE_HIT: ${{ steps.sccache-restore.outputs.cache-hit }}
+          TELEMETRY_CACHE_MATCHED_KEY: ${{ steps.sccache-restore.outputs.cache-matched-key }}
+          TELEMETRY_CACHE_PRIMARY_KEY: ${{ steps.sccache-restore.outputs.cache-primary-key }}
+          TELEMETRY_CACHE_RESET_OUTCOME: ${{ steps.sccache-reset.outcome }}
+        run: scripts/ci-telemetry.sh finalize
+      - name: Upload lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-telemetry-build-test-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry
+          if-no-files-found: ignore
+          retention-days: 7
       # The report is the last step, so the peaks cover the whole job. It runs
       # even after a failed build, because the run the shape killed is the one
       # whose peak decides the next resize.
@@ -395,6 +445,35 @@ jobs:
             printf -- '- size: %s\n' \
               "$(du -sh .verus 2>/dev/null | cut -f1)"
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Finalize lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          TELEMETRY_WORKFLOW: ci.yml
+          TELEMETRY_JOB: verus-proofs
+          TELEMETRY_MATRIX_AXIS: none
+          TELEMETRY_MATRIX_VALUE: none
+          TELEMETRY_EVENT_NAME: ${{ github.event_name }}
+          TELEMETRY_PR_FORK: ${{ github.event.pull_request.head.repo.fork }}
+          TELEMETRY_PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          TELEMETRY_RUNNER_ENVIRONMENT: ${{ runner.environment }}
+          TELEMETRY_RUN_ID: ${{ github.run_id }}
+          TELEMETRY_RUN_ATTEMPT: ${{ github.run_attempt }}
+          TELEMETRY_CACHE_KIND: archive
+          TELEMETRY_CACHE_RESTORE_OUTCOME: ${{ steps.verus-cache.outcome }}
+          TELEMETRY_CACHE_HIT: ${{ steps.verus-cache.outputs.cache-hit }}
+        run: scripts/ci-telemetry.sh finalize
+      - name: Upload lane telemetry
+        if: ${{ always() }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ci-telemetry-verus-proofs-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ci-telemetry
+          if-no-files-found: ignore
+          retention-days: 7
 
   cargo-deny:
     # A public repository's hosted minutes are free, and the check needs one
