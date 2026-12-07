@@ -129,6 +129,69 @@ def test_start_rejects_an_invalid_interval(tmp_path: Path, interval: str) -> Non
     assert not (state / "sampler.pid").exists(), "no loop may be started"
 
 
+def test_a_guard_write_failure_launches_no_loop(tmp_path: Path) -> None:
+    """A start that cannot record its guard must not launch a writer.
+
+    The guard is written before the loop exists. Making the guard's temporary
+    path a directory fails that write without touching the files seeded before
+    it, so the test reaches the guard rather than an earlier seed failure.
+    """
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "sampler.unconfirmed.tmp").mkdir()
+
+    started = run_action("start", environment)
+
+    assert started.returncode == 0, started.stdout + started.stderr
+    expect_in("cannot record the startup guard", started.stderr)
+    assert not (state / "sampler.pid").exists(), "no loop may be started"
+    assert not (state / "sampler.ready").exists(), "the loop must not have run"
+
+    reported = run_action("report", environment)
+
+    assert reported.returncode == 0, reported.stdout + reported.stderr
+    summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
+    expect_in("The periodic sampler did not run", summary)
+    expect_in("| Complete samples | 1 |", summary)
+
+
+def test_a_pid_write_failure_stops_the_launched_loop(tmp_path: Path) -> None:
+    """A loop that starts without a recordable pid must be stopped before start returns.
+
+    The loop is launched, becomes ready, and then the pid cannot be written
+    because its path is a directory. The unconfirmed start asks it to stop
+    through the pipe and keeps its guard until the process is gone.
+    """
+    environment = prepare(
+        tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
+    )
+    state = tmp_path / "state" / "contract-job"
+    state.mkdir(parents=True)
+    state.chmod(0o700)
+    state.parent.chmod(0o700)
+    (state / "sampler.pid").mkdir()
+
+    started = run_action("start", environment)
+
+    assert started.returncode == 0, started.stdout + started.stderr
+    expect_in("start failed", started.stderr)
+    assert (state / "sampler.ready").exists(), "the loop must have started"
+    assert (state / "sampler.stopped").exists(), (
+        "the launched loop must have shut down before start returned"
+    )
+    assert (state.parent / "incomplete-pending-contract-job").exists(), (
+        "the loop's shutdown transfer must be present"
+    )
+    assert not (state / "sampler.unconfirmed").exists(), (
+        "the guard must be cleared once the loop is gone"
+    )
+
+
 def test_start_refuses_an_undeletable_previous_transfer(tmp_path: Path) -> None:
     """Resetting the counts while an old transfer survives merges it into the new run."""
     environment = prepare(
