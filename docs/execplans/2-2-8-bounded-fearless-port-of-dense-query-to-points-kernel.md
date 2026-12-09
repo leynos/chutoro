@@ -340,7 +340,7 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 3,060 net code lines and 3,062 churn across 33 non-ExecPlan files (25
+  is 3,066 net code lines and 3,068 churn across 33 non-ExecPlan files (25
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
   and documentation at 139 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
@@ -451,15 +451,18 @@ sampling counts are parsed as positive integers, the guide's A/A command pins a
 CPU, and the plan records how the instrument is applied to the baseline
 worktree. A hosted coverage run then showed that Cargo appends `--bench` to a
 benchmark harness's arguments; the fixed-work parser ignores it so the smoke
-test can drive the binary through `cargo bench`. Tests now cover the Python
-matrix, runner, CLI and error paths, the dense fixture shape/buffer/matrix
-contracts, the exact complete/mixed/packed smoke checksums and backend
-mismatch, the JSON observation, and the gated testing surface through trybuild.
-The inventory of nested-build tests now pins the packed-view trybuild case, and
-the redundant pass fixture was dropped in favour of the feature-enabled fixture
-crate; the feature-disabled fixture still proves the gate. The developers'
-guide documents the benchmark module and testing seam, and ADR-0007's status
-matches its recorded outcome. D13 records the revised code budget.
+test can drive the binary through `cargo bench`. CodeScene then flagged the
+merged mismatch tests' duplication and the five-argument observation helper;
+the tests are one parametrized case with a three-argument backend helper. Tests
+now cover the Python matrix, runner, CLI and error paths, the dense fixture
+shape/buffer/matrix contracts, the exact complete/mixed/packed smoke checksums
+and backend mismatch, the JSON observation, and the gated testing surface
+through trybuild. The inventory of nested-build tests now pins the packed-view
+trybuild case, and the redundant pass fixture was dropped in favour of the
+feature-enabled fixture crate; the feature-disabled fixture still proves the
+gate. The developers' guide documents the benchmark module and testing seam,
+and ADR-0007's status matches its recorded outcome. D13 records the revised
+code budget.
 
 ## Context and orientation
 
