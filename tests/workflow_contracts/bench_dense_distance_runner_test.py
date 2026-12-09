@@ -14,6 +14,7 @@ import hashlib
 import json
 import random
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -46,17 +47,31 @@ def test_child_environment_forces_one_rayon_thread(monkeypatch) -> None:
     assert environment["DENSE_BENCH_SENTINEL"] == "present"
 
 
-def test_calibrate_doubles_until_the_target(monkeypatch) -> None:
-    """Calibration doubles repetitions until the first sample reaches the target."""
+def _run_calibration(
+    monkeypatch,
+    elapsed_for: Callable[[int], int],
+    target_ns: int = 500,
+    cap: int | None = None,
+) -> tuple[int, list[int]]:
+    """Run calibration with a stubbed sampler and return its result and calls."""
     calls: list[int] = []
 
     def fake_run(_binary: Path, _spec: runner.RunSpec, repetitions: int) -> matrix.Sample:
-        """Record the repetitions and return a sample past the target at four."""
+        """Record the repetitions and return a synthetic sample."""
         calls.append(repetitions)
-        return support.sample(100 if repetitions < 4 else 1000)
+        return support.sample(elapsed_for(repetitions))
 
     monkeypatch.setattr(runner, "run_binary", fake_run)
-    repetitions = runner.calibrate(Path("/bin/true"), _spec(), 500)
+    if cap is not None:
+        monkeypatch.setattr(runner, "MAX_REPETITIONS", cap)
+    return runner.calibrate(Path("/bin/true"), _spec(), target_ns), calls
+
+
+def test_calibrate_doubles_until_the_target(monkeypatch) -> None:
+    """Calibration doubles repetitions until the first sample reaches the target."""
+    repetitions, calls = _run_calibration(
+        monkeypatch, lambda count: 100 if count < 4 else 1000
+    )
 
     assert repetitions == 4
     assert calls == [1, 2, 4]
@@ -64,16 +79,7 @@ def test_calibrate_doubles_until_the_target(monkeypatch) -> None:
 
 def test_calibrate_stops_at_the_repetition_cap(monkeypatch) -> None:
     """Calibration returns the cap when no sample reaches the target."""
-    calls: list[int] = []
-
-    def fake_run(_binary: Path, _spec: runner.RunSpec, repetitions: int) -> matrix.Sample:
-        """Record the repetitions and return a sample that never reaches it."""
-        calls.append(repetitions)
-        return support.sample(0)
-
-    monkeypatch.setattr(runner, "run_binary", fake_run)
-    monkeypatch.setattr(runner, "MAX_REPETITIONS", 8)
-    repetitions = runner.calibrate(Path("/bin/true"), _spec(), 500)
+    repetitions, calls = _run_calibration(monkeypatch, lambda _count: 0, cap=8)
 
     assert repetitions == 8
     assert calls == [1, 2, 4, 8]
@@ -98,9 +104,11 @@ def test_paired_observations_uses_both_arms_and_the_plan(monkeypatch) -> None:
     assert len(observations) == 3
     assert len(calls) == 6
     assert all(repetitions == 5 for _, repetitions in calls)
-    for round_index in range(3):
+    assert sum(1 for _, _, first_arm_first in observations if first_arm_first) == 2
+    for round_index, (_, _, first_arm_first) in enumerate(observations):
         round_calls = calls[round_index * 2 : round_index * 2 + 2]
-        assert {binary for binary, _ in round_calls} == {first, second}
+        expected = [first, second] if first_arm_first else [second, first]
+        assert [binary for binary, _ in round_calls] == expected
 
 
 def test_run_binary_reports_a_failed_process(monkeypatch) -> None:
@@ -115,6 +123,15 @@ def test_run_binary_reports_a_failed_process(monkeypatch) -> None:
         runner.run_binary(Path("/bin/true"), _spec(), 1)
 
 
+def test_run_binary_requires_taskset_for_requested_affinity(monkeypatch) -> None:
+    """A requested CPU pin fails when taskset cannot be found."""
+    spec = runner.RunSpec(matrix.Cell(2, 1, 0.05), 228, "complete", "avx2", 3)
+    monkeypatch.setattr(runner.shutil, "which", lambda _name: None)
+
+    with pytest.raises(RuntimeError):
+        runner.run_binary(Path("/bin/true"), spec, 1)
+
+
 def test_run_binary_rejects_malformed_observation(monkeypatch) -> None:
     """A successful process with malformed JSON fails parsing."""
     monkeypatch.setattr(
@@ -125,6 +142,24 @@ def test_run_binary_rejects_malformed_observation(monkeypatch) -> None:
 
     with pytest.raises(json.JSONDecodeError):
         runner.run_binary(Path("/bin/true"), _spec(), 1)
+
+
+def test_cli_requires_conformant_sampling(tmp_path: Path) -> None:
+    """A decision run rejects too few pairs or a short target."""
+    cli = support.cli_module()
+    base = [
+        "--baseline-artifacts",
+        "artifacts.json",
+        "--output",
+        str(tmp_path / "report.json"),
+    ]
+
+    with pytest.raises(SystemExit):
+        cli.parse_args([*base, "--pairs", "19"])
+    with pytest.raises(SystemExit):
+        cli.parse_args([*base, "--target-ms", "249"])
+    arguments = cli.parse_args([*base, "--pairs", "19", "--exploratory"])
+    assert arguments.exploratory is True
 
 
 def test_cli_aa_only_writes_the_report(tmp_path: Path) -> None:
@@ -139,6 +174,7 @@ def test_cli_aa_only_writes_the_report(tmp_path: Path) -> None:
             "--baseline-artifacts",
             str(artifacts),
             "--aa-only",
+            "--exploratory",
             "--pairs",
             "1",
             "--resamples",
@@ -154,9 +190,12 @@ def test_cli_aa_only_writes_the_report(tmp_path: Path) -> None:
 
     report = json.loads(output.read_text(encoding="utf-8"))
     assert exit_code == 0
-    assert report["summary"]["aa_only"] == 1
+    assert report["metadata"]["exploratory"] is True
+    assert report["summary"]["exploratory"] == 1
     assert len(report["cells"]) == 1
     assert report["cells"][0]["candidates"] == 2
+    assert report["cells"][0]["classification"] == "exploratory"
+    assert len(report["cells"][0]["aa_pairs"]) == 1
 
 
 def test_cli_rejects_a_malformed_cell_filter(tmp_path: Path) -> None:
@@ -171,6 +210,7 @@ def test_cli_rejects_a_malformed_cell_filter(tmp_path: Path) -> None:
                 "--baseline-artifacts",
                 str(artifacts),
                 "--aa-only",
+                "--exploratory",
                 "--cells",
                 "bogus",
                 "--output",

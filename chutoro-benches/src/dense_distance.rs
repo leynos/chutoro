@@ -213,11 +213,19 @@ pub fn alternating_pairs(candidates: usize) -> Vec<PointPair> {
         .collect()
 }
 
+/// Prime used by the 64-bit FNV-1a checksum.
+const CHECKSUM_PRIME: u64 = 0x0000_0100_0000_01b3;
+
 /// Folds every output's bit pattern into an order-sensitive digest.
+///
+/// The multiplication after each XOR makes the digest sensitive to the whole
+/// sequence, including repeated identical batches at large repetition counts;
+/// a rotate-and-XOR fold can otherwise cancel distinct outputs to the same
+/// value.
 #[must_use]
 pub fn fold_checksum(values: &[f32], seed: u64) -> u64 {
     values.iter().fold(seed, |checksum, value| {
-        checksum.rotate_left(1) ^ u64::from(value.to_bits())
+        (checksum ^ u64::from(value.to_bits())).wrapping_mul(CHECKSUM_PRIME)
     })
 }
 

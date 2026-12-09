@@ -63,6 +63,8 @@ def run_cells(
                 args.aa_only,
             )
         )
+        if args.exploratory:
+            record["classification"] = "exploratory"
         records.append(record)
         print(
             f"{cell.name}: {record['classification']} "
@@ -70,6 +72,13 @@ def run_cells(
             f"upper={record['comparison']['upper_95']:+.4f})"
         )
     return records
+
+
+def _is_conformant(pairs: int, target_ms: int) -> bool:
+    """Return whether the run meets the registered sampling minimums."""
+    has_enough_pairs = pairs >= 20
+    has_long_enough_samples = target_ms >= 250
+    return has_enough_pairs and has_long_enough_samples
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -88,8 +97,21 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--cpu", type=int)
     parser.add_argument("--cells", help="comma-separated NxD filter")
     parser.add_argument("--aa-only", action="store_true")
+    parser.add_argument(
+        "--exploratory",
+        action="store_true",
+        help="allow fewer than 20 pairs or a target below 250 ms; results are not decisions",
+    )
     parser.add_argument("--output", type=Path, required=True)
-    return parser.parse_args(argv)
+    arguments = parser.parse_args(argv)
+    if arguments.exploratory:
+        return arguments
+    if not _is_conformant(arguments.pairs, arguments.target_ms):
+        parser.error(
+            "a decision run needs --pairs >= 20 and --target-ms >= 250; "
+            "pass --exploratory for a non-decision run"
+        )
+    return arguments
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -109,7 +131,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         "metadata": runner.metadata(
             args.baseline_binary,
             args.candidate_binary,
-            runner.ReportSpec(args.seed, args.pairs, args.resamples, args.mode),
+            runner.ReportSpec(
+                args.seed, args.pairs, args.resamples, args.mode, args.exploratory
+            ),
         ),
         "cells": records,
         "summary": matrix.summarise(records),

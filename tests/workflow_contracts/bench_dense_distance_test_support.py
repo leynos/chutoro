@@ -30,10 +30,13 @@ def sample(elapsed_ns: int, checksum: str = "a") -> matrix.Sample:
 
 
 def observation(
-    first_ns: int, second_ns: int, second_checksum: str = "a"
-) -> tuple[matrix.Sample, matrix.Sample]:
-    """Build one synthetic paired observation."""
-    return sample(first_ns), sample(second_ns, second_checksum)
+    first_ns: int,
+    second_ns: int,
+    second_checksum: str = "a",
+    first_arm_first: bool = True,
+) -> tuple[matrix.Sample, matrix.Sample, bool]:
+    """Build one synthetic paired observation with its launch order."""
+    return sample(first_ns), sample(second_ns, second_checksum), first_arm_first
 
 
 def interval(point: float, lower: float, upper: float) -> dict[str, float]:

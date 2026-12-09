@@ -52,6 +52,13 @@ class PairPlan:
     pairs: int
     order: random.Random
 
+    def launch_orders(self) -> list[bool]:
+        """Return a balanced, deterministically shuffled launch order."""
+        first_arm_first = (self.pairs + 1) // 2
+        orders = [True] * first_arm_first + [False] * (self.pairs - first_arm_first)
+        self.order.shuffle(orders)
+        return orders
+
 
 @dataclass(frozen=True)
 class ReportSpec:
@@ -61,6 +68,7 @@ class ReportSpec:
     pairs: int
     resamples: int
     mode: str
+    exploratory: bool
 
 
 def _bench_executable(record: dict[str, object]) -> Path | None:
@@ -162,7 +170,11 @@ def run_binary(binary: Path, spec: RunSpec, repetitions: int) -> Sample:
         "--expect-backend",
         spec.backend,
     ]
-    if spec.cpu is not None and shutil.which("taskset"):
+    if spec.cpu is not None:
+        if not shutil.which("taskset"):
+            raise RuntimeError(
+                f"CPU affinity was requested for {spec.cpu} but taskset is unavailable"
+            )
         command = ["taskset", "-c", str(spec.cpu), *command]
     completed = subprocess.run(
         command,
@@ -200,23 +212,24 @@ def calibrate(binary: Path, spec: RunSpec, target_ns: int) -> int:
 
 def paired_observations(
     first: Path, second: Path, spec: RunSpec, plan: PairPlan
-) -> list[tuple[Sample, Sample]]:
-    """Run paired observations, balancing which arm runs first.
+) -> list[tuple[Sample, Sample, bool]]:
+    """Run paired observations with a balanced launch order.
 
     Returns
     -------
-    list[tuple[Sample, Sample]]
-        ``(first-arm, second-arm)`` observations in round order.
+    list[tuple[Sample, Sample, bool]]
+        ``(first-arm, second-arm, first-arm-ran-first)`` observations in round
+        order.
     """
-    observations: list[tuple[Sample, Sample]] = []
-    for _ in range(plan.pairs):
-        if plan.order.random() < 0.5:
+    observations: list[tuple[Sample, Sample, bool]] = []
+    for first_arm_first in plan.launch_orders():
+        if first_arm_first:
             first_sample = run_binary(first, spec, plan.repetitions)
             second_sample = run_binary(second, spec, plan.repetitions)
         else:
             second_sample = run_binary(second, spec, plan.repetitions)
             first_sample = run_binary(first, spec, plan.repetitions)
-        observations.append((first_sample, second_sample))
+        observations.append((first_sample, second_sample, first_arm_first))
     return observations
 
 
@@ -235,6 +248,7 @@ def metadata(baseline: Path, candidate: Path, spec: ReportSpec) -> dict[str, obj
         "pairs": spec.pairs,
         "resamples": spec.resamples,
         "mode": spec.mode,
+        "exploratory": spec.exploratory,
         "baseline": {"path": str(baseline), "sha256": digest(baseline)},
         "candidate": {"path": str(candidate), "sha256": digest(candidate)},
     }

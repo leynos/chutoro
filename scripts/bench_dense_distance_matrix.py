@@ -51,8 +51,8 @@ class CellEvidence:
 
     cell: Cell
     repetitions: int
-    observations: Sequence[tuple[Sample, Sample]]
-    aa_observations: Sequence[tuple[Sample, Sample]]
+    observations: Sequence[tuple[Sample, Sample, bool]]
+    aa_observations: Sequence[tuple[Sample, Sample, bool]]
     resamples: int
     seed: int
     aa_only: bool
@@ -185,16 +185,37 @@ def classify(limit: float, aa: dict[str, float], comparison: dict[str, float]) -
     return "inconclusive"
 
 
-def _ratios(observations: Sequence[tuple[Sample, Sample]]) -> list[float]:
+def _ratios(observations: Sequence[tuple[Sample, Sample, bool]]) -> list[float]:
     """Return each pair's second-arm to first-arm elapsed-time ratio."""
-    return [second.elapsed_ns / first.elapsed_ns for first, second in observations]
+    return [
+        second.elapsed_ns / first.elapsed_ns
+        for first, second, _first_arm_first in observations
+    ]
 
 
-def _checksum_mismatches(observations: Sequence[tuple[Sample, Sample]]) -> int:
+def _checksum_mismatches(observations: Sequence[tuple[Sample, Sample, bool]]) -> int:
     """Count observations whose arms produced different output checksums."""
     return sum(
-        1 for first, second in observations if first.checksum != second.checksum
+        1
+        for first, second, _first_arm_first in observations
+        if first.checksum != second.checksum
     )
+
+
+def _raw_pairs(
+    observations: Sequence[tuple[Sample, Sample, bool]],
+) -> list[list[object]]:
+    """Return one raw pair record per observation, including launch order."""
+    return [
+        [
+            first.elapsed_ns,
+            second.elapsed_ns,
+            first.checksum,
+            second.checksum,
+            first_arm_first,
+        ]
+        for first, second, first_arm_first in observations
+    ]
 
 
 def _aa_within_bound(limit: float, aa: dict[str, float]) -> bool:
@@ -237,10 +258,8 @@ def cell_record(evidence: CellEvidence) -> dict[str, object]:
         "comparison": comparison,
         "checksum_mismatches": mismatches,
         "classification": classification,
-        "pairs": [
-            [first.elapsed_ns, second.elapsed_ns, first.checksum, second.checksum]
-            for first, second in evidence.observations
-        ],
+        "pairs": _raw_pairs(evidence.observations),
+        "aa_pairs": _raw_pairs(evidence.aa_observations),
     }
 
 

@@ -144,6 +144,21 @@ fn fold_checksum_is_order_sensitive() {
 }
 
 #[test]
+fn fold_checksum_does_not_cancel_repeated_distinct_batches() {
+    let ones = [1.0_f32; 8];
+    let twos = [2.0_f32; 8];
+    let mut one_checksum = 0_u64;
+    let mut two_checksum = 0_u64;
+
+    for _ in 0..128 {
+        one_checksum = fold_checksum(&ones, one_checksum);
+        two_checksum = fold_checksum(&twos, two_checksum);
+    }
+
+    assert_ne!(one_checksum, two_checksum);
+}
+
+#[test]
 fn elapsed_nanoseconds_counts_milliseconds() {
     assert_eq!(
         elapsed_nanoseconds(Duration::from_millis(2)).expect("two milliseconds fit"),

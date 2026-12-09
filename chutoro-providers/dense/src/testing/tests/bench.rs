@@ -126,14 +126,16 @@ proptest! {
             .saturating_add(extra);
         let values = vec![0.0_f32; value_count];
 
-        prop_assert!(matches!(
+        let provider_rejected = matches!(
             provider_from_rows("bench", rows, dimension, values.clone()),
             Err(FixtureError::MatrixShape { .. })
-        ));
-        prop_assert!(matches!(
+        );
+        let batch_rejected = matches!(
             PackedQueryBatch::new(&values, rows, dimension, &[]),
             Err(FixtureError::MatrixShape { .. })
-        ));
+        );
+        prop_assert!(provider_rejected);
+        prop_assert!(batch_rejected);
     }
 
     /// A generated query matches a hand-written scalar loop for every candidate.
@@ -203,6 +205,7 @@ proptest! {
             query.truncate(dimension);
             batch.score(&query, &mut out)
         };
-        prop_assert!(matches!(result, Err(FixtureError::BufferShape { .. })));
+        let buffer_rejected = matches!(result, Err(FixtureError::BufferShape { .. }));
+        prop_assert!(buffer_rejected);
     }
 }

@@ -174,6 +174,26 @@ def test_cell_record_aa_only_classification() -> None:
     assert noisy_record["classification"] == "inconclusive"
 
 
+def test_cell_record_preserves_raw_comparison_and_aa_pairs() -> None:
+    """Both raw pair sets and their launch order are recorded."""
+    cell = matrix.Cell(8, 16, AA_LIMIT)
+    comparison_pairs = [
+        observation(1000, 1010, first_arm_first=True),
+        observation(1000, 1020, first_arm_first=False),
+    ]
+    aa_pairs = [observation(1000, 1005, first_arm_first=True)]
+
+    record = matrix.cell_record(
+        matrix.CellEvidence(cell, 1, comparison_pairs, aa_pairs, 100, 1, False)
+    )
+
+    assert record["pairs"] == [
+        [1000, 1010, "a", "a", True],
+        [1000, 1020, "a", "a", False],
+    ]
+    assert record["aa_pairs"] == [[1000, 1005, "a", "a", True]]
+
+
 def test_resolve_executable_rejects_missing_and_ambiguous_records(
     tmp_path: Path,
 ) -> None:

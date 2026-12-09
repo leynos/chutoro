@@ -336,6 +336,18 @@ inventory, even where its code is ultimately removed for a null result.
   cannot change the decision; the existing suites still run on the final state
   and on the evaluation head. Date: 2026-12-09.
 
+- **D13 — Code-budget revision (2026-12-09).** Decision: record a revised
+  code budget for the delivered patch. The approved 1,400-line net estimate was
+  exceeded because the hosted pre-merge review required unit, property, CLI and
+  compile-contract coverage for the retained protocol. The final measured patch
+  is 2,661 net code lines and 2,663 churn across 32 non-ExecPlan files, with
+  configuration at 15 net lines and documentation at 135 net lines; the file,
+  configuration and documentation ceilings still hold. The added lines are
+  tests, compile contracts, benchmark tooling and documentation; no product
+  scope was added. This revision is recorded under the maintainer's 2026-12-09
+  implementation-and-merge instruction, the same approval that authorised the
+  plan. Date: 2026-12-09.
+
 ## Outcomes and retrospective
 
 Maintainer approval was recorded on 2026-12-09 and implementation began from
@@ -358,22 +370,32 @@ a measured null with the benchmark protocol retained.
 
 `EP-M4` accounting measured on 2026-12-09 (before reverting the candidate):
 
-- Fixed inventory. Whole files: `simd/point_view.rs`, `simd/kani_proofs.rs`,
+- Fixed inventory and reproduction. The checked-in counter
+  `scripts/count-dense-query-maintenance.py` holds the manifest: the whole files
+  `simd/point_view.rs`, `simd/kani_proofs.rs`,
   `simd/tests/parity/query_points.rs`, `simd/tests/parity/strategies.rs`,
   `simd/tests/entrypoints.rs`, `simd/tests/support_masks.rs`,
   `simd/tests/mod.rs`, `simd/kernels/x86_simd.rs`, `simd/kernels/neon_simd.rs`
-  and `simd/kernels/portable_simd.rs`. Named ranges in `simd/mod.rs`:
-  `euclidean_distance_query_points`, `collect_packed_query_distances`,
+  and `simd/kernels/portable_simd.rs`; the named ranges in `simd/mod.rs`
+  (`euclidean_distance_query_points`, `collect_packed_query_distances`,
   `should_pack_query_points`, `should_pack_query_points_for_backend`,
-  `selected_backend_name` and `query_points_kernel`. Named ranges in
-  `simd/kernels/mod.rs`: `euclidean_distance_query_points`,
+  `selected_backend_name`, `query_points_kernel`); and the named ranges in
+  `simd/kernels/mod.rs` (`euclidean_distance_query_points`,
   `query_points_entry`, `euclidean_distance_query_points_scalar`,
   `euclidean_distance_query_points_portable_simd_entry`,
   `select_euclidean_query_points_kernel`, `write_finalized_outputs`,
-  `write_lane_outputs` and `finalize_distance`. Candidate-only files are
-  counted whole. The count blanks comments and literals, then counts nonblank
-  lines. Shared files are counted whole, which inflates both sides equally and
-  cannot flatter the candidate.
+  `write_lane_outputs`, `finalize_distance`). The manifest digest is
+  `8d393bede789c6e598f1e8397e2f5d2049d49621692111ea3460cf0f1bf14a84`.
+  `python3 scripts/count-dense-query-maintenance.py --revision
+  f8b4892233144cba4f0acea9b71aa288e155114d`
+  reproduces the base total of 1,459 nonblank executable lines. The candidate
+  total of 3,259 was measured with the same manifest and reader on the
+  uncommitted evaluation head before EP-M4; that head was removed with the null
+  result, so the line count is corroborating evidence rather than a published
+  reproduction. The decisive body-count rule is independent and reproducible
+  from the constraints: the base has five maintained query arithmetic bodies;
+  the candidate adds the generic body and must retain all five legacy routes,
+  so the count rises to six and the required decrease cannot hold.
 - Base executable lines: 1,459. Candidate: 3,259 (223% of base), against a
   required ceiling of 90%. The candidate adds roughly 1,800 executable lines of
   kernel, invocation, parity, BDD, proof, contract, and benchmark support while
@@ -396,6 +418,22 @@ a measured null with the benchmark protocol retained.
   harness and candidate-only test seam were removed; the reproducible benchmark
   protocol was retained. The result is a measured null on the maintenance gate
   with explicitly unexecuted functional and performance evidence.
+
+Post-assessment repairs (2026-12-09): the hosted pre-merge review and the
+ExecPlan assessment identified and this branch fixed the following. The
+checksum now uses an FNV-1a fold instead of rotate/XOR, which could cancel
+distinct repeated batches, with a 128-repetition regression test. Launch orders
+are balanced and seeded rather than independent coins, and the report records
+both raw comparison and A/A pairs with their launch order. Decision runs
+require at least 20 pairs and a 250 ms target; `--exploratory` labels
+non-conforming runs, and a requested CPU pin fails when `taskset` is absent.
+The checked-in `scripts/count-dense-query-maintenance.py` reproduces the base
+inventory count and manifest digest. Tests now cover the Python matrix, runner,
+CLI and error paths, the dense fixture shape/buffer/matrix contracts, the exact
+complete/mixed/packed smoke checksums and backend mismatch, the JSON
+observation, and the gated testing surface through trybuild. The developers'
+guide documents the benchmark module and testing seam, and ADR-0007's status
+matches its recorded outcome. D13 records the revised code budget.
 
 ## Context and orientation
 
