@@ -340,8 +340,8 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 2,661 net code lines and 2,663 churn across 32 non-ExecPlan files, with
-  configuration at 15 net lines and documentation at 135 net lines; the file,
+  is 2,828 net code lines and 2,830 churn across 32 non-ExecPlan files, with
+  configuration at 15 net lines and documentation at 138 net lines; the file,
   configuration and documentation ceilings still hold. The added lines are
   tests, compile contracts, benchmark tooling and documentation; no product
   scope was added. This revision is recorded under the maintainer's 2026-12-09
@@ -441,9 +441,12 @@ The checked-in `scripts/count-dense-query-maintenance.py` reproduces the base
 inventory count and manifest digest. Tests now cover the Python matrix, runner,
 CLI and error paths, the dense fixture shape/buffer/matrix contracts, the exact
 complete/mixed/packed smoke checksums and backend mismatch, the JSON
-observation, and the gated testing surface through trybuild. The developers'
-guide documents the benchmark module and testing seam, and ADR-0007's status
-matches its recorded outcome. D13 records the revised code budget.
+observation, and the gated testing surface through trybuild. The inventory of
+nested-build tests now pins the packed-view trybuild case, and the redundant
+pass fixture was dropped in favour of the feature-enabled fixture crate; the
+feature-disabled fixture still proves the gate. The developers' guide documents
+the benchmark module and testing seam, and ADR-0007's status matches its
+recorded outcome. D13 records the revised code budget.
 
 ## Context and orientation
 
