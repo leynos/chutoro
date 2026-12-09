@@ -340,11 +340,17 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 2,828 net code lines and 2,830 churn across 32 non-ExecPlan files, with
-  configuration at 15 net lines and documentation at 138 net lines; the file,
-  configuration and documentation ceilings still hold. The added lines are
-  tests, compile contracts, benchmark tooling and documentation; no product
-  scope was added. This revision is recorded under the maintainer's 2026-12-09
+  is 3,060 net code lines and 3,062 churn across 33 non-ExecPlan files (25
+  code, 2 configuration, 6 documentation), with configuration at 15 net lines
+  and documentation at 139 net lines. The code-line and 32-file ceilings are
+  exceeded as recorded; the configuration and documentation ceilings still
+  hold. The extra file is `tests/workflow_contracts/trybuild_override_test.py`,
+  whose pinned nested-build inventory must name the new trybuild case or the
+  hosted workflow-contract gate fails; the redundant trybuild pass fixture was
+  removed so the patch stays otherwise minimal. No test or proof was deleted or
+  weakened to meet a threshold. The added lines are tests, compile contracts,
+  benchmark tooling and documentation; no product scope was added. This
+  revision is recorded under the maintainer's 2026-12-09
   implementation-and-merge instruction, the same approval that authorized the
   plan. Date: 2026-12-09.
 
@@ -438,15 +444,22 @@ both raw comparison and A/A pairs with their launch order. Decision runs
 require at least 20 pairs and a 250 ms target; `--exploratory` labels
 non-conforming runs, and a requested CPU pin fails when `taskset` is absent.
 The checked-in `scripts/count-dense-query-maintenance.py` reproduces the base
-inventory count and manifest digest. Tests now cover the Python matrix, runner,
-CLI and error paths, the dense fixture shape/buffer/matrix contracts, the exact
-complete/mixed/packed smoke checksums and backend mismatch, the JSON
-observation, and the gated testing surface through trybuild. The inventory of
-nested-build tests now pins the packed-view trybuild case, and the redundant
-pass fixture was dropped in favour of the feature-enabled fixture crate; the
-feature-disabled fixture still proves the gate. The developers' guide documents
-the benchmark module and testing seam, and ADR-0007's status matches its
-recorded outcome. D13 records the revised code budget.
+inventory count and manifest digest. Review findings also tightened the
+protocol: arms that report different backends fail the cell, malformed
+benchmark output becomes a `RuntimeError` naming the command and output,
+sampling counts are parsed as positive integers, the guide's A/A command pins a
+CPU, and the plan records how the instrument is applied to the baseline
+worktree. A hosted coverage run then showed that Cargo appends `--bench` to a
+benchmark harness's arguments; the fixed-work parser ignores it so the smoke
+test can drive the binary through `cargo bench`. Tests now cover the Python
+matrix, runner, CLI and error paths, the dense fixture shape/buffer/matrix
+contracts, the exact complete/mixed/packed smoke checksums and backend
+mismatch, the JSON observation, and the gated testing surface through trybuild.
+The inventory of nested-build tests now pins the packed-view trybuild case, and
+the redundant pass fixture was dropped in favour of the feature-enabled fixture
+crate; the feature-disabled fixture still proves the gate. The developers'
+guide documents the benchmark module and testing seam, and ADR-0007's status
+matches its recorded outcome. D13 records the revised code budget.
 
 ## Context and orientation
 
@@ -887,6 +900,28 @@ dead-code elimination. Generate datasets outside the timed loop; every
 complete-batch iteration must still allocate, pack, and transfer its results.
 The driver runs the public batch API for both binaries in balanced alternating
 rounds; there is no runtime override of the cached selector.
+
+The recorded base predates the instrument, so apply the benchmark instrument to
+the baseline worktree before building. Take only the instrument from the
+instrument-only commit `<instrument>` — the benchmark target and its support
+module, the provider's testing seam and the manifest entries that register them
+— and never the candidate kernel:
+
+```sh
+git -C <baseline-worktree> checkout <instrument> -- \
+  chutoro-benches/benches/dense_distance.rs \
+  chutoro-benches/src/dense_distance \
+  chutoro-benches/src/lib.rs \
+  chutoro-benches/Cargo.toml \
+  chutoro-providers/dense/src/testing \
+  chutoro-providers/dense/src/simd/mod.rs \
+  chutoro-providers/dense/src/simd/point_view.rs
+```
+
+Confirm that the resulting diff against the recorded base names only those
+instrument paths, and that the candidate kernel and its invocation are absent,
+before building. Both worktrees carry the same instrument; only the candidate
+kernel differs.
 
 Build with `cargo bench --no-run` in each recorded worktree. Capture Cargo's
 JSON `compiler-artifact` record for target `dense_distance` and use its actual

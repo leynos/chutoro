@@ -4363,16 +4363,17 @@ whole pairs, and applies the preregistered A/A and regression rule. It requires
 `--baseline-artifacts` and, unless `--aa-only` is given,
 `--candidate-artifacts`. A decision run requires at least 20 pairs and a 250 ms
 target; pass `--exploratory` only for a non-decision run, which the report
-labels as exploratory. A requested `--cpu` pin fails when `taskset` is
-unavailable. The workload matrix and per-class limits are recorded in the 2.2.8
-ExecPlan; do not change them after candidate timing begins.
+labels as exploratory. A decision run must pass `--cpu` so both arms share one
+pinned CPU; a requested pin fails when `taskset` is unavailable. The workload
+matrix and per-class limits are recorded in the 2.2.8 ExecPlan; do not change
+them after candidate timing begins.
 
 ```sh
 cargo bench -p chutoro-benches --bench dense_distance --no-run \
   --message-format=json > /tmp/dense-artifacts.json
 python3 scripts/bench-dense-distance.py \
   --baseline-artifacts /tmp/dense-artifacts.json --aa-only \
-  --pairs 20 --seed 228 --resamples 10000 \
+  --pairs 20 --seed 228 --resamples 10000 --cpu 2 \
   --output /tmp/dense-aa.json
 ```
 
