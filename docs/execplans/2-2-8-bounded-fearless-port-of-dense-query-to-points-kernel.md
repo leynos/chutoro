@@ -348,6 +348,16 @@ inventory, even where its code is ultimately removed for a null result.
   implementation-and-merge instruction, the same approval that authorised the
   plan. Date: 2026-12-09.
 
+- **D14 — A/A validation deviation (2026-12-09).** Decision: record the
+  representative A/A instrument validation as an explicit deviation rather than
+  a pass. The shared compiler-admission queue did not admit a benchmark binary
+  build on this host within the evaluation window, so no real-binary A/A sample
+  exists. The instrument's decision logic, balanced launch order, raw A/A
+  pairs, conformance checks and checksum regression are covered by unit,
+  property and CLI tests, but the registered A/A noise rule remains unverified
+  on this host and must be run before a future candidate decision. Date:
+  2026-12-09.
+
 ## Outcomes and retrospective
 
 Maintainer approval was recorded on 2026-12-09 and implementation began from

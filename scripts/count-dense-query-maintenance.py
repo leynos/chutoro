@@ -111,32 +111,45 @@ def count_function(text: str, name: str) -> int | None:
     return sum(1 for line in body.splitlines() if line.strip())
 
 
+def _whole_file_entry(path: str, revision: str | None) -> tuple[int, str]:
+    """Count one whole file and return its report line."""
+    text = read_source(path, revision)
+    if text is None:
+        return 0, f"MISSING {path}"
+    count = count_text(text)
+    return count, f"{count:5d} {path}"
+
+
+def _range_entry(
+    path: str, names: tuple[str, ...], revision: str | None
+) -> tuple[int, str, list[str]]:
+    """Count one shared file's ranges and describe any absent functions."""
+    text = read_source(path, revision)
+    if text is None:
+        return 0, f"MISSING {path}", []
+    values = {name: count_function(text, name) for name in names}
+    count = sum(value for value in values.values() if value is not None)
+    absent = [
+        f"    - {path}:{name} (absent)"
+        for name, value in values.items()
+        if value is None
+    ]
+    return count, f"{count:5d} {path} (ranges)", absent
+
+
 def inventory(revision: str | None) -> tuple[int, list[str]]:
     """Return the total count and per-entry report for one revision."""
     total = 0
     report: list[str] = []
     for path in WHOLE_FILES:
-        text = read_source(path, revision)
-        if text is None:
-            report.append(f"MISSING {path}")
-            continue
-        count = count_text(text)
+        count, line = _whole_file_entry(path, revision)
         total += count
-        report.append(f"{count:5d} {path}")
+        report.append(line)
     for path, names in FUNCTION_RANGES.items():
-        text = read_source(path, revision)
-        if text is None:
-            report.append(f"MISSING {path}")
-            continue
-        count = 0
-        for name in names:
-            value = count_function(text, name) if text else None
-            if value is None:
-                report.append(f"    - {path}:{name} (absent)")
-                continue
-            count += value
+        count, line, absent = _range_entry(path, names, revision)
         total += count
-        report.append(f"{count:5d} {path} (ranges)")
+        report.append(line)
+        report.extend(absent)
     return total, report
 
 

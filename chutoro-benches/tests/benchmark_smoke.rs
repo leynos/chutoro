@@ -150,7 +150,7 @@ fn expected_dense_checksum(mode: &str) -> TestResult<u64> {
             let batch = PackedQueryBatch::new(&values, rows, DENSE_SMOKE_DIMENSIONS, &indices)?;
             let query = values
                 .get(..DENSE_SMOKE_DIMENSIONS)
-                .expect("the query row exists");
+                .ok_or_else(|| io::Error::other("query row lies outside the generated values"))?;
             let mut out = vec![0.0_f32; batch.point_count()];
             for _ in 0..DENSE_SMOKE_REPETITIONS {
                 batch.score(query, &mut out)?;
@@ -191,7 +191,7 @@ fn assert_dense_backend_mismatch_fails() -> TestResult<()> {
     let candidates = DENSE_SMOKE_CANDIDATES.to_string();
     let dimensions = DENSE_SMOKE_DIMENSIONS.to_string();
     let repetitions = DENSE_SMOKE_REPETITIONS.to_string();
-    let error = cargo_bench_output(
+    let outcome = cargo_bench_output(
         "dense_distance",
         &[
             "--fixed-work",
@@ -206,8 +206,13 @@ fn assert_dense_backend_mismatch_fails() -> TestResult<()> {
             "--expect-backend",
             wrong,
         ],
-    )
-    .expect_err("a mismatched backend must fail the benchmark");
+    );
+    let error = match outcome {
+        Ok(_) => {
+            return Err(io::Error::other("a mismatched backend unexpectedly succeeded").into());
+        }
+        Err(error) => error,
+    };
     let message = error.to_string();
     assert!(
         message.contains("requires backend"),
