@@ -29,14 +29,13 @@ fn dense_testing_module_is_unavailable_without_the_feature() {
     );
 }
 
-/// Confirms the benchmark fixture surface is gated, usable and opaque.
+/// Confirms the packed benchmark fixture keeps its view private.
 ///
-/// The pass fixture uses the `testing`-gated builders from a downstream crate;
-/// the fail fixture proves the packed batch keeps its view private.
+/// The feature-enabled fixture crate is the compile-pass case for the gated
+/// builders; this trybuild case proves the packed batch does not expose them.
 #[test]
-fn dense_benchmark_fixture_surface_is_gated_and_opaque() {
+fn dense_packed_batch_view_is_private() {
     let cases = trybuild::TestCases::new();
-    cases.pass("tests/trybuild/dense_benchmark_fixture_api.rs");
     cases.compile_fail("tests/trybuild/dense_packed_batch_view_private.rs");
 }
 
