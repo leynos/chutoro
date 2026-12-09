@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 
 from bench_dense_distance_test_support import (
     AA_LIMIT,
+    backend_observation,
     comparison,
     interval,
     observation,
@@ -154,29 +155,32 @@ def test_classification_is_monotone_in_the_limit(
     )
 
 
-def test_cell_record_fails_on_checksum_mismatch() -> None:
-    """A differing output checksum is a parity failure even with a fast time."""
+_MISMATCH_CASES = (
+    pytest.param(
+        observation(1000, 990, second_checksum="b"),
+        "checksum_mismatches",
+        id="checksum",
+    ),
+    pytest.param(
+        backend_observation(1000, 990, "scalar"),
+        "backend_mismatches",
+        id="backend",
+    ),
+)
+
+
+@pytest.mark.parametrize(("pair", "field"), _MISMATCH_CASES)
+def test_cell_record_fails_on_mismatch(
+    pair: tuple[matrix.Sample, matrix.Sample, bool], field: str
+) -> None:
+    """A differing checksum or backend is a parity failure despite a fast time."""
     cell = matrix.Cell(8, 16, AA_LIMIT)
-    pairs = [observation(1000, 990, second_checksum="b")]
     aa_pairs = [observation(1000, 1005)]
     record = matrix.cell_record(
-        matrix.CellEvidence(cell, 1, pairs, aa_pairs, 100, 1, False)
+        matrix.CellEvidence(cell, 1, [pair], aa_pairs, 100, 1, False)
     )
 
-    assert record["checksum_mismatches"] == 1, record
-    assert record["classification"] == "fail", record
-
-
-def test_cell_record_fails_on_backend_mismatch() -> None:
-    """Arms that selected different backends are not a valid comparison."""
-    cell = matrix.Cell(8, 16, AA_LIMIT)
-    pairs = [observation(1000, 990, second_backend="scalar")]
-    aa_pairs = [observation(1000, 1005)]
-    record = matrix.cell_record(
-        matrix.CellEvidence(cell, 1, pairs, aa_pairs, 100, 1, False)
-    )
-
-    assert record["backend_mismatches"] == 1, record
+    assert record[field] == 1, record
     assert record["classification"] == "fail", record
 
 

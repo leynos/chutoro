@@ -36,14 +36,16 @@ def observation(
     second_ns: int,
     second_checksum: str = "a",
     first_arm_first: bool = True,
-    second_backend: str = "avx2",
 ) -> tuple[matrix.Sample, matrix.Sample, bool]:
     """Build one synthetic paired observation with its launch order."""
-    return (
-        sample(first_ns),
-        sample(second_ns, second_checksum, second_backend),
-        first_arm_first,
-    )
+    return sample(first_ns), sample(second_ns, second_checksum), first_arm_first
+
+
+def backend_observation(
+    first_ns: int, second_ns: int, backend: str
+) -> tuple[matrix.Sample, matrix.Sample, bool]:
+    """Build one synthetic pair whose second arm reports *backend*."""
+    return sample(first_ns), sample(second_ns, backend=backend), True
 
 
 def interval(point: float, lower: float, upper: float) -> dict[str, float]:
