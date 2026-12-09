@@ -1,10 +1,10 @@
 # Evaluate an AVX2 Fearless SIMD port of the dense query-to-points kernel
 
-This ExecPlan (execution plan) is a living document. Its status is `DRAFT`;
-implementation must wait for explicit maintainer approval. Update its living
-sections at each milestone boundary.
+This ExecPlan (execution plan) is a living document. Its status is `APPROVED`;
+implementation proceeds under the approved scope and tolerances below. Update
+its living sections at each milestone boundary.
 
-Status: DRAFT — awaiting maintainer approval before implementation
+Status: APPROVED — implementation authorized 2026-12-09
 
 Branch: `2-2-8-bounded-fearless-port-of-dense-query-to-points-kernel`
 
@@ -189,7 +189,9 @@ inventory, even where its code is ultimately removed for a null result.
   design §6.3, roadmap dependencies and repository guidance reviewed.
 - [x] 2026-11-30: Scope narrowed to AVX2 only. Proof-sketch-first work and
   complete-patch maintenance accounting added as approval requirements.
-- [ ] Maintainer approval received.
+- [x] 2026-12-09: Maintainer approval received. The branch was refreshed onto
+  `origin/main` at `f8b4892233144cba4f0acea9b71aa288e155114d`; all four roadmap
+  prerequisites (2.2.2, 2.2.3, 2.2.6, 2.2.7) remain checked.
 - [ ] `EP-M1` Baseline and preregistered benchmark protocol.
 - [ ] `EP-M2` AVX2 candidate, parity suite and proof sketch bridge.
 - [ ] `EP-M3` AVX2 invocation, execution, feature/MSRV and complete-batch gates.
@@ -347,6 +349,16 @@ view), 2.2.3 (feature-gated SIMD), 2.2.6 (property parity) and 2.2.7 (Kani
 bounds and dispatch). All four are checked at the inspected planning revision.
 Verify completion on the implementation base before starting. If one is
 incomplete, stop and record the missing prerequisite.
+
+Implementation base: the task branch was rebased onto `origin/main` at
+`f8b4892233144cba4f0acea9b71aa288e155114d` on 2026-12-09; that SHA is the
+`BASE` for tolerance and maintenance accounting. The refresh found one premise
+that had changed since planning: main commit `20777aab` (RT-026) removed the
+workspace `rust-version` field and the dense manifest's inherited metadata.
+`REQ-MSRV` is therefore preserved by compiling and testing with the pinned 1.89
+toolchain, not by reintroducing a `rust-version` declaration that main
+deliberately removed; this reconciliation is recorded at `EP-M1` rather than
+silently widening the plan.
 
 No separate Terms of Reference exists for this bounded task. The governing
 document revisions below are those at the inspected SHA above. Governing
