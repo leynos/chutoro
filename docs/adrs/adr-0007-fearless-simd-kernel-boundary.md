@@ -164,6 +164,23 @@ authorized dependency does not waive the MST gates. A failed or inconclusive
 experiment retains the established path and records its result; it must not
 leave an enabled experimental implementation.
 
+## Outcome (2026-12-09)
+
+The bounded query-to-points experiment evaluated an AVX2-only Fearless SIMD
+candidate and recorded a measured null result. The candidate failed the
+complete-maintenance criterion before candidate timing: the fixed
+query-specific inventory grew from 1,459 to 3,259 executable lines (223%
+against a 90% ceiling), and the maintained query arithmetic body count rose
+from five to six because the legacy AVX2 fallback and the other backend routes
+must remain. Retaining every legacy body while adding the generic body cannot
+satisfy a rule that requires both a body-count decrease and a 10% net reduction.
+
+The candidate dependency, kernel, invocation, Verus proof, Kani harness and
+candidate-only test seam were removed. The reusable complete-batch benchmark
+protocol remains. This outcome exercises the decision already recorded here: an
+experiment that cannot meet its gates retains the established path and records
+the result rather than leaving an enabled experimental implementation.
+
 ## Options considered
 
 | Option                                     | Consequence                                                        | Disposition                |

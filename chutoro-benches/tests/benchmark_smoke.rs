@@ -8,6 +8,7 @@ use chutoro_benches::neighbour_scoring::{LANE_REPORT, REPORT_DIR_NAME, report_pa
 const HNSW_EXACT_BENCH: &str = "hnsw_build/n=100,M=8,ef=16";
 const MST_EXACT_BENCH: &str = "parallel_kruskal/n=100";
 const PIPELINE_EXACT_BENCH: &str = "pipeline/n=1000";
+const DENSE_EXACT_BENCH: &str = "dense_distance/packed_query_points";
 const SMOKE_RAYON_THREADS: &str = "2";
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -142,6 +143,29 @@ fn benchmark_binaries_cover_discovery_and_exact_smoke_paths() -> TestResult {
         "bucket_kind,candidate_count,padded_lanes,wasted_lanes,lane_utilisation_basis_points\n",
     );
     assert_contains!(&report, "realistic,8,16,8,5000\n");
+
+    let dense_list_output = cargo_bench_output("dense_distance", &["--list"])?;
+    assert_discovery_entries(
+        &dense_list_output,
+        &[format!("{DENSE_EXACT_BENCH}: benchmark")],
+        &format!("Benchmarking {DENSE_EXACT_BENCH}"),
+    );
+    let dense_fixed_output = cargo_bench_output(
+        "dense_distance",
+        &[
+            "--fixed-work",
+            "--candidates",
+            "8",
+            "--dimensions",
+            "16",
+            "--repetitions",
+            "2",
+            "--expect-backend",
+            "any",
+        ],
+    )?;
+    assert_contains!(&dense_fixed_output, "\"mode\":\"complete\"");
+    assert_contains!(&dense_fixed_output, "\"checksum\":\"");
 
     let hnsw_exact_output = cargo_bench_output("hnsw", &[HNSW_EXACT_BENCH, "--exact"])?;
     assert_contains!(

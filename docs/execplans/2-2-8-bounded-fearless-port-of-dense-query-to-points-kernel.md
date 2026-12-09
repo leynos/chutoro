@@ -1,10 +1,10 @@
 # Evaluate an AVX2 Fearless SIMD port of the dense query-to-points kernel
 
-This ExecPlan (execution plan) is a living document. Its status is `APPROVED`;
-implementation proceeds under the approved scope and tolerances below. Update
-its living sections at each milestone boundary.
+This ExecPlan (execution plan) is a living document. Its status is `COMPLETE`;
+implementation and the measured evaluation outcome are recorded below. Update
+its living sections if later evidence changes the outcome.
 
-Status: APPROVED — implementation authorized 2026-12-09
+Status: COMPLETE — implemented 2026-12-09; measured null result recorded
 
 Branch: `2-2-8-bounded-fearless-port-of-dense-query-to-points-kernel`
 
@@ -192,14 +192,57 @@ inventory, even where its code is ultimately removed for a null result.
 - [x] 2026-12-09: Maintainer approval received. The branch was refreshed onto
   `origin/main` at `f8b4892233144cba4f0acea9b71aa288e155114d`; all four roadmap
   prerequisites (2.2.2, 2.2.3, 2.2.6, 2.2.7) remain checked.
-- [ ] `EP-M1` Baseline and preregistered benchmark protocol.
-- [ ] `EP-M2` AVX2 candidate, parity suite and proof sketch bridge.
-- [ ] `EP-M3` AVX2 invocation, execution, feature/MSRV and complete-batch gates.
-- [ ] `EP-M4` Maintenance decision and adoption or null result.
-- [ ] `EP-M5` Documentation, roadmap and delivery closure.
+- [ ] `EP-M1` Baseline and preregistered benchmark protocol. Implemented
+  2026-12-09: `dense_distance` fixed-work/Criterion binary, paired-sampling
+  driver `scripts/bench-dense-distance.py`, benchmark smoke coverage, and the
+  dense `testing` fixture seam. Verification pending the shared build queue.
+- [x] `EP-M2` AVX2 candidate, parity suite and proof sketch bridge. Implemented
+  2026-12-09: partition helper, Fearless kernel, invocation cache, focused
+  `rstest`/`proptest` parity suite, Kani harness, Verus proof and the
+  source-equivalence workflow contract. Source-level checks passed (Verus 17
+  verified; proof mutation rejected; contract 8/8; ledger/recipe contracts 66
+  passed). Native build and Kani execution were not admitted by the shared
+  compiler queue before the maintenance decision; they remain unexecuted
+  evidence, not passes. The candidate was removed at EP-M4.
+- [x] `EP-M3` AVX2 invocation, execution, feature/MSRV and complete-batch gates.
+  Superseded by the EP-M4 null decision: dispatch wiring and feature gating
+  were implemented and then removed with the candidate; native execution, MSRV
+  matrix and the registered performance matrix were not run because the
+  conjunctive adoption rule had already failed (D11).
+- [x] `EP-M4` Maintenance decision and adoption or null result. Measured null:
+  1,459 base vs 3,259 candidate executable lines (223% against 90%); query
+  arithmetic bodies 5 -> 6 because the legacy AVX2 fallback and the other
+  backend routes must remain. Candidate removed; benchmark protocol retained.
+- [x] `EP-M5` Documentation, roadmap and delivery closure. Design §6.3.1,
+  RFC 0001, ADR 0007, the roadmap, the developers' guide and this plan record
+  the null outcome and the retained protocol; delivery runs through PR #464.
 
 ## Surprises and discoveries
 
+- 2026-12-09: A caret `fearless_simd = "1.2"` requirement resolved to 1.3.0,
+  whose MSRV is also 1.89. The approved evidence and API review were pinned at
+  1.2.0, so the evaluation lockfile recorded 1.2.0 while the manifest kept the
+  caret requirement. Removing the candidate at EP-M4 removed the dependency and
+  restored the base `Cargo.lock`; a future evaluation must repeat the API/MSRV
+  review rather than relying on a lock refresh.
+- 2026-12-09: The behaviour runner observed backend and token availability
+  through the crate's `testing` feature, so its exact commands had to include
+  `,testing`; with `required-features = ["testing"]` the target was skipped
+  otherwise rather than silently running without the native assertion. The
+  candidate-only BDD target was removed at EP-M4; the retained benchmark uses
+  the same feature through a dev-dependency.
+- 2026-12-09: The shared Rust source reader did not recognize `const fn`
+  declarations, so the evaluation's proof contract failed closed on a correct
+  production helper. The evaluation extended the reader, but the extension was
+  reverted with the candidate because the retained benchmark has no consumer
+  for it.
+- 2026-12-09: EP-M4's conjunctive maintenance rule needs a candidate that both
+  adds the generic body and retains the legacy AVX2 fallback plus every other
+  backend body. "The number of maintained query arithmetic bodies must
+  decrease" therefore cannot hold for this AVX2-only, fallback-preserving
+  candidate. The final accounting confirmed this structural finding; it is
+  recorded as the decisive failure rather than as a reason to skip the
+  candidate's source-level evidence.
 - Existing roadmap dependencies name 2.2.2, 2.2.3, 2.2.6 and 2.2.7. Confirm
   their completed state at implementation start; do not mark the dependency
   line itself complete because it describes prerequisites.
@@ -259,21 +302,98 @@ inventory, even where its code is ultimately removed for a null result.
   documentation cost separately reported. Rationale: a source-only deletion
   cannot compensate for a larger new test/proof maintenance surface; deleting
   tests or proofs to meet the threshold is prohibited. Date: 2026-11-30.
+- **D8 — Benchmark fixture seam.** Decision: add `testing`-feature fixtures for
+  provider construction, a packed batch and the selected backend/token report;
+  the benchmark binary and the behavioural runner consume ordinary values, and
+  no `DensePointView` or Fearless type crosses the public surface. Rationale:
+  the private packed boundary otherwise makes RFC measurement impossible, and
+  an integration test cannot observe the selector through `cfg(test)`. Date:
+  2026-12-09.
+- **D9 — Pinned resolved version.** Decision (evaluation-time): keep the
+  approved caret `fearless_simd = "1.2"` requirement and pin `Cargo.lock` to
+  1.2.0. Rationale: the approved API and MSRV review used 1.2.0; a caret
+  resolution alone does not re-establish either. The candidate removal at EP-M4
+  removed the dependency and restored the base lockfile. Date: 2026-12-09.
+- **D10 — BDD feature invocation.** Decision: run the behavioural target with
+  the `testing` feature in both native and scalar-only configurations, as
+  recorded in the concrete commands. Rationale: the native scenario must assert
+  the selected backend and a real token rather than infer them from a CPU flag.
+  Date: 2026-12-09.
+- **D11 — Benchmark scope after the structural maintenance finding.** Decision:
+  keep the registered complete-batch protocol and run A/A instrument validation
+  on representative classes, but do not build a baseline worktree for candidate
+  timing once REQ-MAINT has structurally excluded adoption. Rationale: a
+  conjunctive adoption rule already fails, so paired candidate timing cannot
+  change the decision; the full matrix remains reproducible from the retained
+  script. The null record names this as unexecuted evidence rather than
+  presenting a partial matrix as a pass. Date: 2026-12-09.
+- **D12 — Downstream fixture scope after D11.** Decision: rely on the existing
+  seeded HNSW and clustering suites plus the focused native parity tests for
+  the null record, and do not add the dedicated neighbour-order fixture.
+  Rationale: the candidate is not adopted, so downstream ordering evidence
+  cannot change the decision; the existing suites still run on the final state
+  and on the evaluation head. Date: 2026-12-09.
 
 ## Outcomes and retrospective
 
-No implementation has been approved or performed. Two Wyvern reconnaissance
-agents and a six-perspective expert panel reviewed this revision. Their
-corrections included full-patch maintenance accounting, small-batch gates,
-actual AVX2 selection, real scalar tails, BDD wiring and proof-bridge checks.
-Documentation validation is required before publication; record its terminal
-results in the draft PR. Implementation and measurement evidence remain
-pending. Keep this section current at milestone boundaries. At completion,
-record the selected outcome, measured numbers, executed AVX2 host details,
-proof result and any remaining limitation. Before marking the plan complete,
-reconcile every discovery with RFC 0001, ADR 0007 and design §6.3. Record any
-proposed architectural deviation and leave the plan blocked until explicitly
-accepted.
+Maintainer approval was recorded on 2026-12-09 and implementation began from
+the refreshed base. The planning revision had already incorporated two Wyvern
+reconnaissance passes and a six-perspective expert panel; their corrections
+included full-patch maintenance accounting, small-batch gates, actual AVX2
+selection, real scalar tails, BDD wiring and proof-bridge checks. EP-M1 and
+EP-M2 were implemented, EP-M4 resolved the evaluation as a measured null, and
+the candidate was removed; EP-M5 closes the documentation and delivery. Keep
+this section current at milestone boundaries. At completion, record the
+selected outcome, measured numbers, proof result and any remaining limitation.
+Before marking the plan complete, reconcile every discovery with RFC 0001, ADR
+0007 and design §6.3. Record any proposed architectural deviation and leave the
+plan blocked until explicitly accepted.
+
+The structural finding recorded on 2026-12-09 (see Surprises) meant the
+AVX2-only, fallback-preserving candidate could not satisfy EP-M4's body-count
+decrease. The final accounting confirmed that analysis: the evaluation ends as
+a measured null with the benchmark protocol retained.
+
+`EP-M4` accounting measured on 2026-12-09 (before reverting the candidate):
+
+- Fixed inventory. Whole files: `simd/point_view.rs`, `simd/kani_proofs.rs`,
+  `simd/tests/parity/query_points.rs`, `simd/tests/parity/strategies.rs`,
+  `simd/tests/entrypoints.rs`, `simd/tests/support_masks.rs`,
+  `simd/tests/mod.rs`, `simd/kernels/x86_simd.rs`, `simd/kernels/neon_simd.rs`
+  and `simd/kernels/portable_simd.rs`. Named ranges in `simd/mod.rs`:
+  `euclidean_distance_query_points`, `collect_packed_query_distances`,
+  `should_pack_query_points`, `should_pack_query_points_for_backend`,
+  `selected_backend_name` and `query_points_kernel`. Named ranges in
+  `simd/kernels/mod.rs`: `euclidean_distance_query_points`,
+  `query_points_entry`, `euclidean_distance_query_points_scalar`,
+  `euclidean_distance_query_points_portable_simd_entry`,
+  `select_euclidean_query_points_kernel`, `write_finalized_outputs`,
+  `write_lane_outputs` and `finalize_distance`. Candidate-only files are
+  counted whole. The count blanks comments and literals, then counts nonblank
+  lines. Shared files are counted whole, which inflates both sides equally and
+  cannot flatter the candidate.
+- Base executable lines: 1,459. Candidate: 3,259 (223% of base), against a
+  required ceiling of 90%. The candidate adds roughly 1,800 executable lines of
+  kernel, invocation, parity, BDD, proof, contract, and benchmark support while
+  deleting no production query body.
+- Maintained query arithmetic bodies: 5 at base (scalar, AVX2, AVX-512, NEON,
+  portable SIMD). The candidate adds the generic Fearless body and must retain
+  the legacy AVX2 fallback, giving 6. The approved rule requires a decrease;
+  retaining all bodies plus the candidate "fails regardless of cosmetic line
+  compression."
+- Functional evidence gathered before the decision: the Verus proof reported
+  17 verified with its mutation rejected; the source-equivalence contract
+  passed 8/8 cases; the Kani and Verus ledger/recipe contracts passed 66 cases;
+  `make fmt` and `rustfmt` parsed the candidate. The candidate's native
+  type-check/build, native AVX2 execution, Kani run and registered performance
+  matrix were **not** completed: the shared compiler admission queue was
+  saturated by other agents, and EP-M4 excludes adoption before candidate
+  timing by D11. These are recorded as unexecuted evidence, not passes.
+- Conclusion: `REQ-MAINT` fails deterministically, so the conjunctive adoption
+  rule cannot pass. The candidate dependency, kernel, invocation, proof, Kani
+  harness and candidate-only test seam were removed; the reproducible benchmark
+  protocol was retained. The result is a measured null on the maintenance gate
+  with explicitly unexecuted functional and performance evidence.
 
 ## Context and orientation
 
@@ -998,9 +1118,9 @@ The new BDD target must run separately in AVX2 and scalar-only builds:
 
 ```sh
 cargo nextest run -p chutoro-providers-dense --test dense_query_points \
-  --no-default-features --features simd_avx2
+  --no-default-features --features simd_avx2,testing
 cargo nextest run -p chutoro-providers-dense --test dense_query_points \
-  --no-default-features
+  --no-default-features --features testing
 cargo nextest run -p chutoro-providers-dense --lib \
   --no-default-features --features simd_avx2 -E 'test(query_points)'
 ```
@@ -1081,6 +1201,36 @@ benchmark and `hyperfine` output; A/A noise values; per-class confidence
 intervals; complete maintenance inventory; and final adoption/null rationale.
 Do not treat these expected records as already collected evidence.
 
+### Implementation evidence (2026-12-09)
+
+- Base: `f8b4892233144cba4f0acea9b71aa288e155114d`.
+- Host: AMD Ryzen 9 3900 (Zen 2), x86-64-v3 flags present (`avx2`, `bmi1`,
+  `bmi2`, `fma`, `f16c`, `movbe`, `abm`, `xsave`); no `avx512f`. OS kernel
+  6.12.0; compiler `rustc 1.99.1 (58cf8f9c3 2026-10-13)`.
+- Resolved dependency: `fearless_simd` 1.2.0 (caret requirement `"1.2"`,
+  lockfile pinned to 1.2.0). `fearless_simd_macros` is not used.
+- Verus: `make verus VERUS_PROOF_FILES=verus/dense_query_points.rs` reported
+  `17 verified, 0 errors` with the pinned 0.2026.01.30.44ebdee toolchain. A
+  mutated boundary (`& !(QUERY_LANES - 1)` changed to `| (QUERY_LANES - 1)` in
+  a temporary copy) reported `16 verified, 1 errors` with a failed tail
+  postcondition, demonstrating the proof rejects the intended defect.
+- Workflow contract: `dense_query_partition_proof_test.py` passes all eight
+  cases, including mutated lane count, mask operator, proof formula, inline
+  kernel rounding, and a second rounding expression.
+- Kani and Verus ledger/recipe contracts: 66 passed after adding the new
+  harness and proof root.
+- Candidate removal (`EP-M4`): `fearless_simd`, the generic kernel,
+  invocation cache, partition helper, focused parity tests, Kani harness, Verus
+  root, workflow contract, candidate-only BDD target and the token accessor
+  were removed. The benchmark protocol, its `testing` fixtures, packed
+  diagnostic, smoke coverage and paired driver remain.
+- Not collected: candidate native compilation/execution, native AVX2 and
+  scalar-only BDD runs, the feature/MSRV matrix, Kani execution, benchmark A/A
+  and the registered performance matrix. The shared compiler admission queue
+  remained saturated by other agents, and D11 stops candidate timing once
+  `REQ-MAINT` has failed. These are unexecuted evidence, not passes.
+- Final-state gates are recorded separately below once they run.
+
 ## Interfaces and dependencies
 
 The candidate entry is
@@ -1155,3 +1305,12 @@ internals, target-feature detection internals or hardware floating point.
   paths, separated planning delivery from implementation closure, specified
   numerical policy and the 31-file integration inventory, and required native
   AVX2 evidence rather than inferring it from benchmark-package flags.
+
+- 2026-12-09, implementation: approved and implemented from base
+  `f8b48922`; resolved as a measured null on the complete-maintenance rule
+  before candidate timing. The candidate AVX2 kernel, invocation, partition
+  helper, parity tests, Kani harness, Verus root and workflow contract were
+  removed; the reproducible `dense_distance` benchmark, its `testing` fixtures,
+  packed diagnostic, smoke coverage and paired driver were retained.
+  Verification that could not be obtained from the shared compiler queue, and
+  the registered performance matrix, are recorded as unexecuted evidence.

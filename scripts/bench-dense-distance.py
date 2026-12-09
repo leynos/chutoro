@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+"""Compare two dense query-to-points benchmark binaries with paired sampling.
+
+The dense benchmark binary reports one fixed-work observation per process, so a
+comparison is a sequence of paired process launches: baseline then candidate,
+or candidate then baseline, with the order balanced from a preregistered seed.
+Each class first compares the baseline binary with itself to establish the
+instrument's A/A noise. A class is only usable when the A/A point estimate and
+interval half-width stay within ``min(1%, limit / 2)``.
+
+Cargo names benchmark executables with a hash, so the binaries are resolved
+from Cargo's JSON ``compiler-artifact`` records rather than assumed paths. The
+driver rejects a missing or ambiguous record instead of guessing.
+
+The workload matrix and per-class regression limits are the preregistered ones
+in the 2.2.8 ExecPlan; do not change them after candidate timing begins. The
+support modules own the matrix, process launching, and statistics.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+from pathlib import Path
+from typing import Sequence
+
+import bench_dense_distance_matrix as matrix
+import bench_dense_distance_runner as runner
+
+
+def run_cells(
+    args: argparse.Namespace, cells: Sequence[matrix.Cell]
+) -> list[dict[str, object]]:
+    """Calibrate and measure every selected cell."""
+    records: list[dict[str, object]] = []
+    for index, cell in enumerate(cells):
+        order = random.Random(args.seed + index)
+        repetitions = runner.calibrate(
+            args.baseline_binary,
+            cell,
+            args.seed,
+            args.mode,
+            args.backend,
+            args.cpu,
+            args.target_ms * 1_000_000,
+        )
+        aa_observations = runner.paired_observations(
+            args.baseline_binary,
+            args.baseline_binary,
+            cell,
+            repetitions,
+            args.seed,
+            args.pairs,
+            args.mode,
+            args.backend,
+            args.cpu,
+            order,
+        )
+        if args.aa_only:
+            observations = aa_observations
+        else:
+            observations = runner.paired_observations(
+                args.baseline_binary,
+                args.candidate_binary,
+                cell,
+                repetitions,
+                args.seed,
+                args.pairs,
+                args.mode,
+                args.backend,
+                args.cpu,
+                order,
+            )
+        record = matrix.cell_record(
+            cell,
+            repetitions,
+            observations,
+            aa_observations,
+            args.resamples,
+            args.seed,
+            args.aa_only,
+        )
+        records.append(record)
+        print(
+            f"{cell.name}: {record['classification']} "
+            f"(reps={repetitions}, aa={record['aa']['point']:+.4f}, "
+            f"upper={record['comparison']['upper_95']:+.4f})"
+        )
+    return records
+
+
+def parse_args(argv: Sequence[str]) -> argparse.Namespace:
+    """Parse the command line."""
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--baseline-artifacts", type=Path, required=True)
+    parser.add_argument("--candidate-artifacts", type=Path)
+    parser.add_argument("--pairs", type=int, default=20)
+    parser.add_argument("--seed", type=int, default=matrix.DEFAULT_SEED)
+    parser.add_argument("--resamples", type=int, default=matrix.DEFAULT_RESAMPLES)
+    parser.add_argument("--target-ms", type=int, default=250)
+    parser.add_argument(
+        "--mode", choices=("complete", "packed", "mixed"), default="complete"
+    )
+    parser.add_argument("--backend", default="avx2")
+    parser.add_argument("--cpu", type=int)
+    parser.add_argument("--cells", help="comma-separated NxD filter")
+    parser.add_argument("--aa-only", action="store_true")
+    parser.add_argument("--output", type=Path, required=True)
+    return parser.parse_args(argv)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the comparison and write its JSON report."""
+    args = parse_args(sys.argv[1:] if argv is None else argv)
+    args.baseline_binary = runner.resolve_executable(args.baseline_artifacts)
+    if args.aa_only:
+        args.candidate_binary = args.baseline_binary
+    elif args.candidate_artifacts is None:
+        raise SystemExit("--candidate-artifacts is required unless --aa-only is given")
+    else:
+        args.candidate_binary = runner.resolve_executable(args.candidate_artifacts)
+
+    cells = matrix.select_cells(args.cells)
+    records = run_cells(args, cells)
+    report = {
+        "metadata": runner.metadata(
+            args.baseline_binary,
+            args.candidate_binary,
+            args.seed,
+            args.pairs,
+            args.resamples,
+            args.mode,
+        ),
+        "cells": records,
+        "summary": matrix.summarise(records),
+    }
+    args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(f"summary: {report['summary']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

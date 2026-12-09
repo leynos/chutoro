@@ -4323,6 +4323,41 @@ to `fn main`, which needs no documentation.
    suppressions, with a reason string.
 5. Run `make bench` to verify the new benchmark appears in the output.
 
+### Dense query-to-points comparison protocol
+
+The `dense_distance` benchmark target has two modes:
+
+- `--fixed-work --candidates N --dimensions D --repetitions R --seed S` runs
+  the public `DataSource::distance_batch` boundary with a shared query. It
+  includes validation, candidate packing, allocation, and result transfer, and
+  writes one JSON observation per process. This is the only mode that can
+  accept or reject a query-kernel change.
+- The default Criterion mode measures the packed kernel alone through the
+  dense crate's `testing` seam. It is diagnostic and must not replace the
+  complete-batch gate.
+
+`scripts/bench-dense-distance.py` runs paired processes from Cargo's JSON
+`compiler-artifact` records, balances baseline/candidate order, bootstraps
+whole pairs, and applies the preregistered A/A and regression rule. It requires
+`--baseline-artifacts` and, unless `--aa-only` is given,
+`--candidate-artifacts`. The workload matrix and per-class limits are recorded
+in the 2.2.8 ExecPlan; do not change them after candidate timing begins.
+
+```sh
+cargo bench -p chutoro-benches --bench dense_distance --no-run \
+  --message-format=json > /tmp/dense-artifacts.json
+python3 scripts/bench-dense-distance.py \
+  --baseline-artifacts /tmp/dense-artifacts.json --aa-only \
+  --pairs 20 --seed 228 --resamples 10000 \
+  --output /tmp/dense-aa.json
+```
+
+The benchmark target enables the provider's `testing` feature through a
+dev-dependency only; normal library and binary builds do not expose benchmark
+constructors. The 2.2.8 evaluation ended in a measured null result and removed
+its candidate kernel, but the protocol above remains the supported instrument
+for a future bounded evaluation.
+
 ## HNSW scoring invariants
 
 HNSW distance scoring must not run while the current thread holds the graph
