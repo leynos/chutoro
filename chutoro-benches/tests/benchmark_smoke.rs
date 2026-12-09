@@ -90,6 +90,33 @@ fn assert_discovery_entries(output: &str, expected_entries: &[String], absent_be
     assert_absent!(output, absent_benchmark);
 }
 
+/// Asserts the dense-distance benchmark's discovery and fixed-work modes.
+fn assert_dense_distance_benchmark_smoke() -> TestResult {
+    let list_output = cargo_bench_output("dense_distance", &["--list"])?;
+    assert_discovery_entries(
+        &list_output,
+        &[format!("{DENSE_EXACT_BENCH}: benchmark")],
+        &format!("Benchmarking {DENSE_EXACT_BENCH}"),
+    );
+    let fixed_output = cargo_bench_output(
+        "dense_distance",
+        &[
+            "--fixed-work",
+            "--candidates",
+            "8",
+            "--dimensions",
+            "16",
+            "--repetitions",
+            "2",
+            "--expect-backend",
+            "any",
+        ],
+    )?;
+    assert_contains!(&fixed_output, "\"mode\":\"complete\"");
+    assert_contains!(&fixed_output, "\"checksum\":\"");
+    Ok(())
+}
+
 #[test]
 fn benchmark_binaries_cover_discovery_and_exact_smoke_paths() -> TestResult {
     let hnsw_list_output = cargo_bench_output("hnsw", &["--list"])?;
@@ -144,28 +171,7 @@ fn benchmark_binaries_cover_discovery_and_exact_smoke_paths() -> TestResult {
     );
     assert_contains!(&report, "realistic,8,16,8,5000\n");
 
-    let dense_list_output = cargo_bench_output("dense_distance", &["--list"])?;
-    assert_discovery_entries(
-        &dense_list_output,
-        &[format!("{DENSE_EXACT_BENCH}: benchmark")],
-        &format!("Benchmarking {DENSE_EXACT_BENCH}"),
-    );
-    let dense_fixed_output = cargo_bench_output(
-        "dense_distance",
-        &[
-            "--fixed-work",
-            "--candidates",
-            "8",
-            "--dimensions",
-            "16",
-            "--repetitions",
-            "2",
-            "--expect-backend",
-            "any",
-        ],
-    )?;
-    assert_contains!(&dense_fixed_output, "\"mode\":\"complete\"");
-    assert_contains!(&dense_fixed_output, "\"checksum\":\"");
+    assert_dense_distance_benchmark_smoke()?;
 
     let hnsw_exact_output = cargo_bench_output("hnsw", &[HNSW_EXACT_BENCH, "--exact"])?;
     assert_contains!(

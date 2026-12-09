@@ -17,6 +17,7 @@ import random
 import shutil
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -30,6 +31,52 @@ DEFAULT_TARGET_NS: Final = 250_000_000
 
 #: Largest repetition count calibration tries.
 MAX_REPETITIONS: Final = 1 << 24
+
+
+@dataclass(frozen=True)
+class RunSpec:
+    """The workload and process configuration shared by every launch."""
+
+    cell: Cell
+    seed: int
+    mode: str
+    backend: str
+    cpu: int | None
+
+
+@dataclass(frozen=True)
+class PairPlan:
+    """Repetition count, round count, and order source for paired rounds."""
+
+    repetitions: int
+    pairs: int
+    order: random.Random
+
+
+@dataclass(frozen=True)
+class ReportSpec:
+    """Protocol parameters recorded in the report metadata."""
+
+    seed: int
+    pairs: int
+    resamples: int
+    mode: str
+
+
+def _bench_executable(record: dict[str, object]) -> Path | None:
+    """Return the executable named by one Cargo artifact record, if any."""
+    if record.get("reason") != "compiler-artifact":
+        return None
+    target = record.get("target")
+    if not isinstance(target, dict):
+        return None
+    if target.get("name") != TARGET_NAME:
+        return None
+    kind = target.get("kind")
+    if not isinstance(kind, list) or "bench" not in kind:
+        return None
+    executable = record.get("executable")
+    return Path(str(executable)).resolve() if executable else None
 
 
 def resolve_executable(artifacts: Path) -> Path:
@@ -54,17 +101,9 @@ def resolve_executable(artifacts: Path) -> Path:
     for line in artifacts.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
-        record = json.loads(line)
-        if record.get("reason") != "compiler-artifact":
-            continue
-        target = record.get("target", {})
-        if target.get("name") != TARGET_NAME:
-            continue
-        if "bench" not in target.get("kind", []):
-            continue
-        executable = record.get("executable")
-        if executable:
-            matches.add(Path(executable).resolve())
+        executable = _bench_executable(json.loads(line))
+        if executable is not None:
+            matches.add(executable)
     if len(matches) != 1:
         raise SystemExit(
             f"{artifacts}: expected exactly one {TARGET_NAME} executable, "
@@ -85,33 +124,17 @@ def child_environment() -> dict[str, str]:
     return environment
 
 
-def run_binary(
-    binary: Path,
-    cell: Cell,
-    repetitions: int,
-    seed: int,
-    mode: str,
-    backend: str,
-    cpu: int | None,
-) -> Sample:
+def run_binary(binary: Path, spec: RunSpec, repetitions: int) -> Sample:
     """Run one fixed-work observation and parse its JSON result.
 
     Parameters
     ----------
     binary
         Benchmark executable.
-    cell
-        Workload class to measure.
+    spec
+        Workload, seed, mode, required backend and optional CPU pin.
     repetitions
         Timed repetitions in the sample.
-    seed
-        Deterministic input seed.
-    mode
-        ``complete``, ``packed``, or ``mixed``.
-    backend
-        Required selected backend, or ``any``.
-    cpu
-        Optional CPU index to pin the child process to.
 
     Returns
     -------
@@ -127,20 +150,20 @@ def run_binary(
         str(binary),
         "--fixed-work",
         "--candidates",
-        str(cell.candidates),
+        str(spec.cell.candidates),
         "--dimensions",
-        str(cell.dimensions),
+        str(spec.cell.dimensions),
         "--repetitions",
         str(repetitions),
         "--seed",
-        str(seed),
+        str(spec.seed),
         "--mode",
-        mode,
+        spec.mode,
         "--expect-backend",
-        backend,
+        spec.backend,
     ]
-    if cpu is not None and shutil.which("taskset"):
-        command = ["taskset", "-c", str(cpu), *command]
+    if spec.cpu is not None and shutil.which("taskset"):
+        command = ["taskset", "-c", str(spec.cpu), *command]
     completed = subprocess.run(
         command,
         check=False,
@@ -159,15 +182,7 @@ def run_binary(
     )
 
 
-def calibrate(
-    binary: Path,
-    cell: Cell,
-    seed: int,
-    mode: str,
-    backend: str,
-    cpu: int | None,
-    target_ns: int,
-) -> int:
+def calibrate(binary: Path, spec: RunSpec, target_ns: int) -> int:
     """Grow repetitions on the baseline until one sample reaches ``target_ns``.
 
     Returns
@@ -177,25 +192,16 @@ def calibrate(
     """
     repetitions = 1
     while True:
-        sample = run_binary(binary, cell, repetitions, seed, mode, backend, cpu)
+        sample = run_binary(binary, spec, repetitions)
         if sample.elapsed_ns >= target_ns or repetitions >= MAX_REPETITIONS:
             return repetitions
         repetitions = min(repetitions * 2, MAX_REPETITIONS)
 
 
 def paired_observations(
-    first: Path,
-    second: Path,
-    cell: Cell,
-    repetitions: int,
-    seed: int,
-    pairs: int,
-    mode: str,
-    backend: str,
-    cpu: int | None,
-    order: random.Random,
+    first: Path, second: Path, spec: RunSpec, plan: PairPlan
 ) -> list[tuple[Sample, Sample]]:
-    """Run ``pairs`` paired observations, balancing which arm runs first.
+    """Run paired observations, balancing which arm runs first.
 
     Returns
     -------
@@ -203,24 +209,18 @@ def paired_observations(
         ``(first-arm, second-arm)`` observations in round order.
     """
     observations: list[tuple[Sample, Sample]] = []
-    for _ in range(pairs):
-        if order.random() < 0.5:
-            first_sample = run_binary(first, cell, repetitions, seed, mode, backend, cpu)
-            second_sample = run_binary(
-                second, cell, repetitions, seed, mode, backend, cpu
-            )
+    for _ in range(plan.pairs):
+        if plan.order.random() < 0.5:
+            first_sample = run_binary(first, spec, plan.repetitions)
+            second_sample = run_binary(second, spec, plan.repetitions)
         else:
-            second_sample = run_binary(
-                second, cell, repetitions, seed, mode, backend, cpu
-            )
-            first_sample = run_binary(first, cell, repetitions, seed, mode, backend, cpu)
+            second_sample = run_binary(second, spec, plan.repetitions)
+            first_sample = run_binary(first, spec, plan.repetitions)
         observations.append((first_sample, second_sample))
     return observations
 
 
-def metadata(
-    baseline: Path, candidate: Path, seed: int, pairs: int, resamples: int, mode: str
-) -> dict[str, object]:
+def metadata(baseline: Path, candidate: Path, spec: ReportSpec) -> dict[str, object]:
     """Record host, compiler, and executable identity for the report."""
     rustc = subprocess.run(
         ["rustc", "-vV"], check=False, capture_output=True, text=True
@@ -231,10 +231,10 @@ def metadata(
         "cpu": cpu_model(),
         "rustc": rustc,
         "python": platform.python_version(),
-        "seed": seed,
-        "pairs": pairs,
-        "resamples": resamples,
-        "mode": mode,
+        "seed": spec.seed,
+        "pairs": spec.pairs,
+        "resamples": spec.resamples,
+        "mode": spec.mode,
         "baseline": {"path": str(baseline), "sha256": digest(baseline)},
         "candidate": {"path": str(candidate), "sha256": digest(candidate)},
     }

@@ -36,51 +36,32 @@ def run_cells(
     """Calibrate and measure every selected cell."""
     records: list[dict[str, object]] = []
     for index, cell in enumerate(cells):
-        order = random.Random(args.seed + index)
+        spec = runner.RunSpec(cell, args.seed, args.mode, args.backend, args.cpu)
         repetitions = runner.calibrate(
-            args.baseline_binary,
-            cell,
-            args.seed,
-            args.mode,
-            args.backend,
-            args.cpu,
-            args.target_ms * 1_000_000,
+            args.baseline_binary, spec, args.target_ms * 1_000_000
+        )
+        plan = runner.PairPlan(
+            repetitions, args.pairs, random.Random(args.seed + index)
         )
         aa_observations = runner.paired_observations(
-            args.baseline_binary,
-            args.baseline_binary,
-            cell,
-            repetitions,
-            args.seed,
-            args.pairs,
-            args.mode,
-            args.backend,
-            args.cpu,
-            order,
+            args.baseline_binary, args.baseline_binary, spec, plan
         )
         if args.aa_only:
             observations = aa_observations
         else:
             observations = runner.paired_observations(
-                args.baseline_binary,
-                args.candidate_binary,
-                cell,
-                repetitions,
-                args.seed,
-                args.pairs,
-                args.mode,
-                args.backend,
-                args.cpu,
-                order,
+                args.baseline_binary, args.candidate_binary, spec, plan
             )
         record = matrix.cell_record(
-            cell,
-            repetitions,
-            observations,
-            aa_observations,
-            args.resamples,
-            args.seed,
-            args.aa_only,
+            matrix.CellEvidence(
+                cell,
+                repetitions,
+                observations,
+                aa_observations,
+                args.resamples,
+                args.seed,
+                args.aa_only,
+            )
         )
         records.append(record)
         print(
@@ -128,10 +109,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "metadata": runner.metadata(
             args.baseline_binary,
             args.candidate_binary,
-            args.seed,
-            args.pairs,
-            args.resamples,
-            args.mode,
+            runner.ReportSpec(args.seed, args.pairs, args.resamples, args.mode),
         ),
         "cells": records,
         "summary": matrix.summarise(records),

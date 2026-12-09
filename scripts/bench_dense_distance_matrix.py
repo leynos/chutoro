@@ -45,6 +45,19 @@ class Sample:
     backend: str
 
 
+@dataclass(frozen=True)
+class CellEvidence:
+    """Raw paired observations and protocol parameters for one cell."""
+
+    cell: Cell
+    repetitions: int
+    observations: Sequence[tuple[Sample, Sample]]
+    aa_observations: Sequence[tuple[Sample, Sample]]
+    resamples: int
+    seed: int
+    aa_only: bool
+
+
 #: Candidate counts whose cells carry the +5% limit.
 SHORT_CANDIDATES: Final = (2, 4, 7, 8)
 #: Candidate counts whose cells carry the +3% limit.
@@ -172,46 +185,61 @@ def classify(limit: float, aa: dict[str, float], comparison: dict[str, float]) -
     return "inconclusive"
 
 
-def cell_record(
-    cell: Cell,
-    repetitions: int,
-    observations: Sequence[tuple[Sample, Sample]],
-    aa_observations: Sequence[tuple[Sample, Sample]],
-    resamples: int,
-    seed: int,
-    aa_only: bool,
-) -> dict[str, object]:
-    """Build one cell's raw and summarised evidence."""
-    ratios = [second.elapsed_ns / first.elapsed_ns for first, second in observations]
-    aa_ratios = [
-        second.elapsed_ns / first.elapsed_ns for first, second in aa_observations
-    ]
-    aa = bootstrap_interval(aa_ratios, resamples, seed)
-    comparison = bootstrap_interval(ratios, resamples, seed + 1)
-    mismatches = sum(
-        1
-        for first, second in (*observations, *aa_observations)
-        if first.checksum != second.checksum
+def _ratios(observations: Sequence[tuple[Sample, Sample]]) -> list[float]:
+    """Return each pair's second-arm to first-arm elapsed-time ratio."""
+    return [second.elapsed_ns / first.elapsed_ns for first, second in observations]
+
+
+def _checksum_mismatches(observations: Sequence[tuple[Sample, Sample]]) -> int:
+    """Count observations whose arms produced different output checksums."""
+    return sum(
+        1 for first, second in observations if first.checksum != second.checksum
     )
-    classification = "aa_only" if aa_only else classify(cell.limit, aa, comparison)
-    aa_bound = min(0.01, cell.limit / 2.0)
-    aa_half_width = (aa["upper_975"] - aa["lower_975"]) / 2.0
-    if aa_only and (abs(aa["point"]) > aa_bound or aa_half_width > aa_bound):
-        classification = "inconclusive"
+
+
+def _aa_within_bound(limit: float, aa: dict[str, float]) -> bool:
+    """Return whether the A/A point estimate and half-width fit the bound."""
+    bound = min(0.01, limit / 2.0)
+    point_within = abs(aa["point"]) <= bound
+    width_within = (aa["upper_975"] - aa["lower_975"]) / 2.0 <= bound
+    return point_within and width_within
+
+
+def _classification(
+    evidence: CellEvidence, aa: dict[str, float], comparison: dict[str, float]
+) -> str:
+    """Classify one cell, using the A/A rule for an A/A-only run."""
+    if not evidence.aa_only:
+        return classify(evidence.cell.limit, aa, comparison)
+    return "aa_only" if _aa_within_bound(evidence.cell.limit, aa) else "inconclusive"
+
+
+def cell_record(evidence: CellEvidence) -> dict[str, object]:
+    """Build one cell's raw and summarised evidence."""
+    aa = bootstrap_interval(
+        _ratios(evidence.aa_observations), evidence.resamples, evidence.seed
+    )
+    comparison = bootstrap_interval(
+        _ratios(evidence.observations), evidence.resamples, evidence.seed + 1
+    )
+    mismatches = _checksum_mismatches(
+        (*evidence.observations, *evidence.aa_observations)
+    )
+    classification = _classification(evidence, aa, comparison)
     if mismatches:
         classification = "fail"
     return {
-        "candidates": cell.candidates,
-        "dimensions": cell.dimensions,
-        "limit": cell.limit,
-        "repetitions": repetitions,
+        "candidates": evidence.cell.candidates,
+        "dimensions": evidence.cell.dimensions,
+        "limit": evidence.cell.limit,
+        "repetitions": evidence.repetitions,
         "aa": aa,
         "comparison": comparison,
         "checksum_mismatches": mismatches,
         "classification": classification,
         "pairs": [
             [first.elapsed_ns, second.elapsed_ns, first.checksum, second.checksum]
-            for first, second in observations
+            for first, second in evidence.observations
         ],
     }
 
