@@ -24,9 +24,11 @@ import bench_dense_distance_matrix as matrix  # noqa: E402
 AA_LIMIT = 0.05
 
 
-def sample(elapsed_ns: int, checksum: str = "a") -> matrix.Sample:
+def sample(
+    elapsed_ns: int, checksum: str = "a", backend: str = "avx2"
+) -> matrix.Sample:
     """Build one synthetic observation."""
-    return matrix.Sample(elapsed_ns, checksum, "avx2")
+    return matrix.Sample(elapsed_ns, checksum, backend)
 
 
 def observation(
@@ -34,9 +36,14 @@ def observation(
     second_ns: int,
     second_checksum: str = "a",
     first_arm_first: bool = True,
+    second_backend: str = "avx2",
 ) -> tuple[matrix.Sample, matrix.Sample, bool]:
     """Build one synthetic paired observation with its launch order."""
-    return sample(first_ns), sample(second_ns, second_checksum), first_arm_first
+    return (
+        sample(first_ns),
+        sample(second_ns, second_checksum, second_backend),
+        first_arm_first,
+    )
 
 
 def interval(point: float, lower: float, upper: float) -> dict[str, float]:

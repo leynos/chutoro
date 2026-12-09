@@ -28,49 +28,48 @@ import bench_dense_distance_matrix as matrix
 import bench_dense_distance_runner as runner
 
 
-def test_classify_pass_at_the_exact_limit() -> None:
-    """An upper bound exactly at the limit is a pass when A/A is quiet."""
-    result = matrix.classify(
-        AA_LIMIT,
-        interval(0.0, -0.001, 0.001),
-        comparison(0.0, AA_LIMIT),
-    )
+@pytest.mark.parametrize(
+    ("aa", "comparison_values", "expected"),
+    [
+        pytest.param(
+            interval(0.0, -0.001, 0.001),
+            comparison(0.0, AA_LIMIT),
+            "pass",
+            id="upper-bound-at-limit",
+        ),
+        pytest.param(
+            interval(0.0, -0.001, 0.001),
+            comparison(0.06, 0.07),
+            "fail",
+            id="lower-bound-clears-limit",
+        ),
+        pytest.param(
+            interval(0.0, -0.001, 0.001),
+            comparison(0.04, 0.06),
+            "inconclusive",
+            id="interval-straddles-limit",
+        ),
+        pytest.param(
+            interval(0.0, -0.03, 0.03),
+            comparison(0.0, 0.0),
+            "inconclusive",
+            id="aa-width-exceeds-bound",
+        ),
+        pytest.param(
+            interval(-0.02, -0.001, 0.001),
+            comparison(0.0, AA_LIMIT),
+            "inconclusive",
+            id="aa-point-exceeds-bound",
+        ),
+    ],
+)
+def test_classify_applies_the_registered_rule(
+    aa: dict[str, float], comparison_values: dict[str, float], expected: str
+) -> None:
+    """Each bound branch classifies its cell as the preregistered rule says."""
+    result = matrix.classify(AA_LIMIT, aa, comparison_values)
 
-    assert result == "pass"
-
-
-def test_classify_fails_when_the_lower_bound_clears_the_limit() -> None:
-    """A regression whose lower bound exceeds the limit fails."""
-    result = matrix.classify(
-        AA_LIMIT,
-        interval(0.0, -0.001, 0.001),
-        comparison(0.06, 0.07),
-    )
-
-    assert result == "fail"
-
-
-def test_classify_is_inconclusive_when_the_interval_straddles() -> None:
-    """A comparison interval containing the limit is inconclusive."""
-    result = matrix.classify(
-        AA_LIMIT,
-        interval(0.0, -0.001, 0.001),
-        comparison(0.04, 0.06),
-    )
-
-    assert result == "inconclusive"
-
-
-def test_classify_is_inconclusive_when_aa_is_noisy() -> None:
-    """A/A half-width above the bound makes every cell inconclusive."""
-    bound = min(0.01, AA_LIMIT / 2.0)
-    result = matrix.classify(
-        AA_LIMIT,
-        interval(0.0, -bound * 3, bound * 3),
-        comparison(0.0, 0.0),
-    )
-
-    assert result == "inconclusive"
+    assert result == expected, f"expected {expected}, got {result}"
 
 
 def test_bootstrap_interval_is_deterministic() -> None:
@@ -80,16 +79,22 @@ def test_bootstrap_interval_is_deterministic() -> None:
     first = matrix.bootstrap_interval(ratios, 500, 228)
     second = matrix.bootstrap_interval(ratios, 500, 228)
 
-    assert first == second
-    assert first["lower_975"] <= first["upper_95"] <= first["upper_975"]
+    assert first == second, "the same seed must reproduce the interval"
+    assert first["lower_975"] <= first["upper_95"] <= first["upper_975"], (
+        f"interval endpoints must bracket the one-sided bound: {first}"
+    )
 
 
 def test_bootstrap_interval_of_constant_ratios_is_that_constant() -> None:
     """A constant ratio has a zero-relative-change point estimate."""
     result = matrix.bootstrap_interval([1.25] * 20, 500, 7)
 
-    assert result["point"] == pytest.approx(0.25)
-    assert result["upper_95"] == pytest.approx(0.25)
+    assert result["point"] == pytest.approx(0.25), (
+        f"constant ratios must have a zero-relative-change point: {result}"
+    )
+    assert result["upper_95"] == pytest.approx(0.25), (
+        f"constant ratios must have a zero-relative-change upper bound: {result}"
+    )
 
 
 @given(
@@ -112,7 +117,7 @@ def test_mean_ratio_scales_with_its_ratios(ratios: list[float], scale: float) ->
 
     assert matrix.mean_ratio([ratio * scale for ratio in ratios]) == pytest.approx(
         expected, rel=1e-9, abs=1e-12
-    )
+    ), f"scaling by {scale} must scale the point estimate"
 
 
 @st.composite
@@ -141,8 +146,12 @@ def test_classification_is_monotone_in_the_limit(
     before = matrix.classify(lower_limit, aa_values, comparison_values)
     after = matrix.classify(limit, aa_values, comparison_values)
 
-    assert not (before == "pass" and after != "pass")
-    assert not (after == "fail" and before != "fail")
+    assert not (before == "pass" and after != "pass"), (
+        f"a pass at {lower_limit} must stay a pass at {limit}"
+    )
+    assert not (after == "fail" and before != "fail"), (
+        f"a fail at {limit} must stay a fail at {lower_limit}"
+    )
 
 
 def test_cell_record_fails_on_checksum_mismatch() -> None:
@@ -154,8 +163,21 @@ def test_cell_record_fails_on_checksum_mismatch() -> None:
         matrix.CellEvidence(cell, 1, pairs, aa_pairs, 100, 1, False)
     )
 
-    assert record["checksum_mismatches"] == 1
-    assert record["classification"] == "fail"
+    assert record["checksum_mismatches"] == 1, record
+    assert record["classification"] == "fail", record
+
+
+def test_cell_record_fails_on_backend_mismatch() -> None:
+    """Arms that selected different backends are not a valid comparison."""
+    cell = matrix.Cell(8, 16, AA_LIMIT)
+    pairs = [observation(1000, 990, second_backend="scalar")]
+    aa_pairs = [observation(1000, 1005)]
+    record = matrix.cell_record(
+        matrix.CellEvidence(cell, 1, pairs, aa_pairs, 100, 1, False)
+    )
+
+    assert record["backend_mismatches"] == 1, record
+    assert record["classification"] == "fail", record
 
 
 def test_cell_record_aa_only_classification() -> None:
@@ -194,26 +216,45 @@ def test_cell_record_preserves_raw_comparison_and_aa_pairs() -> None:
     assert record["aa_pairs"] == [[1000, 1005, "a", "a", True]]
 
 
-def test_resolve_executable_rejects_missing_and_ambiguous_records(
-    tmp_path: Path,
-) -> None:
-    """Only one distinct benchmark executable may be resolved."""
-    artifacts = tmp_path / "artifacts.json"
+def _artifact_line(executable: Path) -> str:
+    """Return one Cargo compiler-artifact record naming *executable*."""
     record = {
         "reason": "compiler-artifact",
         "target": {"name": "dense_distance", "kind": ["bench"]},
-        "executable": "/bin/true",
+        "executable": str(executable),
     }
-    artifacts.write_text(json.dumps(record) + "\n", encoding="utf-8")
-    assert runner.resolve_executable(artifacts) == Path("/bin/true").resolve()
+    return json.dumps(record) + "\n"
 
-    artifacts.write_text("", encoding="utf-8")
-    with pytest.raises(SystemExit):
-        runner.resolve_executable(artifacts)
 
-    second = {**record, "executable": "/bin/false"}
-    artifacts.write_text(
-        json.dumps(record) + "\n" + json.dumps(second) + "\n", encoding="utf-8"
-    )
+def _touch(path: Path) -> Path:
+    """Create an empty executable file and return it."""
+    path.write_text("", encoding="utf-8")
+    return path
+
+
+def test_resolve_executable_accepts_one_distinct_record(tmp_path: Path) -> None:
+    """A single artifact record resolves to its executable path."""
+    executable = _touch(tmp_path / "first")
+    artifacts = tmp_path / "artifacts.json"
+    artifacts.write_text(_artifact_line(executable), encoding="utf-8")
+
+    assert runner.resolve_executable(artifacts) == executable.resolve()
+
+
+@pytest.mark.parametrize("case", ["missing", "ambiguous"])
+def test_resolve_executable_rejects_missing_and_ambiguous_records(
+    tmp_path: Path, case: str
+) -> None:
+    """Only one distinct benchmark executable may be resolved."""
+    artifacts = tmp_path / "artifacts.json"
+    first = _touch(tmp_path / "first")
+    if case == "missing":
+        artifacts.write_text("", encoding="utf-8")
+    else:
+        second = _touch(tmp_path / "second")
+        artifacts.write_text(
+            _artifact_line(first) + _artifact_line(second), encoding="utf-8"
+        )
+
     with pytest.raises(SystemExit):
         runner.resolve_executable(artifacts)

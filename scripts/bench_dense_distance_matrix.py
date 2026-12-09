@@ -137,12 +137,36 @@ def select_cells(filters: str | None) -> list[Cell]:
 
 
 def mean_ratio(ratios: Sequence[float]) -> float:
-    """Return ``exp(mean(log(ratio))) - 1`` for paired samples."""
+    """Return ``exp(mean(log(ratio))) - 1`` for paired samples.
+
+    Parameters
+    ----------
+    ratios
+        Second-arm to first-arm ratios, one per paired observation.
+
+    Returns
+    -------
+    float
+        The relative-change point estimate.
+    """
     return math.exp(statistics.fmean(math.log(value) for value in ratios)) - 1.0
 
 
 def percentile(ordered: Sequence[float], fraction: float) -> float:
-    """Return a nearest-rank percentile from an ascending sequence."""
+    """Return a nearest-rank percentile from an ascending sequence.
+
+    Parameters
+    ----------
+    ordered
+        Ascending values to index.
+    fraction
+        Quantile in ``(0, 1]``.
+
+    Returns
+    -------
+    float
+        The value at the nearest rank, clamped to the sequence bounds.
+    """
     index = max(0, math.ceil(fraction * len(ordered)) - 1)
     return ordered[min(index, len(ordered) - 1)]
 
@@ -151,6 +175,15 @@ def bootstrap_interval(
     ratios: Sequence[float], resamples: int, seed: int
 ) -> dict[str, float]:
     """Bootstrap paired log-ratios, resampling whole pairs.
+
+    Parameters
+    ----------
+    ratios
+        Second-arm to first-arm ratios, one per paired observation.
+    resamples
+        Number of whole-pair bootstrap resamples.
+    seed
+        Seed for the resampling generator.
 
     Returns
     -------
@@ -173,7 +206,25 @@ def bootstrap_interval(
 
 
 def classify(limit: float, aa: dict[str, float], comparison: dict[str, float]) -> str:
-    """Classify one cell under the preregistered rule."""
+    """Classify one cell under the preregistered rule.
+
+    The A/A noise bound is ``min(1%, limit / 2)``: both the point estimate and
+    the interval half-width must fit it before a comparison is trusted.
+
+    Parameters
+    ----------
+    limit
+        The cell's one-sided upper regression limit.
+    aa
+        A/A percentile dictionary with ``point``, ``lower_975`` and ``upper_975``.
+    comparison
+        Comparison percentile dictionary with ``lower_975`` and ``upper_95``.
+
+    Returns
+    -------
+    str
+        ``"pass"``, ``"fail"`` or ``"inconclusive"``.
+    """
     aa_bound = min(0.01, limit / 2.0)
     aa_half_width = (aa["upper_975"] - aa["lower_975"]) / 2.0
     if abs(aa["point"]) > aa_bound or aa_half_width > aa_bound:
@@ -199,6 +250,17 @@ def _checksum_mismatches(observations: Sequence[tuple[Sample, Sample, bool]]) ->
         1
         for first, second, _first_arm_first in observations
         if first.checksum != second.checksum
+    )
+
+
+def _backend_mismatches(
+    observations: Sequence[tuple[Sample, Sample, bool]],
+) -> int:
+    """Count observations whose arms selected different backends."""
+    return sum(
+        1
+        for first, second, _first_arm_first in observations
+        if first.backend != second.backend
     )
 
 
@@ -236,18 +298,30 @@ def _classification(
 
 
 def cell_record(evidence: CellEvidence) -> dict[str, object]:
-    """Build one cell's raw and summarised evidence."""
+    """Build one cell's raw and summarised evidence.
+
+    Parameters
+    ----------
+    evidence
+        The cell's paired observations and protocol parameters.
+
+    Returns
+    -------
+    dict[str, object]
+        The cell identity, intervals, mismatch counts, raw pairs and
+        classification.
+    """
     aa = bootstrap_interval(
         _ratios(evidence.aa_observations), evidence.resamples, evidence.seed
     )
     comparison = bootstrap_interval(
         _ratios(evidence.observations), evidence.resamples, evidence.seed + 1
     )
-    mismatches = _checksum_mismatches(
-        (*evidence.observations, *evidence.aa_observations)
-    )
+    all_observations = (*evidence.observations, *evidence.aa_observations)
+    checksum_mismatches = _checksum_mismatches(all_observations)
+    backend_mismatches = _backend_mismatches(all_observations)
     classification = _classification(evidence, aa, comparison)
-    if mismatches:
+    if checksum_mismatches or backend_mismatches:
         classification = "fail"
     return {
         "candidates": evidence.cell.candidates,
@@ -256,7 +330,8 @@ def cell_record(evidence: CellEvidence) -> dict[str, object]:
         "repetitions": evidence.repetitions,
         "aa": aa,
         "comparison": comparison,
-        "checksum_mismatches": mismatches,
+        "checksum_mismatches": checksum_mismatches,
+        "backend_mismatches": backend_mismatches,
         "classification": classification,
         "pairs": _raw_pairs(evidence.observations),
         "aa_pairs": _raw_pairs(evidence.aa_observations),
@@ -264,7 +339,18 @@ def cell_record(evidence: CellEvidence) -> dict[str, object]:
 
 
 def summarise(records: Iterable[dict[str, object]]) -> dict[str, int]:
-    """Count classifications across the measured cells."""
+    """Count classifications across the measured cells.
+
+    Parameters
+    ----------
+    records
+        Cell records produced by :func:`cell_record`.
+
+    Returns
+    -------
+    dict[str, int]
+        Counts keyed by classification, including any class a record names.
+    """
     summary: dict[str, int] = {"pass": 0, "fail": 0, "inconclusive": 0}
     for record in records:
         classification = str(record["classification"])

@@ -132,16 +132,28 @@ def test_run_binary_requires_taskset_for_requested_affinity(monkeypatch) -> None
         runner.run_binary(Path("/bin/true"), spec, 1)
 
 
-def test_run_binary_rejects_malformed_observation(monkeypatch) -> None:
-    """A successful process with malformed JSON fails parsing."""
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        pytest.param("not json", id="not-json"),
+        pytest.param('{"elapsed_ns": 1}', id="missing-fields"),
+        pytest.param(
+            '{"elapsed_ns": "x", "checksum": "a", "backend": "avx2"}',
+            id="non-numeric-elapsed",
+        ),
+    ],
+)
+def test_run_binary_rejects_malformed_observation(monkeypatch, stdout: str) -> None:
+    """Unparseable output becomes a RuntimeError naming the command and output."""
     monkeypatch.setattr(
         runner.subprocess,
         "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "not json", ""),
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, stdout, ""),
     )
 
-    with pytest.raises(json.JSONDecodeError):
+    with pytest.raises(RuntimeError, match="printed malformed output") as raised:
         runner.run_binary(Path("/bin/true"), _spec(), 1)
+    assert stdout in str(raised.value), raised.value
 
 
 def test_cli_requires_conformant_sampling(tmp_path: Path) -> None:
@@ -162,6 +174,32 @@ def test_cli_requires_conformant_sampling(tmp_path: Path) -> None:
     assert arguments.exploratory is True
 
 
+@pytest.mark.parametrize("option", ["--pairs", "--resamples", "--target-ms"])
+@pytest.mark.parametrize("value", ["0", "-5"])
+def test_cli_rejects_non_positive_counts(
+    tmp_path: Path, option: str, value: str
+) -> None:
+    """Sampling counts below one are rejected before any run starts.
+
+    ``--exploratory`` waives the twenty-pair minimum, not validity: zero pairs
+    or resamples would fail later with a bare indexing error.
+    """
+    cli = support.cli_module()
+    base = [
+        "--baseline-artifacts",
+        "artifacts.json",
+        "--output",
+        str(tmp_path / "report.json"),
+        "--exploratory",
+    ]
+
+    with pytest.raises(SystemExit):
+        cli.parse_args([*base, option, value])
+
+    attribute = option.lstrip("-").replace("-", "_")
+    assert getattr(cli.parse_args([*base, option, "1"]), attribute) == 1, attribute
+
+
 def test_cli_aa_only_writes_the_report(tmp_path: Path) -> None:
     """The AA-only CLI path resolves, calibrates and writes a report."""
     stub = support.stub_binary(tmp_path / "stub-bench.py")
@@ -180,7 +218,7 @@ def test_cli_aa_only_writes_the_report(tmp_path: Path) -> None:
             "--resamples",
             "10",
             "--target-ms",
-            "0",
+            "1",
             "--cells",
             "2x1",
             "--output",

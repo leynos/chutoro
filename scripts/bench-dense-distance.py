@@ -74,6 +74,33 @@ def run_cells(
     return records
 
 
+def positive_int(text: str) -> int:
+    """Parse a strictly positive integer command-line value.
+
+    Parameters
+    ----------
+    text
+        The raw argument as typed.
+
+    Returns
+    -------
+    int
+        The parsed value.
+
+    Raises
+    ------
+    argparse.ArgumentTypeError
+        If the value is not an integer of at least one.
+    """
+    try:
+        value = int(text)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(f"{text!r} is not an integer") from error
+    if value < 1:
+        raise argparse.ArgumentTypeError(f"{text} must be at least 1")
+    return value
+
+
 def _is_conformant(pairs: int, target_ms: int) -> bool:
     """Return whether the run meets the registered sampling minimums."""
     has_enough_pairs = pairs >= 20
@@ -86,10 +113,12 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--baseline-artifacts", type=Path, required=True)
     parser.add_argument("--candidate-artifacts", type=Path)
-    parser.add_argument("--pairs", type=int, default=20)
+    parser.add_argument("--pairs", type=positive_int, default=20)
     parser.add_argument("--seed", type=int, default=matrix.DEFAULT_SEED)
-    parser.add_argument("--resamples", type=int, default=matrix.DEFAULT_RESAMPLES)
-    parser.add_argument("--target-ms", type=int, default=250)
+    parser.add_argument(
+        "--resamples", type=positive_int, default=matrix.DEFAULT_RESAMPLES
+    )
+    parser.add_argument("--target-ms", type=positive_int, default=250)
     parser.add_argument(
         "--mode", choices=("complete", "packed", "mixed"), default="complete"
     )

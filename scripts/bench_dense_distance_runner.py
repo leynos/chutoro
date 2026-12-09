@@ -188,10 +188,17 @@ def run_binary(binary: Path, spec: RunSpec, repetitions: int) -> Sample:
             f"{' '.join(command)} failed with {completed.returncode}:\n"
             f"{completed.stdout}{completed.stderr}"
         )
-    payload = json.loads(completed.stdout)
-    return Sample(
-        int(payload["elapsed_ns"]), str(payload["checksum"]), str(payload["backend"])
-    )
+    try:
+        payload = json.loads(completed.stdout)
+        return Sample(
+            int(payload["elapsed_ns"]),
+            str(payload["checksum"]),
+            str(payload["backend"]),
+        )
+    except (ValueError, KeyError, TypeError) as error:
+        raise RuntimeError(
+            f"{' '.join(command)} printed malformed output:\n{completed.stdout}"
+        ) from error
 
 
 def calibrate(binary: Path, spec: RunSpec, target_ns: int) -> int:
