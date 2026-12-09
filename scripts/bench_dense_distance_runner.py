@@ -204,16 +204,38 @@ def run_binary(binary: Path, spec: RunSpec, repetitions: int) -> Sample:
 def calibrate(binary: Path, spec: RunSpec, target_ns: int) -> int:
     """Grow repetitions on the baseline until one sample reaches ``target_ns``.
 
+    Parameters
+    ----------
+    binary
+        Baseline benchmark executable.
+    spec
+        Workload and process configuration.
+    target_ns
+        Minimum timed work per observation, in nanoseconds.
+
     Returns
     -------
     int
         The frozen repetition count both arms use for this class.
+
+    Raises
+    ------
+    RuntimeError
+        If no sample reaches the target within ``MAX_REPETITIONS``; a shorter
+        sample cannot satisfy the registered 250 ms floor and must not be
+        classified.
     """
     repetitions = 1
     while True:
         sample = run_binary(binary, spec, repetitions)
-        if sample.elapsed_ns >= target_ns or repetitions >= MAX_REPETITIONS:
+        if sample.elapsed_ns >= target_ns:
             return repetitions
+        if repetitions >= MAX_REPETITIONS:
+            raise RuntimeError(
+                f"calibration did not reach {target_ns} ns within "
+                f"{MAX_REPETITIONS} repetitions; the workload is too small "
+                "for the registered sample length"
+            )
         repetitions = min(repetitions * 2, MAX_REPETITIONS)
 
 

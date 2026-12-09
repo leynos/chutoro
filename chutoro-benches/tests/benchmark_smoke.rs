@@ -130,8 +130,7 @@ fn expected_dense_checksum(mode: &str) -> TestResult<u64> {
     let candidates = DENSE_SMOKE_CANDIDATES;
     let rows = candidates.saturating_add(1);
     let values = generate_rows(rows, DENSE_SMOKE_DIMENSIONS, DEFAULT_SEED)?;
-    let mut checksum = 0_u64;
-    match mode {
+    let out = match mode {
         "complete" | "mixed" => {
             let provider = provider_from_rows("smoke", rows, DENSE_SMOKE_DIMENSIONS, values)?;
             let pairs = if mode == "complete" {
@@ -140,10 +139,8 @@ fn expected_dense_checksum(mode: &str) -> TestResult<u64> {
                 alternating_pairs(candidates)
             };
             let mut out = vec![0.0_f32; pairs.len()];
-            for _ in 0..DENSE_SMOKE_REPETITIONS {
-                provider.distance_batch(&pairs, &mut out)?;
-                checksum = fold_checksum(&out, checksum);
-            }
+            provider.distance_batch(&pairs, &mut out)?;
+            out
         }
         "packed" => {
             let indices = (1..=candidates).collect::<Vec<_>>();
@@ -152,14 +149,12 @@ fn expected_dense_checksum(mode: &str) -> TestResult<u64> {
                 .get(..DENSE_SMOKE_DIMENSIONS)
                 .ok_or_else(|| io::Error::other("query row lies outside the generated values"))?;
             let mut out = vec![0.0_f32; batch.point_count()];
-            for _ in 0..DENSE_SMOKE_REPETITIONS {
-                batch.score(query, &mut out)?;
-                checksum = fold_checksum(&out, checksum);
-            }
+            batch.score(query, &mut out)?;
+            out
         }
         other => return Err(io::Error::other(format!("unknown smoke mode {other}")).into()),
-    }
-    Ok(checksum)
+    };
+    Ok(fold_checksum(&out, 0))
 }
 
 /// Asserts one fixed-work observation's fields and exact checksum.

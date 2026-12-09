@@ -184,6 +184,17 @@ def test_cell_record_fails_on_mismatch(
     assert record["classification"] == "fail", record
 
 
+def test_undersized_samples_count_only_the_baseline_arm() -> None:
+    """Only the calibrated arm is checked; a faster candidate is allowed."""
+    pairs = [
+        observation(999, 2000),
+        observation(1000, 500),
+        observation(1001, 2000),
+    ]
+
+    assert matrix.undersized_samples(pairs, 1000) == 1
+
+
 def test_cell_record_aa_only_classification() -> None:
     """An A/A-only run reports its noise class rather than a comparison."""
     cell = matrix.Cell(8, 16, AA_LIMIT)

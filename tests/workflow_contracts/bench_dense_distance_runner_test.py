@@ -77,12 +77,10 @@ def test_calibrate_doubles_until_the_target(monkeypatch) -> None:
     assert calls == [1, 2, 4]
 
 
-def test_calibrate_stops_at_the_repetition_cap(monkeypatch) -> None:
-    """Calibration returns the cap when no sample reaches the target."""
-    repetitions, calls = _run_calibration(monkeypatch, lambda _count: 0, cap=8)
-
-    assert repetitions == 8
-    assert calls == [1, 2, 4, 8]
+def test_calibrate_fails_when_the_repetition_cap_is_reached(monkeypatch) -> None:
+    """An undersized sample is never classified as a decision."""
+    with pytest.raises(RuntimeError, match="did not reach"):
+        _run_calibration(monkeypatch, lambda _count: 0, cap=8)
 
 
 def test_paired_observations_uses_both_arms_and_the_plan(monkeypatch) -> None:
@@ -156,8 +154,8 @@ def test_run_binary_rejects_malformed_observation(monkeypatch, stdout: str) -> N
     assert stdout in str(raised.value), raised.value
 
 
-def test_cli_requires_conformant_sampling(tmp_path: Path) -> None:
-    """A decision run rejects too few pairs or a short target."""
+def test_cli_requires_the_registered_decision_settings(tmp_path: Path) -> None:
+    """A decision run requires every registered sampling setting."""
     cli = support.cli_module()
     base = [
         "--baseline-artifacts",
@@ -165,11 +163,20 @@ def test_cli_requires_conformant_sampling(tmp_path: Path) -> None:
         "--output",
         str(tmp_path / "report.json"),
     ]
+    complete = [*base, "--cpu", "2", "--pairs", "20", "--resamples", "10000"]
 
-    with pytest.raises(SystemExit):
-        cli.parse_args([*base, "--pairs", "19"])
-    with pytest.raises(SystemExit):
-        cli.parse_args([*base, "--target-ms", "249"])
+    assert cli.parse_args(complete).pairs == 20
+    for case in (
+        [*base, "--cpu", "2", "--pairs", "19"],
+        [*base, "--cpu", "2", "--target-ms", "249"],
+        [*base, "--cpu", "2", "--resamples", "1"],
+        [*base, "--cpu", "2", "--backend", "any"],
+        [*base, "--cpu", "2", "--mode", "packed"],
+        base,
+    ):
+        with pytest.raises(SystemExit):
+            cli.parse_args(case)
+
     arguments = cli.parse_args([*base, "--pairs", "19", "--exploratory"])
     assert arguments.exploratory is True
 
@@ -234,6 +241,7 @@ def test_cli_aa_only_writes_the_report(tmp_path: Path) -> None:
     assert report["cells"][0]["candidates"] == 2
     assert report["cells"][0]["classification"] == "exploratory"
     assert len(report["cells"][0]["aa_pairs"]) == 1
+    assert report["cells"][0]["undersized_samples"] == 0
 
 
 def test_cli_rejects_a_malformed_cell_filter(tmp_path: Path) -> None:

@@ -118,12 +118,15 @@ fn measure_batch(
         provider.distance_batch(pairs, &mut out)?;
     }
     let start = Instant::now();
-    let mut checksum = 0_u64;
     for _ in 0..repetitions {
         provider.distance_batch(black_box(pairs), black_box(&mut out))?;
-        checksum = fold_checksum(&out, checksum);
+        // Observe each result without folding a checksum inside the timed
+        // region: a serial pass over every output would dilute a batch
+        // regression. The final output is checksummed once, below.
+        black_box(&out);
     }
-    Ok((elapsed_nanoseconds(start.elapsed())?, checksum))
+    let elapsed_ns = elapsed_nanoseconds(start.elapsed())?;
+    Ok((elapsed_ns, fold_checksum(&out, 0)))
 }
 
 /// Measures the packed kernel alone with a view prepared outside the loop.
@@ -138,12 +141,12 @@ fn measure_packed(values: &[f32], rows: usize, workload: &FixedWork) -> BenchRes
         batch.score(query, &mut out)?;
     }
     let start = Instant::now();
-    let mut checksum = 0_u64;
     for _ in 0..workload.repetitions {
         batch.score(black_box(query), black_box(&mut out))?;
-        checksum = fold_checksum(&out, checksum);
+        black_box(&out);
     }
-    Ok((elapsed_nanoseconds(start.elapsed())?, checksum))
+    let elapsed_ns = elapsed_nanoseconds(start.elapsed())?;
+    Ok((elapsed_ns, fold_checksum(&out, 0)))
 }
 
 /// Runs the Criterion packed-kernel diagnostic.

@@ -24,7 +24,7 @@ import json
 import random
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Final, Sequence
 
 import bench_dense_distance_matrix as matrix
 import bench_dense_distance_runner as runner
@@ -63,6 +63,15 @@ def run_cells(
                 args.aa_only,
             )
         )
+        baseline_observations = (
+            observations if args.aa_only else (*observations, *aa_observations)
+        )
+        undersized = matrix.undersized_samples(
+            baseline_observations, args.target_ms * 1_000_000
+        )
+        record["undersized_samples"] = undersized
+        if undersized and record["classification"] != "fail":
+            record["classification"] = "inconclusive"
         if args.exploratory:
             record["classification"] = "exploratory"
         records.append(record)
@@ -101,11 +110,37 @@ def positive_int(text: str) -> int:
     return value
 
 
-def _is_conformant(pairs: int, target_ms: int) -> bool:
-    """Return whether the run meets the registered sampling minimums."""
-    has_enough_pairs = pairs >= 20
-    has_long_enough_samples = target_ms >= 250
-    return has_enough_pairs and has_long_enough_samples
+#: Registered resample count for a decision run.
+DECISION_RESAMPLES: Final = matrix.DEFAULT_RESAMPLES
+
+
+def _decision_problems(arguments: argparse.Namespace) -> list[str]:
+    """Return the registered settings this decision run has not met.
+
+    Parameters
+    ----------
+    arguments
+        Parsed command line.
+
+    Returns
+    -------
+    list[str]
+        The requirements not met; empty when the run may decide.
+    """
+    problems: list[str] = []
+    if arguments.pairs < 20:
+        problems.append("--pairs >= 20")
+    if arguments.target_ms < 250:
+        problems.append("--target-ms >= 250")
+    if arguments.resamples < DECISION_RESAMPLES:
+        problems.append(f"--resamples >= {DECISION_RESAMPLES}")
+    if arguments.cpu is None:
+        problems.append("--cpu <n>")
+    if arguments.backend != "avx2":
+        problems.append("--backend avx2")
+    if arguments.mode != "complete":
+        problems.append("--mode complete")
+    return problems
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
@@ -129,16 +164,18 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument(
         "--exploratory",
         action="store_true",
-        help="allow fewer than 20 pairs or a target below 250 ms; results are not decisions",
+        help="allow non-decision settings; results are not decisions",
     )
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args(argv)
     if arguments.exploratory:
         return arguments
-    if not _is_conformant(arguments.pairs, arguments.target_ms):
+    problems = _decision_problems(arguments)
+    if problems:
         parser.error(
-            "a decision run needs --pairs >= 20 and --target-ms >= 250; "
-            "pass --exploratory for a non-decision run"
+            "a decision run needs "
+            + ", ".join(problems)
+            + "; pass --exploratory for a non-decision run"
         )
     return arguments
 

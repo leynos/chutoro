@@ -288,6 +288,35 @@ def _aa_within_bound(limit: float, aa: dict[str, float]) -> bool:
     return point_within and width_within
 
 
+def undersized_samples(
+    observations: Sequence[tuple[Sample, Sample, bool]], target_ns: int
+) -> int:
+    """Count paired observations whose calibrated baseline arm fell short.
+
+    Only the first arm is checked. Calibration runs on the baseline, and a
+    faster candidate may legitimately finish below the registered sample
+    length; a short baseline sample instead means calibration drifted and the
+    cell is not decidable.
+
+    Parameters
+    ----------
+    observations
+        Paired observations whose first arm is the baseline.
+    target_ns
+        Registered minimum timed work per sample, in nanoseconds.
+
+    Returns
+    -------
+    int
+        The number of observations whose baseline arm is below the target.
+    """
+    return sum(
+        1
+        for first, _second, _first_arm_first in observations
+        if first.elapsed_ns < target_ns
+    )
+
+
 def _classification(
     evidence: CellEvidence, aa: dict[str, float], comparison: dict[str, float]
 ) -> str:
