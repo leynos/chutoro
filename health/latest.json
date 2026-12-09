@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "run_id": 48411280767,
+  "run_id": 48412624875,
   "run_attempt": 1,
   "workflow": "benchmark-regressions.yml",
   "workflow_name": "Benchmark Regressions",
@@ -19,8 +19,8 @@
       "matrix_value": "none",
       "state": "completed-with-record",
       "conclusion": "success",
-      "queue_wait_seconds": 18,
-      "duration_seconds": 50,
+      "queue_wait_seconds": 14,
+      "duration_seconds": 48,
       "cache_restore": null,
       "sccache_hit_rate": null,
       "disk_available_bytes": {},
