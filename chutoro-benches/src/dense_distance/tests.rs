@@ -35,6 +35,25 @@ fn parse_fixed_work_reads_every_option() {
 }
 
 #[test]
+fn parse_fixed_work_ignores_the_cargo_bench_flag() {
+    let parsed = parse_fixed_work(&args(&[
+        "--fixed-work",
+        "--candidates",
+        "2",
+        "--dimensions",
+        "1",
+        "--repetitions",
+        "1",
+        "--bench",
+    ]))
+    .expect("Cargo's harness flag must not be rejected");
+
+    assert_eq!(parsed.candidates, 2);
+    assert_eq!(parsed.dimensions, 1);
+    assert_eq!(parsed.repetitions, 1);
+}
+
+#[test]
 fn parse_fixed_work_applies_defaults() {
     let parsed = parse_fixed_work(&args(&[
         "--fixed-work",

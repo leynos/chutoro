@@ -112,7 +112,11 @@ pub fn parse_fixed_work(args: &[String]) -> BenchResult<FixedWork> {
     let mut arguments = args.iter();
     while let Some(argument) = arguments.next() {
         match argument.as_str() {
-            "--fixed-work" => {}
+            // Cargo appends `--bench` to a benchmark harness's arguments. The
+            // fixed-work mode ignores it so the smoke test can drive this
+            // binary through `cargo bench`, which is how Cargo's artifact
+            // discovery finds it.
+            "--fixed-work" | "--bench" => {}
             "--candidates" => candidates = Some(parse_usize(next_value(&mut arguments)?)?),
             "--dimensions" => dimensions = Some(parse_usize(next_value(&mut arguments)?)?),
             "--repetitions" => repetitions = Some(parse_usize(next_value(&mut arguments)?)?),
