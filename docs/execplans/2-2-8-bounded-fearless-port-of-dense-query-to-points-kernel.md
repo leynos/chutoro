@@ -212,9 +212,10 @@ inventory, even where its code is ultimately removed for a null result.
   matrix and the registered performance matrix were not run because the
   conjunctive adoption rule had already failed (D11).
 - [x] `EP-M4` Maintenance decision and adoption or null result. Measured null:
-  1,459 base vs 3,259 candidate executable lines (223% against 90%); query
-  arithmetic bodies 5 -> 6 because the legacy AVX2 fallback and the other
-  backend routes must remain. Candidate removed; benchmark protocol retained.
+  2,064 base vs at least 3,259 candidate executable lines under the completed
+  complete-surface manifest (at least 158% against 90%); query arithmetic
+  bodies 5 -> 6 because the legacy AVX2 fallback and the other backend routes
+  must remain. Candidate removed; benchmark protocol retained.
 - [x] `EP-M5` Documentation, roadmap and delivery closure. Design §6.3.1,
   RFC 0001, ADR 0007, the roadmap, the developers' guide and this plan record
   the null outcome and the retained protocol; delivery runs through PR #464.
@@ -340,9 +341,9 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 3,066 net code lines and 3,068 churn across 33 non-ExecPlan files (25
+  is 3,293 net code lines and 3,295 churn across 33 non-ExecPlan files (25
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
-  and documentation at 139 net lines. The code-line and 32-file ceilings are
+  and documentation at 142 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
   hold. The extra file is `tests/workflow_contracts/trybuild_override_test.py`,
   whose pinned nested-build inventory must name the new trybuild case or the
@@ -384,38 +385,51 @@ AVX2-only, fallback-preserving candidate could not satisfy EP-M4's body-count
 decrease. The final accounting confirmed that analysis: the evaluation ends as
 a measured null with the benchmark protocol retained.
 
-`EP-M4` accounting measured on 2026-12-09 (before reverting the candidate):
+`EP-M4` accounting measured on 2026-12-09, with the complete-surface inventory
+finished on 2026-12-10:
 
 - Fixed inventory and reproduction. The checked-in counter
-  `scripts/count-dense-query-maintenance.py` holds the manifest: the whole files
-  `simd/point_view.rs`, `simd/kani_proofs.rs`,
-  `simd/tests/parity/query_points.rs`, `simd/tests/parity/strategies.rs`,
-  `simd/tests/entrypoints.rs`, `simd/tests/support_masks.rs`,
-  `simd/tests/mod.rs`, `simd/kernels/x86_simd.rs`, `simd/kernels/neon_simd.rs`
-  and `simd/kernels/portable_simd.rs`; the named ranges in `simd/mod.rs`
-  (`euclidean_distance_query_points`, `collect_packed_query_distances`,
-  `should_pack_query_points`, `should_pack_query_points_for_backend`,
-  `selected_backend_name`, `query_points_kernel`); and the named ranges in
-  `simd/kernels/mod.rs` (`euclidean_distance_query_points`,
-  `query_points_entry`, `euclidean_distance_query_points_scalar`,
+  `scripts/count-dense-query-maintenance.py` holds the complete-surface
+  manifest. The required whole files are `simd/point_view.rs`,
+  `simd/kani_proofs.rs`, `simd/tests/parity/query_points.rs`,
+  `simd/tests/parity/strategies.rs`, `simd/tests/entrypoints.rs`,
+  `simd/tests/support_masks.rs`, `simd/tests/mod.rs`,
+  `simd/kernels/x86_simd.rs`, `simd/kernels/neon_simd.rs` and
+  `simd/kernels/portable_simd.rs`. The required named ranges are
+  `euclidean_distance_query_points`, `collect_packed_query_distances`,
+  `should_pack_query_points` and `should_pack_query_points_for_backend` in
+  `simd/mod.rs`, and `euclidean_distance_query_points`, `query_points_entry`,
+  `euclidean_distance_query_points_scalar`,
   `euclidean_distance_query_points_portable_simd_entry`,
-  `select_euclidean_query_points_kernel`, `write_finalized_outputs`,
-  `write_lane_outputs`, `finalize_distance`). The manifest digest is
-  `8d393bede789c6e598f1e8397e2f5d2049d49621692111ea3460cf0f1bf14a84`.
+  `select_euclidean_query_points_kernel`, `write_lane_outputs` and
+  `finalize_distance` in `simd/kernels/mod.rs`. Optional whole files count the
+  retained benchmark and compile-contract support, the executable automation,
+  the benchmark protocol's workflow tests and the candidate's new sources and
+  proof when they exist at the revision; absence contributes zero, which is how
+  new files enter the candidate side. `selected_backend_name` and
+  `query_points_kernel` are optional ranges for the same reason. A required
+  source or function that is missing, or an unknown revision, fails the count
+  instead of reporting a clean total. `write_finalized_outputs` was removed
+  from the manifest after the fail-closed counter showed that no such function
+  exists at either revision; the earlier tolerant reader had silently skipped
+  it. The manifest digest is
+  `4d29b15663ee1910755f3bf4e0c9f41ebfe87dee67d6571e44505144ef1ec418`.
   `python3 scripts/count-dense-query-maintenance.py --revision
   f8b4892233144cba4f0acea9b71aa288e155114d`
-  reproduces the base total of 1,459 nonblank executable lines. The candidate
-  total of 3,259 was measured with the same manifest and reader on the
-  uncommitted evaluation head before EP-M4; that head was removed with the null
-  result, so the line count is corroborating evidence rather than a published
-  reproduction. The decisive body-count rule is independent and reproducible
-  from the constraints: the base has five maintained query arithmetic bodies;
-  the candidate adds the generic body and must retain all five legacy routes,
-  so the count rises to six and the required decrease cannot hold.
-- Base executable lines: 1,459. Candidate: 3,259 (223% of base), against a
-  required ceiling of 90%. The candidate adds roughly 1,800 executable lines of
-  kernel, invocation, parity, BDD, proof, contract, and benchmark support while
-  deleting no production query body.
+  reproduces the base total of 1,631 nonblank executable lines under the
+  completed manifest.
+- The candidate total of 3,259 was measured with the pre-completion manifest
+  and reader on the uncommitted evaluation head before EP-M4; that head was
+  removed with the null result. The completed manifest only adds paths, which
+  contribute non-negative counts, so the candidate total under it is at least
+  3,259 against the completed base of 2,064 — at least 158%, far above the 90%
+  ceiling. The delivered retained protocol, counted with the same completed
+  manifest, is 4,388 (213% of base); that cost is the permitted fallback path,
+  not a candidate adoption. The decisive body-count rule is independent and
+  reproducible from the constraints: the base has five maintained query
+  arithmetic bodies; the candidate adds the generic body and must retain all
+  five legacy routes, so the count rises to six and the required decrease
+  cannot hold.
 - Maintained query arithmetic bodies: 5 at base (scalar, AVX2, AVX-512, NEON,
   portable SIMD). The candidate adds the generic Fearless body and must retain
   the legacy AVX2 fallback, giving 6. The approved rule requires a decrease;
@@ -453,8 +467,15 @@ worktree. A hosted coverage run then showed that Cargo appends `--bench` to a
 benchmark harness's arguments; the fixed-work parser ignores it so the smoke
 test can drive the binary through `cargo bench`. CodeScene then flagged the
 merged mismatch tests' duplication and the five-argument observation helper;
-the tests are one parametrized case with a three-argument backend helper. Tests
-now cover the Python matrix, runner, CLI and error paths, the dense fixture
+the tests are one parametrized case with a three-argument backend helper. The
+reassessment's remaining findings were then addressed: a decision run requires
+`--cpu`, the AVX2 backend, `complete` mode and 10,000 resamples; calibration
+fails rather than returning an undersized sample, and a short calibrated
+baseline sample makes its cell inconclusive; the result checksum is computed
+once after the timed loop; and the maintenance counter now covers the retained
+benchmark and automation, the candidate's new files and proof, validates the
+revision and fails closed on missing required sources. Tests now cover the
+Python matrix, runner, CLI and error paths, the dense fixture
 shape/buffer/matrix contracts, the exact complete/mixed/packed smoke checksums
 and backend mismatch, the JSON observation, and the gated testing surface
 through trybuild. The inventory of nested-build tests now pins the packed-view

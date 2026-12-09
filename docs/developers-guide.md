@@ -4361,12 +4361,15 @@ The `dense_distance` benchmark target has two modes:
 `compiler-artifact` records, balances baseline/candidate order, bootstraps
 whole pairs, and applies the preregistered A/A and regression rule. It requires
 `--baseline-artifacts` and, unless `--aa-only` is given,
-`--candidate-artifacts`. A decision run requires at least 20 pairs and a 250 ms
-target; pass `--exploratory` only for a non-decision run, which the report
-labels as exploratory. A decision run must pass `--cpu` so both arms share one
-pinned CPU; a requested pin fails when `taskset` is unavailable. The workload
-matrix and per-class limits are recorded in the 2.2.8 ExecPlan; do not change
-them after candidate timing begins.
+`--candidate-artifacts`. A decision run requires at least 20 pairs, a 250 ms
+target, 10,000 resamples, `--cpu` with a pinned core, the AVX2 backend and
+`complete` mode; it refuses any other setting. Pass `--exploratory` only for a
+non-decision run, which the report labels as exploratory. A requested pin fails
+when `taskset` is unavailable, and calibration fails when no sample reaches the
+target within the repetition cap. A baseline sample below the target after
+calibration makes its cell inconclusive; a faster candidate arm may be shorter.
+The workload matrix and per-class limits are recorded in the 2.2.8 ExecPlan; do
+not change them after candidate timing begins.
 
 ```sh
 cargo bench -p chutoro-benches --bench dense_distance --no-run \
