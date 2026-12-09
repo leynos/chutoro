@@ -192,10 +192,12 @@ inventory, even where its code is ultimately removed for a null result.
 - [x] 2026-12-09: Maintainer approval received. The branch was refreshed onto
   `origin/main` at `f8b4892233144cba4f0acea9b71aa288e155114d`; all four roadmap
   prerequisites (2.2.2, 2.2.3, 2.2.6, 2.2.7) remain checked.
-- [ ] `EP-M1` Baseline and preregistered benchmark protocol. Implemented
-  2026-12-09: `dense_distance` fixed-work/Criterion binary, paired-sampling
-  driver `scripts/bench-dense-distance.py`, benchmark smoke coverage, and the
-  dense `testing` fixture seam. Verification pending the shared build queue.
+- [x] `EP-M1` Baseline and preregistered benchmark protocol. Implemented and
+  delivered 2026-12-09: `dense_distance` fixed-work/Criterion binary,
+  paired-sampling driver `scripts/bench-dense-distance.py`, benchmark smoke
+  coverage, testing-only fixtures, and unit/property tests for the decision
+  logic. The registered A/A and performance matrix was not run against a
+  candidate because the EP-M4 maintenance gate failed first (D11).
 - [x] `EP-M2` AVX2 candidate, parity suite and proof sketch bridge. Implemented
   2026-12-09: partition helper, Fearless kernel, invocation cache, focused
   `rstest`/`proptest` parity suite, Kani harness, Verus proof and the
