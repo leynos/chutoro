@@ -341,7 +341,7 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 3,293 net code lines and 3,295 churn across 33 non-ExecPlan files (25
+  is 3,309 net code lines and 3,311 churn across 33 non-ExecPlan files (25
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
   and documentation at 142 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
@@ -424,7 +424,7 @@ finished on 2026-12-10:
   contribute non-negative counts, so the candidate total under it is at least
   3,259 against the completed base of 2,064 — at least 158%, far above the 90%
   ceiling. The delivered retained protocol, counted with the same completed
-  manifest, is 4,388 (213% of base); that cost is the permitted fallback path,
+  manifest, is 4,400 (213% of base); that cost is the permitted fallback path,
   not a candidate adoption. The decisive body-count rule is independent and
   reproducible from the constraints: the base has five maintained query
   arithmetic bodies; the candidate adds the generic body and must retain all

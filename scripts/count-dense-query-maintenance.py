@@ -225,31 +225,47 @@ def _whole_file_entry(
     return count, f"{count:5d} {path}"
 
 
+def _required_range_values(path: str, text: str) -> dict[str, int]:
+    """Return every required function's count, failing when one is absent."""
+    values = {
+        name: count_function(text, name) for name in FUNCTION_RANGES.get(path, ())
+    }
+    missing = [name for name, value in values.items() if value is None]
+    if missing:
+        raise SystemExit(f"required functions absent in {path}: {', '.join(missing)}")
+    return {
+        name: count for name, count in values.items() if count is not None
+    }
+
+
+def _optional_range_values(
+    path: str, text: str, revision: str | None
+) -> tuple[int, list[str]]:
+    """Return the optional ranges' total and their absence report lines."""
+    values = {
+        name: count_function(text, name)
+        for name in OPTIONAL_FUNCTION_RANGES.get(path, ())
+    }
+    count = sum(value for value in values.values() if value is not None)
+    absent = [
+        f"    - {path}:{name} ({_absence(revision)})"
+        for name, value in values.items()
+        if value is None
+    ]
+    return count, absent
+
+
 def _range_entry(
     path: str, revision: str | None
 ) -> tuple[int, str, list[str]]:
     """Count one shared file's required and optional ranges."""
-    required = FUNCTION_RANGES.get(path, ())
-    optional = OPTIONAL_FUNCTION_RANGES.get(path, ())
     text = read_source(path, revision)
     if text is None:
         location = revision or "the working tree"
         raise SystemExit(f"required source {path} is absent at {location}")
-    required_values = {name: count_function(text, name) for name in required}
-    missing = [name for name, value in required_values.items() if value is None]
-    if missing:
-        raise SystemExit(f"required functions absent in {path}: {', '.join(missing)}")
-    optional_values = {name: count_function(text, name) for name in optional}
-    count = sum(
-        value
-        for value in (*required_values.values(), *optional_values.values())
-        if value is not None
-    )
-    absent = [
-        f"    - {path}:{name} ({_absence(revision)})"
-        for name, value in optional_values.items()
-        if value is None
-    ]
+    required = _required_range_values(path, text)
+    optional_count, absent = _optional_range_values(path, text, revision)
+    count = sum(required.values()) + optional_count
     return count, f"{count:5d} {path} (ranges)", absent
 
 
