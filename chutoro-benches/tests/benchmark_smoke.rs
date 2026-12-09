@@ -3,12 +3,22 @@
 use std::{error::Error, io, process::Command, str};
 
 use cap_std::{ambient_authority, fs_utf8::Dir};
+use chutoro_benches::dense_distance::{
+    DEFAULT_SEED, alternating_pairs, fold_checksum, generate_rows, shared_query_pairs,
+};
 use chutoro_benches::neighbour_scoring::{LANE_REPORT, REPORT_DIR_NAME, report_path};
+use chutoro_core::DataSource;
+use chutoro_providers_dense::testing::{
+    PackedQueryBatch, provider_from_rows, selected_backend_name,
+};
 
 const HNSW_EXACT_BENCH: &str = "hnsw_build/n=100,M=8,ef=16";
 const MST_EXACT_BENCH: &str = "parallel_kruskal/n=100";
 const PIPELINE_EXACT_BENCH: &str = "pipeline/n=1000";
 const DENSE_EXACT_BENCH: &str = "dense_distance/packed_query_points";
+const DENSE_SMOKE_CANDIDATES: usize = 8;
+const DENSE_SMOKE_DIMENSIONS: usize = 16;
+const DENSE_SMOKE_REPETITIONS: usize = 2;
 const SMOKE_RAYON_THREADS: &str = "2";
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 
@@ -90,6 +100,122 @@ fn assert_discovery_entries(output: &str, expected_entries: &[String], absent_be
     assert_absent!(output, absent_benchmark);
 }
 
+/// Runs one dense fixed-work mode and returns its JSON observation.
+fn dense_fixed_work_output(mode: &str) -> TestResult<String> {
+    let candidates = DENSE_SMOKE_CANDIDATES.to_string();
+    let dimensions = DENSE_SMOKE_DIMENSIONS.to_string();
+    let repetitions = DENSE_SMOKE_REPETITIONS.to_string();
+    cargo_bench_output(
+        "dense_distance",
+        &[
+            "--fixed-work",
+            "--candidates",
+            candidates.as_str(),
+            "--dimensions",
+            dimensions.as_str(),
+            "--repetitions",
+            repetitions.as_str(),
+            "--seed",
+            "228",
+            "--mode",
+            mode,
+            "--expect-backend",
+            "any",
+        ],
+    )
+}
+
+/// Returns the checksum the benchmark should report for one fixed-work mode.
+fn expected_dense_checksum(mode: &str) -> TestResult<u64> {
+    let candidates = DENSE_SMOKE_CANDIDATES;
+    let rows = candidates.saturating_add(1);
+    let values = generate_rows(rows, DENSE_SMOKE_DIMENSIONS, DEFAULT_SEED)?;
+    let mut checksum = 0_u64;
+    match mode {
+        "complete" | "mixed" => {
+            let provider = provider_from_rows("smoke", rows, DENSE_SMOKE_DIMENSIONS, values)?;
+            let pairs = if mode == "complete" {
+                shared_query_pairs(candidates)
+            } else {
+                alternating_pairs(candidates)
+            };
+            let mut out = vec![0.0_f32; pairs.len()];
+            for _ in 0..DENSE_SMOKE_REPETITIONS {
+                provider.distance_batch(&pairs, &mut out)?;
+                checksum = fold_checksum(&out, checksum);
+            }
+        }
+        "packed" => {
+            let indices = (1..=candidates).collect::<Vec<_>>();
+            let batch = PackedQueryBatch::new(&values, rows, DENSE_SMOKE_DIMENSIONS, &indices)?;
+            let query = values
+                .get(..DENSE_SMOKE_DIMENSIONS)
+                .expect("the query row exists");
+            let mut out = vec![0.0_f32; batch.point_count()];
+            for _ in 0..DENSE_SMOKE_REPETITIONS {
+                batch.score(query, &mut out)?;
+                checksum = fold_checksum(&out, checksum);
+            }
+        }
+        other => return Err(io::Error::other(format!("unknown smoke mode {other}")).into()),
+    }
+    Ok(checksum)
+}
+
+/// Asserts one fixed-work observation's fields and exact checksum.
+fn assert_dense_observation(output: &str, mode: &str) -> TestResult<()> {
+    let checksum = expected_dense_checksum(mode)?;
+    assert_contains!(output, &format!("\"mode\":\"{mode}\""));
+    assert_contains!(output, &format!("\"candidates\":{DENSE_SMOKE_CANDIDATES}"));
+    assert_contains!(output, &format!("\"dimensions\":{DENSE_SMOKE_DIMENSIONS}"));
+    assert_contains!(
+        output,
+        &format!("\"repetitions\":{DENSE_SMOKE_REPETITIONS}")
+    );
+    assert_contains!(output, &format!("\"checksum\":\"{checksum:016x}\""));
+    assert_contains!(
+        output,
+        &format!("\"backend\":\"{}\"", selected_backend_name()),
+    );
+    Ok(())
+}
+
+/// Asserts a mismatched backend expectation makes the benchmark fail.
+fn assert_dense_backend_mismatch_fails() -> TestResult<()> {
+    let selected = selected_backend_name();
+    let wrong = if selected == "scalar" {
+        "avx2"
+    } else {
+        "scalar"
+    };
+    let candidates = DENSE_SMOKE_CANDIDATES.to_string();
+    let dimensions = DENSE_SMOKE_DIMENSIONS.to_string();
+    let repetitions = DENSE_SMOKE_REPETITIONS.to_string();
+    let error = cargo_bench_output(
+        "dense_distance",
+        &[
+            "--fixed-work",
+            "--candidates",
+            candidates.as_str(),
+            "--dimensions",
+            dimensions.as_str(),
+            "--repetitions",
+            repetitions.as_str(),
+            "--mode",
+            "complete",
+            "--expect-backend",
+            wrong,
+        ],
+    )
+    .expect_err("a mismatched backend must fail the benchmark");
+    let message = error.to_string();
+    assert!(
+        message.contains("requires backend"),
+        "unexpected failure message: {message}"
+    );
+    Ok(())
+}
+
 /// Asserts the dense-distance benchmark's discovery and fixed-work modes.
 fn assert_dense_distance_benchmark_smoke() -> TestResult {
     let list_output = cargo_bench_output("dense_distance", &["--list"])?;
@@ -98,23 +224,11 @@ fn assert_dense_distance_benchmark_smoke() -> TestResult {
         &[format!("{DENSE_EXACT_BENCH}: benchmark")],
         &format!("Benchmarking {DENSE_EXACT_BENCH}"),
     );
-    let fixed_output = cargo_bench_output(
-        "dense_distance",
-        &[
-            "--fixed-work",
-            "--candidates",
-            "8",
-            "--dimensions",
-            "16",
-            "--repetitions",
-            "2",
-            "--expect-backend",
-            "any",
-        ],
-    )?;
-    assert_contains!(&fixed_output, "\"mode\":\"complete\"");
-    assert_contains!(&fixed_output, "\"checksum\":\"");
-    Ok(())
+    for mode in ["complete", "mixed", "packed"] {
+        let output = dense_fixed_work_output(mode)?;
+        assert_dense_observation(&output, mode)?;
+    }
+    assert_dense_backend_mismatch_fails()
 }
 
 #[test]

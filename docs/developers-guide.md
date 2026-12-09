@@ -2156,6 +2156,17 @@ the shared file writer with its `TempDir` and path convention, but must not
 rebuild the Arrow schema or record batch. Keep `RunCommand` builders in CLI
 test helpers because their types and defaults belong to the CLI boundary.
 
+The dense `testing` feature also exposes benchmark fixtures for the
+`dense_distance` target: `provider_from_rows`, `PackedQueryBatch` (built with
+`new`, scored with `score`, and sized with `point_count` and `dimension`), and
+`selected_backend_name`, plus the `FixtureError::MatrixShape`,
+`FixtureError::BufferShape` and `FixtureError::DataSource` variants. The packed
+batch is opaque: it deliberately hides `DensePointView` and SIMD tokens, so
+downstream code cannot name or construct them through this seam.
+`DensePointView::detach` is crate-internal and supports that opacity. None of
+these items is a stable provider API; they are enabled only through a
+`[dev-dependencies]` declaration with `features = ["testing"]`.
+
 Test modules split remaining local fixtures into dedicated support modules when
 the test file approaches Whitaker's 400-line `module_max_lines` cap, or when
 two test targets need the same fixture, keeping the test file focused on the
@@ -4286,6 +4297,16 @@ Shared support code — the `SyntheticSource` data source, benchmark parameter
 types, and the `BenchSetupError` error type — lives in the `chutoro-benches`
 library (`chutoro-benches/src/`).
 
+The `dense_distance` target is the exception to the Criterion-only pattern: it
+has a `harness = false` fixed-work mode for the public complete batch and a
+Criterion packed diagnostic. Its command grammar, deterministic input, pair
+builders and JSON observation helpers live in the public
+`chutoro_benches::dense_distance` library module: `Mode`, `FixedWork`,
+`Observation`, `parse_fixed_work`, `generate_rows`, `shared_query_pairs`,
+`alternating_pairs`, `fold_checksum`, `elapsed_nanoseconds`, `observation_json`
+and `write_observation`. These are benchmark support APIs, not provider APIs,
+and the module is not re-exported through the provider.
+
 Each benchmark file follows this pattern:
 
 1. A fallible `_impl` function performs all setup (data generation, HNSW
@@ -4351,6 +4372,14 @@ python3 scripts/bench-dense-distance.py \
   --pairs 20 --seed 228 --resamples 10000 \
   --output /tmp/dense-aa.json
 ```
+
+The driver consists of `scripts/bench-dense-distance.py` (CLI and per-cell
+orchestration), `scripts/bench_dense_distance_matrix.py` (registered matrix,
+statistics and classification), and `scripts/bench_dense_distance_runner.py`
+(artefact resolution, process launches, calibration and paired rounds). It
+requires only the Python standard library; the repository runs it with the
+Python 3.14 supplied by `uv` and runs its unit and Hypothesis tests through
+`make test-workflow-contracts`.
 
 The benchmark target enables the provider's `testing` feature through a
 dev-dependency only; normal library and binary builds do not expose benchmark

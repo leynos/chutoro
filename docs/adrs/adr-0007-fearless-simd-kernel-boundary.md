@@ -2,9 +2,11 @@
 
 ## Status
 
-Proposed. The maintainer authorized the dependency intention and this design
-record on 2026-11-22. Production adoption remains subject to verification and
-measurement; this record does not claim a shipped port.
+Proposed, with a recorded outcome. The maintainer authorized the dependency
+intention and this design record on 2026-11-22. The bounded query-to-points
+experiment ended in a measured null result on 2026-12-09 (see Outcome below),
+so no port is shipped. Production adoption remains subject to a future
+experiment's verification and measurement.
 
 ## Date
 

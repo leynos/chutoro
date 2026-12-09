@@ -1,0 +1,179 @@
+"""Unit and end-to-end tests for the dense benchmark runner and CLI.
+
+The pair-planning, calibration, environment and executable-resolution paths are
+tested with stubbed processes, and the CLI is exercised against a stub
+benchmark executable so its argument handling and report shape are checked
+without building the real benchmark.
+
+Run via ``make test-workflow-contracts``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import random
+import subprocess
+from pathlib import Path
+
+import pytest
+
+import bench_dense_distance_test_support as support
+import bench_dense_distance_matrix as matrix
+import bench_dense_distance_runner as runner
+
+
+def _spec() -> runner.RunSpec:
+    """Build a one-candidate run specification."""
+    return runner.RunSpec(matrix.Cell(2, 1, 0.05), 228, "complete", "avx2", None)
+
+
+def test_digest_matches_hashlib(tmp_path: Path) -> None:
+    """The digest is the SHA-256 of the file bytes."""
+    path = tmp_path / "payload.txt"
+    path.write_text("abc", encoding="utf-8")
+
+    assert runner.digest(path) == hashlib.sha256(b"abc").hexdigest()
+
+
+def test_child_environment_forces_one_rayon_thread(monkeypatch) -> None:
+    """The launch environment pins Rayon and keeps ambient variables."""
+    monkeypatch.setenv("DENSE_BENCH_SENTINEL", "present")
+
+    environment = runner.child_environment()
+
+    assert environment["RAYON_NUM_THREADS"] == "1"
+    assert environment["DENSE_BENCH_SENTINEL"] == "present"
+
+
+def test_calibrate_doubles_until_the_target(monkeypatch) -> None:
+    """Calibration doubles repetitions until the first sample reaches the target."""
+    calls: list[int] = []
+
+    def fake_run(_binary: Path, _spec: runner.RunSpec, repetitions: int) -> matrix.Sample:
+        """Record the repetitions and return a sample past the target at four."""
+        calls.append(repetitions)
+        return support.sample(100 if repetitions < 4 else 1000)
+
+    monkeypatch.setattr(runner, "run_binary", fake_run)
+    repetitions = runner.calibrate(Path("/bin/true"), _spec(), 500)
+
+    assert repetitions == 4
+    assert calls == [1, 2, 4]
+
+
+def test_calibrate_stops_at_the_repetition_cap(monkeypatch) -> None:
+    """Calibration returns the cap when no sample reaches the target."""
+    calls: list[int] = []
+
+    def fake_run(_binary: Path, _spec: runner.RunSpec, repetitions: int) -> matrix.Sample:
+        """Record the repetitions and return a sample that never reaches it."""
+        calls.append(repetitions)
+        return support.sample(0)
+
+    monkeypatch.setattr(runner, "run_binary", fake_run)
+    monkeypatch.setattr(runner, "MAX_REPETITIONS", 8)
+    repetitions = runner.calibrate(Path("/bin/true"), _spec(), 500)
+
+    assert repetitions == 8
+    assert calls == [1, 2, 4, 8]
+
+
+def test_paired_observations_uses_both_arms_and_the_plan(monkeypatch) -> None:
+    """Each round launches both binaries with the planned repetition count."""
+    calls: list[tuple[Path, int]] = []
+
+    def fake_run(binary: Path, _spec: runner.RunSpec, repetitions: int) -> matrix.Sample:
+        """Record each launch and return a synthetic sample."""
+        calls.append((binary, repetitions))
+        return support.sample(1000 + len(calls))
+
+    monkeypatch.setattr(runner, "run_binary", fake_run)
+    first = Path("/bin/true")
+    second = Path("/bin/false")
+    plan = runner.PairPlan(5, 3, random.Random(228))
+
+    observations = runner.paired_observations(first, second, _spec(), plan)
+
+    assert len(observations) == 3
+    assert len(calls) == 6
+    assert all(repetitions == 5 for _, repetitions in calls)
+    for round_index in range(3):
+        round_calls = calls[round_index * 2 : round_index * 2 + 2]
+        assert {binary for binary, _ in round_calls} == {first, second}
+
+
+def test_run_binary_reports_a_failed_process(monkeypatch) -> None:
+    """A non-zero benchmark exit becomes a RuntimeError."""
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 1, "", "boom"),
+    )
+
+    with pytest.raises(RuntimeError):
+        runner.run_binary(Path("/bin/true"), _spec(), 1)
+
+
+def test_run_binary_rejects_malformed_observation(monkeypatch) -> None:
+    """A successful process with malformed JSON fails parsing."""
+    monkeypatch.setattr(
+        runner.subprocess,
+        "run",
+        lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, "not json", ""),
+    )
+
+    with pytest.raises(json.JSONDecodeError):
+        runner.run_binary(Path("/bin/true"), _spec(), 1)
+
+
+def test_cli_aa_only_writes_the_report(tmp_path: Path) -> None:
+    """The AA-only CLI path resolves, calibrates and writes a report."""
+    stub = support.stub_binary(tmp_path / "stub-bench.py")
+    artifacts = support.artifact(tmp_path / "artifacts.json", stub)
+    output = tmp_path / "report.json"
+    cli = support.cli_module()
+
+    exit_code = cli.main(
+        [
+            "--baseline-artifacts",
+            str(artifacts),
+            "--aa-only",
+            "--pairs",
+            "1",
+            "--resamples",
+            "10",
+            "--target-ms",
+            "0",
+            "--cells",
+            "2x1",
+            "--output",
+            str(output),
+        ]
+    )
+
+    report = json.loads(output.read_text(encoding="utf-8"))
+    assert exit_code == 0
+    assert report["summary"]["aa_only"] == 1
+    assert len(report["cells"]) == 1
+    assert report["cells"][0]["candidates"] == 2
+
+
+def test_cli_rejects_a_malformed_cell_filter(tmp_path: Path) -> None:
+    """A malformed filter exits instead of writing a report."""
+    stub = support.stub_binary(tmp_path / "stub-bench.py")
+    artifacts = support.artifact(tmp_path / "artifacts.json", stub)
+    cli = support.cli_module()
+
+    with pytest.raises(SystemExit):
+        cli.main(
+            [
+                "--baseline-artifacts",
+                str(artifacts),
+                "--aa-only",
+                "--cells",
+                "bogus",
+                "--output",
+                str(tmp_path / "report.json"),
+            ]
+        )

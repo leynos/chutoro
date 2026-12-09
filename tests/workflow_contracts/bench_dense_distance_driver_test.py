@@ -12,57 +12,28 @@ Run via ``make test-workflow-contracts``.
 from __future__ import annotations
 
 import json
-import sys
 from pathlib import Path
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from workflow_support import ROOT
-
-SCRIPTS = ROOT / "scripts"
-if str(SCRIPTS) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS))
-
-import bench_dense_distance_matrix as matrix  # noqa: E402
-import bench_dense_distance_runner as runner  # noqa: E402
-
-AA_LIMIT = 0.05
-
-
-def _sample(elapsed_ns: int, checksum: str = "a") -> matrix.Sample:
-    """Build one synthetic observation."""
-    return matrix.Sample(elapsed_ns, checksum, "avx2")
-
-
-def _observation(
-    first_ns: int, second_ns: int, second_checksum: str = "a"
-) -> tuple[matrix.Sample, matrix.Sample]:
-    """Build one synthetic paired observation."""
-    return _sample(first_ns), _sample(second_ns, second_checksum)
-
-
-def _interval(
-    point: float, lower: float, upper: float
-) -> dict[str, float]:
-    """Build the A/A percentile dictionary the rule consumes."""
-    return {"point": point, "lower_975": lower, "upper_975": upper}
-
-
-def _comparison(
-    lower: float, upper: float
-) -> dict[str, float]:
-    """Build the comparison dictionary the rule consumes."""
-    return {"point": lower, "lower_975": lower, "upper_95": upper}
+from bench_dense_distance_test_support import (
+    AA_LIMIT,
+    comparison,
+    interval,
+    observation,
+)
+import bench_dense_distance_matrix as matrix
+import bench_dense_distance_runner as runner
 
 
 def test_classify_pass_at_the_exact_limit() -> None:
     """An upper bound exactly at the limit is a pass when A/A is quiet."""
     result = matrix.classify(
         AA_LIMIT,
-        _interval(0.0, -0.001, 0.001),
-        _comparison(0.0, AA_LIMIT),
+        interval(0.0, -0.001, 0.001),
+        comparison(0.0, AA_LIMIT),
     )
 
     assert result == "pass"
@@ -72,8 +43,8 @@ def test_classify_fails_when_the_lower_bound_clears_the_limit() -> None:
     """A regression whose lower bound exceeds the limit fails."""
     result = matrix.classify(
         AA_LIMIT,
-        _interval(0.0, -0.001, 0.001),
-        _comparison(0.06, 0.07),
+        interval(0.0, -0.001, 0.001),
+        comparison(0.06, 0.07),
     )
 
     assert result == "fail"
@@ -83,8 +54,8 @@ def test_classify_is_inconclusive_when_the_interval_straddles() -> None:
     """A comparison interval containing the limit is inconclusive."""
     result = matrix.classify(
         AA_LIMIT,
-        _interval(0.0, -0.001, 0.001),
-        _comparison(0.04, 0.06),
+        interval(0.0, -0.001, 0.001),
+        comparison(0.04, 0.06),
     )
 
     assert result == "inconclusive"
@@ -95,8 +66,8 @@ def test_classify_is_inconclusive_when_aa_is_noisy() -> None:
     bound = min(0.01, AA_LIMIT / 2.0)
     result = matrix.classify(
         AA_LIMIT,
-        _interval(0.0, -bound * 3, bound * 3),
-        _comparison(0.0, 0.0),
+        interval(0.0, -bound * 3, bound * 3),
+        comparison(0.0, 0.0),
     )
 
     assert result == "inconclusive"
@@ -115,10 +86,10 @@ def test_bootstrap_interval_is_deterministic() -> None:
 
 def test_bootstrap_interval_of_constant_ratios_is_that_constant() -> None:
     """A constant ratio has a zero-relative-change point estimate."""
-    interval = matrix.bootstrap_interval([1.25] * 20, 500, 7)
+    result = matrix.bootstrap_interval([1.25] * 20, 500, 7)
 
-    assert interval["point"] == pytest.approx(0.25)
-    assert interval["upper_95"] == pytest.approx(0.25)
+    assert result["point"] == pytest.approx(0.25)
+    assert result["upper_95"] == pytest.approx(0.25)
 
 
 @given(
@@ -154,9 +125,9 @@ def _classification_case(draw: st.DrawFn) -> tuple[float, dict, dict]:
     comparison_upper = draw(
         st.floats(min_value=comparison_lower, max_value=comparison_lower + 0.2)
     )
-    aa = _interval(0.0, aa_lower, aa_upper)
-    comparison = _comparison(comparison_lower, comparison_upper)
-    return limit, aa, comparison
+    aa_values = interval(0.0, aa_lower, aa_upper)
+    comparison_values = comparison(comparison_lower, comparison_upper)
+    return limit, aa_values, comparison_values
 
 
 @given(_classification_case())
@@ -165,10 +136,10 @@ def test_classification_is_monotone_in_the_limit(
     case: tuple[float, dict, dict],
 ) -> None:
     """A pass stays a pass and a fail stays a fail as the limit rises."""
-    limit, aa, comparison = case
+    limit, aa_values, comparison_values = case
     lower_limit = max(0.02, limit - 0.05)
-    before = matrix.classify(lower_limit, aa, comparison)
-    after = matrix.classify(limit, aa, comparison)
+    before = matrix.classify(lower_limit, aa_values, comparison_values)
+    after = matrix.classify(limit, aa_values, comparison_values)
 
     assert not (before == "pass" and after != "pass")
     assert not (after == "fail" and before != "fail")
@@ -177,8 +148,8 @@ def test_classification_is_monotone_in_the_limit(
 def test_cell_record_fails_on_checksum_mismatch() -> None:
     """A differing output checksum is a parity failure even with a fast time."""
     cell = matrix.Cell(8, 16, AA_LIMIT)
-    pairs = [_observation(1000, 990, second_checksum="b")]
-    aa_pairs = [_observation(1000, 1005)]
+    pairs = [observation(1000, 990, second_checksum="b")]
+    aa_pairs = [observation(1000, 1005)]
     record = matrix.cell_record(
         matrix.CellEvidence(cell, 1, pairs, aa_pairs, 100, 1, False)
     )
@@ -190,11 +161,11 @@ def test_cell_record_fails_on_checksum_mismatch() -> None:
 def test_cell_record_aa_only_classification() -> None:
     """An A/A-only run reports its noise class rather than a comparison."""
     cell = matrix.Cell(8, 16, AA_LIMIT)
-    quiet = [_observation(1000, 1005) for _ in range(10)]
+    quiet = [observation(1000, 1005) for _ in range(10)]
     quiet_record = matrix.cell_record(
         matrix.CellEvidence(cell, 1, quiet, quiet, 200, 1, True)
     )
-    noisy = [_observation(1000, 1200) for _ in range(10)]
+    noisy = [observation(1000, 1200) for _ in range(10)]
     noisy_record = matrix.cell_record(
         matrix.CellEvidence(cell, 1, noisy, noisy, 200, 1, True)
     )
