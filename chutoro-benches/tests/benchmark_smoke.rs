@@ -207,17 +207,13 @@ fn assert_dense_backend_mismatch_fails() -> TestResult<()> {
             wrong,
         ],
     );
-    let error = match outcome {
-        Ok(_) => {
-            return Err(io::Error::other("a mismatched backend unexpectedly succeeded").into());
-        }
-        Err(error) => error,
+    let Err(error) = outcome else {
+        return Err(io::Error::other("a mismatched backend unexpectedly succeeded").into());
     };
     let message = error.to_string();
-    assert!(
-        message.contains("requires backend"),
-        "unexpected failure message: {message}"
-    );
+    if !message.contains("requires backend") {
+        return Err(io::Error::other(format!("unexpected failure message: {message}")).into());
+    }
     Ok(())
 }
 
