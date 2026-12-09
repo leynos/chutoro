@@ -345,7 +345,7 @@ inventory, even where its code is ultimately removed for a null result.
   configuration and documentation ceilings still hold. The added lines are
   tests, compile contracts, benchmark tooling and documentation; no product
   scope was added. This revision is recorded under the maintainer's 2026-12-09
-  implementation-and-merge instruction, the same approval that authorised the
+  implementation-and-merge instruction, the same approval that authorized the
   plan. Date: 2026-12-09.
 
 - **D14 — A/A validation deviation (2026-12-09).** Decision: record the

@@ -138,7 +138,7 @@ proptest! {
         prop_assert!(batch_rejected);
     }
 
-    /// A generated query matches a hand-written scalar loop for every candidate.
+    /// A generated query matches a handwritten scalar loop for every candidate.
     #[test]
     fn packed_batch_matches_the_scalar_loop(
         case in (1_usize..=4, 1_usize..=4).prop_flat_map(|(rows, dimension)| {
