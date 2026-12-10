@@ -32,6 +32,35 @@ DEFAULT_TARGET_NS: Final = 250_000_000
 #: Largest repetition count calibration tries.
 MAX_REPETITIONS: Final = 1 << 24
 
+#: Repository root, recorded as part of a report's provenance.
+ROOT: Final = Path(__file__).resolve().parent.parent
+
+
+def _git(*arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run Git in the driver repository and return the completed process."""
+    return subprocess.run(
+        ["/usr/bin/git", "-C", str(ROOT), *arguments],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+
+
+def source_sha() -> str | None:
+    """Return the driver repository's HEAD commit, or None when unknown."""
+    completed = _git("rev-parse", "HEAD")
+    if completed.returncode != 0:
+        return None
+    return completed.stdout.strip() or None
+
+
+def source_dirty() -> bool | None:
+    """Return whether tracked files differ from HEAD, or None when unknown."""
+    completed = _git("status", "--porcelain", "--untracked-files=no")
+    if completed.returncode != 0:
+        return None
+    return bool(completed.stdout.strip())
+
 
 @dataclass(frozen=True)
 class RunSpec:
@@ -68,6 +97,9 @@ class ReportSpec:
     pairs: int
     resamples: int
     mode: str
+    backend: str
+    cpu: int | None
+    target_ms: int
     exploratory: bool
 
 
@@ -277,7 +309,13 @@ def metadata(baseline: Path, candidate: Path, spec: ReportSpec) -> dict[str, obj
         "pairs": spec.pairs,
         "resamples": spec.resamples,
         "mode": spec.mode,
+        "backend": spec.backend,
+        "cpu_requested": spec.cpu,
+        "target_ms": spec.target_ms,
         "exploratory": spec.exploratory,
+        "rustflags": os.environ.get("RUSTFLAGS", ""),
+        "source_sha": source_sha(),
+        "source_dirty": source_dirty(),
         "baseline": {"path": str(baseline), "sha256": digest(baseline)},
         "candidate": {"path": str(candidate), "sha256": digest(candidate)},
     }

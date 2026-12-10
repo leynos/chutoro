@@ -351,7 +351,7 @@ def cell_record(evidence: CellEvidence) -> dict[str, object]:
         _ratios(evidence.aa_observations), evidence.resamples, evidence.seed
     )
     comparison = bootstrap_interval(
-        _ratios(evidence.observations), evidence.resamples, evidence.seed + 1
+        _ratios(evidence.observations), evidence.resamples, evidence.seed
     )
     all_observations = (*evidence.observations, *evidence.aa_observations)
     checksum_mismatches = _checksum_mismatches(all_observations)

@@ -196,6 +196,19 @@ def test_undersized_samples_check_the_arm_that_needs_checking() -> None:
     assert matrix.undersized_samples(pairs, 1000, both_arms=True) == 2
 
 
+def test_cell_record_uses_the_registered_seed_for_both_intervals() -> None:
+    """Both bootstrap intervals use the preregistered seed."""
+    cell = matrix.Cell(8, 16, AA_LIMIT)
+    pairs = [observation(1000, 1000 + index) for index in range(10)]
+    aa_pairs = [observation(1000, 1005) for _ in range(10)]
+    record = matrix.cell_record(
+        matrix.CellEvidence(cell, 1, pairs, aa_pairs, 100, 228, False)
+    )
+
+    ratios = [second.elapsed_ns / first.elapsed_ns for first, second, _ in pairs]
+    assert record["comparison"] == matrix.bootstrap_interval(ratios, 100, 228)
+
+
 def test_cell_record_aa_only_classification() -> None:
     """An A/A-only run reports its noise class rather than a comparison."""
     cell = matrix.Cell(8, 16, AA_LIMIT)

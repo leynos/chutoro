@@ -224,7 +224,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.baseline_binary,
             args.candidate_binary,
             runner.ReportSpec(
-                args.seed, args.pairs, args.resamples, args.mode, args.exploratory
+                args.seed,
+                args.pairs,
+                args.resamples,
+                args.mode,
+                args.backend,
+                args.cpu,
+                args.target_ms,
+                args.exploratory,
             ),
         ),
         "cells": records,

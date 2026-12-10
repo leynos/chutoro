@@ -37,6 +37,23 @@ def test_digest_matches_hashlib(tmp_path: Path) -> None:
     assert runner.digest(path) == hashlib.sha256(b"abc").hexdigest()
 
 
+def test_metadata_records_the_requested_conditions() -> None:
+    """Report metadata names the protocol settings and source identity."""
+    spec = runner.ReportSpec(228, 20, 10000, "complete", "avx2", 2, 250, False)
+    described = runner.metadata(Path("/bin/true"), Path("/bin/false"), spec)
+
+    assert described["seed"] == 228, described
+    assert described["pairs"] == 20, described
+    assert described["resamples"] == 10000, described
+    assert described["mode"] == "complete", described
+    assert described["backend"] == "avx2", described
+    assert described["cpu_requested"] == 2, described
+    assert described["target_ms"] == 250, described
+    assert "rustflags" in described, described
+    assert "source_sha" in described, described
+    assert "source_dirty" in described, described
+
+
 def test_child_environment_forces_one_rayon_thread(monkeypatch) -> None:
     """The launch environment pins Rayon and keeps ambient variables."""
     monkeypatch.setenv("DENSE_BENCH_SENTINEL", "present")
