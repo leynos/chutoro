@@ -36,30 +36,59 @@ MAX_REPETITIONS: Final = 1 << 24
 ROOT: Final = Path(__file__).resolve().parent.parent
 
 
-def _git(*arguments: str) -> subprocess.CompletedProcess[str]:
-    """Run Git in the driver repository and return the completed process."""
+def _git_in(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run Git in *root* and return the completed process."""
     return subprocess.run(
-        ["/usr/bin/git", "-C", str(ROOT), *arguments],
+        ["/usr/bin/git", "-C", str(root), *arguments],
         check=False,
         capture_output=True,
         text=True,
     )
 
 
-def source_sha() -> str | None:
-    """Return the driver repository's HEAD commit, or None when unknown."""
-    completed = _git("rev-parse", "HEAD")
+def _git(*arguments: str) -> subprocess.CompletedProcess[str]:
+    """Run Git in the driver repository and return the completed process."""
+    return _git_in(ROOT, *arguments)
+
+
+def _source_sha_in(root: Path | None) -> str | None:
+    """Return *root*'s HEAD commit, or None when it is not a Git checkout."""
+    if root is None:
+        return None
+    completed = _git_in(root, "rev-parse", "HEAD")
     if completed.returncode != 0:
         return None
     return completed.stdout.strip() or None
 
 
-def source_dirty() -> bool | None:
-    """Return whether tracked files differ from HEAD, or None when unknown."""
-    completed = _git("status", "--porcelain", "--untracked-files=no")
+def _source_dirty_in(root: Path | None) -> bool | None:
+    """Return whether *root* has tracked changes, or None when unknown."""
+    if root is None:
+        return None
+    completed = _git_in(root, "status", "--porcelain", "--untracked-files=no")
     if completed.returncode != 0:
         return None
     return bool(completed.stdout.strip())
+
+
+def _worktree_diff_sha256(root: Path | None) -> str | None:
+    """Return a digest of *root*'s tracked changes, or None when unknown."""
+    if root is None:
+        return None
+    completed = _git_in(root, "diff", "HEAD")
+    if completed.returncode != 0:
+        return None
+    return hashlib.sha256(completed.stdout.encode("utf-8")).hexdigest()
+
+
+def source_sha() -> str | None:
+    """Return the driver repository's HEAD commit, or None when unknown."""
+    return _source_sha_in(ROOT)
+
+
+def source_dirty() -> bool | None:
+    """Return whether tracked files differ from HEAD, or None when unknown."""
+    return _source_dirty_in(ROOT)
 
 
 @dataclass(frozen=True)
@@ -150,6 +179,63 @@ def resolve_executable(artifacts: Path) -> Path:
             f"found {sorted(str(path) for path in matches)}"
         )
     return matches.pop()
+
+
+def _dense_artifact(artifacts: Path) -> dict[str, object] | None:
+    """Return the compiler-artifact record naming the dense benchmark."""
+    for line in artifacts.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        record = json.loads(line)
+        if _bench_executable(record) is not None:
+            return record
+    return None
+
+
+def build_record(artifacts: Path) -> dict[str, object]:
+    """Return the provenance of one built benchmark binary.
+
+    Run this in the build environment immediately after `cargo bench --no-run`,
+    so `RUSTFLAGS` and the worktree state describe that build rather than a
+    later driver invocation.
+
+    Parameters
+    ----------
+    artifacts
+        File written by `cargo bench --no-run --message-format=json`.
+
+    Returns
+    -------
+    dict[str, object]
+        Binary digest, source root and commit, dirty state, worktree diff
+        digest, Cargo features and profile, and the build's `RUSTFLAGS`.
+
+    Raises
+    ------
+    RuntimeError
+        If the artifact file names no dense benchmark executable.
+    """
+    record = _dense_artifact(artifacts)
+    executable = _bench_executable(record) if record is not None else None
+    if record is None or executable is None:
+        raise RuntimeError(f"{artifacts}: no {TARGET_NAME} executable record")
+    manifest = record.get("manifest_path")
+    root = Path(str(manifest)).resolve().parent.parent if manifest else None
+    features = record.get("features")
+    profile = record.get("profile")
+    return {
+        "executable": str(executable),
+        "binary_sha256": digest(executable),
+        "source_root": str(root) if root is not None else None,
+        "source_sha": _source_sha_in(root),
+        "source_dirty": _source_dirty_in(root),
+        "worktree_diff_sha256": _worktree_diff_sha256(root),
+        "features": [str(feature) for feature in features]
+        if isinstance(features, list)
+        else None,
+        "profile": str(profile) if profile is not None else None,
+        "rustflags": os.environ.get("RUSTFLAGS", ""),
+    }
 
 
 def digest(path: Path) -> str:
@@ -294,8 +380,32 @@ def paired_observations(
     return observations
 
 
-def metadata(baseline: Path, candidate: Path, spec: ReportSpec) -> dict[str, object]:
-    """Record host, compiler, and executable identity for the report."""
+def metadata(
+    baseline: Path,
+    candidate: Path,
+    spec: ReportSpec,
+    builds: tuple[dict[str, object] | None, dict[str, object] | None] = (None, None),
+) -> dict[str, object]:
+    """Record host, compiler, protocol and per-arm build identity.
+
+    Parameters
+    ----------
+    baseline
+        Baseline benchmark executable.
+    candidate
+        Candidate benchmark executable.
+    spec
+        Protocol settings the run used.
+    builds
+        Companion build records for the baseline and candidate arms, when the
+        caller supplied them.
+
+    Returns
+    -------
+    dict[str, object]
+        The report's metadata object.
+    """
+    baseline_build, candidate_build = builds
     rustc = subprocess.run(
         ["rustc", "-vV"], check=False, capture_output=True, text=True
     ).stdout.strip()
@@ -316,8 +426,16 @@ def metadata(baseline: Path, candidate: Path, spec: ReportSpec) -> dict[str, obj
         "rustflags": os.environ.get("RUSTFLAGS", ""),
         "source_sha": source_sha(),
         "source_dirty": source_dirty(),
-        "baseline": {"path": str(baseline), "sha256": digest(baseline)},
-        "candidate": {"path": str(candidate), "sha256": digest(candidate)},
+        "baseline": {
+            "path": str(baseline),
+            "sha256": digest(baseline),
+            "build": baseline_build,
+        },
+        "candidate": {
+            "path": str(candidate),
+            "sha256": digest(candidate),
+            "build": candidate_build,
+        },
     }
 
 

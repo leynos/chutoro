@@ -29,11 +29,14 @@ from typing import Final, Sequence
 import bench_dense_distance_matrix as matrix
 import bench_dense_distance_runner as runner
 
+#: One paired observation: first-arm sample, second-arm sample and launch order.
+ObservationPair = tuple[matrix.Sample, matrix.Sample, bool]
+
 
 def _undersized_count(
     args: argparse.Namespace,
-    observations: Sequence[tuple[matrix.Sample, matrix.Sample, bool]],
-    aa_observations: Sequence[tuple[matrix.Sample, matrix.Sample, bool]],
+    observations: Sequence[ObservationPair],
+    aa_observations: Sequence[ObservationPair],
 ) -> int:
     """Return undersized calibrated samples across comparison and A/A pairs.
 
@@ -59,49 +62,72 @@ def _undersized_count(
     ) + matrix.undersized_samples(aa_observations, target_ns, both_arms=True)
 
 
+def _cell_observations(
+    args: argparse.Namespace, spec: runner.RunSpec, plan: runner.PairPlan
+) -> tuple[list[ObservationPair], list[ObservationPair]]:
+    """Return the comparison and A/A observations for one cell."""
+    aa_observations = runner.paired_observations(
+        args.baseline_binary, args.baseline_binary, spec, plan
+    )
+    if args.aa_only:
+        return aa_observations, aa_observations
+    observations = runner.paired_observations(
+        args.baseline_binary, args.candidate_binary, spec, plan
+    )
+    return observations, aa_observations
+
+
+def _apply_classification(
+    record: dict[str, object], undersized: int, exploratory: bool
+) -> None:
+    """Apply the sample floor and exploratory label to one record."""
+    record["undersized_samples"] = undersized
+    if undersized and record["classification"] != "fail":
+        record["classification"] = "inconclusive"
+    if exploratory:
+        record["classification"] = "exploratory"
+
+
+def _run_cell(
+    args: argparse.Namespace, cell: matrix.Cell, index: int
+) -> dict[str, object]:
+    """Calibrate and measure one selected cell."""
+    spec = runner.RunSpec(cell, args.seed, args.mode, args.backend, args.cpu)
+    repetitions = runner.calibrate(
+        args.baseline_binary, spec, args.target_ms * 1_000_000
+    )
+    plan = runner.PairPlan(
+        repetitions, args.pairs, random.Random(args.seed + index)
+    )
+    observations, aa_observations = _cell_observations(args, spec, plan)
+    record = matrix.cell_record(
+        matrix.CellEvidence(
+            cell,
+            repetitions,
+            observations,
+            aa_observations,
+            args.resamples,
+            args.seed,
+            args.aa_only,
+        )
+    )
+    undersized = _undersized_count(args, observations, aa_observations)
+    _apply_classification(record, undersized, args.exploratory)
+    return record
+
+
 def run_cells(
     args: argparse.Namespace, cells: Sequence[matrix.Cell]
 ) -> list[dict[str, object]]:
     """Calibrate and measure every selected cell."""
     records: list[dict[str, object]] = []
     for index, cell in enumerate(cells):
-        spec = runner.RunSpec(cell, args.seed, args.mode, args.backend, args.cpu)
-        repetitions = runner.calibrate(
-            args.baseline_binary, spec, args.target_ms * 1_000_000
-        )
-        plan = runner.PairPlan(
-            repetitions, args.pairs, random.Random(args.seed + index)
-        )
-        aa_observations = runner.paired_observations(
-            args.baseline_binary, args.baseline_binary, spec, plan
-        )
-        if args.aa_only:
-            observations = aa_observations
-        else:
-            observations = runner.paired_observations(
-                args.baseline_binary, args.candidate_binary, spec, plan
-            )
-        record = matrix.cell_record(
-            matrix.CellEvidence(
-                cell,
-                repetitions,
-                observations,
-                aa_observations,
-                args.resamples,
-                args.seed,
-                args.aa_only,
-            )
-        )
-        undersized = _undersized_count(args, observations, aa_observations)
-        record["undersized_samples"] = undersized
-        if undersized and record["classification"] != "fail":
-            record["classification"] = "inconclusive"
-        if args.exploratory:
-            record["classification"] = "exploratory"
+        record = _run_cell(args, cell, index)
         records.append(record)
         print(
             f"{cell.name}: {record['classification']} "
-            f"(reps={repetitions}, aa={record['aa']['point']:+.4f}, "
+            f"(reps={record['repetitions']}, "
+            f"aa={record['aa']['point']:+.4f}, "
             f"upper={record['comparison']['upper_95']:+.4f})"
         )
     return records
@@ -138,8 +164,34 @@ def positive_int(text: str) -> int:
 DECISION_RESAMPLES: Final = matrix.DEFAULT_RESAMPLES
 
 
+def _sampling_problems(arguments: argparse.Namespace) -> list[str]:
+    """Return the registered sampling settings this run has not met."""
+    problems: list[str] = []
+    if arguments.pairs < 20:
+        problems.append("--pairs >= 20")
+    if arguments.target_ms < 250:
+        problems.append("--target-ms >= 250")
+    if arguments.resamples < DECISION_RESAMPLES:
+        problems.append(f"--resamples >= {DECISION_RESAMPLES}")
+    if arguments.seed != matrix.DEFAULT_SEED:
+        problems.append(f"--seed {matrix.DEFAULT_SEED}")
+    return problems
+
+
+def _workload_problems(arguments: argparse.Namespace) -> list[str]:
+    """Return the registered workload settings this run has not met."""
+    problems: list[str] = []
+    if arguments.cpu is None:
+        problems.append("--cpu <n>")
+    if arguments.backend != "avx2":
+        problems.append("--backend avx2")
+    if arguments.mode != "complete":
+        problems.append("--mode complete")
+    return problems
+
+
 def _decision_problems(arguments: argparse.Namespace) -> list[str]:
-    """Return the registered settings this decision run has not met.
+    """Return every registered setting this decision run has not met.
 
     Parameters
     ----------
@@ -151,21 +203,27 @@ def _decision_problems(arguments: argparse.Namespace) -> list[str]:
     list[str]
         The requirements not met; empty when the run may decide.
     """
+    return _sampling_problems(arguments) + _workload_problems(arguments)
+
+
+def _provenance_problems(arguments: argparse.Namespace) -> list[str]:
+    """Return the per-arm build records a decision run still needs.
+
+    Parameters
+    ----------
+    arguments
+        Parsed command line.
+
+    Returns
+    -------
+    list[str]
+        Missing build-record options; empty when provenance is complete.
+    """
     problems: list[str] = []
-    if arguments.pairs < 20:
-        problems.append("--pairs >= 20")
-    if arguments.target_ms < 250:
-        problems.append("--target-ms >= 250")
-    if arguments.resamples < DECISION_RESAMPLES:
-        problems.append(f"--resamples >= {DECISION_RESAMPLES}")
-    if arguments.cpu is None:
-        problems.append("--cpu <n>")
-    if arguments.seed != matrix.DEFAULT_SEED:
-        problems.append(f"--seed {matrix.DEFAULT_SEED}")
-    if arguments.backend != "avx2":
-        problems.append("--backend avx2")
-    if arguments.mode != "complete":
-        problems.append("--mode complete")
+    if arguments.baseline_build_record is None:
+        problems.append("--baseline-build-record <path>")
+    if not arguments.aa_only and arguments.candidate_build_record is None:
+        problems.append("--candidate-build-record <path>")
     return problems
 
 
@@ -186,6 +244,13 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--backend", default="avx2")
     parser.add_argument("--cpu", type=int)
     parser.add_argument("--cells", help="comma-separated NxD filter")
+    parser.add_argument(
+        "--record-build",
+        action="store_true",
+        help="write a companion build record for --baseline-artifacts and exit",
+    )
+    parser.add_argument("--baseline-build-record", type=Path)
+    parser.add_argument("--candidate-build-record", type=Path)
     parser.add_argument("--aa-only", action="store_true")
     parser.add_argument(
         "--exploratory",
@@ -194,9 +259,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args(argv)
-    if arguments.exploratory:
+    if arguments.record_build or arguments.exploratory:
         return arguments
-    problems = _decision_problems(arguments)
+    problems = _decision_problems(arguments) + _provenance_problems(arguments)
     if problems:
         parser.error(
             "a decision run needs "
@@ -206,9 +271,34 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     return arguments
 
 
+def _write_build_record(args: argparse.Namespace) -> int:
+    """Write the provenance record for the build named by the artifacts."""
+    record = runner.build_record(args.baseline_artifacts)
+    args.output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+    return 0
+
+
+def _checked_build_record(
+    path: Path | None, binary: Path
+) -> dict[str, object] | None:
+    """Load a companion build record and confirm it describes *binary*."""
+    if path is None:
+        return None
+    record = json.loads(path.read_text(encoding="utf-8"))
+    recorded = record.get("binary_sha256")
+    actual = runner.digest(binary)
+    if recorded != actual:
+        raise SystemExit(
+            f"build record {path} names digest {recorded}, not {binary} ({actual})"
+        )
+    return record
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the comparison and write its JSON report."""
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    if args.record_build:
+        return _write_build_record(args)
     args.baseline_binary = runner.resolve_executable(args.baseline_artifacts)
     if args.aa_only:
         args.candidate_binary = args.baseline_binary
@@ -217,6 +307,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         args.candidate_binary = runner.resolve_executable(args.candidate_artifacts)
 
+    baseline_build = _checked_build_record(
+        args.baseline_build_record, args.baseline_binary
+    )
+    candidate_build = (
+        baseline_build
+        if args.aa_only
+        else _checked_build_record(args.candidate_build_record, args.candidate_binary)
+    )
     cells = matrix.select_cells(args.cells)
     records = run_cells(args, cells)
     report = {
@@ -233,6 +331,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 args.target_ms,
                 args.exploratory,
             ),
+            builds=(baseline_build, candidate_build),
         ),
         "cells": records,
         "summary": matrix.summarise(records),

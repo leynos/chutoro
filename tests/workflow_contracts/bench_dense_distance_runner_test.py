@@ -38,9 +38,10 @@ def test_digest_matches_hashlib(tmp_path: Path) -> None:
 
 
 def test_metadata_records_the_requested_conditions() -> None:
-    """Report metadata names the protocol settings and source identity."""
+    """Report metadata names the protocol settings and per-arm builds."""
     spec = runner.ReportSpec(228, 20, 10000, "complete", "avx2", 2, 250, False)
-    described = runner.metadata(Path("/bin/true"), Path("/bin/false"), spec)
+    builds = ({"source_sha": "baseline"}, {"source_sha": "candidate"})
+    described = runner.metadata(Path("/bin/true"), Path("/bin/false"), spec, builds)
 
     assert described["seed"] == 228, described
     assert described["pairs"] == 20, described
@@ -52,6 +53,86 @@ def test_metadata_records_the_requested_conditions() -> None:
     assert "rustflags" in described, described
     assert "source_sha" in described, described
     assert "source_dirty" in described, described
+    assert described["baseline"]["build"] == builds[0], described
+    assert described["candidate"]["build"] == builds[1], described
+
+
+def _git_repo(root: Path, marker: str) -> None:
+    """Create a one-commit Git worktree carrying *marker*."""
+    (root / "chutoro-benches").mkdir(parents=True)
+    (root / "chutoro-benches" / "Cargo.toml").write_text(
+        "[package]\nname = \"fixture\"\n", encoding="utf-8"
+    )
+    (root / "marker.txt").write_text(marker, encoding="utf-8")
+    subprocess.run(["/usr/bin/git", "-C", str(root), "init", "-q"], check=True)
+    subprocess.run(["/usr/bin/git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(
+        [
+            "/usr/bin/git",
+            "-C",
+            str(root),
+            "-c",
+            "user.email=fixture@example.invalid",
+            "-c",
+            "user.name=Fixture",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+        check=True,
+    )
+
+
+def _arm_artifacts(
+    path: Path, executable: Path, root: Path, features: list[str]
+) -> Path:
+    """Write one arm's Cargo artifact record and return its path."""
+    record = {
+        "reason": "compiler-artifact",
+        "target": {"name": "dense_distance", "kind": ["bench"]},
+        "executable": str(executable),
+        "manifest_path": str(root / "chutoro-benches" / "Cargo.toml"),
+        "features": features,
+        "profile": {"opt_level": "3"},
+    }
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+    return path
+
+
+def test_build_record_distinguishes_the_two_arms(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Each arm's record names its own worktree, commit, features and flags."""
+    baseline_root = tmp_path / "baseline"
+    candidate_root = tmp_path / "candidate"
+    _git_repo(baseline_root, "baseline")
+    _git_repo(candidate_root, "candidate")
+    baseline_exe = tmp_path / "baseline-exe"
+    candidate_exe = tmp_path / "candidate-exe"
+    baseline_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    candidate_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    baseline_artifacts = _arm_artifacts(
+        tmp_path / "baseline.json", baseline_exe, baseline_root, ["default"]
+    )
+    candidate_artifacts = _arm_artifacts(
+        tmp_path / "candidate.json",
+        candidate_exe,
+        candidate_root,
+        ["default", "simd_avx2"],
+    )
+    monkeypatch.setenv("RUSTFLAGS", "-D warnings")
+
+    baseline = runner.build_record(baseline_artifacts)
+    candidate = runner.build_record(candidate_artifacts)
+
+    assert baseline["source_root"] == str(baseline_root.resolve()), baseline
+    assert baseline["source_sha"] != candidate["source_sha"], (baseline, candidate)
+    assert baseline["source_dirty"] is False, baseline
+    assert baseline["features"] == ["default"], baseline
+    assert candidate["features"] == ["default", "simd_avx2"], candidate
+    assert baseline["rustflags"] == "-D warnings", baseline
+    assert baseline["binary_sha256"] == runner.digest(baseline_exe), baseline
+    assert len(str(baseline["worktree_diff_sha256"])) == 64, baseline
 
 
 def test_child_environment_forces_one_rayon_thread(monkeypatch) -> None:
@@ -172,7 +253,7 @@ def test_run_binary_rejects_malformed_observation(monkeypatch, stdout: str) -> N
 
 
 def test_cli_requires_the_registered_decision_settings(tmp_path: Path) -> None:
-    """A decision run requires every registered sampling setting."""
+    """A decision run requires every registered setting and both build records."""
     cli = support.cli_module()
     base = [
         "--baseline-artifacts",
@@ -180,16 +261,28 @@ def test_cli_requires_the_registered_decision_settings(tmp_path: Path) -> None:
         "--output",
         str(tmp_path / "report.json"),
     ]
-    complete = [*base, "--cpu", "2", "--pairs", "20", "--resamples", "10000"]
+    records = ["--baseline-build-record", "b.json", "--candidate-build-record", "c.json"]
+    complete = [
+        *base,
+        "--cpu",
+        "2",
+        "--pairs",
+        "20",
+        "--resamples",
+        "10000",
+        *records,
+    ]
 
     assert cli.parse_args(complete).pairs == 20
     for case in (
-        [*base, "--cpu", "2", "--pairs", "19"],
-        [*base, "--cpu", "2", "--target-ms", "249"],
-        [*base, "--cpu", "2", "--resamples", "1"],
-        [*base, "--cpu", "2", "--seed", "7"],
-        [*base, "--cpu", "2", "--backend", "any"],
-        [*base, "--cpu", "2", "--mode", "packed"],
+        [*base, "--cpu", "2", "--pairs", "19", *records],
+        [*base, "--cpu", "2", "--target-ms", "249", *records],
+        [*base, "--cpu", "2", "--resamples", "1", *records],
+        [*base, "--cpu", "2", "--seed", "7", *records],
+        [*base, "--cpu", "2", "--backend", "any", *records],
+        [*base, "--cpu", "2", "--mode", "packed", *records],
+        [*base, "--cpu", "2"],
+        [*base, "--cpu", "2", "--baseline-build-record", "b.json"],
         base,
     ):
         with pytest.raises(SystemExit):
@@ -197,6 +290,40 @@ def test_cli_requires_the_registered_decision_settings(tmp_path: Path) -> None:
 
     arguments = cli.parse_args([*base, "--pairs", "19", "--exploratory"])
     assert arguments.exploratory is True
+    aa_only = cli.parse_args(
+        [*base, "--cpu", "2", "--aa-only", "--baseline-build-record", "b.json"]
+    )
+    assert aa_only.aa_only is True
+
+
+def test_cli_record_build_writes_an_arm_record(tmp_path: Path) -> None:
+    """The record-build mode writes the artifact's provenance and exits."""
+    cli = support.cli_module()
+    executable = tmp_path / "stub-bench"
+    executable.write_text("#!/bin/sh\n", encoding="utf-8")
+    artifacts = _arm_artifacts(
+        tmp_path / "artifacts.json",
+        executable,
+        support.ROOT,
+        ["default", "simd_avx2"],
+    )
+    output = tmp_path / "build.json"
+
+    exit_code = cli.main(
+        [
+            "--record-build",
+            "--baseline-artifacts",
+            str(artifacts),
+            "--output",
+            str(output),
+        ]
+    )
+
+    written = json.loads(output.read_text(encoding="utf-8"))
+    assert exit_code == 0, written
+    assert written["features"] == ["default", "simd_avx2"], written
+    assert written["binary_sha256"] == runner.digest(executable), written
+    assert written["source_sha"] is not None, written
 
 
 @pytest.mark.parametrize("option", ["--pairs", "--resamples", "--target-ms"])
