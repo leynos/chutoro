@@ -1,46 +1,32 @@
 {
   "schema_version": 1,
-  "run_id": 48656669515,
+  "run_id": 48668401729,
   "run_attempt": 1,
-  "workflow": "ci.yml",
-  "workflow_name": "CI",
+  "workflow": "coverage-main.yml",
+  "workflow_name": "Coverage (main)",
   "structural_ok": true,
   "ok": true,
-  "expected": 2,
-  "recorded": 2,
+  "expected": 1,
+  "recorded": 1,
   "missing": 0,
   "invalid": 0,
   "skipped": 0,
   "lanes": [
     {
-      "workflow": "ci.yml",
-      "job": "build-test",
+      "workflow": "coverage-main.yml",
+      "job": "coverage-upload",
       "matrix_axis": "none",
       "matrix_value": "none",
       "state": "completed-with-record",
       "conclusion": "success",
-      "queue_wait_seconds": 16,
-      "duration_seconds": 672,
+      "queue_wait_seconds": 14,
+      "duration_seconds": 413,
       "cache_restore": "exact-hit",
-      "sccache_hit_rate": 0.7346212506354856,
+      "sccache_hit_rate": 0.9298916507329509,
       "disk_available_bytes": {
-        "end": 71242723328,
-        "start": 89327247360
+        "end": 82610155520,
+        "start": 89332310016
       },
-      "problems": []
-    },
-    {
-      "workflow": "ci.yml",
-      "job": "verus-proofs",
-      "matrix_axis": "none",
-      "matrix_value": "none",
-      "state": "completed-with-record",
-      "conclusion": "success",
-      "queue_wait_seconds": 17,
-      "duration_seconds": 41,
-      "cache_restore": "exact-hit",
-      "sccache_hit_rate": null,
-      "disk_available_bytes": {},
       "problems": []
     }
   ]
