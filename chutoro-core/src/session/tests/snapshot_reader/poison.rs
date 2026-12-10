@@ -16,6 +16,7 @@ use tracing_subscriber::layer::SubscriberExt;
 
 use super::super::common::{make_session, session_builder};
 use crate::ChutoroBuilder;
+use crate::session::SnapshotReader;
 
 /// The target every poison-recovery warning is emitted on.
 const TARGET: &str = "chutoro::poison_recovery";
@@ -55,6 +56,26 @@ fn recovery_warnings(layer: &RecordingLayer) -> usize {
         .count()
 }
 
+/// Runs `operation` with the recording layer as the current subscriber.
+fn captured<R>(layer: &RecordingLayer, operation: impl FnOnce() -> R) -> R {
+    tracing::subscriber::with_default(
+        tracing_subscriber::registry().with(layer.clone()),
+        operation,
+    )
+}
+
+/// Poisons the publication lock, requiring the poisoning panic to unwind.
+fn poison_publication_lock(reader: &SnapshotReader) {
+    let shared = Arc::clone(&reader.shared);
+    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _guard = shared
+            .write()
+            .expect("the publication lock must start unpoisoned");
+        panic!("poison the publication lock");
+    }));
+    assert!(poisoned.is_err(), "the write guard must be poisoned");
+}
+
 #[rstest]
 fn poisoned_publication_lock_recovers_for_readers_and_writer(session_builder: ChutoroBuilder) {
     let (mut session, _) =
@@ -68,11 +89,8 @@ fn poisoned_publication_lock_recovers_for_readers_and_writer(session_builder: Ch
     let _pin = pin_callsite_interest();
     let layer = RecordingLayer::default();
 
-    // Unpoisoned access must stay silent.
-    let quiet = tracing::subscriber::with_default(
-        tracing_subscriber::registry().with(layer.clone()),
-        || (reader.snapshot_version(), reader.snapshot()),
-    );
+    // Unpoisoned access must stay silent, whatever a warning's fields say.
+    let quiet = captured(&layer, || (reader.snapshot_version(), reader.snapshot()));
     assert_eq!(quiet.0, 1);
     assert_eq!(quiet.1.version(), 1);
     assert_eq!(
@@ -86,19 +104,9 @@ fn poisoned_publication_lock_recovers_for_readers_and_writer(session_builder: Ch
         "an unpoisoned access must not emit the publication-cell recovery warning"
     );
 
-    let shared = Arc::clone(&reader.shared);
-    let poisoned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _guard = shared
-            .write()
-            .expect("the publication lock must start unpoisoned");
-        panic!("poison the publication lock");
-    }));
-    assert!(poisoned.is_err(), "the write guard must be poisoned");
+    poison_publication_lock(&reader);
 
-    let (version, recovered) = tracing::subscriber::with_default(
-        tracing_subscriber::registry().with(layer.clone()),
-        || (reader.snapshot_version(), reader.snapshot()),
-    );
+    let (version, recovered) = captured(&layer, || (reader.snapshot_version(), reader.snapshot()));
     assert_eq!(version, 1);
     assert_eq!(recovered.version(), 1);
     assert_eq!(recovered.label_slice().len(), 2);
@@ -112,7 +120,7 @@ fn poisoned_publication_lock_recovers_for_readers_and_writer(session_builder: Ch
     session
         .append(&[2, 3])
         .expect("the second append must succeed");
-    tracing::subscriber::with_default(tracing_subscriber::registry().with(layer.clone()), || {
+    captured(&layer, || {
         session
             .refresh()
             .expect("the writer must recover from the poisoned lock");
@@ -125,10 +133,7 @@ fn poisoned_publication_lock_recovers_for_readers_and_writer(session_builder: Ch
         layer.events()
     );
 
-    let published = tracing::subscriber::with_default(
-        tracing_subscriber::registry().with(layer.clone()),
-        || reader.snapshot(),
-    );
+    let published = captured(&layer, || reader.snapshot());
     assert_eq!(published.version(), 2);
     assert_eq!(published.label_slice().len(), 4);
     assert_eq!(

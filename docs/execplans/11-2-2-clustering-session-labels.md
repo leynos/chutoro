@@ -211,21 +211,22 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
 
 Escalation record (2026-12-03; recomputed 2026-12-10 against the rebased base):
 the delivered change exceeds two limits, measured against the required base
-`f8b48922`. It changes 41 non-ExecPlan files (limit 28) for +2,809 net code
-lines (limit +1,300), made up of 2,802 Rust, feature and stderr lines, six
+`f8b48922`. It changes 41 non-ExecPlan files (limit 28) for +2,814 net code
+lines (limit +1,300), made up of 2,807 Rust, feature and stderr lines, six
 changed code lines in the executable example fence, and one Python registry
 line; the guide example must also compile as a doctest. Documentation is +393
 (limit +600) and configuration is exactly the one approved `[[test]]` block
-(+6). Earlier measurements were 41 files and +2,790 code lines against
-`f8b48922` before the final test-assertion repair, 41 files, +2,657 code lines
-and +389 documentation lines against `f8b48922` before the poison-recovery
-repair, 39 files, +2,643 code lines and +350 documentation lines against
-`f8b48922` before the guide example became executable, 39 files, +2,643 code
-lines and +348 documentation lines against `a4d98676`, 39 files, +2,643 code
-lines and +360 documentation lines against `a9efe097`, 38 files and +2,572 code
-lines at `841ab4a9` (against `afbc1a11`), 39 files and +2,642 code lines at
-`dde95bac` (against `afbc1a11`), and 37 files and +2,314 code lines against
-`20777aab`. The causes are structural rather than added scope:
+(+6). Earlier measurements were 41 files and +2,809 code lines against
+`f8b48922` before the CodeScene refactor of the poison test, 41 files and
++2,790 code lines against `f8b48922` before the final test-assertion repair, 41
+files, +2,657 code lines and +389 documentation lines against `f8b48922` before
+the poison-recovery repair, 39 files, +2,643 code lines and +350 documentation
+lines against `f8b48922` before the guide example became executable, 39 files,
++2,643 code lines and +348 documentation lines against `a4d98676`, 39 files,
++2,643 code lines and +360 documentation lines against `a9efe097`, 38 files and
++2,572 code lines at `841ab4a9` (against `afbc1a11`), 39 files and +2,642 code
+lines at `dde95bac` (against `afbc1a11`), and 37 files and +2,314 code lines
+against `20777aab`. The causes are structural rather than added scope:
 
 - the 400-line cap splits the new code into `snapshot.rs`,
   `snapshot_reader.rs` and `snapshot_impl.rs`, and the test suites into the
@@ -247,7 +248,7 @@ historical.
 
 On 2026-12-03 the user explicitly authorized the agent to decide this overage
 for PR #482. Under that authorization the delivery **accepts the overage** for
-this PR: 41 non-ExecPlan files and +2,809 code lines against `f8b48922`, with
+this PR: 41 non-ExecPlan files and +2,814 code lines against `f8b48922`, with
 documentation at +393 and configuration at the approved `[[test]]` block. The
 structural justification is the paragraph above; the growth is the
 repository-mandated file splits, Rustdoc examples and test volume, not added
@@ -479,7 +480,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   assessor's whole-plan verdict is clear on `94ba3ee1`, with one documentation
   correction: the code total counts the one-line Python registry entry. After
   the module-documentation and poison-recovery repairs the final total is
-  +2,809 (2,802 Rust, feature and stderr lines + 6 example-fence lines + 1
+  +2,814 (2,807 Rust, feature and stderr lines + 6 example-fence lines + 1
   Python line), and the classification says so. The saved pre-merge
   assessment's Module-Level Documentation row was valid against
   `chutoro-core/tests/support/failable_source.rs`; its module docs now state
@@ -504,9 +505,18 @@ interface or scope. The decision reopens if the user reverses the authorization
   filters, so a recovery warning with different fields cannot slip through, and
   the final check also requires every target event after the recoveries to be a
   publication-cell warning. The final delivered size is 41 non-ExecPlan files,
-  +2,809 code lines (2,802 Rust, feature and stderr lines + 6 example-fence
+  +2,814 code lines (2,807 Rust, feature and stderr lines + 6 example-fence
   lines + 1 Python line) and +393 documentation lines against `f8b48922`, with
   +6 configuration lines.
+- [x] (2026-12-10) CodeScene repair. The hosted CodeScene gate reported a
+  Large Method advisory against
+  `poisoned_publication_lock_recovers_for_readers_and_writer` (79 lines). The
+  test now uses `captured` for the recording subscriber, a
+  `poison_publication_lock` helper and field-specific counters; the function is
+  well under the threshold and the file scores 10.00 under `cs check`. The
+  final delivered size is 41 non-ExecPlan files, +2,814 code lines (2,807 Rust,
+  feature and stderr lines + 6 example-fence lines + 1 Python line) and +393
+  documentation lines against `f8b48922`, with +6 configuration lines.
 
 ## Surprises & discoveries
 
@@ -812,7 +822,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   assessment response.
 - D21. Decision: accept the tolerance overage. On 2026-12-03 the user
   explicitly authorized the agent to decide the tolerance overage for PR #482.
-  The delivered size at the final head is 41 non-ExecPlan files and +2,809 net
+  The delivered size at the final head is 41 non-ExecPlan files and +2,814 net
   code lines against the plan's 28-file and +1,300-line limits, with
   documentation at +393 and configuration at the approved `[[test]]` block
   (recomputed against `f8b48922` on 2026-12-10). Rationale: the public
@@ -854,7 +864,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   that a trybuild `compile_fail` file emits only the first resolution failure,
   and that the shared host's compile queue makes the nextest setup-script
   budgets, not the test bodies, the binding constraint on a local `make test`.
-- Budget outcome: 41 non-ExecPlan files and +2,809 net code lines against
+- Budget outcome: 41 non-ExecPlan files and +2,814 net code lines against
   the required base `f8b48922`, over the plan's 28-file and +1,300-line limits
   (earlier measurements were 41 files, +2,657 code lines and +389 documentation
   lines against `f8b48922` before the poison-recovery repair, 39 files, +2,643
