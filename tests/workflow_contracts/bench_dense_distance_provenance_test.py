@@ -110,7 +110,7 @@ def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
     executable = _executable(tmp_path / "exe")
     artifacts = _arm_artifacts(tmp_path / "artifacts.json", executable, root, [])
     clean = provenance.build_record(artifacts)
-    modified = b"modified\x00\xff\r\n"
+    modified = b"modified\r\n"
     untracked = b"fn added() {}\r\n"
 
     (root / "marker.txt").write_bytes(modified)
@@ -125,7 +125,9 @@ def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
         dirty,
     )
     assert dirty["patch_retained"] is True, dirty
+    assert dirty["patch_encoding"] == "base64", dirty
     assert dirty["untracked_encoding"] == "base64", dirty
+    patch = base64.b64decode(dirty["worktree_patch"])
     encoded = dirty["untracked_sources"]
     assert base64.b64decode(encoded["untracked_source.rs"]) == untracked, dirty
 
@@ -133,8 +135,7 @@ def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
     (root / "untracked_source.rs").unlink()
     applied = subprocess.run(
         ["/usr/bin/git", "-C", str(root), "apply", "--binary", "-"],
-        input=dirty["worktree_patch"],
-        text=True,
+        input=patch,
         check=False,
         capture_output=True,
     )

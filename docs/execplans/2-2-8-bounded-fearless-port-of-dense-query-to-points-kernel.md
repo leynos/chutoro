@@ -214,7 +214,7 @@ inventory, even where its code is ultimately removed for a null result.
 - [x] `EP-M4` Maintenance decision and adoption or null result. Measured null:
   the recorded candidate count used the pre-completion query-specific inventory
   and cannot be recounted after removal; the completed-surface counter records
-  the 2,317-line base and the 5,131-line delivered fallback. Query arithmetic
+  the 2,317-line base and the 5,146-line delivered fallback. Query arithmetic
   bodies 5 -> 6 because the legacy AVX2 fallback and the other backend routes
   must remain; that rule is decisive. Candidate removed; benchmark protocol
   retained.
@@ -343,7 +343,7 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 4,140 net code lines and 4,142 churn across 35 non-ExecPlan files (27
+  is 4,158 net code lines and 4,160 churn across 35 non-ExecPlan files (27
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
   and documentation at 166 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
@@ -429,8 +429,8 @@ finished on 2026-12-10:
   docstrings are excluded) and the manifest has been completed, so the recorded
   figure is not like-for-like with the completed counter and no numerical bound
   is claimed from it. It remains corroborating evidence only. The delivered
-  retained protocol, counted with the completed manifest, is 5,131 against the
-  completed base of 2,317 (221%); that cost is the permitted fallback path, not
+  retained protocol, counted with the completed manifest, is 5,146 against the
+  completed base of 2,317 (222%); that cost is the permitted fallback path, not
   a candidate adoption. The decisive body-count rule is independent and
   reproducible from the constraints: the base has five maintained query
   arithmetic bodies; the candidate adds the generic body and must retain all
@@ -989,10 +989,11 @@ python3 scripts/bench-dense-distance.py --record-build \
 ```
 
 The record ties the binary digest to the source root and commit, the dirty
-state, a digest of tracked and untracked changes with a binary-capable patch
-and base64-encoded untracked bytes, the applied instrument commit, the Cargo
-features and profile, and the build's `RUSTFLAGS`. In the candidate worktree,
-build and record analogously without `--instrument-commit`:
+state, a digest of tracked and untracked changes with a base64-encoded patch
+(including binary sections) and base64-encoded untracked bytes, the applied
+instrument commit, the Cargo features and profile, and the build's `RUSTFLAGS`.
+In the candidate worktree, build and record analogously without
+`--instrument-commit`:
 
 ```sh
 python3 scripts/bench-dense-distance.py --record-build \

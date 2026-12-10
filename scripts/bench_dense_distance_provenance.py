@@ -37,6 +37,17 @@ def _git_in(root: Path, *arguments: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+def _git_bytes_in(
+    root: Path, *arguments: str
+) -> subprocess.CompletedProcess[bytes]:
+    """Run Git in *root* and capture its output as exact bytes."""
+    return subprocess.run(
+        ["/usr/bin/git", "-C", str(root), *arguments],
+        check=False,
+        capture_output=True,
+    )
+
+
 def source_sha_in(root: Path | None) -> str | None:
     """Return *root*'s HEAD commit, or None when it is not a Git checkout."""
     if root is None:
@@ -67,6 +78,7 @@ def _empty_changes() -> dict[str, object]:
         "worktree_diff_sha256": None,
         "untracked_files": None,
         "worktree_patch": None,
+        "patch_encoding": None,
         "untracked_sources": None,
         "untracked_encoding": None,
         "patch_retained": False,
@@ -85,32 +97,36 @@ def _untracked_bytes(root: Path, entries: list[str]) -> dict[str, bytes] | None:
 
 
 def _retained_changes(
-    patch: str, untracked_sources: dict[str, bytes] | None
+    patch: bytes, untracked_sources: dict[str, bytes] | None
 ) -> dict[str, object]:
-    """Return the patch and base64-encoded sources within the retention bound."""
+    """Return the patch and sources base64-encoded within the retention bound."""
     if untracked_sources is None:
         return {
             "worktree_patch": None,
+            "patch_encoding": None,
             "untracked_sources": None,
             "untracked_encoding": None,
             "patch_retained": False,
         }
+    encoded_patch = base64.b64encode(patch).decode("ascii")
     encoded = {
         entry: base64.b64encode(data).decode("ascii")
         for entry, data in untracked_sources.items()
     }
-    size = len(patch.encode("utf-8")) + sum(
+    size = len(encoded_patch) + sum(
         len(text.encode("ascii")) for text in encoded.values()
     )
     if size > MAX_RETAINED_BYTES:
         return {
             "worktree_patch": None,
+            "patch_encoding": None,
             "untracked_sources": None,
             "untracked_encoding": None,
             "patch_retained": False,
         }
     return {
-        "worktree_patch": patch,
+        "worktree_patch": encoded_patch,
+        "patch_encoding": "base64",
         "untracked_sources": encoded,
         "untracked_encoding": "base64",
         "patch_retained": True,
@@ -137,13 +153,13 @@ def worktree_changes(root: Path | None) -> dict[str, object]:
     """
     if root is None:
         return _empty_changes()
-    tracked = _git_in(root, "diff", "--binary", "HEAD")
+    tracked = _git_bytes_in(root, "diff", "--binary", "HEAD")
     untracked = _git_in(root, "ls-files", "--others", "--exclude-standard", "-z")
     if tracked.returncode != 0 or untracked.returncode != 0:
         return _empty_changes()
     entries = sorted(entry for entry in untracked.stdout.split("\0") if entry)
     hasher = hashlib.sha256()
-    hasher.update(tracked.stdout.encode("utf-8"))
+    hasher.update(tracked.stdout)
     for entry in entries:
         hasher.update(entry.encode("utf-8"))
         hasher.update(b"\0")
@@ -312,6 +328,7 @@ def build_record(
         "worktree_diff_sha256": changes["worktree_diff_sha256"],
         "untracked_files": changes["untracked_files"],
         "worktree_patch": changes["worktree_patch"],
+        "patch_encoding": changes["patch_encoding"],
         "untracked_sources": changes["untracked_sources"],
         "untracked_encoding": changes["untracked_encoding"],
         "patch_retained": changes["patch_retained"],
