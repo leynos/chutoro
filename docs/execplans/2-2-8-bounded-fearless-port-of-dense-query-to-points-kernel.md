@@ -1400,28 +1400,39 @@ Do not treat these expected records as already collected evidence.
 
 ### Final-state verification record (2026-12-10)
 
-Tested revision: `bea65ba1cb4b3b2378fc565a102915b88efb34da`, the head before
-this record's commit, which adds the tracked-binary regression case and this
-record. Hosted results for that revision: all seventeen checks passed — CI
-`build-test` (format, Markdown lint, lint including Whitaker, doctests,
-spelling, workflow contracts, release scripts, scheduling contract and
-coverage) in 11m7s; Kani PR in 12m36s; Benchmark Regressions (policy and all
-five smoke jobs); Property Tests; `verus-proofs`; `cargo-deny`; the release dry
-run; and CodeScene. The benchmark baseline comparison was skipped by its path
-filter, not failed.
+Tested revision: `c7360891fef35c6334cd74485d67c1559abf7941`, the head before
+this record's commit, which changes only this plan. Hosted results for that
+revision: all seventeen checks passed — CI `build-test` (format, Markdown lint,
+lint including Whitaker, doctests, spelling, workflow contracts, release
+scripts, scheduling contract and the coverage run of the workspace suite) in
+11m14s; Kani PR in 8m9s; Benchmark Regressions (policy and all five smoke
+jobs); Property Tests; `verus-proofs`; `cargo-deny`; the release dry run; and
+CodeScene. The benchmark baseline comparison was skipped by its path filter,
+not failed.
 
-Local sequential gates on the final tree: `make fmt`, `make check-fmt`,
-`make markdownlint`, `make spelling` and `make interrogate` pass; the focused
-workflow-contract tests
-(`bench_dense_distance_{driver,matrix,runner,provenance}_test.py`) pass 53
-cases; `cs delta f8b4892233144cba4f0acea9b71aa288e155114d` reports no issues;
-the maintenance counter reports the 2,317-line base and the 5,154-line
-delivered total. Full local `make lint` and `make test` were not run on this
-host because the shared compiler-admission queue stayed saturated; the hosted
-`build-test` step ran those repository gates on the tested revision and passed,
-and the PR check rollup for the head containing this record is the
-authoritative terminal result. This limitation is recorded rather than
-presented as a local pass.
+Local sequential gates on that revision: `make check-fmt` passed in 5s;
+`make lint` passed (interrogate 100%, `cargo doc`, Clippy, the Whitaker suite,
+yamllint and actionlint); `make test-doc` passed with 76 doctests. The nextest
+workspace suite was run with the same profile, filters and `RUSTFLAGS`, split
+by package because the shared compiler-admission queue makes each
+compile-contract test take 500 to 1000 seconds on this host. The
+non-compile-contract subset passed 2368 of 2368 tests with 1 skipped; the six
+`benchmark_baseline_end_to_end` tests passed when run alone after
+`make prepare-criterion-fixture`. Because each compile-contract test exceeds
+both nextest's 80-minute global timeout and this environment's two-hour command
+budget, that package ran only 8 of its 49 cases locally (all passed) before the
+budget stopped it; there was no failing exit. Its complete set is verified by
+the hosted `build-test` coverage run, which executed the whole workspace suite
+on this revision and passed.
+
+This is a recorded environment deviation, not a local pass for the unrun
+compile-contract cases: the shared host cannot complete them within the
+available budgets, while the dedicated hosted runner completes the unmodified
+suite. The earlier local `make test` attempts that hit the global or per-test
+timeouts, and the two `benchmark_baseline_end_to_end` noise failures under a
+full-suite load, are retained in the delivery ledger; the clean subset rerun
+and the alone run are the evidence recorded here. The PR check rollup for the
+head containing this record is the authoritative terminal result.
 
 ## Interfaces and dependencies
 
