@@ -4386,7 +4386,10 @@ statistics and classification), and `scripts/bench_dense_distance_runner.py`
 (artefact resolution, process launches, calibration and paired rounds). It
 requires only the Python standard library; the repository runs it with the
 Python 3.14 supplied by `uv` and runs its unit and Hypothesis tests through
-`make test-workflow-contracts`.
+`make test-workflow-contracts`. Retain both Cargo artefact files beside the
+report: each compiler-artefact record carries its binary's features and
+profile, while the report metadata records the source SHA and dirty state, the
+requested CPU, backend, mode, target duration and `RUSTFLAGS`.
 
 The benchmark target enables the provider's `testing` feature through a
 dev-dependency only; normal library and binary builds do not expose benchmark

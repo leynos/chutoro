@@ -349,7 +349,9 @@ candidate 3,259 (223%, against a 90% ceiling), and maintained query arithmetic
 bodies rise from five to six because the legacy AVX2 fallback must remain while
 the AVX-512, NEON and portable-SIMD routes keep their existing bodies. A rule
 that requires a body-count decrease cannot be satisfied by an AVX2-only
-substitution that preserves those routes.
+substitution that preserves those routes. The 1,459-to-3,259 figure is the
+fixed query-specific inventory measured with the pre-completion reader; the
+five-to-six body count is the decisive reproducible rule.
 
 The candidate dependency, kernel, invocation, proof and candidate-only test
 seam were removed. The reproducible `dense_distance` complete-batch benchmark,

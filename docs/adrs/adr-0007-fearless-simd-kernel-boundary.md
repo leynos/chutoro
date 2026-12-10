@@ -174,8 +174,11 @@ complete-maintenance criterion before candidate timing: the fixed
 query-specific inventory grew from 1,459 to 3,259 executable lines (223%
 against a 90% ceiling), and the maintained query arithmetic body count rose
 from five to six because the legacy AVX2 fallback and the other backend routes
-must remain. Retaining every legacy body while adding the generic body cannot
-satisfy a rule that requires both a body-count decrease and a 10% net reduction.
+must remain. That figure is the fixed query-specific inventory measured with
+the pre-completion reader; the checked-in complete-surface counter and the
+five-to-six body count are the reproducible evidence. Retaining every legacy
+body while adding the generic body cannot satisfy a rule that requires both a
+body-count decrease and a 10% net reduction.
 
 The candidate dependency, kernel, invocation, Verus proof, Kani harness and
 candidate-only test seam were removed. The reusable complete-batch benchmark

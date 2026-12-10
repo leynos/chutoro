@@ -212,10 +212,12 @@ inventory, even where its code is ultimately removed for a null result.
   matrix and the registered performance matrix were not run because the
   conjunctive adoption rule had already failed (D11).
 - [x] `EP-M4` Maintenance decision and adoption or null result. Measured null:
-  2,317 base vs at least 3,259 candidate executable lines under the completed
-  complete-surface manifest (at least 141% against 90%); query arithmetic
+  the recorded candidate count used the pre-completion query-specific inventory
+  and cannot be recounted after removal; the completed-surface counter records
+  the 2,317-line base and the 4,661-line delivered fallback. Query arithmetic
   bodies 5 -> 6 because the legacy AVX2 fallback and the other backend routes
-  must remain. Candidate removed; benchmark protocol retained.
+  must remain; that rule is decisive. Candidate removed; benchmark protocol
+  retained.
 - [x] `EP-M5` Documentation, roadmap and delivery closure. Design §6.3.1,
   RFC 0001, ADR 0007, the roadmap, the developers' guide and this plan record
   the null outcome and the retained protocol; delivery runs through PR #464.
@@ -341,9 +343,9 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 3,389 net code lines and 3,391 churn across 33 non-ExecPlan files (25
+  is 3,464 net code lines and 3,466 churn across 33 non-ExecPlan files (25
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
-  and documentation at 142 net lines. The code-line and 32-file ceilings are
+  and documentation at 153 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
   hold. The extra file is `tests/workflow_contracts/trybuild_override_test.py`,
   whose pinned nested-build inventory must name the new trybuild case or the
@@ -419,14 +421,15 @@ finished on 2026-12-10:
   completed manifest. Rust is blanked with the repository reader, Python
   docstrings and comments are excluded, and other sources count nonblank,
   noncomment lines.
-- The candidate total of 3,259 was measured with the pre-completion manifest
-  and reader on the uncommitted evaluation head before EP-M4; that head was
-  removed with the null result. The completed manifest only adds paths, which
-  contribute non-negative counts, so the candidate total under it is at least
-  3,259 against the completed base of 2,317 — at least 141%, far above the 90%
-  ceiling. The delivered retained protocol, counted with the same completed
-  manifest, is 4,605 (199% of base); that cost is the permitted fallback path,
-  not a candidate adoption. The decisive body-count rule is independent and
+- The recorded candidate total of 3,259 was measured with the pre-completion
+  manifest and reader on the uncommitted evaluation head before EP-M4; that
+  head was removed with the null result. The reader has since changed (Python
+  docstrings are excluded) and the manifest has been completed, so the recorded
+  figure is not like-for-like with the completed counter and no numerical bound
+  is claimed from it. It remains corroborating evidence only. The delivered
+  retained protocol, counted with the completed manifest, is 4,661 against the
+  completed base of 2,317 (201%); that cost is the permitted fallback path, not
+  a candidate adoption. The decisive body-count rule is independent and
   reproducible from the constraints: the base has five maintained query
   arithmetic bodies; the candidate adds the generic body and must retain all
   five legacy routes, so the count rises to six and the required decrease
@@ -476,7 +479,14 @@ calibrated arm makes its cell inconclusive, checking both arms of an A/A pair;
 the result checksum is computed once after the timed loop; and the maintenance
 counter now covers the retained benchmark, testing seam and automation, the
 candidate's new files and proof, excludes Python docstrings, validates the
-revision and fails closed on missing required sources. Tests now cover the
+revision and fails closed on missing required sources. The candidate line count
+is qualified as corroborating only, because the removed head cannot be
+recounted under the completed manifest and reader; the roadmap, RFC, ADR and
+design name the narrower query-specific inventory and point at the decisive
+body count. Both bootstrap intervals now use the registered seed 228, and
+report metadata records the requested CPU, backend, mode and target, the
+`RUSTFLAGS`, and the source SHA and dirty state, with the retained Cargo
+artefact files as the companion feature/profile record. Tests now cover the
 Python matrix, runner, CLI and error paths, the dense fixture
 shape/buffer/matrix contracts, the exact complete/mixed/packed smoke checksums
 and backend mismatch, the JSON observation, and the gated testing surface
@@ -972,6 +982,11 @@ python3 scripts/bench-dense-distance.py \
   --cpu 2 --pairs 20 --seed 228 --resamples 10000 \
   --output /tmp/dense-pairs.json
 ```
+
+Retain both Cargo artefact files beside the report as the companion evidence
+record. Each compiler-artefact record carries that binary's features and
+profile; the report metadata records the source SHA and dirty state, the
+requested CPU, backend, mode, target duration and `RUSTFLAGS`.
 
 For a hyperfine smoke check, assign `BASE_BIN` and `CANDIDATE_BIN` to the
 resolved absolute executable paths and run the following. These are fixed-work

@@ -470,7 +470,8 @@ ______________________________________________________________________
     independent of 2.3.2's pipeline-share gates.
   - Outcome (2026-12-09): evaluated as a measured null result. The AVX2-only
     candidate could not meet the complete-maintenance rule (1,459 to 3,259
-    executable lines; five to six maintained query arithmetic bodies because
+    executable lines under the pre-completion query-specific inventory; five
+    to six maintained query arithmetic bodies because
     the legacy AVX2 fallback must remain), so the candidate was removed and the
     established path retained. The complete-batch benchmark protocol remains
     reproducible for a future evaluation.
