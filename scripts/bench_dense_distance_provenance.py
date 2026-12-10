@@ -167,7 +167,42 @@ def digest(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def build_record(artifacts: Path, instrument_commit: str | None = None) -> dict[str, object]:
+def _source_root(record: dict[str, object]) -> Path | None:
+    """Return the worktree root named by an artifact's manifest path."""
+    manifest = record.get("manifest_path")
+    if not manifest:
+        return None
+    return Path(str(manifest)).resolve().parent.parent
+
+
+def _check_instrument(root: Path | None, instrument_commit: str | None) -> None:
+    """Raise when an instrument commit cannot be found in the source repo."""
+    if instrument_commit is None:
+        return
+    if root is None:
+        raise RuntimeError("an instrument commit requires a source root")
+    found = _git_in(root, "cat-file", "-e", f"{instrument_commit}^{{commit}}")
+    if found.returncode != 0:
+        raise RuntimeError(
+            f"instrument commit {instrument_commit} is absent from {root}"
+        )
+
+
+def _artifact_identity(record: dict[str, object]) -> dict[str, object]:
+    """Return the features and profile recorded for one artifact."""
+    features = record.get("features")
+    profile = record.get("profile")
+    return {
+        "features": [str(feature) for feature in features]
+        if isinstance(features, list)
+        else None,
+        "profile": str(profile) if profile is not None else None,
+    }
+
+
+def build_record(
+    artifacts: Path, instrument_commit: str | None = None
+) -> dict[str, object]:
     """Return the provenance of one built benchmark binary.
 
     Run this in the build environment immediately after `cargo bench --no-run`,
@@ -199,19 +234,10 @@ def build_record(artifacts: Path, instrument_commit: str | None = None) -> dict[
     executable = bench_executable(record) if record is not None else None
     if record is None or executable is None:
         raise RuntimeError(f"{artifacts}: no {TARGET_NAME} executable record")
-    manifest = record.get("manifest_path")
-    root = Path(str(manifest)).resolve().parent.parent if manifest else None
-    if instrument_commit is not None:
-        if root is None:
-            raise RuntimeError("an instrument commit requires a source root")
-        found = _git_in(root, "cat-file", "-e", f"{instrument_commit}^{{commit}}")
-        if found.returncode != 0:
-            raise RuntimeError(
-                f"instrument commit {instrument_commit} is absent from {root}"
-            )
-    features = record.get("features")
-    profile = record.get("profile")
+    root = _source_root(record)
+    _check_instrument(root, instrument_commit)
     changes = worktree_changes(root)
+    identity = _artifact_identity(record)
     return {
         "executable": str(executable),
         "binary_sha256": digest(executable),
@@ -220,10 +246,8 @@ def build_record(artifacts: Path, instrument_commit: str | None = None) -> dict[
         "source_dirty": source_dirty_in(root),
         "worktree_diff_sha256": changes["worktree_diff_sha256"],
         "untracked_files": changes["untracked_files"],
-        "features": [str(feature) for feature in features]
-        if isinstance(features, list)
-        else None,
-        "profile": str(profile) if profile is not None else None,
+        "features": identity["features"],
+        "profile": identity["profile"],
         "rustflags": os.environ.get("RUSTFLAGS", ""),
         "instrument_commit": instrument_commit,
     }
