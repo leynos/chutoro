@@ -1,4 +1,16 @@
 //! A failure-injecting data source shared by HNSW error tests.
+//!
+//! Purpose: a scalar [`DataSource`] whose distance queries can be made to fail
+//! or recover, for error-path tests.
+//!
+//! Utility: [`FailureMode`] selects the failure kind (`DataSource`,
+//! `NonFinite` or `PairDataSource`), and [`FailableSource::with_values`] sets
+//! the scalar points.
+//!
+//! Relationship: the file is included by path in `chutoro-core/tests/chutoro.rs`
+//! for the HNSW error tests and in `chutoro-core/src/session/tests/mod.rs` for
+//! the session error, metrics and snapshot model tests, so one definition
+//! serves both suites.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
