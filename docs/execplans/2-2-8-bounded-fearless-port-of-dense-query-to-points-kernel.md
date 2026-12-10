@@ -212,8 +212,8 @@ inventory, even where its code is ultimately removed for a null result.
   matrix and the registered performance matrix were not run because the
   conjunctive adoption rule had already failed (D11).
 - [x] `EP-M4` Maintenance decision and adoption or null result. Measured null:
-  2,064 base vs at least 3,259 candidate executable lines under the completed
-  complete-surface manifest (at least 158% against 90%); query arithmetic
+  2,317 base vs at least 3,259 candidate executable lines under the completed
+  complete-surface manifest (at least 141% against 90%); query arithmetic
   bodies 5 -> 6 because the legacy AVX2 fallback and the other backend routes
   must remain. Candidate removed; benchmark protocol retained.
 - [x] `EP-M5` Documentation, roadmap and delivery closure. Design §6.3.1,
@@ -341,7 +341,7 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 3,309 net code lines and 3,311 churn across 33 non-ExecPlan files (25
+  is 3,389 net code lines and 3,391 churn across 33 non-ExecPlan files (25
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
   and documentation at 142 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
@@ -403,28 +403,29 @@ finished on 2026-12-10:
   `euclidean_distance_query_points_portable_simd_entry`,
   `select_euclidean_query_points_kernel`, `write_lane_outputs` and
   `finalize_distance` in `simd/kernels/mod.rs`. Optional whole files count the
-  retained benchmark and compile-contract support, the executable automation,
-  the benchmark protocol's workflow tests and the candidate's new sources and
-  proof when they exist at the revision; absence contributes zero, which is how
-  new files enter the candidate side. `selected_backend_name` and
+  retained benchmark, testing-seam and compile-contract support, the executable
+  automation, the benchmark protocol's workflow tests and the candidate's new
+  sources and proof when they exist at the revision; absence contributes zero,
+  which is how new files enter the candidate side. `selected_backend_name` and
   `query_points_kernel` are optional ranges for the same reason. A required
   source or function that is missing, or an unknown revision, fails the count
   instead of reporting a clean total. `write_finalized_outputs` was removed
   from the manifest after the fail-closed counter showed that no such function
   exists at either revision; the earlier tolerant reader had silently skipped
   it. The manifest digest is
-  `4d29b15663ee1910755f3bf4e0c9f41ebfe87dee67d6571e44505144ef1ec418`.
-  `python3 scripts/count-dense-query-maintenance.py --revision
-  f8b4892233144cba4f0acea9b71aa288e155114d`
-  reproduces the base total of 1,631 nonblank executable lines under the
-  completed manifest.
+  `bbd960b81e54527f375ce4015de4e3357e7828233bb4158514b89c049cfee871`.
+  `python3 scripts/count-dense-query-maintenance.py --revision f8b4892233144cba4f0acea9b71aa288e155114d`
+  reproduces the base total of 2,317 nonblank executable lines under the
+  completed manifest. Rust is blanked with the repository reader, Python
+  docstrings and comments are excluded, and other sources count nonblank,
+  noncomment lines.
 - The candidate total of 3,259 was measured with the pre-completion manifest
   and reader on the uncommitted evaluation head before EP-M4; that head was
   removed with the null result. The completed manifest only adds paths, which
   contribute non-negative counts, so the candidate total under it is at least
-  3,259 against the completed base of 2,064 — at least 158%, far above the 90%
+  3,259 against the completed base of 2,317 — at least 141%, far above the 90%
   ceiling. The delivered retained protocol, counted with the same completed
-  manifest, is 4,400 (213% of base); that cost is the permitted fallback path,
+  manifest, is 4,605 (199% of base); that cost is the permitted fallback path,
   not a candidate adoption. The decisive body-count rule is independent and
   reproducible from the constraints: the base has five maintained query
   arithmetic bodies; the candidate adds the generic body and must retain all
@@ -469,11 +470,12 @@ test can drive the binary through `cargo bench`. CodeScene then flagged the
 merged mismatch tests' duplication and the five-argument observation helper;
 the tests are one parametrized case with a three-argument backend helper. The
 reassessment's remaining findings were then addressed: a decision run requires
-`--cpu`, the AVX2 backend, `complete` mode and 10,000 resamples; calibration
-fails rather than returning an undersized sample, and a short calibrated
-baseline sample makes its cell inconclusive; the result checksum is computed
-once after the timed loop; and the maintenance counter now covers the retained
-benchmark and automation, the candidate's new files and proof, validates the
+`--cpu`, seed `228`, the AVX2 backend, `complete` mode and 10,000 resamples;
+calibration fails rather than returning an undersized sample, and a short
+calibrated arm makes its cell inconclusive, checking both arms of an A/A pair;
+the result checksum is computed once after the timed loop; and the maintenance
+counter now covers the retained benchmark, testing seam and automation, the
+candidate's new files and proof, excludes Python docstrings, validates the
 revision and fails closed on missing required sources. Tests now cover the
 Python matrix, runner, CLI and error paths, the dense fixture
 shape/buffer/matrix contracts, the exact complete/mixed/packed smoke checksums
@@ -967,7 +969,8 @@ implemented command contract is:
 python3 scripts/bench-dense-distance.py \
   --baseline-artifacts /tmp/dense-baseline-artifacts.json \
   --candidate-artifacts /tmp/dense-candidate-artifacts.json \
-  --pairs 20 --seed 228 --resamples 10000 --output /tmp/dense-pairs.json
+  --cpu 2 --pairs 20 --seed 228 --resamples 10000 \
+  --output /tmp/dense-pairs.json
 ```
 
 For a hyperfine smoke check, assign `BASE_BIN` and `CANDIDATE_BIN` to the
