@@ -459,6 +459,14 @@ interface or scope. The decision reopens if the user reverses the authorization
   directory was removed between sessions. The gate was therefore run on a clean
   hosted runner, as the assessment requested. The only change after this run is
   this ExecPlan record.
+- [x] (2026-12-10) Verbatim gate on the repaired code head. The assessment
+  renewal asked for gate evidence covering the poison-recovery repair, so the
+  pinned hosted gate was rerun on `55c80cde`: `make test` passed with 2,421
+  tests run, 2,421 passed and 1 skipped, followed by the workspace doctests,
+  all passing. Run:
+  <https://github.com/leynos/chutoro/actions/runs/48638482802> (the
+  `verbatim-gate` job, checkout pinned to the candidate SHA). The only change
+  after this run is this ExecPlan record.
 - [x] (2026-12-10) Final assessment and pre-merge reconciliation. The
   assessor's whole-plan verdict is clear on `94ba3ee1`, with one documentation
   correction: the code total counts the one-line Python registry entry. After
