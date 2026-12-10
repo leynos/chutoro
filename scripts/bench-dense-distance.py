@@ -27,6 +27,7 @@ from pathlib import Path
 from typing import Final, Sequence
 
 import bench_dense_distance_matrix as matrix
+import bench_dense_distance_provenance as provenance
 import bench_dense_distance_runner as runner
 
 #: One paired observation: first-arm sample, second-arm sample and launch order.
@@ -230,7 +231,7 @@ def _provenance_problems(arguments: argparse.Namespace) -> list[str]:
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     """Parse the command line."""
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--baseline-artifacts", type=Path, required=True)
+    parser.add_argument("--baseline-artifacts", type=Path)
     parser.add_argument("--candidate-artifacts", type=Path)
     parser.add_argument("--pairs", type=positive_int, default=20)
     parser.add_argument("--seed", type=int, default=matrix.DEFAULT_SEED)
@@ -247,8 +248,10 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument(
         "--record-build",
         action="store_true",
-        help="write a companion build record for --baseline-artifacts and exit",
+        help="write a companion build record for --artifacts and exit",
     )
+    parser.add_argument("--artifacts", type=Path)
+    parser.add_argument("--instrument-commit")
     parser.add_argument("--baseline-build-record", type=Path)
     parser.add_argument("--candidate-build-record", type=Path)
     parser.add_argument("--aa-only", action="store_true")
@@ -259,7 +262,13 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--output", type=Path, required=True)
     arguments = parser.parse_args(argv)
-    if arguments.record_build or arguments.exploratory:
+    if arguments.record_build:
+        if arguments.artifacts is None:
+            parser.error("--record-build needs --artifacts")
+        return arguments
+    if arguments.baseline_artifacts is None:
+        parser.error("--baseline-artifacts is required")
+    if arguments.exploratory:
         return arguments
     problems = _decision_problems(arguments) + _provenance_problems(arguments)
     if problems:
@@ -273,24 +282,30 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
 
 def _write_build_record(args: argparse.Namespace) -> int:
     """Write the provenance record for the build named by the artifacts."""
-    record = runner.build_record(args.baseline_artifacts)
+    record = provenance.build_record(args.artifacts, args.instrument_commit)
     args.output.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
     return 0
 
 
 def _checked_build_record(
-    path: Path | None, binary: Path
+    path: Path | None, binary: Path, *, require_instrument: bool
 ) -> dict[str, object] | None:
-    """Load a companion build record and confirm it describes *binary*."""
+    """Load a build record, confirm its digest, and require provenance."""
     if path is None:
         return None
     record = json.loads(path.read_text(encoding="utf-8"))
     recorded = record.get("binary_sha256")
-    actual = runner.digest(binary)
+    actual = provenance.digest(binary)
     if recorded != actual:
         raise SystemExit(
             f"build record {path} names digest {recorded}, not {binary} ({actual})"
         )
+    required = ["source_sha", "source_dirty", "worktree_diff_sha256"]
+    if require_instrument:
+        required.append("instrument_commit")
+    missing = [key for key in required if record.get(key) is None]
+    if missing:
+        raise SystemExit(f"build record {path} lacks {', '.join(missing)}")
     return record
 
 
@@ -299,21 +314,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     if args.record_build:
         return _write_build_record(args)
-    args.baseline_binary = runner.resolve_executable(args.baseline_artifacts)
+    args.baseline_binary = provenance.resolve_executable(args.baseline_artifacts)
     if args.aa_only:
         args.candidate_binary = args.baseline_binary
     elif args.candidate_artifacts is None:
         raise SystemExit("--candidate-artifacts is required unless --aa-only is given")
     else:
-        args.candidate_binary = runner.resolve_executable(args.candidate_artifacts)
+        args.candidate_binary = provenance.resolve_executable(
+            args.candidate_artifacts
+        )
 
     baseline_build = _checked_build_record(
-        args.baseline_build_record, args.baseline_binary
+        args.baseline_build_record, args.baseline_binary, require_instrument=True
     )
     candidate_build = (
         baseline_build
         if args.aa_only
-        else _checked_build_record(args.candidate_build_record, args.candidate_binary)
+        else _checked_build_record(
+            args.candidate_build_record,
+            args.candidate_binary,
+            require_instrument=False,
+        )
     )
     cells = matrix.select_cells(args.cells)
     records = run_cells(args, cells)

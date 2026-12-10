@@ -26,6 +26,7 @@ from bench_dense_distance_test_support import (
     observation,
 )
 import bench_dense_distance_matrix as matrix
+import bench_dense_distance_provenance as provenance
 import bench_dense_distance_runner as runner
 
 
@@ -267,7 +268,7 @@ def test_resolve_executable_accepts_one_distinct_record(tmp_path: Path) -> None:
     artifacts = tmp_path / "artifacts.json"
     artifacts.write_text(_artifact_line(executable), encoding="utf-8")
 
-    assert runner.resolve_executable(artifacts) == executable.resolve()
+    assert provenance.resolve_executable(artifacts) == executable.resolve()
 
 
 @pytest.mark.parametrize("case", ["missing", "ambiguous"])
@@ -286,4 +287,4 @@ def test_resolve_executable_rejects_missing_and_ambiguous_records(
         )
 
     with pytest.raises(SystemExit):
-        runner.resolve_executable(artifacts)
+        provenance.resolve_executable(artifacts)
