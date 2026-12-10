@@ -209,15 +209,17 @@ configuration lines (the `D13` test-target block) and +400–480 documentation
 lines. The limits carry about 30% contingency because 11.2.1 showed that
 `-D warnings`, the 400-line cap and compile contracts add files late.
 
-Escalation record (2026-12-03; recomputed 2026-12-07 against the rebased base):
+Escalation record (2026-12-03; recomputed 2026-12-10 against the rebased base):
 the delivered change exceeds two limits, measured against the required base
-`f8b48922`. It changes 41 non-ExecPlan files (limit 28) for +2,645 net code
-lines (limit +1,300), including the six changed code lines in the executable
-example fence, one Python registry line and the guide example that must compile
-as a doctest; documentation is +389 (limit +600) and configuration is exactly
-the one approved `[[test]]` block (+6). Earlier measurements were 39 files,
-+2,643 code lines and +350 documentation lines against `f8b48922` before the
-guide example became executable, 39 files, +2,643 code lines and +348
+`f8b48922`. It changes 41 non-ExecPlan files (limit 28) for +2,783 net code
+lines (limit +1,300), made up of 2,776 Rust, feature and stderr lines, six
+changed code lines in the executable example fence, and one Python registry
+line; the guide example must also compile as a doctest. Documentation is +387
+(limit +600) and configuration is exactly the one approved `[[test]]` block
+(+6). Earlier measurements were 41 files, +2,657 code lines and +389
+documentation lines against `f8b48922` before the poison-recovery repair, 39
+files, +2,643 code lines and +350 documentation lines against `f8b48922` before
+the guide example became executable, 39 files, +2,643 code lines and +348
 documentation lines against `a4d98676`, 39 files, +2,643 code lines and +360
 documentation lines against `a9efe097`, 38 files and +2,572 code lines at
 `841ab4a9` (against `afbc1a11`), 39 files and +2,642 code lines at `dde95bac`
@@ -244,8 +246,8 @@ historical.
 
 On 2026-12-03 the user explicitly authorized the agent to decide this overage
 for PR #482. Under that authorization the delivery **accepts the overage** for
-this PR: 41 non-ExecPlan files and +2,645 code lines against `f8b48922`, with
-documentation at +389 and configuration at the approved `[[test]]` block. The
+this PR: 41 non-ExecPlan files and +2,783 code lines against `f8b48922`, with
+documentation at +387 and configuration at the approved `[[test]]` block. The
 structural justification is the paragraph above; the growth is the
 repository-mandated file splits, Rustdoc examples and test volume, not added
 interface or scope. The decision reopens if the user reverses the authorization
@@ -459,9 +461,10 @@ interface or scope. The decision reopens if the user reverses the authorization
   this ExecPlan record.
 - [x] (2026-12-10) Final assessment and pre-merge reconciliation. The
   assessor's whole-plan verdict is clear on `94ba3ee1`, with one documentation
-  correction: the code total counts the one-line Python registry entry, so it
-  is +2,645 (2,638 Rust, feature and stderr lines + 6 example-fence lines + 1
-  Python line), and the classification now says so. The saved pre-merge
+  correction: the code total counts the one-line Python registry entry. After
+  the module-documentation and poison-recovery repairs the final total is
+  +2,783 (2,776 Rust, feature and stderr lines + 6 example-fence lines + 1
+  Python line), and the classification says so. The saved pre-merge
   assessment's Module-Level Documentation row was valid against
   `chutoro-core/tests/support/failable_source.rs`; its module docs now state
   the purpose, utility and include relationships. The Unit Architecture row's
@@ -784,10 +787,10 @@ interface or scope. The decision reopens if the user reverses the authorization
   assessment response.
 - D21. Decision: accept the tolerance overage. On 2026-12-03 the user
   explicitly authorized the agent to decide the tolerance overage for PR #482.
-  The delivered size at the final head is 41 non-ExecPlan files and +2,645 net
+  The delivered size at the final head is 41 non-ExecPlan files and +2,783 net
   code lines against the plan's 28-file and +1,300-line limits, with
-  documentation at +389 and configuration at the approved `[[test]]` block
-  (recomputed against `f8b48922` on 2026-12-07). Rationale: the public
+  documentation at +387 and configuration at the approved `[[test]]` block
+  (recomputed against `f8b48922` on 2026-12-10). Rationale: the public
   interface is exactly the authorized set, every quality gate passes, and the
   growth is structural—400-line-cap splits, mandatory Rustdoc examples and
   required test volume. Date/Author: 2026-12-03, user authorization.
@@ -826,18 +829,20 @@ interface or scope. The decision reopens if the user reverses the authorization
   that a trybuild `compile_fail` file emits only the first resolution failure,
   and that the shared host's compile queue makes the nextest setup-script
   budgets, not the test bodies, the binding constraint on a local `make test`.
-- Budget outcome: 41 non-ExecPlan files and +2,645 net code lines against
+- Budget outcome: 41 non-ExecPlan files and +2,783 net code lines against
   the required base `f8b48922`, over the plan's 28-file and +1,300-line limits
-  (earlier measurements were 39 files, +2,643 code lines and +350 documentation
-  lines against `f8b48922` before the guide example became executable, 39
-  files, +2,643 code lines and +348 documentation lines against `a4d98676`, 39
-  files, +2,643 code lines and +360 documentation lines against `a9efe097`, 38
-  files and +2,572 lines at `841ab4a9` against `afbc1a11`, 39 files and +2,642
-  lines at `dde95bac` against `afbc1a11`, and 37 files and +2,314 lines against
-  `20777aab`). The interface stayed within the authorized set; the growth is
-  the file splits, required Rustdoc examples and test volume recorded in the
-  escalation record. Future plans for similarly test-heavy items should budget
-  code lines per required example and per 400-line split.
+  (earlier measurements were 41 files, +2,657 code lines and +389 documentation
+  lines against `f8b48922` before the poison-recovery repair, 39 files, +2,643
+  code lines and +350 documentation lines against `f8b48922` before the guide
+  example became executable, 39 files, +2,643 code lines and +348 documentation
+  lines against `a4d98676`, 39 files, +2,643 code lines and +360 documentation
+  lines against `a9efe097`, 38 files and +2,572 lines at `841ab4a9` against
+  `afbc1a11`, 39 files and +2,642 lines at `dde95bac` against `afbc1a11`, and
+  37 files and +2,314 lines against `20777aab`). The interface stayed within
+  the authorized set; the growth is the file splits, required Rustdoc examples
+  and test volume recorded in the escalation record. Future plans for similarly
+  test-heavy items should budget code lines per required example and per
+  400-line split.
 
 ## Context and orientation
 
