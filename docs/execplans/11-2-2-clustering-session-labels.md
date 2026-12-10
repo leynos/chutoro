@@ -160,9 +160,10 @@ git diff --numstat f8b48922 -- . ':(exclude)docs/execplans/*'
 Classification is whole-file, except where noted:
 
 - Code: `*.rs` under `chutoro-core/` and `chutoro-compile-contracts/`,
-  `*.feature` and `*.stderr` files, and the fenced Rust program in
-  `chutoro-core/docs/session-refresh-example.md`. That file is classified hunk
-  by hunk, because its fence is executable test input.
+  `*.feature` and `*.stderr` files, the fenced Rust program in
+  `chutoro-core/docs/session-refresh-example.md`, and the one-line registry
+  addition in `scripts/release/release_consumer_documents.py`. The example file
+  is classified hunk by hunk, because its fence is executable test input.
 - Configuration: `Cargo.toml` files and `Cargo.lock`, including the
   compile-contract fixture's lockfile.
 - Documentation: other `*.md` under `docs/` and the prose of
@@ -210,7 +211,7 @@ lines. The limits carry about 30% contingency because 11.2.1 showed that
 
 Escalation record (2026-12-03; recomputed 2026-12-07 against the rebased base):
 the delivered change exceeds two limits, measured against the required base
-`f8b48922`. It changes 41 non-ExecPlan files (limit 28) for +2,644 net code
+`f8b48922`. It changes 41 non-ExecPlan files (limit 28) for +2,645 net code
 lines (limit +1,300), including the six changed code lines in the executable
 example fence, one Python registry line and the guide example that must compile
 as a doctest; documentation is +389 (limit +600) and configuration is exactly
@@ -243,7 +244,7 @@ historical.
 
 On 2026-12-03 the user explicitly authorized the agent to decide this overage
 for PR #482. Under that authorization the delivery **accepts the overage** for
-this PR: 41 non-ExecPlan files and +2,644 code lines against `f8b48922`, with
+this PR: 41 non-ExecPlan files and +2,645 code lines against `f8b48922`, with
 documentation at +389 and configuration at the approved `[[test]]` block. The
 structural justification is the paragraph above; the growth is the
 repository-mandated file splits, Rustdoc examples and test volume, not added
@@ -456,6 +457,17 @@ interface or scope. The decision reopens if the user reverses the authorization
   directory was removed between sessions. The gate was therefore run on a clean
   hosted runner, as the assessment requested. The only change after this run is
   this ExecPlan record.
+- [x] (2026-12-10) Final assessment and pre-merge reconciliation. The
+  assessor's whole-plan verdict is clear on `94ba3ee1`, with one documentation
+  correction: the code total counts the one-line Python registry entry, so it
+  is +2,645 (2,638 Rust, feature and stderr lines + 6 example-fence lines + 1
+  Python line), and the classification now says so. The saved pre-merge
+  assessment's Module-Level Documentation row was valid against
+  `chutoro-core/tests/support/failable_source.rs`; its module docs now state
+  the purpose, utility and include relationships. The Unit Architecture row's
+  preferred remedy (a public `Result` poison error) contradicts the approved
+  interface and ADR-0017's poison-recovery decision, so it is rebutted with
+  that evidence.
 
 ## Surprises & discoveries
 
@@ -761,7 +773,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   assessment response.
 - D21. Decision: accept the tolerance overage. On 2026-12-03 the user
   explicitly authorized the agent to decide the tolerance overage for PR #482.
-  The delivered size at the final head is 41 non-ExecPlan files and +2,644 net
+  The delivered size at the final head is 41 non-ExecPlan files and +2,645 net
   code lines against the plan's 28-file and +1,300-line limits, with
   documentation at +389 and configuration at the approved `[[test]]` block
   (recomputed against `f8b48922` on 2026-12-07). Rationale: the public
@@ -798,7 +810,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   that a trybuild `compile_fail` file emits only the first resolution failure,
   and that the shared host's compile queue makes the nextest setup-script
   budgets, not the test bodies, the binding constraint on a local `make test`.
-- Budget outcome: 41 non-ExecPlan files and +2,644 net code lines against
+- Budget outcome: 41 non-ExecPlan files and +2,645 net code lines against
   the required base `f8b48922`, over the plan's 28-file and +1,300-line limits
   (earlier measurements were 39 files, +2,643 code lines and +350 documentation
   lines against `f8b48922` before the guide example became executable, 39
