@@ -10,14 +10,15 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
+import base64
 import json
 import subprocess
 from pathlib import Path
 
 import pytest
 
-import bench_dense_distance_provenance as provenance
 import bench_dense_distance_test_support as support
+import bench_dense_distance_provenance as provenance
 
 
 def _git_repo(root: Path, marker: str) -> None:
@@ -103,15 +104,17 @@ def test_build_record_distinguishes_the_two_arms(
 
 
 def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
-    """An untracked source is dirty state, changes the digest and is retained."""
+    """Dirty sources, including binary and CRLF changes, restore byte-for-byte."""
     root = tmp_path / "arm"
     _git_repo(root, "committed")
     executable = _executable(tmp_path / "exe")
     artifacts = _arm_artifacts(tmp_path / "artifacts.json", executable, root, [])
     clean = provenance.build_record(artifacts)
+    modified = b"modified\x00\xff\r\n"
+    untracked = b"fn added() {}\r\n"
 
-    (root / "marker.txt").write_text("modified\n", encoding="utf-8")
-    (root / "untracked_source.rs").write_text("fn added() {}\n", encoding="utf-8")
+    (root / "marker.txt").write_bytes(modified)
+    (root / "untracked_source.rs").write_bytes(untracked)
     dirty = provenance.build_record(artifacts)
 
     assert clean["source_dirty"] is False, clean
@@ -122,10 +125,24 @@ def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
         dirty,
     )
     assert dirty["patch_retained"] is True, dirty
-    assert "modified" in str(dirty["worktree_patch"]), dirty
-    assert dirty["untracked_sources"] == {
-        "untracked_source.rs": "fn added() {}\n"
-    }, dirty
+    assert dirty["untracked_encoding"] == "base64", dirty
+    encoded = dirty["untracked_sources"]
+    assert base64.b64decode(encoded["untracked_source.rs"]) == untracked, dirty
+
+    subprocess.run(["/usr/bin/git", "-C", str(root), "checkout", "--", "."], check=True)
+    (root / "untracked_source.rs").unlink()
+    applied = subprocess.run(
+        ["/usr/bin/git", "-C", str(root), "apply", "--binary", "-"],
+        input=dirty["worktree_patch"],
+        text=True,
+        check=False,
+        capture_output=True,
+    )
+    assert applied.returncode == 0, applied.stderr
+    for entry, data in encoded.items():
+        (root / entry).write_bytes(base64.b64decode(data))
+    assert (root / "marker.txt").read_bytes() == modified
+    assert (root / "untracked_source.rs").read_bytes() == untracked
 
 
 def test_build_record_rejects_an_absent_instrument_commit(tmp_path: Path) -> None:
