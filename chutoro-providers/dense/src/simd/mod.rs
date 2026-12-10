@@ -151,6 +151,28 @@ fn euclidean_distance_query_points(
     Ok(())
 }
 
+/// Stable name of the selected backend, for benchmark reporting.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn selected_backend_name() -> &'static str {
+    match dispatch::euclidean_backend() {
+        EuclideanBackend::Scalar => "scalar",
+        EuclideanBackend::Avx2 => "avx2",
+        EuclideanBackend::Avx512 => "avx512",
+        EuclideanBackend::Neon => "neon",
+        EuclideanBackend::PortableSimd => "portable_simd",
+    }
+}
+
+/// Runs the packed query-to-points kernel on a prepared view.
+///
+/// Benchmark diagnostics use this to isolate kernel and dispatch cost from the
+/// public batch boundary's validation and allocation. It is not part of the
+/// provider interface.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn query_points_kernel(query: &[f32], points: &DensePointView<'_>, out: &mut [f32]) {
+    kernels::euclidean_distance_query_points(query, points, out);
+}
+
 /// Decide whether the active backend benefits from packing query candidates.
 fn should_pack_query_points(dimension: usize, candidate_count: usize) -> bool {
     should_pack_query_points_for_backend(dispatch::euclidean_backend(), dimension, candidate_count)

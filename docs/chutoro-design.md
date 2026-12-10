@@ -1498,6 +1498,24 @@ retained fallback bodies and added dispatch and proof code. If these conditions
 fail or the evidence remains inconclusive, retain the established path and
 record the outcome.
 
+_Implementation update (2026-12-09)._ Roadmap item 2.2.8 was evaluated and
+resolved as a measured null result. A private AVX2 candidate, its safe-token
+invocation, focused parity tests, a bounded Kani harness and a Verus partition
+proof were implemented against the refreshed base. The approved
+complete-maintenance rule nevertheless excluded adoption before candidate
+timing: against a fixed query-specific inventory the base has 1,459 executable
+lines and the candidate 3,259 (223%, against a 90% ceiling), and the number of
+maintained query arithmetic bodies rises from five to six because the legacy
+AVX2 fallback must remain while the AVX-512, NEON and portable-SIMD routes keep
+their existing bodies. That figure is the fixed query-specific inventory
+measured with the pre-completion reader; the five-to-six body count is the
+decisive reproducible rule. The candidate dependency, kernel, invocation,
+proof, Kani harness and candidate-only test seam were removed. The reproducible
+`dense_distance` fixed-work and Criterion protocol and its paired driver
+remain, so a future evaluation can measure the complete batch without
+recreating the instrument. Established kernels, packed layout, public features
+and pairwise distances are unchanged.
+
 Task 2.3.2 has separate performance gates: preserve its 5% current-pipeline
 opportunity threshold and its 10% classification/compaction share of Kruskal
 before the corresponding expensive milestones proceed. The historical 0.22%

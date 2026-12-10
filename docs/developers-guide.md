@@ -2156,6 +2156,17 @@ the shared file writer with its `TempDir` and path convention, but must not
 rebuild the Arrow schema or record batch. Keep `RunCommand` builders in CLI
 test helpers because their types and defaults belong to the CLI boundary.
 
+The dense `testing` feature also exposes benchmark fixtures for the
+`dense_distance` target: `provider_from_rows`, `PackedQueryBatch` (built with
+`new`, scored with `score`, and sized with `point_count` and `dimension`), and
+`selected_backend_name`, plus the `FixtureError::MatrixShape`,
+`FixtureError::BufferShape` and `FixtureError::DataSource` variants. The packed
+batch is opaque: it deliberately hides `DensePointView` and SIMD tokens, so
+downstream code cannot name or construct them through this seam.
+`DensePointView::detach` is crate-internal and supports that opacity. None of
+these items is a stable provider API; they are enabled only through a
+`[dev-dependencies]` declaration with `features = ["testing"]`.
+
 Test modules split remaining local fixtures into dedicated support modules when
 the test file approaches Whitaker's 400-line `module_max_lines` cap, or when
 two test targets need the same fixture, keeping the test file focused on the
@@ -4286,6 +4297,16 @@ Shared support code — the `SyntheticSource` data source, benchmark parameter
 types, and the `BenchSetupError` error type — lives in the `chutoro-benches`
 library (`chutoro-benches/src/`).
 
+The `dense_distance` target is the exception to the Criterion-only pattern: it
+has a `harness = false` fixed-work mode for the public complete batch and a
+Criterion packed diagnostic. Its command grammar, deterministic input, pair
+builders and JSON observation helpers live in the public
+`chutoro_benches::dense_distance` library module: `Mode`, `FixedWork`,
+`Observation`, `parse_fixed_work`, `generate_rows`, `shared_query_pairs`,
+`alternating_pairs`, `fold_checksum`, `elapsed_nanoseconds`, `observation_json`
+and `write_observation`. These are benchmark support APIs, not provider APIs,
+and the module is not re-exported through the provider.
+
 Each benchmark file follows this pattern:
 
 1. A fallible `_impl` function performs all setup (data generation, HNSW
@@ -4322,6 +4343,72 @@ to `fn main`, which needs no documentation.
 4. Use `#![expect(…)]` (not `#![allow(…)]`) for any Criterion-triggered lint
    suppressions, with a reason string.
 5. Run `make bench` to verify the new benchmark appears in the output.
+
+### Dense query-to-points comparison protocol
+
+The `dense_distance` benchmark target has two modes:
+
+- `--fixed-work --candidates N --dimensions D --repetitions R --seed S` runs
+  the public `DataSource::distance_batch` boundary with a shared query. It
+  includes validation, candidate packing, allocation, and result transfer, and
+  writes one JSON observation per process. This is the only mode that can
+  accept or reject a query-kernel change.
+- The default Criterion mode measures the packed kernel alone through the
+  dense crate's `testing` seam. It is diagnostic and must not replace the
+  complete-batch gate.
+
+`scripts/bench-dense-distance.py` runs paired processes from Cargo's JSON
+`compiler-artifact` records, balances baseline/candidate order, bootstraps
+whole pairs, and applies the preregistered A/A and regression rule. It requires
+`--baseline-artifacts` and, unless `--aa-only` is given,
+`--candidate-artifacts`. A decision run requires at least 20 pairs, a 250 ms
+target, 10,000 resamples, `--cpu` with a pinned core, the AVX2 backend and
+`complete` mode; it refuses any other setting. Pass `--exploratory` only for a
+non-decision run, which the report labels as exploratory. A requested pin fails
+when `taskset` is unavailable, and calibration fails when no sample reaches the
+target within the repetition cap. A baseline sample below the target after
+calibration makes its cell inconclusive; a faster candidate arm may be shorter.
+The workload matrix and per-class limits are recorded in the 2.2.8 ExecPlan; do
+not change them after candidate timing begins.
+
+```sh
+cargo bench -p chutoro-benches --bench dense_distance --no-run \
+  --message-format=json > /tmp/dense-artifacts.json
+python3 scripts/bench-dense-distance.py --record-build \
+  --artifacts /tmp/dense-artifacts.json \
+  --output /tmp/dense-build.json
+python3 scripts/bench-dense-distance.py \
+  --baseline-artifacts /tmp/dense-artifacts.json --aa-only \
+  --baseline-build-record /tmp/dense-build.json \
+  --pairs 20 --seed 228 --resamples 10000 --cpu 2 \
+  --output /tmp/dense-aa.json
+```
+
+The `--record-build` step runs from this branch's control checkout in the build
+environment. A comparison's baseline arm also passes
+`--instrument-commit <ref>`; an A/A run, where both arms are the same tree,
+does not. It ties the binary digest to that worktree's source commit, dirty
+state, a digest of tracked and untracked changes, the Cargo features and
+profile, and the build's `RUSTFLAGS`, and retains the tracked patch and
+untracked sources so a dirty build is reproducible. A decision comparison
+requires both arms' records, verifies each binary digest, and rejects
+incomplete or unretained provenance.
+
+The driver consists of `scripts/bench-dense-distance.py` (CLI and per-cell
+orchestration), `scripts/bench_dense_distance_matrix.py` (registered matrix,
+statistics and classification), and `scripts/bench_dense_distance_runner.py`
+(artefact resolution, process launches, calibration and paired rounds). It
+requires only the Python standard library; the repository runs it with the
+Python 3.14 supplied by `uv` and runs its unit and Hypothesis tests through
+`make test-workflow-contracts`. Retain both Cargo artefact files and both build
+records beside the report; the report metadata embeds each arm's record and the
+requested CPU, backend, mode and target duration.
+
+The benchmark target enables the provider's `testing` feature through a
+dev-dependency only; normal library and binary builds do not expose benchmark
+constructors. The 2.2.8 evaluation ended in a measured null result and removed
+its candidate kernel, but the protocol above remains the supported instrument
+for a future bounded evaluation.
 
 ## HNSW scoring invariants
 

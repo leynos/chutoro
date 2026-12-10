@@ -1,0 +1,5 @@
+error[E0616]: field `view` of struct `PackedQueryBatch` is private
+ --> tests/trybuild/dense_packed_batch_view_private.rs:7:23
+  |
+7 |     let _view = batch.view;
+  |                       ^^^^ private field

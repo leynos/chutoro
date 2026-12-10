@@ -2,9 +2,11 @@
 
 ## Status
 
-Proposed. The maintainer authorized the dependency intention and this design
-record on 2026-11-22. Production adoption remains subject to verification and
-measurement; this record does not claim a shipped port.
+Proposed, with a recorded outcome. The maintainer authorized the dependency
+intention and this design record on 2026-11-22. The bounded query-to-points
+experiment ended in a measured null result on 2026-12-09 (see Outcome below),
+so no port is shipped. Production adoption remains subject to a future
+experiment's verification and measurement.
 
 ## Date
 
@@ -163,6 +165,26 @@ maintenance reduction. It does not inherit the MST stage-share threshold. An
 authorized dependency does not waive the MST gates. A failed or inconclusive
 experiment retains the established path and records its result; it must not
 leave an enabled experimental implementation.
+
+## Outcome (2026-12-09)
+
+The bounded query-to-points experiment evaluated an AVX2-only Fearless SIMD
+candidate and recorded a measured null result. The candidate failed the
+complete-maintenance criterion before candidate timing: the fixed
+query-specific inventory grew from 1,459 to 3,259 executable lines (223%
+against a 90% ceiling), and the maintained query arithmetic body count rose
+from five to six because the legacy AVX2 fallback and the other backend routes
+must remain. That figure is the fixed query-specific inventory measured with
+the pre-completion reader; the checked-in complete-surface counter and the
+five-to-six body count are the reproducible evidence. Retaining every legacy
+body while adding the generic body cannot satisfy a rule that requires both a
+body-count decrease and a 10% net reduction.
+
+The candidate dependency, kernel, invocation, Verus proof, Kani harness and
+candidate-only test seam were removed. The reusable complete-batch benchmark
+protocol remains. This outcome exercises the decision already recorded here: an
+experiment that cannot meet its gates retains the established path and records
+the result rather than leaving an enabled experimental implementation.
 
 ## Options considered
 

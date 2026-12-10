@@ -31,6 +31,13 @@ proptest = "1.8.0"
 rstest = "0.28"
 tempfile = "3.10"
 
+# Benchmark fixtures need the provider's `testing` seam; the ordinary
+# dependency above stays free of it so library and binary builds do not expose
+# benchmark-only constructors.
+[dev-dependencies.chutoro-providers-dense]
+path = "../chutoro-providers/dense"
+features = ["testing"]
+
 [[bench]]
 name = "hnsw"
 harness = false
@@ -65,6 +72,13 @@ harness = false
 
 [[bench]]
 name = "neighbour_scoring"
+harness = false
+
+# Fixed-work complete-batch comparison plus a packed-kernel diagnostic. The
+# fixed-work mode runs under an external paired-sampling driver; Criterion mode
+# is the packed microbenchmark.
+[[bench]]
+name = "dense_distance"
 harness = false
 
 [lints]

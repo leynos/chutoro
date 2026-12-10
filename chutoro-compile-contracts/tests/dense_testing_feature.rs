@@ -29,6 +29,16 @@ fn dense_testing_module_is_unavailable_without_the_feature() {
     );
 }
 
+/// Confirms the packed benchmark fixture keeps its view private.
+///
+/// The feature-enabled fixture crate is the compile-pass case for the gated
+/// builders; this trybuild case proves the packed batch does not expose them.
+#[test]
+fn dense_packed_batch_view_is_private() {
+    let cases = trybuild::TestCases::new();
+    cases.compile_fail("tests/trybuild/dense_packed_batch_view_private.rs");
+}
+
 /// Checks one downstream fixture crate with an isolated Cargo target directory.
 fn check_fixture(fixture: &str) -> std::io::Result<Output> {
     let package_dir = Utf8Path::new(env!("CARGO_MANIFEST_DIR"));

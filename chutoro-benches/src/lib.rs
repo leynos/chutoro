@@ -6,6 +6,7 @@
 
 pub mod clustering_quality;
 pub mod criterion_support;
+pub mod dense_distance;
 pub mod ef_sweep;
 pub mod error;
 pub mod neighbour_scoring;

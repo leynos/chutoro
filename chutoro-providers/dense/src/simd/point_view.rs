@@ -169,6 +169,30 @@ impl<'a> DensePointView<'a> {
     pub(crate) fn is_aligned_to(&self, alignment: usize) -> bool {
         self.storage.as_slice().as_ptr().align_offset(alignment) == 0
     }
+
+    /// Removes the phantom source lifetime from a view that owns its storage.
+    ///
+    /// `DensePointView` copies every selected coordinate into its own aligned
+    /// blocks, so the lifetime parameter records provenance without lending the
+    /// view any borrowed memory. Benchmark fixtures build a view from a matrix
+    /// and then keep it beyond that matrix's scope; detaching states what the
+    /// representation already guarantees.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// let owned = view.detach();
+    /// assert_eq!(owned.point_count(), view.point_count());
+    /// ```
+    #[cfg(any(test, feature = "testing"))]
+    pub(crate) fn detach(self) -> DensePointView<'static> {
+        DensePointView {
+            storage: self.storage,
+            point_count: self.point_count,
+            padded_point_count: self.padded_point_count,
+            dimension: self.dimension,
+            _marker: std::marker::PhantomData,
+        }
+    }
 }
 
 /// Round a point count up to the SIMD lane width.

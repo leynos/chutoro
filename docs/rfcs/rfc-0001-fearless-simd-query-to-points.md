@@ -335,6 +335,33 @@ Proceed with the bounded task after review. Adopt the generic query kernel only
 where compatibility, execution evidence, and measurements support it. Keep
 later pairwise and MST adoption as separately justified work.
 
+## Outcome (2026-12-09)
+
+Roadmap task 2.2.8 was implemented as an AVX2-only evaluation and resolved as a
+measured null result. The candidate's Verus partition proof passed (17
+verified, with its boundary mutation rejected), its fail-closed
+source-equivalence contract passed (8/8), and focused parity tests, a bounded
+Kani harness and the safe-token invocation were implemented. The candidate was
+not carried to native build or execution evidence: the approved
+complete-maintenance rule excluded adoption before candidate timing. Against a
+fixed query-specific inventory the base has 1,459 executable lines and the
+candidate 3,259 (223%, against a 90% ceiling), and maintained query arithmetic
+bodies rise from five to six because the legacy AVX2 fallback must remain while
+the AVX-512, NEON and portable-SIMD routes keep their existing bodies. A rule
+that requires a body-count decrease cannot be satisfied by an AVX2-only
+substitution that preserves those routes. The 1,459-to-3,259 figure is the
+fixed query-specific inventory measured with the pre-completion reader; the
+five-to-six body count is the decisive reproducible rule.
+
+The candidate dependency, kernel, invocation, proof and candidate-only test
+seam were removed. The reproducible `dense_distance` complete-batch benchmark,
+packed diagnostic, paired-sampling driver and workload matrix remain so a
+future evaluation can measure the decision rule without recreating the
+instrument. No production query path changed. Native execution and the
+registered performance matrix were not run against the candidate because the
+conjunctive adoption rule had already failed; this is recorded as unexecuted
+evidence rather than as a performance pass.
+
 ## References
 
 [^1]: [Dense batch boundary at the reviewed Chutoro commit](https://github.com/leynos/chutoro/blob/5f13f07e10688ddb0b33e3fb2ef5afbc0e285013/chutoro-providers/dense/src/simd/mod.rs).

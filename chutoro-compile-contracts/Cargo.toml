@@ -49,6 +49,7 @@ path = "../chutoro-cli"
 [dev-dependencies.chutoro-providers-dense]
 version = "0.1.0-beta1"
 path = "../chutoro-providers/dense"
+features = ["testing"]
 
 [dev-dependencies.chutoro-providers-text]
 version = "0.1.0-beta1"

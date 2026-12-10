@@ -59,6 +59,7 @@ COMPILE_CONTRACT_TESTS: typ.Final[frozenset[str]] = frozenset({
     "checksum_parse_is_not_const",
     "checksum_unsupported_variant_is_removed",
     "mst_scenario_target_requires_the_cpu_feature",
+    "dense_packed_batch_view_is_private",
 })
 
 def _period_seconds(timeout: object) -> float | None:

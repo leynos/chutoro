@@ -9,7 +9,12 @@ use arrow_array::builder::BooleanBufferBuilder;
 use arrow_array::{ArrayRef, FixedSizeListArray, Float32Array, RecordBatch};
 use arrow_schema::{ArrowError, DataType, Field, Schema};
 use bytes::Bytes;
+use chutoro_core::DataSourceError;
 use parquet::{arrow::arrow_writer::ArrowWriter, errors::ParquetError};
+
+mod bench;
+
+pub use bench::{PackedQueryBatch, provider_from_rows, selected_backend_name};
 
 /// Failure modes of the Arrow and Parquet fixture builders.
 #[derive(Debug, thiserror::Error)]
@@ -33,6 +38,37 @@ pub enum FixtureError {
     /// Parquet serialization failed.
     #[error(transparent)]
     Parquet(#[from] ParquetError),
+    /// A dense matrix fixture's value count disagreed with its shape.
+    #[error(
+        "dense matrix shape {rows} rows by {dimension} dimensions needs {expected} values, got {actual}"
+    )]
+    MatrixShape {
+        /// Number of rows the fixture declares.
+        rows: usize,
+        /// Number of coordinates per row.
+        dimension: usize,
+        /// Number of values the shape requires.
+        expected: usize,
+        /// Number of values supplied.
+        actual: usize,
+    },
+    /// A packed query batch received a query or output slice of the wrong size.
+    #[error(
+        "packed batch expects a {expected_dimension}-value query and {expected_points}-value output, got query {query} and output {out}"
+    )]
+    BufferShape {
+        /// Query dimensionality of the prepared batch.
+        expected_dimension: usize,
+        /// Logical point count of the prepared batch.
+        expected_points: usize,
+        /// Query length supplied to the kernel.
+        query: usize,
+        /// Output length supplied to the kernel.
+        out: usize,
+    },
+    /// The matrix rejected a candidate row during packing.
+    #[error(transparent)]
+    DataSource(#[from] DataSourceError),
 }
 
 /// Builds a non-nullable fixed-size list array from rows with a shared width.

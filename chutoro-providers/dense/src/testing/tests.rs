@@ -12,6 +12,9 @@ use tempfile::tempdir;
 
 use super::*;
 
+#[path = "tests/bench.rs"]
+mod bench;
+
 #[path = "tests/generated.rs"]
 mod generated;
 

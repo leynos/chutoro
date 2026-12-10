@@ -66,6 +66,10 @@ _SPACED_SYNTAX = re.compile(r"\s*(::)\s*|\s+(\()")
 _FUNCTION = re.compile(
     r"^[ \t]*"
     r"(?:pub(?:\s*\([^)]*\))?[ \t]+)?"
+    # `const fn` is a declaration shape in its own right. The maintenance
+    # counter counts const helpers such as `finalize_distance`, and a reader
+    # that missed the modifier would under-report the inventory.
+    r"(?:const[ \t]+)?"
     r"(?:async[ \t]+)?"
     r"(?:unsafe[ \t]+)?"
     r"(?:extern[ \t]+\"[^\"]*\"[ \t]+)?"
@@ -173,6 +177,8 @@ def function_body(text: str, name: str) -> str | None:
     ...     'fn a() { let note = "into_par_iter"; run(); }', "a"
     ... )
     False
+    >>> function_body("pub(crate) const fn a() -> usize { 8 }", "a")
+    '{ 8 }'
 
     Returns
     -------
