@@ -103,14 +103,22 @@ def test_build_record_distinguishes_the_two_arms(
     assert len(str(baseline["worktree_diff_sha256"])) == 64, baseline
 
 
-def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    "modified",
+    [
+        pytest.param(b"modified\r\n", id="tracked-crlf-text"),
+        pytest.param(b"modified\x00\xff\r\n", id="tracked-binary"),
+    ],
+)
+def test_build_record_covers_untracked_sources(
+    tmp_path: Path, modified: bytes
+) -> None:
     """Dirty sources, including binary and CRLF changes, restore byte-for-byte."""
     root = tmp_path / "arm"
     _git_repo(root, "committed")
     executable = _executable(tmp_path / "exe")
     artifacts = _arm_artifacts(tmp_path / "artifacts.json", executable, root, [])
     clean = provenance.build_record(artifacts)
-    modified = b"modified\r\n"
     untracked = b"fn added() {}\r\n"
 
     (root / "marker.txt").write_bytes(modified)

@@ -214,7 +214,7 @@ inventory, even where its code is ultimately removed for a null result.
 - [x] `EP-M4` Maintenance decision and adoption or null result. Measured null:
   the recorded candidate count used the pre-completion query-specific inventory
   and cannot be recounted after removal; the completed-surface counter records
-  the 2,317-line base and the 5,146-line delivered fallback. Query arithmetic
+  the 2,317-line base and the 5,154-line delivered fallback. Query arithmetic
   bodies 5 -> 6 because the legacy AVX2 fallback and the other backend routes
   must remain; that rule is decisive. Candidate removed; benchmark protocol
   retained.
@@ -343,7 +343,7 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 4,158 net code lines and 4,160 churn across 35 non-ExecPlan files (27
+  is 4,166 net code lines and 4,168 churn across 35 non-ExecPlan files (27
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
   and documentation at 166 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
@@ -429,7 +429,7 @@ finished on 2026-12-10:
   docstrings are excluded) and the manifest has been completed, so the recorded
   figure is not like-for-like with the completed counter and no numerical bound
   is claimed from it. It remains corroborating evidence only. The delivered
-  retained protocol, counted with the completed manifest, is 5,146 against the
+  retained protocol, counted with the completed manifest, is 5,154 against the
   completed base of 2,317 (222%); that cost is the permitted fallback path, not
   a candidate adoption. The decisive body-count rule is independent and
   reproducible from the constraints: the base has five maintained query
@@ -1396,7 +1396,32 @@ Do not treat these expected records as already collected evidence.
   and the registered performance matrix. The shared compiler admission queue
   remained saturated by other agents, and D11 stops candidate timing once
   `REQ-MAINT` has failed. These are unexecuted evidence, not passes.
-- Final-state gates are recorded separately below once they run.
+- Final-state gates are recorded in "Final-state verification record" below.
+
+### Final-state verification record (2026-12-10)
+
+Tested revision: `bea65ba1cb4b3b2378fc565a102915b88efb34da`, the head before
+this record's commit, which adds the tracked-binary regression case and this
+record. Hosted results for that revision: all seventeen checks passed — CI
+`build-test` (format, Markdown lint, lint including Whitaker, doctests,
+spelling, workflow contracts, release scripts, scheduling contract and
+coverage) in 11m7s; Kani PR in 12m36s; Benchmark Regressions (policy and all
+five smoke jobs); Property Tests; `verus-proofs`; `cargo-deny`; the release dry
+run; and CodeScene. The benchmark baseline comparison was skipped by its path
+filter, not failed.
+
+Local sequential gates on the final tree: `make fmt`, `make check-fmt`,
+`make markdownlint`, `make spelling` and `make interrogate` pass; the focused
+workflow-contract tests
+(`bench_dense_distance_{driver,matrix,runner,provenance}_test.py`) pass 53
+cases; `cs delta f8b4892233144cba4f0acea9b71aa288e155114d` reports no issues;
+the maintenance counter reports the 2,317-line base and the 5,154-line
+delivered total. Full local `make lint` and `make test` were not run on this
+host because the shared compiler-admission queue stayed saturated; the hosted
+`build-test` step ran those repository gates on the tested revision and passed,
+and the PR check rollup for the head containing this record is the
+authoritative terminal result. This limitation is recorded rather than
+presented as a local pass.
 
 ## Interfaces and dependencies
 
