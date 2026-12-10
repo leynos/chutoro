@@ -73,7 +73,9 @@ pub use crate::hierarchy::{
 
 #[cfg(feature = "cpu")]
 /// CPU incremental clustering session types; requires the `cpu` feature.
-pub use crate::session::{ClusteringSession, SessionConfig, SessionRefreshPolicy};
+pub use crate::session::{
+    ClusteringSession, ClusteringSnapshot, SessionConfig, SessionRefreshPolicy, SnapshotReader,
+};
 
 #[cfg(test)]
 pub(crate) mod test_utils;

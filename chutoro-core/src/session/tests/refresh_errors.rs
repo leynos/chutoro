@@ -8,6 +8,8 @@
 
 use std::{error::Error, num::NonZeroUsize, sync::Arc, time::Duration};
 
+use googletest::prelude::{assert_that, matches_pattern};
+use pretty_assertions::assert_eq;
 use rstest::rstest;
 
 use super::common::{make_session, session_builder};
@@ -159,4 +161,38 @@ fn contiguity_violation_reports_cpu_mst_failure_and_preserves_state(
 
     assert_eq!(session.labels().len(), 4);
     assert_eq!(session.snapshot_version(), version_before + 1);
+}
+
+#[rstest]
+fn failed_refresh_leaves_reader_snapshot_unchanged() {
+    let source = Arc::new(FailableSource::new(FailureMode::DataSource));
+    let mut session = build_failable_session(Arc::clone(&source)).expect("session must build");
+
+    session.append(&[0, 1]).expect("first append must succeed");
+    session.refresh().expect("initial refresh must publish");
+    let reader = session.snapshot_reader();
+    let before = reader.snapshot();
+
+    session.append(&[2]).expect("second append must succeed");
+    source.fail();
+    let error = session
+        .refresh()
+        .expect_err("the injected data-source failure must propagate");
+    assert_that!(error, matches_pattern!(ChutoroError::DataSource { .. }));
+
+    let unchanged = reader.snapshot();
+    assert!(
+        Arc::ptr_eq(&before, &unchanged),
+        "a failed refresh must keep the published allocation"
+    );
+    let observed = (unchanged.version(), unchanged.label_slice().len());
+    assert_eq!(observed, (1, 2));
+
+    source.recover();
+    session
+        .refresh()
+        .expect("retry after recovery must succeed");
+    let updated = reader.snapshot();
+    let observed_after = (updated.version(), updated.label_slice().len());
+    assert_eq!(observed_after, (2, 3));
 }

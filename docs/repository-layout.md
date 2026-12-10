@@ -189,3 +189,10 @@ session:
   iterator completely, keeps results in index order, and returns the error at
   the lowest failing index. Call sites must not collect directly into
   `Result<Vec<_>, _>`, which would make error identity depend on scheduling.
+- `snapshot.rs` owns `ClusteringSnapshot`, the version arithmetic, and the
+  private `SnapshotPublisher` that replaces the published value under a
+  single-writer cell.
+- `snapshot_reader.rs` owns the public `SnapshotReader` handle that readers
+  clone into worker threads.
+- `snapshot_impl.rs` owns the session's `snapshot` and `snapshot_reader`
+  accessors and their threaded example.

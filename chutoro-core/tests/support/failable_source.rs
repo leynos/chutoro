@@ -1,4 +1,16 @@
 //! A failure-injecting data source shared by HNSW error tests.
+//!
+//! Purpose: a scalar [`DataSource`] whose distance queries can be made to fail
+//! or recover, for error-path tests.
+//!
+//! Utility: [`FailureMode`] selects the failure kind (`DataSource`,
+//! `NonFinite` or `PairDataSource`), and [`FailableSource::with_values`] sets
+//! the scalar points.
+//!
+//! Relationship: the file is included by path in `chutoro-core/tests/chutoro.rs`
+//! for the HNSW error tests and in `chutoro-core/src/session/tests/mod.rs` for
+//! the session error, metrics and snapshot model tests, so one definition
+//! serves both suites.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -28,14 +40,25 @@ pub struct FailableSource {
 }
 
 impl FailableSource {
-    /// Constructs a working source configured for a particular failure mode.
+    /// Constructs a working source over `values` for a particular failure mode.
+    ///
+    /// The model-based snapshot suite needs a source long enough for several
+    /// append and refresh cycles, and the behavioural suite needs one that
+    /// matches its scenario points. An empty vector yields a source with no
+    /// points.
     #[must_use]
-    pub fn new(mode: FailureMode) -> Self {
+    pub const fn with_values(values: Vec<f32>, mode: FailureMode) -> Self {
         Self {
-            values: vec![0.0, 1.0, 2.0],
+            values,
             should_fail: AtomicBool::new(false),
             mode,
         }
+    }
+
+    /// Constructs a working three-point source configured for a failure mode.
+    #[must_use]
+    pub fn new(mode: FailureMode) -> Self {
+        Self::with_values(vec![0.0, 1.0, 2.0], mode)
     }
 
     /// Enables the configured distance-query failure.
