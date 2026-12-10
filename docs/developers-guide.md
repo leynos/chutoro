@@ -4374,11 +4374,20 @@ not change them after candidate timing begins.
 ```sh
 cargo bench -p chutoro-benches --bench dense_distance --no-run \
   --message-format=json > /tmp/dense-artifacts.json
+python3 scripts/bench-dense-distance.py --record-build \
+  --baseline-artifacts /tmp/dense-artifacts.json \
+  --output /tmp/dense-build.json
 python3 scripts/bench-dense-distance.py \
   --baseline-artifacts /tmp/dense-artifacts.json --aa-only \
+  --baseline-build-record /tmp/dense-build.json \
   --pairs 20 --seed 228 --resamples 10000 --cpu 2 \
   --output /tmp/dense-aa.json
 ```
+
+The `--record-build` step runs in the build environment: it ties the binary
+digest to that worktree's source commit, dirty state and applied-change digest,
+the Cargo features and profile, and the build's `RUSTFLAGS`. A decision
+comparison requires both arms' records and verifies each binary digest.
 
 The driver consists of `scripts/bench-dense-distance.py` (CLI and per-cell
 orchestration), `scripts/bench_dense_distance_matrix.py` (registered matrix,
@@ -4386,10 +4395,9 @@ statistics and classification), and `scripts/bench_dense_distance_runner.py`
 (artefact resolution, process launches, calibration and paired rounds). It
 requires only the Python standard library; the repository runs it with the
 Python 3.14 supplied by `uv` and runs its unit and Hypothesis tests through
-`make test-workflow-contracts`. Retain both Cargo artefact files beside the
-report: each compiler-artefact record carries its binary's features and
-profile, while the report metadata records the source SHA and dirty state, the
-requested CPU, backend, mode, target duration and `RUSTFLAGS`.
+`make test-workflow-contracts`. Retain both Cargo artefact files and both build
+records beside the report; the report metadata embeds each arm's record and the
+requested CPU, backend, mode and target duration.
 
 The benchmark target enables the provider's `testing` feature through a
 dev-dependency only; normal library and binary builds do not expose benchmark

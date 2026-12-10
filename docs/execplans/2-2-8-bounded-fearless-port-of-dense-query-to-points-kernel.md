@@ -343,9 +343,9 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 3,464 net code lines and 3,466 churn across 33 non-ExecPlan files (25
+  is 3,808 net code lines and 3,810 churn across 33 non-ExecPlan files (25
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
-  and documentation at 153 net lines. The code-line and 32-file ceilings are
+  and documentation at 161 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
   hold. The extra file is `tests/workflow_contracts/trybuild_override_test.py`,
   whose pinned nested-build inventory must name the new trybuild case or the
@@ -427,8 +427,8 @@ finished on 2026-12-10:
   docstrings are excluded) and the manifest has been completed, so the recorded
   figure is not like-for-like with the completed counter and no numerical bound
   is claimed from it. It remains corroborating evidence only. The delivered
-  retained protocol, counted with the completed manifest, is 4,661 against the
-  completed base of 2,317 (201%); that cost is the permitted fallback path, not
+  retained protocol, counted with the completed manifest, is 4,895 against the
+  completed base of 2,317 (211%); that cost is the permitted fallback path, not
   a candidate adoption. The decisive body-count rule is independent and
   reproducible from the constraints: the base has five maintained query
   arithmetic bodies; the candidate adds the generic body and must retain all
@@ -484,18 +484,19 @@ is qualified as corroborating only, because the removed head cannot be
 recounted under the completed manifest and reader; the roadmap, RFC, ADR and
 design name the narrower query-specific inventory and point at the decisive
 body count. Both bootstrap intervals now use the registered seed 228, and
-report metadata records the requested CPU, backend, mode and target, the
-`RUSTFLAGS`, and the source SHA and dirty state, with the retained Cargo
-artefact files as the companion feature/profile record. Tests now cover the
-Python matrix, runner, CLI and error paths, the dense fixture
-shape/buffer/matrix contracts, the exact complete/mixed/packed smoke checksums
-and backend mismatch, the JSON observation, and the gated testing surface
-through trybuild. The inventory of nested-build tests now pins the packed-view
-trybuild case, and the redundant pass fixture was dropped in favour of the
-feature-enabled fixture crate; the feature-disabled fixture still proves the
-gate. The developers' guide documents the benchmark module and testing seam,
-and ADR-0007's status matches its recorded outcome. D13 records the revised
-code budget.
+report metadata records the requested CPU, backend, mode and target. A
+`--record-build` mode writes a per-arm companion record tying the binary digest
+to that worktree's source commit, dirty state, applied-change digest, Cargo
+features, profile and build `RUSTFLAGS`; decision runs require both records and
+verify the digests. Tests now cover the Python matrix, runner, CLI and error
+paths, the dense fixture shape/buffer/matrix contracts, the exact
+complete/mixed/packed smoke checksums and backend mismatch, the JSON
+observation, and the gated testing surface through trybuild. The inventory of
+nested-build tests now pins the packed-view trybuild case, and the redundant
+pass fixture was dropped in favour of the feature-enabled fixture crate; the
+feature-disabled fixture still proves the gate. The developers' guide documents
+the benchmark module and testing seam, and ADR-0007's status matches its
+recorded outcome. D13 records the revised code budget.
 
 ## Context and orientation
 
@@ -969,24 +970,40 @@ cargo bench -p chutoro-benches --bench dense_distance --no-run \
   --message-format=json > /tmp/dense-baseline-artifacts.json
 ```
 
+Immediately afterwards, in the same build environment, write that arm's
+companion build record:
+
+```sh
+python3 scripts/bench-dense-distance.py --record-build \
+  --baseline-artifacts /tmp/dense-baseline-artifacts.json \
+  --output /tmp/dense-baseline-build.json
+```
+
+The record ties the binary digest to the source root and commit, the dirty
+state and a digest of the applied instrument changes, the Cargo features and
+profile, and the build's `RUSTFLAGS`. Repeat with `--candidate-artifacts` and
+`--output /tmp/dense-candidate-build.json` in the candidate worktree.
+
 The Python comparison script must accept `--baseline-artifacts` and
 `--candidate-artifacts`, reject missing or ambiguous executable records, and
 run both binaries with the same counts, dimensions, input seed, repetitions,
-and pinned CPU affinity. It writes raw pairs and the bootstrap summary. Its
-implemented command contract is:
+and pinned CPU affinity. It writes raw pairs and the bootstrap summary. A
+decision run also requires the two build records and verifies each one's binary
+digest. Its implemented command contract is:
 
 ```sh
 python3 scripts/bench-dense-distance.py \
   --baseline-artifacts /tmp/dense-baseline-artifacts.json \
   --candidate-artifacts /tmp/dense-candidate-artifacts.json \
+  --baseline-build-record /tmp/dense-baseline-build.json \
+  --candidate-build-record /tmp/dense-candidate-build.json \
   --cpu 2 --pairs 20 --seed 228 --resamples 10000 \
   --output /tmp/dense-pairs.json
 ```
 
-Retain both Cargo artefact files beside the report as the companion evidence
-record. Each compiler-artefact record carries that binary's features and
-profile; the report metadata records the source SHA and dirty state, the
-requested CPU, backend, mode, target duration and `RUSTFLAGS`.
+Retain both Cargo artefact files and both build records beside the report as
+the companion evidence record; the report metadata embeds each arm's build
+record and the requested CPU, backend, mode and target duration.
 
 For a hyperfine smoke check, assign `BASE_BIN` and `CANDIDATE_BIN` to the
 resolved absolute executable paths and run the following. These are fixed-work
