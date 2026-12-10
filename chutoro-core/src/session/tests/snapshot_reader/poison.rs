@@ -26,6 +26,15 @@ const RESOURCE: &str = "session.snapshot_publication";
 /// The fixed message every poison-recovery warning carries.
 const MESSAGE: &str = "recovered from a poisoned lock";
 
+/// Counts every event on the poison-recovery target, whatever its fields.
+fn poison_target_events(layer: &RecordingLayer) -> usize {
+    layer
+        .events()
+        .iter()
+        .filter(|event| event.target == TARGET)
+        .count()
+}
+
 /// Counts the publication-cell recovery warnings recorded by the layer.
 fn recovery_warnings(layer: &RecordingLayer) -> usize {
     layer
@@ -67,9 +76,14 @@ fn poisoned_publication_lock_recovers_for_readers_and_writer(session_builder: Ch
     assert_eq!(quiet.0, 1);
     assert_eq!(quiet.1.version(), 1);
     assert_eq!(
+        poison_target_events(&layer),
+        0,
+        "an unpoisoned access must not emit any event on the poison-recovery target"
+    );
+    assert_eq!(
         recovery_warnings(&layer),
         0,
-        "an unpoisoned access must not emit a recovery warning"
+        "an unpoisoned access must not emit the publication-cell recovery warning"
     );
 
     let shared = Arc::clone(&reader.shared);
@@ -121,5 +135,10 @@ fn poisoned_publication_lock_recovers_for_readers_and_writer(session_builder: Ch
         recovery_warnings(&layer),
         4,
         "a later poisoned read must report its own recovery"
+    );
+    assert_eq!(
+        poison_target_events(&layer),
+        4,
+        "every event on the poison-recovery target must be a publication-cell recovery warning"
     );
 }
