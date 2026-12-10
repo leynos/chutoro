@@ -441,10 +441,21 @@ interface or scope. The decision reopens if the user reverses the authorization
   tests release and report bounded completion before joining, and the contrast
   test signals the write attempt before its timeout; the reader release waits
   use `recv`; the BDD success step asserts the refresh result; the lock-wait
-  and starvation claims in ADR-0013, the plan and the roadmap, and the users'
-  guide writer note, now state the refined guarantee. A new poison-recovery
-  test covers every reader and publisher `into_inner` path, and the session
-  Rustdoc examples now execute as doctests (`D22`).
+  and starvation claims in ADR-0017 (then numbered 0013), the plan and the
+  roadmap, and the users' guide writer note, now state the refined guarantee. A
+  new poison-recovery test covers every reader and publisher `into_inner` path,
+  and the session Rustdoc examples now execute as doctests (`D22`).
+- [x] (2026-12-10) Verbatim gate on the final candidate. `make test` passed on
+  `f07e35d4` on a clean GitHub-hosted runner: nextest ran 2,421 tests with
+  2,421 passed and 1 skipped, followed by the workspace doctests, all of which
+  passed. Run: <https://github.com/leynos/chutoro/actions/runs/48584493425> (the
+  `verbatim-gate` job, which checks out the candidate SHA). The local host
+  could not complete the same gate: the shared compile-admission queue
+  exhausted the nextest setup-script budgets, later the nextest 80-minute
+  global timeout after 1,057 of 2,421 tests, and the worktree's `target/`
+  directory was removed between sessions. The gate was therefore run on a clean
+  hosted runner, as the assessment requested. The only change after this run is
+  this ExecPlan record.
 
 ## Surprises & discoveries
 
