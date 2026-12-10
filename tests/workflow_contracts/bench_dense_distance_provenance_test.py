@@ -103,13 +103,14 @@ def test_build_record_distinguishes_the_two_arms(
 
 
 def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
-    """An untracked source file is dirty state and enters the change digest."""
+    """An untracked source is dirty state, changes the digest and is retained."""
     root = tmp_path / "arm"
     _git_repo(root, "committed")
     executable = _executable(tmp_path / "exe")
     artifacts = _arm_artifacts(tmp_path / "artifacts.json", executable, root, [])
     clean = provenance.build_record(artifacts)
 
+    (root / "marker.txt").write_text("modified\n", encoding="utf-8")
     (root / "untracked_source.rs").write_text("fn added() {}\n", encoding="utf-8")
     dirty = provenance.build_record(artifacts)
 
@@ -120,6 +121,11 @@ def test_build_record_covers_untracked_sources(tmp_path: Path) -> None:
         clean,
         dirty,
     )
+    assert dirty["patch_retained"] is True, dirty
+    assert "modified" in str(dirty["worktree_patch"]), dirty
+    assert dirty["untracked_sources"] == {
+        "untracked_source.rs": "fn added() {}\n"
+    }, dirty
 
 
 def test_build_record_rejects_an_absent_instrument_commit(tmp_path: Path) -> None:
@@ -133,21 +139,58 @@ def test_build_record_rejects_an_absent_instrument_commit(tmp_path: Path) -> Non
         provenance.build_record(artifacts, "0" * 40)
 
 
-def test_checked_build_record_rejects_missing_provenance(tmp_path: Path) -> None:
-    """A decision run refuses a record without per-arm source identity."""
-    cli = support.cli_module()
-    executable = _executable(tmp_path / "exe")
+def _checked_record(executable: Path, **overrides: object) -> dict[str, object]:
+    """Return a complete record for the provenance-check tests."""
     record = {
         "binary_sha256": provenance.digest(executable),
-        "source_sha": None,
+        "source_sha": "a" * 40,
         "source_dirty": False,
-        "worktree_diff_sha256": "a" * 64,
+        "worktree_diff_sha256": "c" * 64,
+        "patch_retained": True,
         "instrument_commit": "b" * 40,
     }
-    path = tmp_path / "build.json"
-    path.write_text(json.dumps(record), encoding="utf-8")
+    record.update(overrides)
+    return record
 
-    with pytest.raises(SystemExit, match="source_sha"):
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        pytest.param({"source_sha": None}, "source_sha", id="missing-source-sha"),
+        pytest.param(
+            {"source_dirty": True, "patch_retained": False},
+            "retained patch",
+            id="dirty-unretained",
+        ),
+    ],
+)
+def test_checked_build_record_rejects_incomplete_provenance(
+    tmp_path: Path, overrides: dict[str, object], message: str
+) -> None:
+    """A decision run refuses a record it cannot reproduce."""
+    cli = support.cli_module()
+    executable = _executable(tmp_path / "exe")
+    path = tmp_path / "build.json"
+    path.write_text(json.dumps(_checked_record(executable, **overrides)))
+
+    with pytest.raises(SystemExit, match=message):
+        cli._checked_build_record(path, executable, require_instrument=True)
+
+
+def test_checked_build_record_allows_clean_aa_without_instrument(
+    tmp_path: Path,
+) -> None:
+    """An A/A record needs no instrument commit, unlike a comparison baseline."""
+    cli = support.cli_module()
+    executable = _executable(tmp_path / "exe")
+    path = tmp_path / "build.json"
+    path.write_text(json.dumps(_checked_record(executable, instrument_commit=None)))
+
+    checked = cli._checked_build_record(
+        path, executable, require_instrument=False
+    )
+    assert checked is not None, "the clean A/A record must be accepted"
+    with pytest.raises(SystemExit, match="instrument_commit"):
         cli._checked_build_record(path, executable, require_instrument=True)
 
 
@@ -178,3 +221,7 @@ def test_cli_record_build_writes_an_arm_record(tmp_path: Path) -> None:
     assert written["features"] == ["default", "simd_avx2"], written
     assert written["binary_sha256"] == provenance.digest(executable), written
     assert written["source_sha"] is not None, written
+    checked = cli._checked_build_record(
+        output, executable, require_instrument=False
+    )
+    assert checked is not None, "the A/A sequence must accept this record"

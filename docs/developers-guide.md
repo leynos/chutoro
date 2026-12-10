@@ -4385,11 +4385,14 @@ python3 scripts/bench-dense-distance.py \
 ```
 
 The `--record-build` step runs from this branch's control checkout in the build
-environment; the baseline arm also passes `--instrument-commit <ref>`. It ties
-the binary digest to that worktree's source commit, dirty state, a digest of
-tracked and untracked changes, the Cargo features and profile, and the build's
-`RUSTFLAGS`. A decision comparison requires both arms' records, verifies each
-binary digest, and rejects incomplete provenance.
+environment. A comparison's baseline arm also passes
+`--instrument-commit <ref>`; an A/A run, where both arms are the same tree,
+does not. It ties the binary digest to that worktree's source commit, dirty
+state, a digest of tracked and untracked changes, the Cargo features and
+profile, and the build's `RUSTFLAGS`, and retains the tracked patch and
+untracked sources so a dirty build is reproducible. A decision comparison
+requires both arms' records, verifies each binary digest, and rejects
+incomplete or unretained provenance.
 
 The driver consists of `scripts/bench-dense-distance.py` (CLI and per-cell
 orchestration), `scripts/bench_dense_distance_matrix.py` (registered matrix,

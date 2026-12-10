@@ -56,8 +56,60 @@ def source_dirty_in(root: Path | None) -> bool | None:
     return bool(completed.stdout.strip())
 
 
+#: Largest retained patch and untracked text one build record may carry.
+MAX_RETAINED_BYTES: Final = 1 << 20
+
+
+def _empty_changes() -> dict[str, object]:
+    """Return the change record when Git cannot describe the worktree."""
+    return {
+        "worktree_diff_sha256": None,
+        "untracked_files": None,
+        "worktree_patch": None,
+        "untracked_sources": None,
+        "patch_retained": False,
+    }
+
+
+def _untracked_texts(root: Path, entries: list[str]) -> dict[str, str] | None:
+    """Return each untracked file's text, or None when any is not text."""
+    texts: dict[str, str] = {}
+    for entry in entries:
+        try:
+            texts[entry] = (root / entry).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+    return texts
+
+
+def _retained_changes(
+    patch: str, untracked_sources: dict[str, str] | None
+) -> dict[str, object]:
+    """Return the patch and sources when they fit the retention bound."""
+    if untracked_sources is None:
+        return {
+            "worktree_patch": None,
+            "untracked_sources": None,
+            "patch_retained": False,
+        }
+    size = len(patch.encode("utf-8")) + sum(
+        len(text.encode("utf-8")) for text in untracked_sources.values()
+    )
+    if size > MAX_RETAINED_BYTES:
+        return {
+            "worktree_patch": None,
+            "untracked_sources": None,
+            "patch_retained": False,
+        }
+    return {
+        "worktree_patch": patch,
+        "untracked_sources": untracked_sources,
+        "patch_retained": True,
+    }
+
+
 def worktree_changes(root: Path | None) -> dict[str, object]:
-    """Return a digest and listing of tracked and untracked source changes.
+    """Return a digest, listing and retained contents of source changes.
 
     Parameters
     ----------
@@ -68,15 +120,18 @@ def worktree_changes(root: Path | None) -> dict[str, object]:
     -------
     dict[str, object]
         ``worktree_diff_sha256`` over tracked changes plus every untracked,
-        non-ignored file's path and bytes, and ``untracked_files`` listing
-        those paths. Both are None when Git cannot describe the worktree.
+        non-ignored file's path and bytes; ``untracked_files`` listing those
+        paths; and, when the changes are text within the retention bound,
+        ``worktree_patch``, ``untracked_sources`` and ``patch_retained``.
+        A dirty tree that cannot be retained is marked so a decision run can
+        reject it.
     """
     if root is None:
-        return {"worktree_diff_sha256": None, "untracked_files": None}
+        return _empty_changes()
     tracked = _git_in(root, "diff", "HEAD")
     untracked = _git_in(root, "ls-files", "--others", "--exclude-standard", "-z")
     if tracked.returncode != 0 or untracked.returncode != 0:
-        return {"worktree_diff_sha256": None, "untracked_files": None}
+        return _empty_changes()
     entries = sorted(entry for entry in untracked.stdout.split("\0") if entry)
     hasher = hashlib.sha256()
     hasher.update(tracked.stdout.encode("utf-8"))
@@ -89,6 +144,7 @@ def worktree_changes(root: Path | None) -> dict[str, object]:
     return {
         "worktree_diff_sha256": hasher.hexdigest(),
         "untracked_files": entries,
+        **_retained_changes(tracked.stdout, _untracked_texts(root, entries)),
     }
 
 
@@ -246,6 +302,9 @@ def build_record(
         "source_dirty": source_dirty_in(root),
         "worktree_diff_sha256": changes["worktree_diff_sha256"],
         "untracked_files": changes["untracked_files"],
+        "worktree_patch": changes["worktree_patch"],
+        "untracked_sources": changes["untracked_sources"],
+        "patch_retained": changes["patch_retained"],
         "features": identity["features"],
         "profile": identity["profile"],
         "rustflags": os.environ.get("RUSTFLAGS", ""),

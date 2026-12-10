@@ -287,6 +287,27 @@ def _write_build_record(args: argparse.Namespace) -> int:
     return 0
 
 
+def _missing_provenance(
+    record: dict[str, object], *, require_instrument: bool
+) -> list[str]:
+    """Return the provenance keys a record still lacks."""
+    required = [
+        "source_sha",
+        "source_dirty",
+        "worktree_diff_sha256",
+        "patch_retained",
+    ]
+    if require_instrument:
+        required.append("instrument_commit")
+    return [key for key in required if record.get(key) is None]
+
+
+def _require_retained(record: dict[str, object], path: Path) -> None:
+    """Refuse a dirty record whose changes were not retained."""
+    if record.get("source_dirty") and not record.get("patch_retained"):
+        raise SystemExit(f"build record {path} is dirty without a retained patch")
+
+
 def _checked_build_record(
     path: Path | None, binary: Path, *, require_instrument: bool
 ) -> dict[str, object] | None:
@@ -300,12 +321,10 @@ def _checked_build_record(
         raise SystemExit(
             f"build record {path} names digest {recorded}, not {binary} ({actual})"
         )
-    required = ["source_sha", "source_dirty", "worktree_diff_sha256"]
-    if require_instrument:
-        required.append("instrument_commit")
-    missing = [key for key in required if record.get(key) is None]
+    missing = _missing_provenance(record, require_instrument=require_instrument)
     if missing:
         raise SystemExit(f"build record {path} lacks {', '.join(missing)}")
+    _require_retained(record, path)
     return record
 
 
@@ -325,7 +344,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
 
     baseline_build = _checked_build_record(
-        args.baseline_build_record, args.baseline_binary, require_instrument=True
+        args.baseline_build_record,
+        args.baseline_binary,
+        require_instrument=not args.aa_only,
     )
     candidate_build = (
         baseline_build
