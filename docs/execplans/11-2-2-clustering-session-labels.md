@@ -468,6 +468,13 @@ interface or scope. The decision reopens if the user reverses the authorization
   <https://github.com/leynos/chutoro/actions/runs/48638482802> (the
   `verbatim-gate` job, checkout pinned to the candidate SHA). The only change
   after this run is this ExecPlan record.
+- [x] (2026-12-10) Verbatim gate on the final code head. After the final
+  warning-assertion repair, the pinned hosted gate was rerun on `733af56d`:
+  `make test` passed with 2,421 tests run, 2,421 passed and 1 skipped, followed
+  by the workspace doctests, all passing. Run:
+  <https://github.com/leynos/chutoro/actions/runs/48645403185> (the
+  `verbatim-gate` job, checkout pinned to the candidate SHA). The only change
+  after this run is this ExecPlan record.
 - [x] (2026-12-10) Final assessment and pre-merge reconciliation. The
   assessor's whole-plan verdict is clear on `94ba3ee1`, with one documentation
   correction: the code total counts the one-line Python registry entry. After
