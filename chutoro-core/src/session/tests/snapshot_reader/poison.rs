@@ -23,6 +23,9 @@ const TARGET: &str = "chutoro::poison_recovery";
 /// The resource field naming the publication cell.
 const RESOURCE: &str = "session.snapshot_publication";
 
+/// The fixed message every poison-recovery warning carries.
+const MESSAGE: &str = "recovered from a poisoned lock";
+
 /// Counts the publication-cell recovery warnings recorded by the layer.
 fn recovery_warnings(layer: &RecordingLayer) -> usize {
     layer
@@ -35,6 +38,10 @@ fn recovery_warnings(layer: &RecordingLayer) -> usize {
                     .fields
                     .get("resource")
                     .is_some_and(|value| value == RESOURCE)
+                && event
+                    .fields
+                    .get("message")
+                    .is_some_and(|value| value == MESSAGE)
         })
         .count()
 }
