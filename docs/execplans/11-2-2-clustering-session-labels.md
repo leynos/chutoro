@@ -214,7 +214,7 @@ the delivered change exceeds two limits, measured against the required base
 `f8b48922`. It changes 41 non-ExecPlan files (limit 28) for +2,783 net code
 lines (limit +1,300), made up of 2,776 Rust, feature and stderr lines, six
 changed code lines in the executable example fence, and one Python registry
-line; the guide example must also compile as a doctest. Documentation is +387
+line; the guide example must also compile as a doctest. Documentation is +393
 (limit +600) and configuration is exactly the one approved `[[test]]` block
 (+6). Earlier measurements were 41 files, +2,657 code lines and +389
 documentation lines against `f8b48922` before the poison-recovery repair, 39
@@ -247,7 +247,7 @@ historical.
 On 2026-12-03 the user explicitly authorized the agent to decide this overage
 for PR #482. Under that authorization the delivery **accepts the overage** for
 this PR: 41 non-ExecPlan files and +2,783 code lines against `f8b48922`, with
-documentation at +387 and configuration at the approved `[[test]]` block. The
+documentation at +393 and configuration at the approved `[[test]]` block. The
 structural justification is the paragraph above; the growth is the
 repository-mandated file splits, Rustdoc examples and test volume, not added
 interface or scope. The decision reopens if the user reverses the authorization
@@ -789,7 +789,7 @@ interface or scope. The decision reopens if the user reverses the authorization
   explicitly authorized the agent to decide the tolerance overage for PR #482.
   The delivered size at the final head is 41 non-ExecPlan files and +2,783 net
   code lines against the plan's 28-file and +1,300-line limits, with
-  documentation at +387 and configuration at the approved `[[test]]` block
+  documentation at +393 and configuration at the approved `[[test]]` block
   (recomputed against `f8b48922` on 2026-12-10). Rationale: the public
   interface is exactly the authorized set, every quality gate passes, and the
   growth is structural—400-line-cap splits, mandatory Rustdoc examples and
