@@ -266,17 +266,27 @@ impl SnapshotPublisher {
     /// freeing an old snapshot never happens under the lock.
     ///
     /// Neither critical section can panic, but a poisoned lock is still
-    /// recovered with [`PoisonError::into_inner`]: propagating a poisoned lock
-    /// from an infallible publication would be worse than the poison itself.
+    /// recovered with [`PoisonError::into_inner`] and reported with the
+    /// standard `chutoro::poison_recovery` warning: propagating a poisoned
+    /// lock from an infallible publication would be worse than the poison
+    /// itself.
     pub(super) fn publish_next(&mut self, labels: Vec<usize>) {
         let next = Arc::new(ClusteringSnapshot::new(
             next_snapshot_version(self.latest.version()),
             labels,
         ));
-        let previous = {
-            let mut published = self.shared.write().unwrap_or_else(PoisonError::into_inner);
-            std::mem::replace(&mut *published, Arc::clone(&next))
+        let (previous, recovered) = {
+            let (mut published, recovered) = match self.shared.write() {
+                Ok(guard) => (guard, false),
+                Err(poisoned) => (PoisonError::into_inner(poisoned), true),
+            };
+            let previous = std::mem::replace(&mut *published, Arc::clone(&next));
+            drop(published);
+            (previous, recovered)
         };
+        if recovered {
+            report_poison_recovery();
+        }
         drop(previous);
         self.latest = next;
     }
@@ -294,12 +304,36 @@ impl SnapshotPublisher {
             "test seeding must not decrease the published version"
         );
         let seeded = Arc::new(snapshot);
-        {
-            let mut published = self.shared.write().unwrap_or_else(PoisonError::into_inner);
+        let recovered = {
+            let (mut published, recovered) = match self.shared.write() {
+                Ok(guard) => (guard, false),
+                Err(poisoned) => (PoisonError::into_inner(poisoned), true),
+            };
             *published = Arc::clone(&seeded);
+            drop(published);
+            recovered
+        };
+        if recovered {
+            report_poison_recovery();
         }
         self.latest = seeded;
     }
+}
+
+/// The `resource` field naming the publication cell in recovery warnings.
+pub(super) const PUBLICATION_RESOURCE: &str = "session.snapshot_publication";
+
+/// Emits the repository-standard warning for a recovered publication lock.
+///
+/// The developers' guide requires every acquisition that recovers a poisoned
+/// lock to report on the `chutoro::poison_recovery` target, with the fixed
+/// message and a `resource` naming the lock.
+pub(super) fn report_poison_recovery() {
+    tracing::warn!(
+        target: "chutoro::poison_recovery",
+        resource = PUBLICATION_RESOURCE,
+        "recovered from a poisoned lock"
+    );
 }
 
 #[cfg(test)]

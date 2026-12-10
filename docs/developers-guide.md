@@ -4441,6 +4441,7 @@ key, or source name is included.
 | `DistanceCache` LRU shard          | `distance_cache.lru_shard`            |
 | `HnswInvariantChecker` graph read  | `hnsw.invariants.graph`               |
 | `FixedMonotonicClock` seeded queue | `session.monotonic_clock`             |
+| Session snapshot publication cell  | `session.snapshot_publication`        |
 | `init_logging` guard               | `cli.logging.init_guard`              |
 | `RecordingLayer` span store        | `test_support.recording_layer.spans`  |
 | `RecordingLayer` event store       | `test_support.recording_layer.events` |

@@ -14,7 +14,7 @@ use std::{
     sync::{Arc, PoisonError, RwLock},
 };
 
-use super::snapshot::ClusteringSnapshot;
+use super::snapshot::{ClusteringSnapshot, report_poison_recovery};
 
 /// A cloneable handle that reads the latest published clustering snapshot.
 ///
@@ -25,6 +25,12 @@ use super::snapshot::ClusteringSnapshot;
 /// Prefer [`Self::snapshot`] when version and labels are both needed: it
 /// returns one consistent value. [`Self::snapshot_version`] is a cheap
 /// "has anything changed?" check and cannot be paired with a later load.
+///
+/// A panic while the publication lock is held poisons it. Each accessor
+/// recovers the last published snapshot and reports the recovery with the
+/// standard `chutoro::poison_recovery` warning, whose `resource` is
+/// `session.snapshot_publication`, so one panicking thread cannot stop
+/// readers.
 ///
 /// # Examples
 ///
@@ -117,8 +123,16 @@ impl SnapshotReader {
     /// ```
     #[must_use]
     pub fn snapshot(&self) -> Arc<ClusteringSnapshot> {
-        let published = self.shared.read().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(&published)
+        let (published, recovered) = match self.shared.read() {
+            Ok(guard) => (guard, false),
+            Err(poisoned) => (PoisonError::into_inner(poisoned), true),
+        };
+        let snapshot = Arc::clone(&published);
+        drop(published);
+        if recovered {
+            report_poison_recovery();
+        }
+        snapshot
     }
 
     /// Returns the version of the most recently published snapshot.
@@ -159,8 +173,17 @@ impl SnapshotReader {
     /// ```
     #[must_use]
     pub fn snapshot_version(&self) -> u64 {
-        let published = self.shared.read().unwrap_or_else(PoisonError::into_inner);
-        published.version()
+        let (version, recovered) = {
+            let (published, recovered) = match self.shared.read() {
+                Ok(guard) => (guard, false),
+                Err(poisoned) => (PoisonError::into_inner(poisoned), true),
+            };
+            (published.version(), recovered)
+        };
+        if recovered {
+            report_poison_recovery();
+        }
+        version
     }
 }
 

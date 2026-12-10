@@ -468,6 +468,17 @@ interface or scope. The decision reopens if the user reverses the authorization
   preferred remedy (a public `Result` poison error) contradicts the approved
   interface and ADR-0017's poison-recovery decision, so it is rebutted with
   that evidence.
+- [x] (2026-12-10) Poison-recovery observability repair. CodeRabbit's saved
+  Unit Architecture row correctly noted that the developers' guide requires a
+  `chutoro::poison_recovery` WARN for every recovered lock, and that the
+  publication cell recovered silently. The publisher (including the test seed
+  path) and both reader accessors now emit the fixed message with the
+  `session.snapshot_publication` resource; the guide's resource table and
+  ADR-0017 record it, the public reader docs describe recovery, and the poison
+  regression captures the target, message and resource for the reader and
+  writer recoveries and requires an unpoisoned access to stay silent. The
+  earlier rebuttal's precedent claim was wrong: `DistanceCache` does emit the
+  warning.
 
 ## Surprises & discoveries
 
@@ -780,13 +791,18 @@ interface or scope. The decision reopens if the user reverses the authorization
   interface is exactly the authorized set, every quality gate passes, and the
   growth is structural—400-line-cap splits, mandatory Rustdoc examples and
   required test volume. Date/Author: 2026-12-03, user authorization.
-- D22. Decision: add poison-recovery coverage and make the session examples
-  executable. `poisoned_publication_lock_recovers_for_readers_and_writer`
-  poisons the publication cell and requires both reader accessors and the next
-  publication to recover; changing any of the three `into_inner` recoveries to
-  `expect` makes it fail. The `ClusteringSnapshot`, `SnapshotReader` and
-  session accessor examples changed from `rust,no_run` to `rust`, so their
-  assertions run in the doctest gate. Date/Author: 2026-12-03, review response.
+- D22. Decision: add poison-recovery coverage, report recovery through the
+  standard warning, and make the session examples executable.
+  `poisoned_publication_lock_recovers_for_readers_and_writer` poisons the
+  publication cell and requires both reader accessors and the next publication
+  to recover; changing the publication or reader recoveries to `expect` makes
+  it fail. Every recovery emits the developers' guide's
+  `chutoro::poison_recovery` WARN with the `session.snapshot_publication`
+  resource, and the test captures the target, level and resource and requires
+  an unpoisoned access to stay silent. The `ClusteringSnapshot`,
+  `SnapshotReader` and session accessor examples changed from `rust,no_run` to
+  `rust`, so their assertions run in the doctest gate. Date/Author: 2026-12-03,
+  2026-12-10, review response.
 
 ## Outcomes & retrospective
 

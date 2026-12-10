@@ -102,7 +102,10 @@ which the maintainer accepted on 2026-11-30:
 
 Neither critical section can panic: `Arc::clone` aborts on refcount overflow
 and does not unwind. Lock results are still recovered with
-`PoisonError::into_inner` rather than `expect`.
+`PoisonError::into_inner` rather than `expect`, and every recovery emits the
+standard `chutoro::poison_recovery` warning with the
+`session.snapshot_publication` resource, so an operator can see that a panic
+occurred while the publication lock was held.
 
 Versions remain `u64`. The version increments by exactly one per successful
 refresh and saturates at `u64::MAX`; reaching the limit needs 2^64 refreshes on
