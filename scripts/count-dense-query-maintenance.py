@@ -26,6 +26,7 @@ python3 scripts/count-dense-query-maintenance.py --digest
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import subprocess
 import sys
@@ -49,6 +50,8 @@ WHOLE_FILES = (
     "chutoro-providers/dense/src/simd/kernels/x86_simd.rs",
     "chutoro-providers/dense/src/simd/kernels/neon_simd.rs",
     "chutoro-providers/dense/src/simd/kernels/portable_simd.rs",
+    "chutoro-providers/dense/src/testing/mod.rs",
+    "chutoro-providers/dense/src/testing/tests.rs",
 )
 
 #: Retained instrument, automation and candidate files. A file absent at a
@@ -65,6 +68,8 @@ OPTIONAL_WHOLE_FILES = (
     "chutoro-providers/dense/src/simd/kernels/invocation.rs",
     "chutoro-providers/dense/src/simd/query_partition.rs",
     "chutoro-providers/dense/src/simd/tests/fearless_query_points.rs",
+    "chutoro-providers/dense/src/testing/bench.rs",
+    "chutoro-providers/dense/src/testing/tests/bench.rs",
     "chutoro-providers/dense/tests/dense_query_points.rs",
     "chutoro-providers/dense/tests/features/dense_query_points.feature",
     "verus/dense_query_points.rs",
@@ -174,12 +179,50 @@ def _is_noncomment_line(line: str) -> bool:
     return bool(stripped) and not stripped.startswith("#")
 
 
+def _first_docstring(node: ast.AST) -> ast.Expr | None:
+    """Return the docstring expression of a module, class or function."""
+    owners = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    if not isinstance(node, owners):
+        return None
+    body = getattr(node, "body", ())
+    if not body:
+        return None
+    first = body[0]
+    value = getattr(first, "value", None)
+    if isinstance(first, ast.Expr) and isinstance(value, ast.Constant):
+        if isinstance(value.value, str):
+            return first
+    return None
+
+
+def _docstring_lines(tree: ast.AST) -> set[int]:
+    """Return every line number occupied by a module, class or function docstring."""
+    documented: set[int] = set()
+    for node in ast.walk(tree):
+        first = _first_docstring(node)
+        if first is not None:
+            start = first.lineno
+            end = getattr(first, "end_lineno", start)
+            documented.update(range(start, end + 1))
+    return documented
+
+
+def _python_executable_lines(text: str) -> int:
+    """Count Python lines outside comments and docstrings."""
+    documented = _docstring_lines(ast.parse(text))
+    return sum(
+        1
+        for number, line in enumerate(text.splitlines(), start=1)
+        if number not in documented and _is_noncomment_line(line)
+    )
+
+
 def count_text(path: str, text: str) -> int:
     """Return the nonblank executable lines in a source.
 
-    Rust sources are blanked with the repository reader; other sources count
-    nonblank, noncomment lines, so Python docstrings count while ``#``
-    comments do not.
+    Rust sources are blanked with the repository reader, Python sources
+    exclude comments and docstrings, and other sources count nonblank,
+    noncomment lines.
 
     Parameters
     ----------
@@ -195,6 +238,8 @@ def count_text(path: str, text: str) -> int:
     """
     if path.endswith(".rs"):
         return _nonblank(_blank(text, _regions(text)))
+    if path.endswith(".py"):
+        return _python_executable_lines(text)
     return sum(1 for line in text.splitlines() if _is_noncomment_line(line))
 
 

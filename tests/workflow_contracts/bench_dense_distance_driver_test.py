@@ -184,8 +184,8 @@ def test_cell_record_fails_on_mismatch(
     assert record["classification"] == "fail", record
 
 
-def test_undersized_samples_count_only_the_baseline_arm() -> None:
-    """Only the calibrated arm is checked; a faster candidate is allowed."""
+def test_undersized_samples_check_the_arm_that_needs_checking() -> None:
+    """A comparison checks its baseline arm; an A/A pair checks both."""
     pairs = [
         observation(999, 2000),
         observation(1000, 500),
@@ -193,6 +193,7 @@ def test_undersized_samples_count_only_the_baseline_arm() -> None:
     ]
 
     assert matrix.undersized_samples(pairs, 1000) == 1
+    assert matrix.undersized_samples(pairs, 1000, both_arms=True) == 2
 
 
 def test_cell_record_aa_only_classification() -> None:

@@ -170,6 +170,7 @@ def test_cli_requires_the_registered_decision_settings(tmp_path: Path) -> None:
         [*base, "--cpu", "2", "--pairs", "19"],
         [*base, "--cpu", "2", "--target-ms", "249"],
         [*base, "--cpu", "2", "--resamples", "1"],
+        [*base, "--cpu", "2", "--seed", "7"],
         [*base, "--cpu", "2", "--backend", "any"],
         [*base, "--cpu", "2", "--mode", "packed"],
         base,

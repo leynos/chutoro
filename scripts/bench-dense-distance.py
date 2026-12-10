@@ -30,6 +30,35 @@ import bench_dense_distance_matrix as matrix
 import bench_dense_distance_runner as runner
 
 
+def _undersized_count(
+    args: argparse.Namespace,
+    observations: Sequence[tuple[matrix.Sample, matrix.Sample, bool]],
+    aa_observations: Sequence[tuple[matrix.Sample, matrix.Sample, bool]],
+) -> int:
+    """Return undersized calibrated samples across comparison and A/A pairs.
+
+    Parameters
+    ----------
+    args
+        Parsed command line.
+    observations
+        Comparison pairs, or the A/A pairs on an A/A-only run.
+    aa_observations
+        Baseline-against-baseline pairs.
+
+    Returns
+    -------
+    int
+        Observations with a calibrated arm below the registered target.
+    """
+    target_ns = args.target_ms * 1_000_000
+    if args.aa_only:
+        return matrix.undersized_samples(observations, target_ns, both_arms=True)
+    return matrix.undersized_samples(
+        observations, target_ns
+    ) + matrix.undersized_samples(aa_observations, target_ns, both_arms=True)
+
+
 def run_cells(
     args: argparse.Namespace, cells: Sequence[matrix.Cell]
 ) -> list[dict[str, object]]:
@@ -63,12 +92,7 @@ def run_cells(
                 args.aa_only,
             )
         )
-        baseline_observations = (
-            observations if args.aa_only else (*observations, *aa_observations)
-        )
-        undersized = matrix.undersized_samples(
-            baseline_observations, args.target_ms * 1_000_000
-        )
+        undersized = _undersized_count(args, observations, aa_observations)
         record["undersized_samples"] = undersized
         if undersized and record["classification"] != "fail":
             record["classification"] = "inconclusive"
@@ -136,6 +160,8 @@ def _decision_problems(arguments: argparse.Namespace) -> list[str]:
         problems.append(f"--resamples >= {DECISION_RESAMPLES}")
     if arguments.cpu is None:
         problems.append("--cpu <n>")
+    if arguments.seed != matrix.DEFAULT_SEED:
+        problems.append(f"--seed {matrix.DEFAULT_SEED}")
     if arguments.backend != "avx2":
         problems.append("--backend avx2")
     if arguments.mode != "complete":

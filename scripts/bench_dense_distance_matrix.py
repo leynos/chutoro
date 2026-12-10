@@ -289,14 +289,18 @@ def _aa_within_bound(limit: float, aa: dict[str, float]) -> bool:
 
 
 def undersized_samples(
-    observations: Sequence[tuple[Sample, Sample, bool]], target_ns: int
+    observations: Sequence[tuple[Sample, Sample, bool]],
+    target_ns: int,
+    *,
+    both_arms: bool = False,
 ) -> int:
-    """Count paired observations whose calibrated baseline arm fell short.
+    """Count paired observations with a calibrated arm below the target.
 
-    Only the first arm is checked. Calibration runs on the baseline, and a
-    faster candidate may legitimately finish below the registered sample
-    length; a short baseline sample instead means calibration drifted and the
-    cell is not decidable.
+    By default only the first arm is checked: calibration runs on the
+    baseline, and a faster candidate may legitimately finish below the
+    registered sample length. A/A pairs run the baseline on both arms, so
+    they pass ``both_arms=True``; a short sample there means calibration
+    drifted and the cell is not decidable.
 
     Parameters
     ----------
@@ -304,16 +308,19 @@ def undersized_samples(
         Paired observations whose first arm is the baseline.
     target_ns
         Registered minimum timed work per sample, in nanoseconds.
+    both_arms
+        Check the second arm too, as an A/A pair requires.
 
     Returns
     -------
     int
-        The number of observations whose baseline arm is below the target.
+        The number of observations with a calibrated arm below the target.
     """
     return sum(
         1
-        for first, _second, _first_arm_first in observations
+        for first, second, _first_arm_first in observations
         if first.elapsed_ns < target_ns
+        or (both_arms and second.elapsed_ns < target_ns)
     )
 
 
