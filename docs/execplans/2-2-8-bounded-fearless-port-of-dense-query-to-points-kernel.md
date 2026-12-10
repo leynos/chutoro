@@ -214,7 +214,7 @@ inventory, even where its code is ultimately removed for a null result.
 - [x] `EP-M4` Maintenance decision and adoption or null result. Measured null:
   the recorded candidate count used the pre-completion query-specific inventory
   and cannot be recounted after removal; the completed-surface counter records
-  the 2,317-line base and the 4,661-line delivered fallback. Query arithmetic
+  the 2,317-line base and the 4,991-line delivered fallback. Query arithmetic
   bodies 5 -> 6 because the legacy AVX2 fallback and the other backend routes
   must remain; that rule is decisive. Candidate removed; benchmark protocol
   retained.
@@ -343,17 +343,19 @@ inventory, even where its code is ultimately removed for a null result.
   code budget for the delivered patch. The approved 1,400-line net estimate was
   exceeded because the hosted pre-merge review required unit, property, CLI and
   compile-contract coverage for the retained protocol. The final measured patch
-  is 3,808 net code lines and 3,810 churn across 33 non-ExecPlan files (25
+  is 3,962 net code lines and 3,964 churn across 35 non-ExecPlan files (27
   code, 2 configuration, 6 documentation), with configuration at 15 net lines
-  and documentation at 161 net lines. The code-line and 32-file ceilings are
+  and documentation at 163 net lines. The code-line and 32-file ceilings are
   exceeded as recorded; the configuration and documentation ceilings still
-  hold. The extra file is `tests/workflow_contracts/trybuild_override_test.py`,
-  whose pinned nested-build inventory must name the new trybuild case or the
-  hosted workflow-contract gate fails; the redundant trybuild pass fixture was
-  removed so the patch stays otherwise minimal. No test or proof was deleted or
-  weakened to meet a threshold. The added lines are tests, compile contracts,
-  benchmark tooling and documentation; no product scope was added. This
-  revision is recorded under the maintainer's 2026-12-09
+  hold. The extra files are
+  `tests/workflow_contracts/trybuild_override_test.py`, whose pinned
+  nested-build inventory must name the new trybuild case or the hosted
+  workflow-contract gate fails, and the provenance module and its test, which
+  keep the runner below the 400-line limit; the redundant trybuild pass fixture
+  was removed so the patch stays otherwise minimal. No test or proof was
+  deleted or weakened to meet a threshold. The added lines are tests, compile
+  contracts, benchmark tooling and documentation; no product scope was added.
+  This revision is recorded under the maintainer's 2026-12-09
   implementation-and-merge instruction, the same approval that authorized the
   plan. Date: 2026-12-09.
 
@@ -415,7 +417,7 @@ finished on 2026-12-10:
   from the manifest after the fail-closed counter showed that no such function
   exists at either revision; the earlier tolerant reader had silently skipped
   it. The manifest digest is
-  `bbd960b81e54527f375ce4015de4e3357e7828233bb4158514b89c049cfee871`.
+  `c9ce6a4578f5487fd22053d5bc0aa761a3f90436090ae1b3016836c0de20af74`.
   `python3 scripts/count-dense-query-maintenance.py --revision f8b4892233144cba4f0acea9b71aa288e155114d`
   reproduces the base total of 2,317 nonblank executable lines under the
   completed manifest. Rust is blanked with the repository reader, Python
@@ -427,8 +429,8 @@ finished on 2026-12-10:
   docstrings are excluded) and the manifest has been completed, so the recorded
   figure is not like-for-like with the completed counter and no numerical bound
   is claimed from it. It remains corroborating evidence only. The delivered
-  retained protocol, counted with the completed manifest, is 4,895 against the
-  completed base of 2,317 (211%); that cost is the permitted fallback path, not
+  retained protocol, counted with the completed manifest, is 4,991 against the
+  completed base of 2,317 (215%); that cost is the permitted fallback path, not
   a candidate adoption. The decisive body-count rule is independent and
   reproducible from the constraints: the base has five maintained query
   arithmetic bodies; the candidate adds the generic body and must retain all
@@ -486,17 +488,20 @@ design name the narrower query-specific inventory and point at the decisive
 body count. Both bootstrap intervals now use the registered seed 228, and
 report metadata records the requested CPU, backend, mode and target. A
 `--record-build` mode writes a per-arm companion record tying the binary digest
-to that worktree's source commit, dirty state, applied-change digest, Cargo
-features, profile and build `RUSTFLAGS`; decision runs require both records and
-verify the digests. Tests now cover the Python matrix, runner, CLI and error
-paths, the dense fixture shape/buffer/matrix contracts, the exact
-complete/mixed/packed smoke checksums and backend mismatch, the JSON
-observation, and the gated testing surface through trybuild. The inventory of
-nested-build tests now pins the packed-view trybuild case, and the redundant
-pass fixture was dropped in favour of the feature-enabled fixture crate; the
-feature-disabled fixture still proves the gate. The developers' guide documents
-the benchmark module and testing seam, and ADR-0007's status matches its
-recorded outcome. D13 records the revised code budget.
+to that worktree's source commit, dirty state, a digest of tracked and
+untracked changes, the applied instrument commit, Cargo features, profile and
+build `RUSTFLAGS`; decision runs require both records, verify the digests, and
+reject incomplete provenance. The runner and its test were split below the
+400-line limit, with provenance in its own module and test. Tests now cover the
+Python matrix, runner, CLI and error paths, the dense fixture
+shape/buffer/matrix contracts, the exact complete/mixed/packed smoke checksums
+and backend mismatch, the JSON observation, and the gated testing surface
+through trybuild. The inventory of nested-build tests now pins the packed-view
+trybuild case, and the redundant pass fixture was dropped in favour of the
+feature-enabled fixture crate; the feature-disabled fixture still proves the
+gate. The developers' guide documents the benchmark module and testing seam,
+and ADR-0007's status matches its recorded outcome. D13 records the revised
+code budget.
 
 ## Context and orientation
 
@@ -971,25 +976,36 @@ cargo bench -p chutoro-benches --bench dense_distance --no-run \
 ```
 
 Immediately afterwards, in the same build environment, write that arm's
-companion build record:
+companion build record. Run the driver from this branch's control checkout —
+the baseline worktree predates the driver and its support modules — and pass
+that arm's artefact file. For the baseline, name the instrument commit that was
+checked out into it:
 
 ```sh
 python3 scripts/bench-dense-distance.py --record-build \
-  --baseline-artifacts /tmp/dense-baseline-artifacts.json \
+  --artifacts /tmp/dense-baseline-artifacts.json \
+  --instrument-commit <instrument> \
   --output /tmp/dense-baseline-build.json
 ```
 
 The record ties the binary digest to the source root and commit, the dirty
-state and a digest of the applied instrument changes, the Cargo features and
-profile, and the build's `RUSTFLAGS`. Repeat with `--candidate-artifacts` and
-`--output /tmp/dense-candidate-build.json` in the candidate worktree.
+state, a digest of tracked and untracked changes, the applied instrument
+commit, the Cargo features and profile, and the build's `RUSTFLAGS`. In the
+candidate worktree, build and record analogously without `--instrument-commit`:
+
+```sh
+python3 scripts/bench-dense-distance.py --record-build \
+  --artifacts /tmp/dense-candidate-artifacts.json \
+  --output /tmp/dense-candidate-build.json
+```
 
 The Python comparison script must accept `--baseline-artifacts` and
 `--candidate-artifacts`, reject missing or ambiguous executable records, and
 run both binaries with the same counts, dimensions, input seed, repetitions,
 and pinned CPU affinity. It writes raw pairs and the bootstrap summary. A
-decision run also requires the two build records and verifies each one's binary
-digest. Its implemented command contract is:
+decision run also requires the two build records, verifies each binary digest,
+and rejects a record without a source commit, dirty state, change digest or
+baseline instrument commit. Its implemented command contract is:
 
 ```sh
 python3 scripts/bench-dense-distance.py \

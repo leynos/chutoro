@@ -4375,7 +4375,7 @@ not change them after candidate timing begins.
 cargo bench -p chutoro-benches --bench dense_distance --no-run \
   --message-format=json > /tmp/dense-artifacts.json
 python3 scripts/bench-dense-distance.py --record-build \
-  --baseline-artifacts /tmp/dense-artifacts.json \
+  --artifacts /tmp/dense-artifacts.json \
   --output /tmp/dense-build.json
 python3 scripts/bench-dense-distance.py \
   --baseline-artifacts /tmp/dense-artifacts.json --aa-only \
@@ -4384,10 +4384,12 @@ python3 scripts/bench-dense-distance.py \
   --output /tmp/dense-aa.json
 ```
 
-The `--record-build` step runs in the build environment: it ties the binary
-digest to that worktree's source commit, dirty state and applied-change digest,
-the Cargo features and profile, and the build's `RUSTFLAGS`. A decision
-comparison requires both arms' records and verifies each binary digest.
+The `--record-build` step runs from this branch's control checkout in the build
+environment; the baseline arm also passes `--instrument-commit <ref>`. It ties
+the binary digest to that worktree's source commit, dirty state, a digest of
+tracked and untracked changes, the Cargo features and profile, and the build's
+`RUSTFLAGS`. A decision comparison requires both arms' records, verifies each
+binary digest, and rejects incomplete provenance.
 
 The driver consists of `scripts/bench-dense-distance.py` (CLI and per-cell
 orchestration), `scripts/bench_dense_distance_matrix.py` (registered matrix,
