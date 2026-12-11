@@ -4,7 +4,8 @@
 
 Accepted - 2026-11-24: base-layer reachability is the normative connectivity
 requirement; upper-layer isolation after an eviction is permitted and is not
-healed by insertion reconciliation.
+healed by insertion reconciliation. Implementation updated 2026-12-05:
+insertion commit now performs a bounded global level-0 cut check and repair.
 
 ## Date
 
@@ -106,6 +107,28 @@ The reciprocal-link fallback remains an attempt made at commit time for the new
 node. It is not a persistent guarantee: a later insertion can evict the link,
 and no later pass restores it above level 0.
 
+## Implementation update (2026-12-05)
+
+Insertion commit now enforces base-layer reachability globally rather than only
+through the local empty-list healer. `BaseLayerRemovals` records every level-0
+edge removed by trimming, removed-edge reconciliation, or a deferred scrub.
+After the commit has written its final adjacency lists and promoted any new
+entry point, `BaseConnectivityRepair` runs a bounded cut check over those
+pairs. If a pair lost its alternate path, or the new node or promoted entry has
+no base-layer neighbour, the repair traverses level 0 from the entry and links
+each unreachable component back to the reachable part. It prefers an endpoint
+below the degree bound and otherwise evicts a non-bridge edge found by a Tarjan
+bridge walk, so removing the edge does not disconnect either side. The pass is
+bounded by the graph's node capacity and leaves every upper layer untouched.
+
+This closes the global base-layer split for the insertion path, including a
+split that an upper-layer edge would bridge. The public cross-layer
+`reachability()` checker remains cross-layer, so its narrower scope is still
+tracked by [issue #393](https://github.com/leynos/chutoro/issues/393).
+Production enforcement for insertion is implemented here; the broader
+observable-signal and regression evidence remains tracked by
+[issue #495](https://github.com/leynos/chutoro/issues/495).
+
 The policy is recorded in
 [`docs/chutoro-design.md` §6.5.1](../chutoro-design.md#651-layer-specific-connectivity-policy)
 and reflected in `docs/property-testing-design.md` §2.2.
@@ -118,12 +141,13 @@ and reflected in `docs/property-testing-design.md` §2.2.
   - Record the expected recall trade-off and the `ef` mitigation.
   - Align the invariant documentation, focused tests and source comments with
     the policy.
-- Non-goals:
-  - Changing production reconciliation behaviour.
+- Non-goals of the 2026-11-24 decision (the 2026-12-05 update adds the
+  insertion-side enforcement it left out):
+  - Changing upper-layer reconciliation behaviour.
   - Adding a public API for upper-layer connectivity.
-  - Claiming full base-layer enforcement. The checker and oracle gap is
-    tracked by [issue #393](https://github.com/leynos/chutoro/issues/393), and
-    production enforcement of base-layer reachability is tracked separately by
+  - Claiming more than the insertion path enforces. The public checker and
+    oracle gap remains [issue #393](https://github.com/leynos/chutoro/issues/393);
+    broader enforcement evidence remains
     [issue #495](https://github.com/leynos/chutoro/issues/495).
 
 ## Known risks and limitations
@@ -134,15 +158,15 @@ and reflected in `docs/property-testing-design.md` §2.2.
 - **Isolation is not always permanent.** A later insertion can select the node
   as a neighbour or trimming can rewrite its list, so the graph can recover
   upper-layer connectivity without any repair pass.
-- **Base-layer enforcement is local, not global.** `ensure_base_connectivity`
-  reacts to an empty level-0 list reported during insertion reconciliation.
-  Neither it nor the cross-layer `reachability()` checker detects a base-layer
-  split in which every node still has a neighbour inside its own component and
-  upper-layer edges connect those components. A split with no upper-layer
-  bridge is caught, because the components are then unreachable at every layer.
-  The checker gap is
-  [issue #393](https://github.com/leynos/chutoro/issues/393); production
-  enforcement is [issue #495](https://github.com/leynos/chutoro/issues/495).
+- **Base-layer enforcement is global for insertion, but the public checker
+  remains cross-layer.** The commit-level cut check and repair now close a
+  level-0 split even when every node keeps a neighbour inside its own component
+  and upper-layer edges connect the components. The public `reachability()`
+  checker still traverses every layer and accepts such a graph, so the checker
+  gap remains [issue #393](https://github.com/leynos/chutoro/issues/393).
+  Production enforcement for the insertion path is implemented here; the
+  broader observable-signal and regression evidence remains
+  [issue #495](https://github.com/leynos/chutoro/issues/495).
 - **The cross-layer checker is not the normative check.** A base-layer split
   bridged by an upper-layer edge passes `check_all()`. The test-only base-layer
   oracle exists to make the normative requirement testable.
@@ -157,7 +181,7 @@ The base layer is the domain's completeness boundary: it holds every point and
 performs the search that answers queries. Upper layers are an index-side
 acceleration structure, and their connectivity is a quality-of-service property
 rather than a correctness property. Recording that distinction keeps the
-invariant honest and lets reconciliation stay local, bounded and cheap. The
+invariant honest and keeps the base-layer repair bounded and cheap. The
 test-only oracle keeps the stronger base-layer requirement visible without
 turning it into an unverified production claim.
 
@@ -167,10 +191,11 @@ turning it into an unverified production claim.
   violation, and tests may assert it directly.
 - The base-layer requirement is stated normatively and checked by a dedicated
   test-only oracle.
-- Insertion reconciliation keeps its current behaviour and cost.
-- The bridged base-layer split is documented as a divergence. Checker and
-  oracle work remains owned by issue #393, and production enforcement by issue
-  #495.
+- Insertion reconciliation gains a bounded level-0 cut check and repair; its
+  upper-layer behaviour and cost are unchanged.
+- The commit-level repair closes the bridged base-layer split for insertion.
+  The public cross-layer checker still accepts it, so checker and oracle work
+  remains owned by issue #393, and broader enforcement evidence by issue #495.
 - ADR 0001's per-layer guarantee wording is amended to a commit-time attempt.
 
 ## Validation evidence
@@ -186,6 +211,15 @@ turning it into an unverified production claim.
   remain intact.
 - The bootstrap reachability property runs the base-layer oracle after every
   sequential insertion and retains the public `check_all()` assertion.
+- The issue #269 regression replays the exact shrunk manifold counterexample
+  from the weekly property lane and checks base-layer reachability after every
+  bootstrap insertion; a companion discoverability test requires the exact
+  indexed identifier set from a full-width search.
+- Focused repair tests cover a removed bridge, a removed non-bridge edge, a
+  full component that requires non-bridge eviction, saturated degree-two
+  cycles, a spare reachable node when the entry is full, a real commit that
+  trims a base bridge while an upper bridge remains, and the upper-layer
+  exclusion.
 
 ## References
 

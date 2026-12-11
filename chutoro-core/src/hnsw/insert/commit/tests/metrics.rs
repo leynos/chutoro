@@ -23,7 +23,7 @@ fn base_layer_healing_records_counter() {
         let update = build_update(0, 0, vec![2], max_connections);
         let new_node = NewNodeContext { id: 2, level: 0 };
         let mut applicator = CommitApplicator::new(&mut graph);
-        let (reciprocated, _) = applicator
+        let (reciprocated, _, _) = applicator
             .apply_neighbour_updates(vec![update], max_connections, new_node)
             .expect("apply neighbour updates");
         applicator

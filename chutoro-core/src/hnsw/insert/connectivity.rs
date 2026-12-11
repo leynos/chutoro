@@ -4,12 +4,12 @@
 //! base-layer reachability guarantees, and cleanup of evicted edges when
 //! neighbour lists overflow.
 //!
-//! The healing process uses an iterative work queue to avoid deep recursion
-//! that could cause stack overflow with pathological graph configurations.
+//! The healing process uses an iterative work queue to avoid deep recursion.
 
 #[cfg(not(kani))]
 use std::collections::HashSet;
 
+use super::base_connectivity::BaseLayerRemovals;
 use super::limits::compute_connection_limit;
 use super::types::{LinkContext, UpdateContext};
 use crate::hnsw::graph::Graph;
@@ -20,8 +20,7 @@ use crate::hnsw::graph::Graph;
 /// randomized `SipHash` state is symbolic whenever a harness lets a node, a
 /// level, or a connection budget vary, so the linear-scan set below is
 /// substituted; healing queues visit each node at most once, so the scan stays
-/// bounded. The concrete two-node proof does not by itself show that a
-/// symbolic healing path is intractable.
+/// bounded.
 #[cfg(not(kani))]
 type VisitedSet = HashSet<usize>;
 
@@ -63,6 +62,8 @@ impl LinearVisitedSet {
 pub(super) struct ConnectivityHealer<'graph> {
     /// Graph whose adjacency lists are repaired during healing.
     pub(super) graph: &'graph mut Graph,
+    /// Level-0 edges this healer removed while evicting neighbours.
+    base_removals: BaseLayerRemovals,
 }
 
 /// Result of adding one directed neighbour relationship.
@@ -93,7 +94,15 @@ struct DirectedLink {
 impl<'graph> ConnectivityHealer<'graph> {
     /// Creates a healer over the graph.
     pub(super) const fn new(graph: &'graph mut Graph) -> Self {
-        Self { graph }
+        Self {
+            graph,
+            base_removals: BaseLayerRemovals::new(),
+        }
+    }
+
+    /// Takes the level-0 edges this healer removed during evictions.
+    pub(super) fn take_base_removals(&mut self) -> BaseLayerRemovals {
+        std::mem::take(&mut self.base_removals)
     }
 
     /// Ensures a node has base connectivity by linking it to the entry node.
@@ -263,6 +272,12 @@ impl<'graph> ConnectivityHealer<'graph> {
             return DirectedLinkOutcome::Rejected;
         }
 
+        if link.level == 0
+            && let Some(evicted_node) = evicted
+        {
+            self.base_removals.record(link.origin, evicted_node);
+        }
+
         #[cfg(test)]
         if !target_was_present {
             self.graph.record_touched_nodes([(link.origin, link.level)]);
@@ -273,38 +288,52 @@ impl<'graph> ConnectivityHealer<'graph> {
 
     /// Cleans up a forward edge and returns the node to handle iteratively.
     fn clean_up_evicted_edge_inner(&mut self, evicted: usize, ctx: &UpdateContext) -> usize {
-        #[cfg(test)]
-        let mut evicted_changed = false;
-        let Some(evicted_node) = self.graph.node_mut(evicted) else {
+        let Some((removed, is_isolated)) = self.remove_origin_from_evicted(evicted, ctx) else {
             return ctx.origin; // Link succeeded to origin's perspective
         };
-        if ctx.level >= evicted_node.level_count() {
-            return ctx.origin;
-        }
-
-        let Some(evicted_neighbours) = evicted_node.neighbours_mut(ctx.level) else {
-            return ctx.origin;
-        };
-        if let Some(pos) = evicted_neighbours.iter().position(|&id| id == ctx.origin) {
-            evicted_neighbours.remove(pos);
-            #[cfg(test)]
-            {
-                evicted_changed = true;
-            }
-        }
-
-        let is_isolated = ctx.level == 0 && evicted_neighbours.is_empty();
-
-        #[cfg(test)]
-        if evicted_changed {
-            self.graph.record_touched_nodes([(evicted, ctx.level)]);
-        }
-
+        self.record_evicted_cleanup(evicted, ctx, removed);
         if is_isolated {
             evicted // Return isolated node for caller to queue
         } else {
             ctx.origin // Link succeeded
         }
+    }
+
+    /// Removes `ctx.origin` from the evicted node's layer list when present.
+    ///
+    /// Returns the removal flag and whether the list is now empty at level 0.
+    /// Returns `None` when the node or level is unavailable, where the link
+    /// remains valid from the origin's perspective.
+    fn remove_origin_from_evicted(
+        &mut self,
+        evicted: usize,
+        ctx: &UpdateContext,
+    ) -> Option<(bool, bool)> {
+        let evicted_node = self.graph.node_mut(evicted)?;
+        if ctx.level >= evicted_node.level_count() {
+            return None;
+        }
+
+        let evicted_neighbours = evicted_node.neighbours_mut(ctx.level)?;
+        let position = evicted_neighbours.iter().position(|&id| id == ctx.origin);
+        if let Some(pos) = position {
+            evicted_neighbours.remove(pos);
+        }
+        let removed = position.is_some();
+        let is_isolated = ctx.level == 0 && evicted_neighbours.is_empty();
+        Some((removed, is_isolated))
+    }
+
+    /// Records a removed reverse edge for the commit-level cut check.
+    fn record_evicted_cleanup(&mut self, evicted: usize, ctx: &UpdateContext, removed: bool) {
+        if !removed {
+            return;
+        }
+        if ctx.level == 0 {
+            self.base_removals.record(evicted, ctx.origin);
+        }
+        #[cfg(test)]
+        self.graph.record_touched_nodes([(evicted, ctx.level)]);
     }
 
     /// Link a node to the entry point when other fallback candidates fail.

@@ -269,7 +269,7 @@ fn bootstrap_uniform_fixture_remains_reachable() {
 /// and ADR 0012. A failure here records the step, the entry point, and the
 /// level-0 edges so the divergence note and the follow-up issue (see
 /// issue #393) can be updated with the observed topology.
-fn assert_base_layer_reachability(index: &CpuHnsw, step: usize) {
+pub(super) fn assert_base_layer_reachability(index: &CpuHnsw, step: usize) {
     index
         .inspect_graph(|graph| {
             let entry = graph.entry().expect("a populated graph must have an entry");

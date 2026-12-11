@@ -1767,38 +1767,55 @@ eviction across a graph whose upper-layer degree bound is deliberately small.
 That churn would add cost and complexity for a link that is an optimization
 rather than a correctness requirement.
 
-**Enforcement today.** Base connectivity is maintained locally.
-`ConnectivityHealer::ensure_base_connectivity` reacts only when insertion
-reconciliation reports that a base-layer list became empty, either through a
-removed reverse edge or through an orphaned forward edge. It links the isolated
-node back to the entry point at level 0 and cascades any evictions this causes.
-`HnswInvariantChecker::reachability()` traverses every layer, so it accepts a
-base-layer split that is bridged by an upper-layer edge. Tests that need the
-normative requirement use the test-only base-layer oracle in
+**Enforcement today.** Insertion reconciliation enforces the base-layer
+requirement globally. It records every level-0 edge removed by trimming, by
+removed-edge reconciliation, or by an eviction scrub. At the end of the commit,
+`BaseConnectivityRepair` runs a bounded cut check over those pairs and, if any
+pair lost its alternate path, traverses level 0 from the final entry point.
+Each unreachable component is linked back to the reachable part, preferring a
+node below the degree bound and otherwise evicting a non-bridge edge found by a
+Tarjan bridge walk. Removing only a non-bridge edge keeps both sides connected,
+so the repair is monotone and bounded by the graph's node capacity. Upper
+layers are not touched. The local
+`ConnectivityHealer::ensure_base_connectivity` path remains for an emptied
+base-layer list and cascades the evictions it causes.
+
+The cut check searches at most 256 nodes per removed pair. A longer alternate
+path, or no alternate path, defers to the full reachability pass, which either
+confirms that the graph is connected and changes nothing or finds the split and
+repairs it. `HnswInvariantChecker::reachability()` remains a cross-layer check,
+so it still accepts a base-layer split bridged by an upper-layer edge. Tests
+that need the normative requirement use the test-only base-layer oracle in
 `chutoro-core/src/hnsw/tests/base_layer_reachability.rs`, which runs a
 breadth-first search from the entry point over level-0 edges only.
 
-**Known divergence.** Neither the local healer nor the cross-layer
-`reachability()` checker detects a global base-layer split in which every node
-retains at least one level-0 neighbour inside its own component and upper-layer
-edges connect those components. Such a graph passes `check_all()`, because the
-cross-layer traversal crosses the bridge, even though level-0 search cannot
-cross between the base components, so recall depends on where descent lands. A
-split with no upper-layer bridge is not a divergence: every component other
-than the entry's is unreachable at every layer, and `reachability()` reports
-it. So the gap is specifically a bridged split. The checker and oracle work is
-tracked by [issue #393](https://github.com/leynos/chutoro/issues/393), and
-production enforcement of base-layer reachability by
-[issue #495](https://github.com/leynos/chutoro/issues/495); the policy above
-does not claim more enforcement than the implementation provides.
+**Known divergence.** The public cross-layer `reachability()` checker still
+accepts a base-layer split bridged by an upper-layer edge, so the checker's
+scope remains narrower than the insertion contract. Production insertion no
+longer leaves such a split: the commit-level pass runs whenever a level-0 edge
+was removed or the new node or promoted entry has no base-layer neighbour. The
+checker and oracle work is tracked by
+[issue #393](https://github.com/leynos/chutoro/issues/393). The production
+enforcement requested by
+[issue #495](https://github.com/leynos/chutoro/issues/495) is implemented for
+the insertion path here; the issue remains the tracking point for the broader
+observable-signal and regression evidence.
 
-Two tests cover the normative requirement, and neither claims it for every
-public insertion. The fixed bootstrap test covers one fixture.
+Tests cover the normative requirement at several levels. The issue #269
+regression replays the exact shrunk manifold counterexample from the weekly
+property lane and checks base-layer reachability after every bootstrap
+insertion. A companion discoverability test queries the first node with a full
+search width and requires the exact indexed identifier set. The fixed uniform
+bootstrap test covers its own fixture.
 `sequential_insertions_preserve_base_layer_invariants` extends that to small
-uniform fixtures with generous fan-out, and its generator bounds its scope. The
-stateful mutation harness observes the oracle before and after its cross-layer
-test healing and records both results; it cannot attribute a remaining split to
-insertion, mutation, or healing, so it does not assert there.
+uniform fixtures with generous fan-out, and its generator bounds its scope.
+Focused unit and commit-level tests cover the bounded cut check, the full
+component repair, the spare-degree and non-bridge eviction paths, saturated
+degree-two cycles, the upper-layer exclusion, and the minimum-width public
+insertion. The stateful mutation harness asserts the oracle after bootstrap
+before its cross-layer test healing, then records both observations; after
+bootstrap a remaining split indicates a mutation or healing path rather than an
+unhealed insertion.
 
 #### 6.6. Search correctness property
 
@@ -2982,9 +2999,12 @@ deterministic queries with `ef_search = 64`. Results are written to
   controls insertion thoroughness. They are complementary: increasing `M`
   without sufficient `ef_construction` wastes connectivity, while high
   `ef_construction` with low `M` is limited by the graph's fan-out capacity.
-- One-shot CPU execution bounds the effective construction width to
-  `min(ef_construction, max(point_count, max_connections))` before building
-  HNSW. The batch memory guard calls
+- The batch CPU pipeline bounds its construction width to
+  `min(ef_construction, max(point_count, max_connections))` through
+  `HnswParams::bounded_for_point_count` before building HNSW. The sweep in this
+  section calls `CpuHnsw::build` directly, which uses the configured
+  `ef_construction` unchanged, so the bound describes the clustering pipeline
+  rather than every one-shot CPU build. The batch memory guard calls
   `estimate_peak_bytes_for_hnsw_params(point_count, &HnswParams)`, including
   that effective width as well as the stored graph's `M`-dependent footprint.
   Memory scaling is tracked in §11.2.
