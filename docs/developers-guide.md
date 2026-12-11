@@ -6,14 +6,18 @@ keeps operational guidance in one place.
 
 ## Rust toolchain and build routing
 
-The workspace pins stable Rust 1.99.1 in `rust-toolchain.toml` and declares no
-`rust-version`. `chutoro-cli` is the exception: it declares
-`rust-version = "1.89.0"`, the OrthoConfig v0.12.0 floor, as recorded in
-[the CLI configuration boundary](#cli-configuration-boundary). The other
-published crates declare no floor, and no job tests one for them. The AVX-512
-kernels need Rust 1.89 or newer. Every standard Cargo gate runs on that stable
-pin and reads `.cargo/config.toml`, which supplies the documentation-warning
-flags and, on Linux, the `mold` linker.
+The workspace pins the dated nightly `nightly-2026-12-02` in
+`rust-toolchain.toml`, so local builds and CI share one compiler. The four
+published crates inherit `rust-version = "1.89.0"` from `[workspace.package]`:
+the OrthoConfig v0.12.0 floor, as recorded in
+[the CLI configuration boundary](#cli-configuration-boundary), and the version
+the AVX-512 kernels need. The nightly would never notice code that adopts a
+newer feature, so the `MSRV` workflow (`.github/workflows/msrv.yml`, also
+`make test-msrv`) runs `cargo check` of those crates' libraries and binaries on
+exactly that stable release, with `RUSTFLAGS` blanked because a stable compiler
+rejects `-Zthreads`. Every other Cargo gate runs on the pinned nightly and reads
+`.cargo/config.toml`, which supplies the parallel frontend, the
+documentation-warning flags and, on Linux, the `mold` linker.
 [The build standard](#the-build-standard) describes those recipes and the
 contract tests that hold them.
 
@@ -24,9 +28,9 @@ its own release requires. Provisioning is delegated to the pinned
 `make kani-check` reads the installed version through it, and `make verus` runs
 the proofs through it. `make kani` does not delegate: it invokes
 `$(CARGO) kani` directly, since `cargo-kani` is the verifier's own front-end.
-Whitaker is the third exception to the pinned stable toolchain: it runs under
-the toolchain its own installer manages. None of the three is selected through
-the development fragment, so this does not weaken the Cranelift boundary below.
+Whitaker is the third exception to the pinned toolchain: it runs under the
+toolchain its own installer manages. None of the three is selected through the
+development fragment, so this does not weaken the Cranelift boundary below.
 
 Cranelift is an opt-in development-speed route, not the default build. It
 requires a nightly toolchain, so it stays behind the explicit `dev-build` and
@@ -101,8 +105,8 @@ need neither the nightly toolchain nor Cranelift, so CI provisions nothing
 extra for them. `mold` is not one of those development-only prerequisites: the
 Linux `rustflags` table in `.cargo/config.toml` links with it, and the standard
 `build`, `test`, `typecheck`, and `lint-clippy` recipes restate that flag in
-`STANDARD_LINKER_FLAGS`, so a Linux host needs `mold` for the standard targets
-as well. Outside Linux the fragment leaves the platform linker selected.
+`STANDARD_RUSTFLAGS`, so a Linux host needs `mold` for the standard targets as
+well. Outside Linux the fragment leaves the platform linker selected.
 
 The backend cannot unwind a panic taken while a write guard is alive. Ordinary
 unwinding still works: a plain `catch_unwind(|| panic!())` unwinds normally. A
@@ -114,7 +118,7 @@ and catch that unwind, and under Cranelift the attempt aborts the process with
 `poison_recovery` marker, through `DEV_TEST_FILTER`. The marker is a bare
 `test(...)` predicate, which nextest reads as a substring match, so one clause
 covers the regression family across crates. The standard `test` gate is on the
-stable pin and excludes none of them, so every regression runs at the merge
+repository pin and excludes none of them, so every regression runs at the merge
 gate; the development route only gives up its own accelerated copy.
 
 nextest treats an exclusion that matches nothing as an empty match rather than
@@ -142,8 +146,8 @@ baseline. A filtered listing reports every case with a `filter-match` status,
 so the contract checks that the poisoned-lock case and every `poison_recovery`
 case are rejected, that no benchmark case is selected, and that every other
 runnable case still is. Listing runs no test, and the filter is evaluated over
-the compiled names on the stable pin, so the Cranelift route stays out of the
-merge gate.
+the compiled names on the repository pin, so the Cranelift route stays out of
+the merge gate.
 
 Those three development targets declare themselves `.PHONY` beside their
 recipes rather than in the file-wide list at the top of the `Makefile`. The
@@ -176,11 +180,11 @@ selection with the standard one and requires the difference to be exactly the
 poisoned-lock regression plus the `poison_recovery` family; a typo, a rename,
 or a dropped clause fails it.
 
-The selection comparison runs both `list` invocations on the *stable* pin, not
-the Cranelift fragment: test names come from the source, so they do not depend
-on the codegen backend, and enumerating under the nightly would pay a Cranelift
-build for evidence the probe contracts already buy. What it covers is the
-filter's membership.
+The selection comparison runs both `list` invocations on the repository pin,
+not the Cranelift fragment: test names come from the source, so they do not
+depend on the codegen backend, and enumerating under the nightly would pay a
+Cranelift build for evidence the probe contracts already buy. What it covers is
+the filter's membership.
 
 It asks for `-T oneline` and reads each line as a binary id and a test name,
 exactly two whitespace fields. The shape matters: only the *binary* id is
@@ -1483,10 +1487,11 @@ Four crates are published to crates.io: `chutoro-core`,
 `chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`. Every
 other workspace member sets `publish = false`. Each published crate inherits
 `version`, `edition`, `license`, and `repository` from `[workspace.package]`
-and declares its own `description`, `keywords`, and `categories`.
-`chutoro-core` and the two provider crates declare no `rust-version`, because
-no job tests a minimum supported Rust version for them. `chutoro-cli` declares
-`rust-version = "1.89.0"` for its OrthoConfig dependency, as
+and declares its own `description`, `keywords`, and `categories`. Each
+published crate inherits `rust-version` too, which the `MSRV` workflow tests
+(see [Rust toolchain and build routing](#rust-toolchain-and-build-routing)).
+The floor is `1.89.0`: the AVX-512 kernels need it, and `chutoro-cli` needs it
+for its OrthoConfig dependency, as
 [the CLI configuration boundary](#cli-configuration-boundary) records.
 `chutoro-core` ships the repository `README.md` as its crates.io page.
 
@@ -1638,9 +1643,9 @@ rather than changing the process's own.
 
 `chutoro-cli` is the only crate that depends on `ortho_config`. The reusable
 `chutoro-core`, provider, benchmark, and test-support crates do not load
-application configuration and keep their own MSRVs. `chutoro-cli` declares
-`rust-version = "1.89.0"`, the OrthoConfig v0.12.0 floor, rather than relying
-on the workspace's stable pin.
+application configuration. All four published crates inherit the workspace
+`rust-version = "1.89.0"`, which is the OrthoConfig v0.12.0 floor, rather than
+relying on the pinned nightly.
 
 Configuration types live in `chutoro-cli/src/cli/config.rs`; the published clap
 DTOs and execution functions stay in `chutoro-cli/src/cli/commands.rs`. The
@@ -5330,13 +5335,14 @@ one ever does, the fetch must name that target too.
 
 ## The build standard
 
-Development, test, lint, and typecheck builds use the `mold` linker on Linux;
-the parallel frontend flag is nightly-only, and the pinned `1.99.1` is stable,
-so it is not used. These are defaults in `.cargo/config.toml`, which Cargo
-discovers on its own, so a bare `cargo build` gets them. `mold` ships for Linux
-only, so the linker flag lives in a Linux-only table and macOS and Windows keep
-their platform linker. Cargo selects one `rustflags` source rather than merging
-them, so every source repeats the same flags apart from the linker.
+Development, test, lint, and typecheck builds use the parallel `rustc` frontend
+(`-Zthreads=8`) on every target and the `mold` linker on Linux. The frontend
+flag is nightly-only, which is why `rust-toolchain.toml` pins a dated nightly.
+These are defaults in `.cargo/config.toml`, which Cargo discovers on its own,
+so a bare `cargo build` gets them. `mold` ships for Linux only, so the linker
+flag lives in a Linux-only table and macOS and Windows keep their platform
+linker. Cargo selects one `rustflags` source rather than merging them, so every
+source repeats the same flags apart from the linker.
 
 The default development profile in `Cargo.toml` sets `incremental = false` and
 `debug = 0`, per the Concordat `rust-dev-build-footprint` rule. Development
@@ -5346,16 +5352,16 @@ cost is that a debugger sees no symbols or line tables in a default development
 build, and every rebuild recompiles whole crates. To debug, build with a
 profile that sets `debug` explicitly, or override on the command line, for
 example `CARGO_PROFILE_DEV_DEBUG=true cargo build`; set `CARGO_INCREMENTAL=1`
-to re-enable incremental rebuilds locally. The pinned `1.99.1` is stable, so
-the rule's unstable metadata key does not apply.
+to re-enable incremental rebuilds locally. This repository does not set the
+rule's unstable metadata key.
 
 An assigned `RUSTFLAGS` replaces the configuration's flags, so the Makefile
 recipes that set it compose the standard's flags onto any inherited value (CI's
 `setup-rust` exports one). Three builds are deliberately excluded: coverage
 assigns `RUSTFLAGS` without the fast flags, because a measurement should not
-depend on them, the release recipe and workflow keep the platform linker,
-because they assign `RUSTFLAGS` (even an empty value displaces the
-configuration), and the `lint-whitaker` recipe assigns the literal
+depend on them, the release recipe and workflow keep the platform linker and
+the serial frontend, because they assign `RUSTFLAGS` (even an empty value
+displaces the configuration), and the `lint-whitaker` recipe assigns the literal
 `RUSTFLAGS="-D warnings"`, because Whitaker runs under the toolchain its
 installer manages (see "Whitaker lint suite"). Cargo has no per-profile
 `rustflags`, so a direct `cargo build --release` takes the configuration's
@@ -5390,9 +5396,11 @@ it cannot outlive that command.
 
 ### Cranelift
 
-Exception: Cranelift is not the development-profile backend, because Cranelift
-requires a nightly toolchain and this repository pins the stable `1.99.1`
-(recorded 2026-09-29). Revisit if the repository moves to a nightly pin.
+Exception: Cranelift is not the development-profile backend. The repository now
+pins a nightly, which would permit it, but the backend cannot unwind a panic
+taken while a lock guard is alive (see below), so the default profile stays on
+LLVM. The earlier reason, a stable pin, ended with the move to the nightly pin
+on 2026-12-11.
 
 The opt-in `dev-build` and `dev-test` targets are the one place the backend is
 reachable. They are outside the build standard: they are not development

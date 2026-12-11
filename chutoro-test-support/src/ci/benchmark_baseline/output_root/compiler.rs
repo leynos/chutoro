@@ -22,11 +22,7 @@ pub(super) fn compiler_override(workspace: &Path, env: &dyn Env) -> Result<bool,
         }
     }
     let home = cargo_home(env, workspace)?;
-    if cargo_config_sets_rustc(&home)? {
-        return Ok(true);
-    }
-
-    Ok(false)
+    cargo_config_sets_rustc(&home)
 }
 
 /// Return the Cargo home Cargo would use.

@@ -173,7 +173,7 @@ project:
     cargo test --doc --workspace --all-features
     ```
 
-    running the full workspace test suite on the stable pin, with `RUSTFLAGS`
+    running the full workspace test suite on the pinned nightly, with `RUSTFLAGS`
     carrying `-D warnings` and the build standard's flags, followed by the
     workspace doctests (`make test-doc`), which nextest does not run. The
     nextest profile defaults to `default` locally and `ci` under CI
@@ -182,15 +182,17 @@ project:
 - Cranelift is opt-in for development speed only. `make dev-build` and
   `make dev-test` select the nightly fragment in `tools/dev-fast/`;
   `make install-dev-fast` installs its components and the `mold` archive. They
-  are never a merge gate, and direct Cargo uses stable Rust 1.99.1 and
-  `.cargo/config.toml`. The workspace declares no MSRV; the AVX-512 kernels
-  need Rust 1.89 or later. See the
+  are never a merge gate, and direct Cargo uses the pinned nightly
+  (`nightly-2026-12-02`) and `.cargo/config.toml`, which carry `-Zthreads=8`
+  and, on Linux, `mold`. The published crates declare `rust-version = "1.89.0"`
+  (the AVX-512 kernels need it), and `make test-msrv` checks it on that stable
+  release. See the
   [toolchain and build routing guide](docs/developers-guide.md#rust-toolchain-and-build-routing).
 - Cranelift aborts on a panic taken while an `RwLock` write guard is alive, so
   `make dev-test` excludes the `hnsw::cpu::test_helpers::tests` poisoned-lock
   regression, which panics while holding a graph write guard. A panic with no
   guard held unwinds normally. The standard `make test` gate stays on the
-  stable pin and does not exclude it, so that regression still runs at the
+  repository pin and does not exclude it, so that regression still runs at the
   merge gate.
 - Clippy warnings MUST be disallowed.
 - Fix any warnings emitted during tests in the code itself rather than

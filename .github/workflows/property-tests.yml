@@ -85,7 +85,7 @@ jobs:
         # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
         # the step restates the build standard's linker flag beside the deny.
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: |
           set -o pipefail
           case "${{ matrix.suite }}" in

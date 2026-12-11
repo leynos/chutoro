@@ -1,4 +1,4 @@
-.PHONY: help all clean test prepare-nested-builds prepare-criterion-fixture test-doc build release typecheck lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie spelling deny install-kani install-verus kani kani-check kani-full verus bench test-workflow-contracts test-scheduling-contract interrogate ci-telemetry-series
+.PHONY: help all clean test test-msrv prepare-nested-builds prepare-criterion-fixture test-doc build release typecheck lint lint-clippy lint-whitaker fmt check-fmt markdownlint nixie spelling deny install-kani install-verus kani kani-check kani-full verus bench test-workflow-contracts test-scheduling-contract interrogate ci-telemetry-series
 
 # `lint-clippy` and `lint-whitaker` share Cargo's package cache and the
 # compiler-admission pool. Running them under `make -j` makes two builds
@@ -10,7 +10,7 @@ export PATH := $(HOME)/.cargo/bin:$(HOME)/.local/bin:$(HOME)/.bun/bin:$(PATH)
 APP ?= chutoro-cli
 CARGO ?= cargo
 # Optional development-speed route. The standard `build`, `test`, `typecheck`
-# and `lint` recipes keep the repository's stable pin and the build standard;
+# and `lint` recipes keep the repository pin and the build standard;
 # `dev-build` and `dev-test` select the pinned nightly Cranelift fragment
 # instead. Cargo must see that fragment only through the explicit `--config`
 # argument in `DEV_CARGO`, so nothing activates it by accident.
@@ -76,8 +76,8 @@ DEV_TEST_RUSTFLAGS = $(strip -D warnings $(DEV_FRAGMENT_RUSTFLAGS))
 # whose name carries the `poison_recovery` marker. The marker is a bare
 # `test(...)` predicate, which nextest treats as a substring match, so one
 # clause covers the regression family across crates. The standard `test` gate -
-# which stays on the stable pin - deliberately excludes none of them, so every
-# regression still runs at the merge gate.
+# which stays on the repository pin - deliberately excludes none of them, so
+# every regression still runs at the merge gate.
 POISONED_LOCK_TEST = hnsw::cpu::test_helpers::tests::graph_helpers_report_poisoning_without_reconfiguring
 DEV_TEST_FILTER = not kind(bench) & not ((package(chutoro-core) & test(=$(POISONED_LOCK_TEST))) | test(poison_recovery))
 WHITAKER ?= whitaker
@@ -162,15 +162,17 @@ include tools/kani/kani.mk
 
 
 # The development build standard (concordat rule `rust-build-defaults`):
-# the mold linker on Linux. The pin is stable, so the nightly-only parallel
-# frontend flag is not used. An assigned RUSTFLAGS replaces every
+# the parallel `rustc` frontend on every target and the mold linker on Linux.
+# The pin is a dated nightly, which is what makes `-Zthreads` available. An
+# assigned RUSTFLAGS replaces every
 # `rustflags` table in .cargo/config.toml, so each recipe that sets it
 # composes this onto any inherited value (CI's setup-rust exports one),
 # except coverage, which stays on the platform linker, and Whitaker, which runs
 # under the toolchain its installer manages and takes none of the standard.
 BUILD_HOST_OS := $(shell uname -s)
 STANDARD_LINKER_FLAGS := $(if $(filter Linux,$(BUILD_HOST_OS)),-Clink-arg=-fuse-ld=mold)
-STANDARD_RUSTFLAGS := -Dmissing_docs -Dmissing_crate_level_docs $(STANDARD_LINKER_FLAGS)
+STANDARD_THREADS_FLAG ?= -Zthreads=8
+STANDARD_RUSTFLAGS := $(STANDARD_THREADS_FLAG) -Dmissing_docs -Dmissing_crate_level_docs $(STANDARD_LINKER_FLAGS)
 
 build: target/debug/$(APP) ## Build debug binary
 release: target/release/$(APP) ## Build release binary
@@ -260,7 +262,7 @@ interrogate: ## Enforce complete Python docstring coverage
 
 # The explicit development-speed names carry their own recipes rather than
 # depending on `build` and `test`: those standard targets deliberately stay on
-# the stable pin, so an alias would never select the fragment. They declare
+# the repository pin, so an alias would never select the fragment. They declare
 # themselves phony here rather than in the file-wide list, so this opt-in
 # feature owns its own declarations.
 .PHONY: dev-build dev-test install-dev-fast
@@ -415,6 +417,10 @@ test-workflow-contracts: ## Validate the CI workflow contracts
 	uv run --with 'pytest>=8' --with 'pytest-xdist>=3' --with 'pyyaml>=6' \
 		--with 'pathspec>=0.12' --with 'hypothesis>=6' pytest tests/workflow_contracts \
 		--doctest-modules -q -rs -n auto --dist loadfile
+
+# Installs and uses the declared minimum Rust version, not the pinned nightly.
+test-msrv: ## Check the published crates on the minimum Rust version
+	./scripts/check-msrv.sh
 
 # The two regressions are the runtime scheduling evidence for the insertion
 # critical section. A filter that matches nothing passes by default, so

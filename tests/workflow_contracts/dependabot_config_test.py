@@ -162,8 +162,9 @@ def read_rust_toolchain_manifest(path: Path) -> dict[str, Any]:
 
     Examples
     --------
-    >>> read_rust_toolchain_manifest(Path("rust-toolchain.toml"))["toolchain"]["channel"]
-    '1.99.1'
+    >>> manifest = read_rust_toolchain_manifest(Path("rust-toolchain.toml"))
+    >>> manifest["toolchain"]["channel"].startswith("nightly-")
+    True
     """
     text = read_configuration_text(path, description="Rust toolchain manifest")
     try:

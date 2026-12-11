@@ -2,6 +2,7 @@
 name = "chutoro-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "FISHDBC density-based clustering over pluggable distance sources, with a parallel CPU backend."

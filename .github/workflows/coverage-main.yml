@@ -144,13 +144,13 @@ jobs:
         # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so a direct
         # cargo step restates the build standard's linker flag beside the deny.
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: cargo fetch --locked
       - name: Dense stable SIMD gating
         # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
         # the step restates the build standard's linker flag beside the deny.
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: |
           cargo clippy -p chutoro-providers-dense \
             --all-targets \
@@ -189,7 +189,7 @@ jobs:
         # The command must match the gate in ci.yml exactly: sccache keys the
         # objects the reader builds, and this job is their only writer.
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: |
           cargo clippy --locked -p chutoro-providers-dense \
             --lib \
@@ -208,7 +208,7 @@ jobs:
         # The command must match the gate in ci.yml exactly: sccache keys the
         # objects the reader builds, and this job is their only writer.
         env:
-          RUSTFLAGS: -D warnings
+          RUSTFLAGS: -D warnings -Zthreads=8
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER: qemu-aarch64 -L /usr/aarch64-linux-gnu
         run: |

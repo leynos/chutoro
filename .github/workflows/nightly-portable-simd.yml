@@ -25,7 +25,7 @@ jobs:
       contents: read
     env:
       CARGO_TERM_COLOR: always
-      RUSTFLAGS: -D warnings
+      RUSTFLAGS: -D warnings -Zthreads=8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - name: Decide whether to run nightly portable SIMD
@@ -73,21 +73,21 @@ jobs:
         # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
         # the step restates the build standard's linker flag beside the deny.
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: |
           cargo fetch --locked && cargo +nightly test -p chutoro-providers-dense \
             --features nightly_portable_simd
       - name: Test portable SIMD compile contract without feature
         if: ${{ steps.gate.outputs.should_run == 'true' }}
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: |
           cargo fetch --locked && RUSTUP_TOOLCHAIN=nightly cargo +nightly test -p chutoro-compile-contracts \
             --test portable_simd_gating
       - name: Test portable SIMD compile contract
         if: ${{ steps.gate.outputs.should_run == 'true' }}
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: |
           cargo fetch --locked && RUSTUP_TOOLCHAIN=nightly cargo +nightly test -p chutoro-compile-contracts \
             --features nightly_portable_simd --test portable_simd_gating
@@ -96,5 +96,5 @@ jobs:
         # An assigned RUSTFLAGS replaces .cargo/config.toml's rustflags, so
         # the step restates the build standard's linker flag beside the deny.
         env:
-          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
         run: cargo +nightly clippy -p chutoro-providers-dense --all-targets --features nightly_portable_simd -- -D warnings
