@@ -85,9 +85,9 @@ EXPECTED_RUNTIME_COMMANDS = (
 
 #: The cross linker supplies the target linker. Mold is a host linker and
 #: Ubuntu's cross GCC cannot resolve it with `-fuse-ld=mold`, so the runtime
-#: step carries the deny without the linker flag.
+#: step carries the deny and the parallel frontend without the linker flag.
 RUNTIME_ENV = {
-    "RUSTFLAGS": "-D warnings",
+    "RUSTFLAGS": "-D warnings -Zthreads=8",
     "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER": RUNTIME_LINKER,
     "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER": RUNTIME_RUNNER,
 }

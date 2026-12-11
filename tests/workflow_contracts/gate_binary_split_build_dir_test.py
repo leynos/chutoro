@@ -205,6 +205,33 @@ def assert_suites_ran(completed: subprocess.CompletedProcess[str]) -> dict[str, 
     return harnesses
 
 
+def profile_directory(build: Path, harness: Path) -> Path:
+    """Return a harness's profile directory, relative to the build root.
+
+    Cargo's older layout puts a harness in ``<profile>/deps``. Its newer one
+    puts it in ``<profile>/build/<package>/<hash>/out``. Both begin with the
+    profile directory, preceded by a target triple under ``build.target``, so
+    the profile is everything before the first ``deps`` or ``build`` component.
+
+    >>> profile_directory(Path("b"), Path("b/debug/deps/gate-1a"))
+    PosixPath('debug')
+    >>> profile_directory(Path("b"), Path("b/t/debug/build/p/1a/out/gate-1a"))
+    PosixPath('t/debug')
+    """
+    parts = harness.relative_to(build).parts
+    for index, part in enumerate(parts):
+        if part in {"deps", "build"}:
+            return Path(*parts[:index])
+    message = f"the harness is outside a profile directory: {harness}"
+    raise AssertionError(message)
+
+
+def test_a_harness_outside_a_profile_directory_is_rejected() -> None:
+    """A path with no ``deps`` or ``build`` component has no profile to name."""
+    with pytest.raises(AssertionError, match="outside a profile directory"):
+        profile_directory(Path("b"), Path("b/debug/other/gate-1a"))
+
+
 def assert_artefact_layout(
     target: Path, build: Path, harnesses: dict[str, Path]
 ) -> None:
@@ -223,7 +250,7 @@ def assert_artefact_layout(
         assert HASHED_ARTEFACT.search(harness.name), (
             f"the {suite} harness is not a hashed artefact: {harness.name}"
         )
-        relative_profile = harness.parent.parent.relative_to(build)
+        relative_profile = profile_directory(build, harness)
         finished = target / relative_profile / _executable(gate)
         assert finished.is_file(), (
             f"the finished {gate} binary is missing from {finished.parent}"

@@ -1,9 +1,9 @@
 # The development build standard (concordat rule `rust-build-defaults`): on
 # Linux, the `mold` linker is the default for every development, test, lint
 # and typecheck build. Cargo auto-discovers this file, so a bare `cargo build`
-# gets it too. The pin is the stable `1.99.1`, so the nightly-only parallel
-# frontend flag and the Cranelift backend are not used (see "The build
-# standard" in docs/developers-guide.md).
+# gets it too. The pin is a dated nightly, so the parallel `rustc` frontend
+# (`-Zthreads=8`) is on for every target. The Cranelift backend is not used
+# (see "The build standard" in docs/developers-guide.md).
 #
 # Cargo selects a single `rustflags` source rather than merging them: a
 # matching `[target.*]` table replaces `[build] rustflags` outright, and an
@@ -13,10 +13,10 @@
 # without it on purpose.
 
 [build]
-rustflags = ["-Dmissing_docs", "-Dmissing_crate_level_docs"]
+rustflags = ["-Zthreads=8", "-Dmissing_docs", "-Dmissing_crate_level_docs"]
 
 # mold ships for Linux only, so the linker flag lives in a Linux-only table.
 # Other targets, macOS and Windows included, keep their
 # platform linker.
 [target.'cfg(target_os = "linux")']
-rustflags = ["-Dmissing_docs", "-Dmissing_crate_level_docs", "-Clink-arg=-fuse-ld=mold"]
+rustflags = ["-Zthreads=8", "-Dmissing_docs", "-Dmissing_crate_level_docs", "-Clink-arg=-fuse-ld=mold"]

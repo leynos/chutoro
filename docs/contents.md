@@ -110,6 +110,9 @@ open each document.
   publication](adrs/adr-0017-session-snapshot-publication.md): accepted
   single-writer `RwLock<Arc<ClusteringSnapshot>>` publication, the refined
   "without blocking" guarantee, and the cases against lock-free reader cells.
+- [ADR 0018: pinned nightly toolchain](adrs/adr-0018-pinned-nightly-toolchain.md):
+  accepted dated-nightly pin with the parallel frontend and `mold` as defaults,
+  and a stable MSRV check of the published crates.
 
 ## Requests for comments
 

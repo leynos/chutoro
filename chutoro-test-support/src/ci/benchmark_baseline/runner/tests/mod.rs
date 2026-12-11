@@ -350,8 +350,7 @@ fn no_reference_produces_a_warning_outcome_without_a_pass() {
     let remedy = verdict
         .diagnostics
         .first()
-        .map(|diagnostic| diagnostic.remedy.clone())
-        .unwrap_or_default();
+        .map_or_else(String::new, |diagnostic| diagnostic.remedy.clone());
     assert!(remedy.contains("fetch-depth"), "{remedy}");
 }
 

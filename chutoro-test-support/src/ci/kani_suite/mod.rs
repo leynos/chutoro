@@ -181,16 +181,16 @@ pub fn check(request: &Request) -> Result<Verified, CheckError> {
     let outcome = process::run(&delegated)?;
     let parsed = output::parse(&outcome.stdout);
     if !outcome.status.success() {
-        let failed = parsed
-            .as_ref()
-            .map(|report| {
+        let failed = parsed.as_ref().map_or_else(
+            |_| Vec::new(),
+            |report| {
                 report
                     .unsuccessful()
                     .into_iter()
                     .map(str::to_owned)
                     .collect()
-            })
-            .unwrap_or_default();
+            },
+        );
         return Err(CheckError::DelegatedFailed {
             status: outcome.status.to_string(),
             failed,

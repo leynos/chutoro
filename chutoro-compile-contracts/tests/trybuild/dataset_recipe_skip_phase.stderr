@@ -9,5 +9,7 @@ error[E0308]: mismatched types
 note: method defined here
   --> $WORKSPACE/chutoro-bench-datasets/src/recipe.rs
    |
+   | pub trait DatasetRecipe: Send + Sync {
+...
    |     fn prepare(
    |        ^^^^^^^
