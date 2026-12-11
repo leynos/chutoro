@@ -8,12 +8,13 @@
 use crate::hnsw::{error::HnswError, graph::Graph};
 
 use super::{
+    base_connectivity::BaseLayerRemovals,
     reconciliation::EdgeReconciler,
     types::{FinalizedUpdate, NewNodeContext, UpdateContext},
 };
 
-/// Final new-node neighbours and existing node-level lists touched by commit.
-pub(super) type ApplyUpdatesOutcome = (Vec<Vec<usize>>, Vec<(usize, usize)>);
+/// Final new-node neighbours, touched lists, and removed level-0 edges.
+pub(super) type ApplyUpdatesOutcome = (Vec<Vec<usize>>, Vec<(usize, usize)>, BaseLayerRemovals);
 
 /// Applies finalized insertion updates to a mutable graph.
 #[derive(Debug)]
@@ -126,12 +127,15 @@ impl<'graph> CommitApplicator<'graph> {
         // updates in the same batch.
         reconciler.apply_deferred_scrubs(max_connections);
 
+        let base_removals = reconciler.take_base_removals();
+        drop(reconciler);
+
         // Compute which existing nodes have the new node in their final
         // neighbour lists. This is done AFTER scrubs are applied to ensure
         // we capture the accurate final state.
         let reciprocated = self.compute_reciprocated_edges(new_node);
 
-        Ok((reciprocated, touched))
+        Ok((reciprocated, touched, base_removals))
     }
 
     /// Scans all populated nodes to find which ones have the new node in their

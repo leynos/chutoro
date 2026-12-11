@@ -1,6 +1,7 @@
 //! Property-based generators and validation helpers for CPU HNSW tests.
 
 mod base_reachability_property;
+mod bootstrap_regressions;
 pub(super) mod datasets;
 pub(super) mod edge_harvest_output;
 pub(super) mod edge_harvest_property;

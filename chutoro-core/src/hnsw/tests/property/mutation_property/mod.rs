@@ -99,6 +99,7 @@ fn bootstrap_and_validate(
         })?;
     }
 
+    assert_base_layer_result(ctx.index, "bootstrap before healing")?;
     record_base_layer_result(ctx.index, "bootstrap before healing")?;
 
     #[cfg(test)]
@@ -115,16 +116,36 @@ fn bootstrap_and_validate(
     Ok(())
 }
 
-/// Records the normative base-layer result on the current graph.
+/// Asserts that production insertion left no level-0 split.
 ///
-/// Callers observe this before and after `heal_for_test`, which repairs
-/// reachability over every layer rather than over level 0 alone. The harness
-/// does not classify the graph between those observations, so a non-empty
-/// result cannot be attributed to insertion, to a mutation, or to healing. It
-/// is recorded as diagnostic evidence for the divergence in design §6.5.1,
-/// tracked by issues #393 and #495, and is not asserted here. The normative
-/// requirement is enforced by the fixed bootstrap test and by
-/// `sequential_insertions_preserve_base_layer_invariants`.
+/// This runs after the bootstrap inserts and before the test-only cross-layer
+/// healing, so it observes the commit's own result rather than a later repair.
+fn assert_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCaseError> {
+    let unreachable = index
+        .inspect_graph(unreachable_base_layer_nodes)
+        .map_err(|err| TestCaseError::fail(format!("graph inspection failed at {context}: {err}")))?
+        .map_err(|err| {
+            TestCaseError::fail(format!("base-layer oracle failed at {context}: {err}"))
+        })?;
+    if unreachable.is_empty() {
+        return Ok(());
+    }
+    debug!(
+        context,
+        ?unreachable,
+        "production insertion left a base-layer split"
+    );
+    Err(TestCaseError::fail(format!(
+        "base-layer split after {context}: {unreachable:?}"
+    )))
+}
+
+/// Records the observed base-layer result on the current graph.
+///
+/// The bootstrap stage asserts an empty result before test-only healing; every
+/// observation is also logged so the before/after stages documented in
+/// property-testing design §2.2 remain comparable. A non-empty post-mutation
+/// result remains diagnostic evidence rather than an assertion here.
 fn record_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCaseError> {
     let unreachable = index
         .inspect_graph(unreachable_base_layer_nodes)

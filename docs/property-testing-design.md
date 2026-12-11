@@ -245,15 +245,18 @@ difference is stated rather than implied.
     base layer has two components. Greedy descent can cross that bridge, so
     nodes in the second component may still be returned when descent lands
     there, but level-0 search cannot leave the component it starts in, so
-    reachability from any given entry point is not guaranteed. This
-    "bridged split" is a known divergence, recorded in
-    `docs/chutoro-design.md` §6.5.1. Checker and oracle work is tracked by
-    [issue #393](https://github.com/leynos/chutoro/issues/393), and production
-    enforcement by [issue #495](https://github.com/leynos/chutoro/issues/495).
-    The test-only oracle in
-    `chutoro-core/src/hnsw/tests/base_layer_reachability.rs` performs the
-    base-layer-only breadth-first traversal. A node that becomes disconnected
-    is no longer reliably searchable, violating the core purpose of the index.
+    reachability from any given entry point is not guaranteed. Insertion commit
+    now detects and repairs this split through a bounded level-0 cut check and
+    component repair, described in `docs/chutoro-design.md` §6.5.1. The public
+    cross-layer checker still accepts the bridged split, so checker and oracle
+    work remains tracked by
+    [issue #393](https://github.com/leynos/chutoro/issues/393); broader
+    enforcement evidence remains
+    [issue #495](https://github.com/leynos/chutoro/issues/495). The test-only
+    oracle in `chutoro-core/src/hnsw/tests/base_layer_reachability.rs` performs
+    the base-layer-only breadth-first traversal. A node that becomes
+    disconnected is no longer reliably searchable, violating the core purpose
+    of the index.
 
 - **Invariant 4: Bidirectional Links and permitted upper-layer isolation:**
     Many HNSW implementations rely on symmetric edges for efficient traversal.
@@ -278,17 +281,20 @@ non-empty level-0 list, and that level-0 edges are reciprocal. It deliberately
 does not assert anything about upper-layer lists. The generator stays inside a
 well-connected regime (up to 20 points, at most four dimensions, fan-out of at
 least 8, and construction width of at least twice the fan-out), so its scope is
-sequential public insertion in that regime, not every admissible HNSW
-configuration. The fixed-fixture bootstrap and isolation tests remain in place
-alongside it.
+sequential public insertion in that regime. The commit-level repair covers the
+global split outside that regime; focused tests exercise its cut-check,
+spare-degree, and non-bridge eviction paths. The fixed-fixture bootstrap and
+isolation tests remain in place alongside it, including the exact issue #269
+manifold counterexample.
 
-The stateful mutation harness observes the oracle both before and after its
-cross-layer test healing and records each result at debug level. It does not
-assert the normative requirement there. The harness does not classify the graph
-between those two observations, so it cannot attribute a remaining split to
-insertion, to a mutation, or to healing; the observation is diagnostic evidence
-for the divergence tracked by issues #393 and #495, not a connectivity
-assertion. Enforcement lives in the sequential-insertion property and the fixed
+The stateful mutation harness asserts the oracle after bootstrap before its
+cross-layer test healing, then observes it again after healing and records both
+results at debug level. It does not assert the post-mutation requirement there.
+The harness does not classify the graph between those later observations, so it
+cannot attribute a remaining split to a mutation or to healing; those
+observations remain diagnostic evidence rather than connectivity assertions.
+Enforcement lives in the insertion commit, the sequential-insertion property,
+the issue #269 regression, its discoverability companion, and the fixed
 bootstrap test, whose scopes are stated above.
 
 ### 2.3. Property-based tests for HNSW

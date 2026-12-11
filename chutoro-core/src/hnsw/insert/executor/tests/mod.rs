@@ -5,6 +5,7 @@
 
 mod entry_promotion;
 mod fallback_retention;
+mod reachability_repair;
 mod trimming_fixtures;
 
 use super::*;

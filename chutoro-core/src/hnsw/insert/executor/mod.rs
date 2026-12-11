@@ -9,6 +9,7 @@ use crate::hnsw::{
     types::EntryPoint,
 };
 
+use super::base_connectivity::{BaseConnectivityRepair, BaseLayerRemovals};
 use super::commit::CommitApplicator;
 use super::connectivity::ConnectivityHealer;
 use super::limits::compute_connection_limit;
@@ -163,7 +164,7 @@ impl<'graph> InsertionExecutor<'graph> {
 
         self.graph.attach_node(node)?;
 
-        let (mut reciprocated, mut touched) = {
+        let (mut reciprocated, mut touched, mut removals) = {
             let mut applicator = CommitApplicator::new(self.graph);
             applicator.apply_neighbour_updates(final_updates, max_connections, new_node)?
         };
@@ -175,6 +176,7 @@ impl<'graph> InsertionExecutor<'graph> {
                 new_node_id: new_node.id,
                 max_connections,
             },
+            &mut removals,
         );
 
         {
@@ -183,6 +185,12 @@ impl<'graph> InsertionExecutor<'graph> {
         }
 
         touched.extend((0..=new_node.level).map(|level| (new_node.id, level)));
+
+        Self::apply_prepared_promotion(self.graph, new_node.id, new_node.level, promote_entry);
+
+        let repaired =
+            Self::restore_base_connectivity(self.graph, &removals, new_node, max_connections)?;
+        touched.extend(repaired.into_iter().map(|repaired_node| (repaired_node, 0)));
 
         #[cfg(test)]
         self.graph.record_touched_nodes(touched.iter().copied());
@@ -195,9 +203,58 @@ impl<'graph> InsertionExecutor<'graph> {
         #[cfg(not(any(test, debug_assertions)))]
         let _ = &touched;
 
-        Self::apply_prepared_promotion(self.graph, new_node.id, new_node.level, promote_entry);
-
         Ok(())
+    }
+
+    /// Runs the bounded base-layer repair when this commit could have split
+    /// the graph.
+    ///
+    /// Adding edges cannot disconnect a graph, so a repair is needed only when
+    /// an existing level-0 edge was removed, the new node ended without a
+    /// base-layer neighbour, or entry promotion moved the root onto such a
+    /// node. The repair re-checks the final topology before changing anything.
+    fn restore_base_connectivity(
+        graph: &mut Graph,
+        removals: &BaseLayerRemovals,
+        new_node: NewNodeContext,
+        max_connections: usize,
+    ) -> Result<Vec<usize>, HnswError> {
+        let new_node_is_isolated = Self::node_level_zero_empty(graph, new_node.id);
+        let entry_is_isolated = graph
+            .entry()
+            .is_some_and(|entry| Self::node_level_zero_empty(graph, entry.node));
+        if !Self::requires_base_repair(removals, new_node_is_isolated, entry_is_isolated) {
+            return Ok(Vec::new());
+        }
+        BaseConnectivityRepair::new(graph).restore(
+            removals,
+            max_connections,
+            new_node_is_isolated || entry_is_isolated,
+        )
+    }
+
+    /// Reports whether the commit can have left a level-0 split.
+    ///
+    /// Adding edges cannot disconnect a graph, so a repair is needed only when
+    /// an existing level-0 edge was removed or an inserted or promoted node
+    /// ended without a base-layer neighbour.
+    fn requires_base_repair(
+        removals: &BaseLayerRemovals,
+        new_node_is_isolated: bool,
+        entry_is_isolated: bool,
+    ) -> bool {
+        if removals.is_empty() {
+            new_node_is_isolated || entry_is_isolated
+        } else {
+            true
+        }
+    }
+
+    /// Reports whether one populated node has no level-0 neighbours.
+    fn node_level_zero_empty(graph: &Graph, node_id: usize) -> bool {
+        graph
+            .node(node_id)
+            .is_some_and(|data| data.neighbours(0).is_empty())
     }
 
     /// Combine staged updates with any trimmed neighbour-list results.
@@ -226,6 +283,7 @@ impl<'graph> InsertionExecutor<'graph> {
         &mut self,
         reciprocated: &mut [Vec<usize>],
         healing_ctx: &HealingContext<'_>,
+        removals: &mut BaseLayerRemovals,
     ) {
         let mut healer = ConnectivityHealer::new(self.graph);
         for (level, neighbours) in reciprocated.iter_mut().enumerate() {
@@ -255,6 +313,9 @@ impl<'graph> InsertionExecutor<'graph> {
                 neighbours.push(candidate);
             }
         }
+        let healer_removals = healer.take_base_removals();
+        drop(healer);
+        removals.merge(healer_removals);
     }
 
     /// Restores base-layer reachability before localized reciprocity validation.
