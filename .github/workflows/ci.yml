@@ -213,6 +213,17 @@ jobs:
           # but fails under plain cargo test, so coverage stays on nextest.
           use-cargo-nextest: 'true'
           with-ratchet: 'true'
+          # The stored baseline is trunk's whole-workspace coverage. A stacked
+          # branch lags trunk, so its tree can sit far below that baseline
+          # before its own work lands. Keep trunk's strict dead-band, but let a
+          # pull request into a non-main base fall to the action's 85% floor;
+          # a restacked branch is judged strictly again. A workflow_dispatch is
+          # warm-cache evidence and takes the strict comparison too.
+          ratchet-floor: >-
+            ${{
+            (github.event_name == 'pull_request'
+            && github.base_ref != 'main') && '85' || '0'
+            }}
           # This lane measures and compares; it does not publish. The action
           # archives the report it generated under a step of its own, which no
           # scanner over this file's steps can see, so declining that archive

@@ -170,6 +170,15 @@ jobs:
           # but fails under plain cargo test, so coverage stays on nextest.
           use-cargo-nextest: 'true'
           with-ratchet: 'true'
+          # Trunk keeps the strict dead-band: this resolves to 0 on a push or
+          # dispatch, so the stored baseline advances only on a genuine
+          # improvement. The identical expression in ci.yml is what cv005's
+          # selection-parity rule compares; keep the two textually equal.
+          ratchet-floor: >-
+            ${{
+            (github.event_name == 'pull_request'
+            && github.base_ref != 'main') && '85' || '0'
+            }}
           # Setup Rust owns ~/.cargo/registry and ~/.cargo/git for this
           # job and restores them first. Leaving this action's cache
           # enabled would archive the same paths under a second key.
