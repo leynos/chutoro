@@ -183,7 +183,7 @@ project:
   `make dev-test` select the nightly fragment in `tools/dev-fast/`;
   `make install-dev-fast` installs its components and the `mold` archive. They
   are never a merge gate, and direct Cargo uses the pinned nightly
-  (`nightly-2026-12-02`) and `.cargo/config.toml`, which carry `-Zthreads=8`
+  (`nightly-2026-12-03`) and `.cargo/config.toml`, which carry `-Zthreads=8`
   and, on Linux, `mold`. The published crates declare `rust-version = "1.89.0"`
   (the AVX-512 kernels need it), and `make test-msrv` checks it on that stable
   release. See the

@@ -6,7 +6,7 @@ keeps operational guidance in one place.
 
 ## Rust toolchain and build routing
 
-The workspace pins the dated nightly `nightly-2026-12-02` in
+The workspace pins the dated nightly `nightly-2026-12-03` in
 `rust-toolchain.toml`, so local builds and CI share one compiler. The four
 published crates inherit `rust-version = "1.89.0"` from `[workspace.package]`:
 the OrthoConfig v0.12.0 floor, as recorded in
@@ -5400,7 +5400,7 @@ Exception: Cranelift is not the development-profile backend. The repository now
 pins a nightly, which would permit it, but the backend cannot unwind a panic
 taken while a lock guard is alive (see below), so the default profile stays on
 LLVM. The earlier reason, a stable pin, ended when the repository moved to the
-`nightly-2026-12-02` pin (the change landed on 2026-12-11). See
+`nightly-2026-12-03` pin (the change landed on 2026-12-11). See
 [ADR 0018](adrs/adr-0018-pinned-nightly-toolchain.md).
 
 The opt-in `dev-build` and `dev-test` targets are the one place the backend is

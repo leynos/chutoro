@@ -82,6 +82,9 @@ jobs:
       - name: Setup Rust
         uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
+          # Stable on purpose: published artefacts are built on a released
+          # compiler, and stable rejects the nightly-only `-Z` flags.
+          toolchain: "1.99.1"
           use-sccache: "false"
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
@@ -159,6 +162,9 @@ jobs:
       - name: Setup Rust
         uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
+          # Stable on purpose: published artefacts are built on a released
+          # compiler, and stable rejects the nightly-only `-Z` flags.
+          toolchain: "1.99.1"
           use-sccache: "false"
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
@@ -225,6 +231,9 @@ jobs:
       - name: Setup Rust
         uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
+          # Stable on purpose: published artefacts are built on a released
+          # compiler, and stable rejects the nightly-only `-Z` flags.
+          toolchain: "1.99.1"
           use-sccache: "false"
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
