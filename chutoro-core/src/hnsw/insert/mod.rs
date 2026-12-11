@@ -6,6 +6,7 @@
 //! structure, performs bidirectional linking, and schedules trimming jobs for
 //! nodes that exceed maximum connection limits.
 
+mod base_connectivity;
 mod commit;
 mod connectivity;
 mod executor;

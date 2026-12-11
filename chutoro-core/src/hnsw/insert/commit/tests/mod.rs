@@ -77,7 +77,7 @@ fn commit_updates_write_reciprocal_edges(
     let new_node = NewNodeContext { id: 2, level };
 
     let mut applicator = CommitApplicator::new(&mut graph);
-    let (reciprocated, _) = applicator
+    let (reciprocated, _, _) = applicator
         .apply_neighbour_updates(vec![update], max_connections, new_node)
         .expect("apply neighbour updates");
     applicator
@@ -106,7 +106,7 @@ fn commit_updates_scrub_evicted_forward_edge() {
     let new_node = NewNodeContext { id: 3, level: 1 };
 
     let mut applicator = CommitApplicator::new(&mut graph);
-    let (reciprocated, _) = applicator
+    let (reciprocated, _, _) = applicator
         .apply_neighbour_updates(vec![update], max_connections, new_node)
         .expect("apply neighbour updates");
     applicator
@@ -271,7 +271,7 @@ impl EvictionTestContext {
         updates: Vec<(StagedUpdate, Vec<usize>)>,
     ) -> Result<Graph, HnswError> {
         let mut applicator = CommitApplicator::new(&mut self.graph);
-        let (reciprocated, _) =
+        let (reciprocated, _, _) =
             applicator.apply_neighbour_updates(updates, self.max_connections, self.new_node)?;
         applicator.apply_new_node_neighbours(
             self.new_node.id,
@@ -340,7 +340,7 @@ fn isolation_replacement_keeps_bidirectionality(
     let new_node = NewNodeContext { id: 2, level: 0 };
 
     let mut applicator = CommitApplicator::new(&mut graph);
-    let (reciprocated, _) =
+    let (reciprocated, _, _) =
         applicator.apply_neighbour_updates(vec![update], max_connections, new_node)?;
     applicator.apply_new_node_neighbours(new_node.id, new_node.level, reciprocated)?;
 

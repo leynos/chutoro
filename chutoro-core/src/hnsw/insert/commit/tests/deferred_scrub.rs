@@ -50,7 +50,7 @@ fn benign_deferred_scrub_is_noop_when_edge_already_removed(
     let new_node = NewNodeContext { id: 4, level: 1 };
 
     let mut applicator = CommitApplicator::new(&mut graph);
-    let (reciprocated, _) = applicator
+    let (reciprocated, _, _) = applicator
         .apply_neighbour_updates(vec![update1, update2], max_connections, new_node)
         .expect("apply neighbour updates");
     applicator
@@ -135,7 +135,7 @@ fn multiple_evictions_in_batch_update(
     let new_node = NewNodeContext { id: 6, level: 1 };
 
     let mut applicator = CommitApplicator::new(&mut graph);
-    let (reciprocated, _) = applicator
+    let (reciprocated, _, _) = applicator
         .apply_neighbour_updates(vec![update1, update2], max_connections, new_node)
         .expect("apply neighbour updates");
     applicator
@@ -193,7 +193,7 @@ fn eviction_keeps_the_tail_and_evicts_the_front_entry(
     let new_node = NewNodeContext { id: 4, level: 1 };
 
     let mut applicator = CommitApplicator::new(&mut graph);
-    let (reciprocated, _) = applicator
+    let (reciprocated, _, _) = applicator
         .apply_neighbour_updates(vec![update], max_connections, new_node)
         .expect("apply neighbour updates");
     applicator
@@ -253,7 +253,7 @@ impl HealingTestContext {
         new_node: NewNodeContext,
     ) -> Result<Graph, HnswError> {
         let mut applicator = CommitApplicator::new(&mut self.graph);
-        let (reciprocated, _) =
+        let (reciprocated, _, _) =
             applicator.apply_neighbour_updates(updates, self.max_connections, new_node)?;
         applicator.apply_new_node_neighbours(new_node.id, new_node.level, reciprocated)?;
         Ok(self.graph)
