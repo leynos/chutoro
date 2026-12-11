@@ -1,0 +1,157 @@
+"""Contract-test the MSRV check script against stub ``rustup`` and ``cargo``.
+
+``scripts/check-msrv.sh`` proves that the ``rust-version`` the workspace
+declares still compiles the published crates. A regression there would let the
+check pass without checking: the wrong version, a flag a stable compiler
+rejects, or a published crate left out. Each case runs the real script, copied
+into a throwaway repository, with stand-ins for the two tools on ``PATH``, so
+nothing is installed and nothing is compiled.
+
+Run via ``make test-workflow-contracts``.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess  # noqa: S404 - the contract runs the real script
+import typing as typ
+from pathlib import Path
+
+REPO_ROOT: typ.Final[Path] = Path(__file__).resolve().parents[2]
+SCRIPT_PATH: typ.Final[Path] = REPO_ROOT / "scripts" / "check-msrv.sh"
+PUBLISHED: typ.Final[tuple[str, ...]] = (
+    "chutoro-core",
+    "chutoro-providers-dense",
+    "chutoro-providers-text",
+    "chutoro-cli",
+)
+
+STUB: typ.Final[str] = """#!/usr/bin/env bash
+{
+    printf 'tool=%s\\n' "$(basename "$0")"
+    printf 'args=%s\\n' "$*"
+    printf 'rustflags=[%s]\\n' "${RUSTFLAGS-unset}"
+    printf 'encoded=%s\\n' "${CARGO_ENCODED_RUSTFLAGS-unset}"
+    printf 'target=%s\\n' "${CARGO_TARGET_DIR-unset}"
+} >> "$STUB_LOG"
+"""
+
+
+class Outcome(typ.NamedTuple):
+    """The result of one script run: the process and what the stubs saw."""
+
+    process: subprocess.CompletedProcess[str]
+    calls: dict[str, dict[str, str]]
+    root: Path
+
+
+def _run(
+    tmp_path: Path,
+    manifest: str,
+    extra_env: dict[str, str] | None = None,
+) -> Outcome:
+    """Run the script in a throwaway repository with stub tools on ``PATH``."""
+    root = tmp_path / "repo"
+    (root / "scripts").mkdir(parents=True)
+    shutil.copy2(SCRIPT_PATH, root / "scripts" / "check-msrv.sh")
+    (root / "Cargo.toml").write_text(manifest, encoding="utf-8")
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    for tool in ("rustup", "cargo"):
+        stub = bin_dir / tool
+        stub.write_text(STUB, encoding="utf-8")
+        stub.chmod(0o755)
+    log = tmp_path / "stub.log"
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin",
+        "STUB_LOG": str(log),
+        **(extra_env or {}),
+    }
+    process = subprocess.run(  # noqa: S603 - fixed script, stub tools
+        ["/bin/bash", str(root / "scripts" / "check-msrv.sh")],  # noqa: S607
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+        cwd=tmp_path,
+    )
+    return Outcome(process, _read_calls(log), root)
+
+
+def _read_calls(log: Path) -> dict[str, dict[str, str]]:
+    """Group the stub log into one ``key -> value`` record per tool."""
+    calls: dict[str, dict[str, str]] = {}
+    if not log.exists():
+        return calls
+    current: dict[str, str] = {}
+    for line in log.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition("=")
+        if key == "tool":
+            current = calls.setdefault(value, {})
+        else:
+            current[key] = value
+    return calls
+
+
+MANIFEST: typ.Final[str] = '[workspace.package]\nrust-version = "1.89.0"\n'
+
+
+def test_the_script_is_executable() -> None:
+    """The Makefile and the workflow invoke the script directly."""
+    assert SCRIPT_PATH.stat().st_mode & 0o111, "check-msrv.sh must be executable"
+
+
+def test_a_manifest_without_rust_version_fails_before_any_tool_runs(
+    tmp_path: Path,
+) -> None:
+    """With no declared floor there is nothing to check, so the script stops."""
+    outcome = _run(tmp_path, "[workspace]\n")
+    assert outcome.process.returncode != 0
+    assert "declares no rust-version" in outcome.process.stderr
+    assert outcome.calls == {}, "no tool may run without a declared version"
+
+
+def test_the_declared_version_is_installed_and_selected(tmp_path: Path) -> None:
+    """``rustup`` installs, and ``cargo`` runs under, the declared version."""
+    outcome = _run(tmp_path, MANIFEST)
+    assert outcome.process.returncode == 0, outcome.process.stderr
+    assert "toolchain install 1.89.0" in outcome.calls["rustup"]["args"]
+    assert outcome.calls["cargo"]["args"].startswith("+1.89.0 check ")
+    assert "--locked" in outcome.calls["cargo"]["args"].split()
+
+
+def test_every_published_crate_is_checked(tmp_path: Path) -> None:
+    """The ``-p`` set equals the four published crates, so omitting one fails."""
+    outcome = _run(tmp_path, MANIFEST)
+    words = outcome.calls["cargo"]["args"].split()
+    packages = {words[i + 1] for i, word in enumerate(words) if word == "-p"}
+    assert packages == set(PUBLISHED)
+
+
+def test_the_nightly_flags_never_reach_the_stable_compiler(tmp_path: Path) -> None:
+    """``RUSTFLAGS`` is blank and an exported encoded value is removed."""
+    outcome = _run(
+        tmp_path,
+        MANIFEST,
+        {
+            "RUSTFLAGS": "-Zthreads=8",
+            "CARGO_ENCODED_RUSTFLAGS": "-Zthreads=8",
+        },
+    )
+    seen = outcome.calls["cargo"]
+    assert seen["rustflags"].strip("[] ") == "", seen
+    assert seen["encoded"] == "unset", "CARGO_ENCODED_RUSTFLAGS must be removed"
+
+
+def test_the_target_directory_defaults_to_a_separate_tree(tmp_path: Path) -> None:
+    """Artefacts land in ``target/msrv``, apart from the pinned nightly's."""
+    outcome = _run(tmp_path, MANIFEST)
+    assert outcome.calls["cargo"]["target"] == str(outcome.root / "target" / "msrv")
+
+
+def test_a_caller_may_override_the_target_directory(tmp_path: Path) -> None:
+    """An exported ``CARGO_TARGET_DIR`` wins over the default."""
+    custom = str(tmp_path / "elsewhere")
+    outcome = _run(tmp_path, MANIFEST, {"CARGO_TARGET_DIR": custom})
+    assert outcome.calls["cargo"]["target"] == custom

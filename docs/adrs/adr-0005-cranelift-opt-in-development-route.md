@@ -245,3 +245,15 @@ and every test whose name carries the `poison_recovery` marker, while the stable
 model the substring clause and require the standard selection to contain at
 least one marker case, so a typo cannot turn the exclusion into a silent no-op.
 The decision that no gate selects Cranelift is unchanged.
+
+## Addendum — 2026-12-11
+
+The repository now pins `nightly-2026-12-02` and every Cargo gate runs on that
+pin; [ADR 0018](adr-0018-pinned-nightly-toolchain.md) records the decision. Two
+of this decision's drivers no longer hold. The gates no longer run on a "pinned
+stable release", and adding a nightly toolchain adds no CI provisioning,
+because CI already installs one. The remaining drivers still hold: Cranelift
+cannot unwind a panic taken while a lock guard is alive, so it stays out of the
+development profile and out of every gate, and the opt-in route stays behind
+the explicit `dev-build` and `dev-test` targets. The accepted text above is
+left as it was written.

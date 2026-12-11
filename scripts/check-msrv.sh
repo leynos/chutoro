@@ -28,10 +28,13 @@ rustup toolchain install "$msrv" --profile minimal --no-self-update
 echo "==> Checking the published crates on Rust $msrv from the lock file"
 # `.cargo/config.toml` passes `-Zthreads`, which a stable compiler rejects.
 # Assigning RUSTFLAGS displaces every configured source, and a blank value
-# clears them. The release flags stay off for the same reason.
+# clears them. Cargo ranks CARGO_ENCODED_RUSTFLAGS above RUSTFLAGS, so a caller
+# that exports it would still hand the nightly flag to the stable compiler;
+# `env -u` removes it for this invocation only.
 (
     cd "$repo_root"
-    RUSTFLAGS=" " cargo "+$msrv" check --locked --lib --bins \
+    env -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS=" " \
+        cargo "+$msrv" check --locked --lib --bins \
         -p chutoro-core -p chutoro-providers-dense -p chutoro-providers-text \
         -p chutoro-cli
 )

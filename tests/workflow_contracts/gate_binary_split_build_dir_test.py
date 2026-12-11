@@ -226,6 +226,12 @@ def profile_directory(build: Path, harness: Path) -> Path:
     raise AssertionError(message)
 
 
+def test_a_harness_outside_a_profile_directory_is_rejected() -> None:
+    """A path with no ``deps`` or ``build`` component has no profile to name."""
+    with pytest.raises(AssertionError, match="outside a profile directory"):
+        profile_directory(Path("b"), Path("b/debug/other/gate-1a"))
+
+
 def assert_artefact_layout(
     target: Path, build: Path, harnesses: dict[str, Path]
 ) -> None:

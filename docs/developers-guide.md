@@ -5399,8 +5399,9 @@ it cannot outlive that command.
 Exception: Cranelift is not the development-profile backend. The repository now
 pins a nightly, which would permit it, but the backend cannot unwind a panic
 taken while a lock guard is alive (see below), so the default profile stays on
-LLVM. The earlier reason, a stable pin, ended with the move to the nightly pin
-on 2026-12-11.
+LLVM. The earlier reason, a stable pin, ended when the repository moved to the
+`nightly-2026-12-02` pin (the change landed on 2026-12-11). See
+[ADR 0018](adrs/adr-0018-pinned-nightly-toolchain.md).
 
 The opt-in `dev-build` and `dev-test` targets are the one place the backend is
 reachable. They are outside the build standard: they are not development

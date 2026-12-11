@@ -259,6 +259,16 @@ Embedders of the `chutoro_cli` library crate should note that
 `tracing::subscriber::SetGlobalDefaultError` rather than a
 `tracing_subscriber::util::TryInitError`.
 
+## Build with Rust 1.89.0 or later
+
+`chutoro-core`, `chutoro-providers-dense`, `chutoro-providers-text` and
+`chutoro-cli` now declare `rust-version = "1.89.0"`. Earlier prereleases of the
+library and provider crates declared no minimum, so a consumer on an older
+toolchain must upgrade before it can depend on them. A dedicated workflow
+checks the published crates on stable Rust 1.89.0, so the floor holds for
+consumers who do not use the nightly the repository itself builds on. See
+[Choose the crates](users-guide.md#choose-the-crates).
+
 ## Configure the CLI from files and the environment
 
 `chutoro-cli run` now reads `[cmds.run]`, `[cmds.parquet]`, and `[cmds.text]`
