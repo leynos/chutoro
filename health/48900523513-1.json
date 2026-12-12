@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "run_id": 48900523513,
+  "run_attempt": 1,
+  "workflow": "coverage-main.yml",
+  "workflow_name": "Coverage (main)",
+  "structural_ok": true,
+  "ok": true,
+  "expected": 1,
+  "recorded": 1,
+  "missing": 0,
+  "invalid": 0,
+  "skipped": 0,
+  "lanes": [
+    {
+      "workflow": "coverage-main.yml",
+      "job": "coverage-upload",
+      "matrix_axis": "none",
+      "matrix_value": "none",
+      "state": "completed-with-record",
+      "conclusion": "success",
+      "queue_wait_seconds": 18,
+      "duration_seconds": 1009,
+      "cache_restore": "prefix-hit",
+      "sccache_hit_rate": 0.22164502164502164,
+      "disk_available_bytes": {
+        "end": 82639024128,
+        "start": 89332441088
+      },
+      "problems": []
+    }
+  ]
+}
