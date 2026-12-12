@@ -9,6 +9,13 @@ Status: DRAFT
 Roadmap item: 10.1.2. Requires 10.1.1 (complete). Blocks 10.1.3, 10.1.4,
 10.1.5, and the whole of §10.3.
 
+Baseline: `main` at `832e7bfb` (rebased 2026-12-13; previously `f8b48922` on
+2026-12-10). Since the plan was drafted, the follow-up issues it raised landed
+on `main` independently, delivering Stage 0 and parts of Stages A and B.
+`Progress` marks what is already done, and "Context and orientation" describes
+the tree as it now stands. Every file and line reference below is against that
+baseline unless it is explicitly pinned to an older commit as history.
+
 ## Purpose / big picture
 
 After this change, a benchmark dataset recipe can ask for a file from the
@@ -19,15 +26,12 @@ drops.
 Concretely, three things become possible that are impossible today.
 
 A recipe can declare a source with a pinned SHA-256 digest and a pinned byte
-length, and the crate will refuse to hand over bytes that do not match. `main`
-now carries the parsing half of that contract: `Checksum` is an inhabited
-`{ algorithm, bytes: [u8; 32] }` struct in
-`chutoro-bench-datasets/src/newtypes/checksum.rs`, `Checksum::parse` returns a
-typed `RecipeError::Integrity`, and `SourceSpec.checksum` can hold a parsed
-value. What remains is pin enforcement: a mandatory `Integrity` field on
-`SourceSpec`, streaming verification, and a fetch path that refuses mismatched
-bytes. `SourceSpec.checksum` is still optional and still defaults to `None`, so
-no recipe can yet *require* integrity.
+length, and the crate will refuse to hand over bytes that do not match. Today
+`Checksum::parse` produces a real, validated value, since issue #208 landed
+through pull request #439, but `SourceSpec.checksum` is still an `Option` that
+both constructors set to `None` (a caller can assign a parsed value), the crate
+computes no digest anywhere, and nothing refuses mismatched bytes. A recipe can
+therefore *name* a digest but cannot have it enforced.
 
 A recipe can download a multi-gigabyte artefact through a streaming port that
 writes to disk as bytes arrive, resuming from where it stopped if the transfer
@@ -55,11 +59,10 @@ Hard invariants. Violation requires escalation, not a workaround.
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
 - `size_of::<RecipeError>() <= 32` is asserted at compile time in
-  `chutoro-bench-datasets/src/error/mod.rs:328` and mirrored by the
-  `recipe_error_size_budget_is_respected` integration test in
-  `chutoro-bench-datasets/tests/error.rs:145` (both on `main` at `b73b35b6`).
-  This assertion must survive. It is already fully consumed: `align = 8` means
-  the tag takes 8 bytes and the payload budget is 24, which `PortFailure` and
+  `chutoro-bench-datasets/src/error/mod.rs:332` and at test time by
+  `recipe_error_size_budget_is_respected` (`tests/error.rs:146`). Both must
+  survive. It is already fully consumed: `align = 8` means the tag takes 8
+  bytes and the payload budget is 24, which `PortFailure` and
   `FetchSizeExceeded` already occupy exactly. A `Checksum` is 33 bytes on its
   own and cannot be stored inline under any arrangement.
 - All filesystem access in this crate must go through `cap-std` /
@@ -86,7 +89,7 @@ Hard invariants. Violation requires escalation, not a workaround.
   `chutoro-compile-contracts/tests/trybuild/`) and several doctests. Its
   signature must not change. New capabilities arrive through a builder method,
   not through additional constructor parameters.
-- The recipe lifecycle stays synchronous, per ADR-004. Asynchronous code is
+- The recipe lifecycle stays synchronous, per ADR-0004. Asynchronous code is
   permitted only if fully contained inside one adapter, and the 10.1.1
   Tolerances already pre-authorized that for this milestone. In practice no
   async is needed: `ureq` is natively blocking.
@@ -200,28 +203,37 @@ Hard invariants. Violation requires escalation, not a workaround.
   Severity: medium. Likelihood: medium. Mitigation: non-blocking accept with an
   explicit deadline, an explicit `shutdown(Both)`, a shutdown signal wired into
   `Drop`, joined threads, and an explicit `ureq` read timeout.
-- Risk: the crate goes from 5 dependencies to roughly 12 with no advisory or
-  licence gate anywhere in the repository. Severity: medium. Likelihood: high.
-  Mitigation: Stage 0 adds `deny.toml` and a CI job before any dependency lands.
+- Risk: the crate goes from 6 dependencies to roughly 12. Severity: medium.
+  Likelihood: high. Mitigation: in place. `main` gained a cargo-deny advisory,
+  licence, and bans gate in #479 (issue #214): `deny.toml`, `make deny`
+  (`Makefile:323-324`), and the `cargo-deny` job in
+  `.github/workflows/ci.yml:493`. Every dependency this plan adds must pass it.
 - Risk: bzip2's pure-Rust backend `libbz2-rs-sys` ships under the non-SPDX
   `bzip2-1.0.6` licence and will be flagged by any downstream licence scanner.
-  Severity: low. Likelihood: high. Mitigation: record the allowance with a
-  rationale comment in `deny.toml`, matching the `dylint.toml` house style.
+  Severity: low. Likelihood: high. Mitigation: in place. #479 already records
+  the allowance with a rationale (`deny.toml:62-64`), ahead of the crate
+  entering the lockfile.
 
 ## Progress
 
-- [ ] M0 (planning): this ExecPlan reviewed and approved by the user. **No
+- [ ] M0 (planning): this ExecPlan reviewed and approved by the user, and
+  ADR-0011 moved from Proposed to Accepted as part of that approval. **No
   implementation may begin before this box is ticked.**
-- [ ] M1 (supply chain, Stage 0): `deny.toml`, a CI advisory and licence job,
-  and the `bzip2-1.0.6` allowance recorded with a rationale.
-- [ ] M2 (integrity domain, Stage A): `DigestSink` object-safe façade and
-  `verify_file`. `DigestAlgorithm` and the inhabited `Checksum` with real hex
-  parsing landed on `main` in #439 (issue #208); inherit them rather than
-  re-implementing them.
-- [ ] M3 (error redesign, Stage A): `TransferFailure` and `ArchiveFailure`
-  sub-enums; `FailureClass` and `RecipeError::class()`. The boxed
-  `IntegrityFailure` and the deletion of `ChecksumUnsupported` also landed on
-  `main` in #439.
+- [x] M1 (supply chain, Stage 0): delivered on `main` by #479 (issue #214,
+  2026-12-03): `deny.toml` with advisories, licences, and bans; the
+  `bzip2-1.0.6` allowance; a single-generation ban on `digest`; `make deny`;
+  and the `cargo-deny` CI job. No further Stage 0 work remains; see the
+  Decision log for the one deliberate difference from the original Stage 0.
+- [ ] M2 (integrity domain, Stage A): partly delivered on `main` by #439
+  (issue #208): `DigestAlgorithm`, the inhabited `Checksum`, and real hex
+  parsing in `src/newtypes/checksum.rs`. Remaining: the `sha2` dependency, the
+  `DigestSink` object-safe façade, and `verify_file`.
+- [ ] M3 (error redesign, Stage A): partly delivered on `main`.
+  `ChecksumUnsupported` is deleted, and the boxed `IntegrityFailure` exists for
+  parse failures (#439). #452 split `src/error.rs` into `src/error/` and added
+  `CleanupFailure`. Remaining: a digest-mismatch `IntegrityFailure` variant,
+  the boxed `TransferFailure` and `ArchiveFailure` sub-enums, `FailureClass`,
+  and `RecipeError::class()`.
 - [ ] M4 (pin contract, Stage A): mandatory `Integrity` field on `SourceSpec`
   replacing `Option<Checksum>`; `audit-unpinned` Makefile target.
 - [ ] M5 (Stage A validation): gates green; every assertion-site catalogue row
@@ -234,7 +246,9 @@ Hard invariants. Violation requires escalation, not a workaround.
   `verus/download_backoff.rs`, registered in the Makefile's `VERUS_PROOF_FILES`.
 - [ ] M8 (transfer adapters, Stage B): `ureq` `RangeFetcher`, cap-std
   `PartialStore`/`PartialSlot` with sidecar, re-hash of resumed partials before
-  publication, sweep, free-space preflight, advisory lock.
+  publication, sweep, and free-space preflight. The advisory lock itself is
+  already delivered on `main` as `transfer::StagingLock` (#447, issue #211,
+  ADR-0009); M8 wires it into `PartialSlot`.
 - [ ] M9 (context wiring, Stage B): `RecipeContext::with_transfer` and
   `transfer()`; end-to-end scenario driven through `run_recipe`.
 - [ ] M10 (Stage B tests): `ScriptedHttpServer`; resume sequence proptest; the
@@ -248,36 +262,70 @@ Hard invariants. Violation requires escalation, not a workaround.
   extraction sink, adopt-in-place fast path.
 - [ ] M14 (Stage C tests): format and path proptests; the `ExpansionMeter` Kani
   harness; extraction behavioural scenarios.
-- [ ] M15 (documentation): three new ADRs, ADR-004 amendment, users' guide,
-  developers' guide, `contents.md`, `repository-layout.md`,
-  `benchmark-dataset-retrieval.md` §3.2.
+- [ ] M15 (documentation): two new ADRs, ADR-0011 status, ADR-0004
+  amendment, users' guide, developers' guide, `contents.md`,
+  `repository-layout.md`, `benchmark-dataset-retrieval.md` §3.2.
 - [ ] M16 (final validation): all gates; mark roadmap 10.1.2 `[x]`; final
   `coderabbit review --agent`; open Stage C pull request.
 
 ## Surprises & discoveries
 
-Recorded during planning; extend during implementation.
+Recorded during planning; extend during implementation. Entries are history: an
+entry that later work overtook is marked superseded rather than deleted, so
+that the reasoning behind each decision stays traceable.
 
-- Observation (historical; superseded on `main` 2026-11-22 by #439): at
-  planning time `Checksum` was an **uninhabited** type. Its only variant
-  `Sha256` was gated behind `#[cfg(any())]`, which is never true. Evidence at
-  `e4b1c6f`: `chutoro-bench-datasets/src/newtypes/keys.rs:73-77`. Impact
-  (historical): `Option<Checksum>` was provably always `None`, so
-  `SourceSpec.checksum` was a field the type system guaranteed could never hold
-  a value. Making it inhabited changes `size_of::<SourceSpec>()`. No production
-  crate depends on `chutoro-bench-datasets`, so no deprecation dance is
-  warranted. The blast radius is not entirely in-crate, however: since the
-  10.1.1 `trybuild` fixtures moved, `chutoro-compile-contracts` takes this
-  crate as a dev-dependency, and
+- Observation (2026-12-10, rebase onto `main` at `f8b48922`): every follow-up
+  issue this plan filed has landed or closed on `main`, so the starting tree
+  for implementation is substantially different from the one the plan was
+  drafted against. Evidence:
+
+  | Issue | Landed as                      | What it delivered                                                                                                                                         | Effect on this plan                                                       |
+  | ----- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+  | #208  | #439                           | Inhabited `Checksum`, `DigestAlgorithm`, real `Checksum::parse` (not `const`), boxed `IntegrityFailure` for parse failures, `ChecksumUnsupported` deleted | M2 and M3 partly done; the parser doctest and deletion sites are gone     |
+  | #209  | #435 (merged into this branch) | The assertion-site catalogue below; still open on GitHub until this branch merges                                                                         | Catalogue retained as history; current sites are in the Stage A checklist |
+  | #210  | `328aacb7`, ADR-0011           | The resumable-download trust model, status **Proposed**                                                                                                   | Stage B implements ADR-0011; approval accepts it                          |
+  | #211  | #447, ADR-0009                 | `transfer::StagingLock` and `LockPolicy` over `rustix::fs::flock`, behind the `http` feature                                                              | M8 reuses it; ADR-0009 lists three corrections this plan has absorbed     |
+  | #212  | #438                           | Range-request evidence recorded in `docs/benchmark-dataset-retrieval.md` §3.2.1                                                                           | None; the observation below stands                                        |
+  | #213  | #437, ADR-0008                 | GloVe comes from ANN-Benchmarks HDF5; `.zip` is excluded from 10.1.2 and 10.3.10                                                                          | The ZIP question is settled; no note against 10.3.10 is needed            |
+  | #214  | #479                           | `deny.toml`, `make deny`, CI `cargo-deny` job, `bzip2-1.0.6` allowance, `digest` single-generation ban                                                    | M1 done                                                                   |
+  | #215  | #404                           | Proof-cost guidance for Verus and Kani                                                                                                                    | None                                                                      |
+  | #216  | #442                           | `PartialState::orphaned_cache_key` removed                                                                                                                | Observation below resolved                                                |
+  | #217  | #452                           | `CleanupFailure` retains the phase error; `src/error.rs` became `src/error/`                                                                              | Observation below resolved; error paths moved                             |
+  | #394  | #498                           | `docs/formal-verification-ledger.md`, with a maintenance rule that every new proof gets a row in the same change                                          | M7 and M10 must add ledger rows                                           |
+  | #396  | #474                           | `tools/kani/harnesses.toml` manifest, `kani-suite` checker, `kani-pr.yml` with no `paths` filter                                                          | Harness registration changed; `kani` is still not a required check        |
+
+  Two facts did **not** change and still matter. The live
+  `main-required-checks` ruleset requires only `build-test` and `verus-proofs`
+  (checked through the rulesets API on 2026-12-10), so a Kani failure does not
+  block a merge; the `kani-pr.yml` header records enforcement as pending an
+  administrator action. And `SourceSpec.checksum` is still `Option<Checksum>`
+  with both constructors setting `None`, so M4 is untouched. Impact: Stage 0 is
+  complete; Stages A and B shrink as `Progress` records; the ADR numbers
+  proposed in Stage D are taken, so they are reallocated; and the Kani and
+  ledger steps follow the new tooling.
+
+- Observation (superseded 2026-12-10: #439 made `Checksum` inhabited; kept as
+  history): `Checksum` was an **uninhabited** type. Its only variant `Sha256`
+  is gated behind `#[cfg(any())]`, which is never true. Evidence:
+  `chutoro-bench-datasets/src/newtypes/keys.rs:73-77`. Impact:
+  `Option<Checksum>` is provably always `None`, so `SourceSpec.checksum` is a
+  field the type system guarantees can never hold a value. Making it inhabited
+  changes `size_of::<SourceSpec>()`. No production crate depends on
+  `chutoro-bench-datasets`, so no deprecation dance is warranted. The blast
+  radius is not entirely in-crate, however: since the 10.1.1 `trybuild`
+  fixtures moved, `chutoro-compile-contracts` takes this crate as a
+  dev-dependency, and
   `chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs` calls
   `SourceSpec::primary(source)`. Any constructor change must update that
-  fixture and re-bless the `.stderr` snapshots beside it. `main` now carries
-  the inhabited struct; see the current-state observation below.
-- Observation: the tests that break when `Checksum` becomes real are **not**
-  the ones an initial reading suggests, and making `Checksum` merely inhabited
-  breaks none of the four sites recorded here. One integration test and three
-  doctests are affected; `chutoro-bench-datasets/tests/error.rs` is not.
-  Evidence: at `e4b1c6f`, `tests/error.rs` contained exactly one test,
+  fixture and re-bless the `.stderr` snapshots beside it.
+- Observation (history, pinned to `e4b1c6f`; the parser-doctest and
+  `ChecksumUnsupported` rows were resolved by #439, and the current sites are
+  listed in the Stage A checklist): the tests that break when `Checksum`
+  becomes real are **not** the ones an initial reading suggests, and making
+  `Checksum` merely inhabited breaks none of the four sites recorded here. One
+  integration test and three doctests are affected;
+  `chutoro-bench-datasets/tests/error.rs` is not. Evidence: at `e4b1c6f`,
+  `tests/error.rs` contained exactly one test,
   `recipe_error_other_wraps_arbitrary_source`, which never mentions checksums.
   `main`'s #439 (issue #208) later added
   `recipe_error_size_budget_is_respected` there; see the dedicated observation
@@ -336,9 +384,9 @@ Recorded during planning; extend during implementation.
   `TRYBUILD=overwrite` diff against this requirement.
 
   `make test` runs the doctests because it invokes `make test-doc` after
-  Nextest, and CI runs `make test-doc` directly
-  (`.github/workflows/ci.yml:175`). Nextest alone and `make dev-test` do
-  **not** run doctests, so a green Nextest run does not prove these rows
+  Nextest, and CI runs `make test-doc` directly (`.github/workflows/ci.yml:257`
+  at `832e7bfb`; line 175 when catalogued). Nextest alone and `make dev-test`
+  do **not** run doctests, so a green Nextest run does not prove these rows
   compile. Validate them with `make test`, or with
   `cargo test --doc -p chutoro-bench-datasets --all-features`.
 
@@ -348,10 +396,10 @@ Recorded during planning; extend during implementation.
   A's red-test list covers `recipe_error_size_budget_is_respected`; it arrives
   with the `main` merge, so do not write a duplicate. The Stage A checklist
   below names every assertion site.
-- Observation (current state at `main` `b73b35b6`, 2026-12-05): #439 has
-  landed the checksum change, so the four-row catalogue above is now a
-  historical record of the pre-#439 tree, not a list of live sites. Re-derived
-  from source at `b73b35b6`:
+- Observation (current state at `main` `b73b35b6`, 2026-12-05; re-verified
+  unchanged at `832e7bfb` on 2026-12-13): #439 has landed the checksum change,
+  so the four-row catalogue above is now a historical record of the pre-#439
+  tree, not a list of live sites. Re-derived from source at `b73b35b6`:
 
   | Item name                                                            | Site at `b73b35b6`                                        | Assertion                                                                                                                                                                       | Stage A trigger                                           | Failure kind                                                           |
   | -------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -387,21 +435,24 @@ Recorded during planning; extend during implementation.
   too; the four `checksum`-field assertions in the table, including
   `source_spec_checksum_accepts_a_parsed_checksum`, are the exceptions that M4
   must update.
-- Observation: `recipe_error_size_budget_is_respected` already exists on `main`,
-  so this layer must not define it again. Evidence: `main`'s #439 (issue #208)
-  added the test to `chutoro-bench-datasets/tests/error.rs:145-153`. The
-  assessed head does not carry it: this branch's base predates #439, and its
-  `tests/error.rs` has no size-budget test. Issue #209 and #439 were developed
-  in parallel from the same base, so a plain Git merge reports a conflict in
-  that file even though the intent is identical; this branch therefore keeps
-  only the catalogue work. After merging `main` before Stage A, verify that the
-  test and the compile-time guard
-  `const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);` at
-  `chutoro-bench-datasets/src/error/mod.rs:328` survive the merge, and restore
-  the guard comment naming the test if the merge drops it. `main`'s guard
-  currently carries no reciprocal comment, so the test alone is the reference
-  until that comment is added. Do not add a duplicate test. #439 has now
-  merged, so Stage A inherits both `recipe_error_size_budget_is_respected` and
+- Observation (resolved 2026-12-10 by the rebase onto `f8b48922`): the
+  branch now carries `main`'s `recipe_error_size_budget_is_respected` and
+  `integrity_failure_boxed_payload_preserves_source` (`tests/error.rs:130` and
+  `:146`). The comment the branch had placed beside the `const _` guard, saying
+  that guard was the only size check, was rewritten during the rebase conflict
+  resolution to point at the test instead. Original entry:
+  `recipe_error_size_budget_is_respected` already exists on `main`, so this
+  layer must not define it again. Evidence: `main`'s #439 (issue #208) added
+  the test to `chutoro-bench-datasets/tests/error.rs`. Issue #209 and #439 were
+  developed in parallel, so both trees gained a function of the same name from
+  the same base, and a plain Git merge of the two reports a conflict in that
+  file even though the intent is identical. This branch therefore drops its own
+  definition and keeps only the catalogue work; its `tests/error.rs` has no
+  size-budget test. The compile-time guard
+  `const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);` in
+  `chutoro-bench-datasets/src/error.rs` remains the only size check on this
+  branch, and a comment beside it says so. Stage A lands after #439 merges, so
+  it inherits both `recipe_error_size_budget_is_respected` and
   `integrity_failure_boxed_payload_preserves_source` from `main` rather than
   writing them.
 - Observation (superseded 2026-11-11): the first draft found that
@@ -438,15 +489,17 @@ Recorded during planning; extend during implementation.
   each hash crate, so requiring `sha2` directly adds no second `digest`
   generation. Evidence, measured on 2026-11-23 with
   `cargo tree -i sha2 -e all --workspace` and `cargo tree -d --workspace`
-  against the lockfile at `main`'s `c23348e`: `sha2 0.11.0`, `digest 0.11.3`,
-  and `crypto-common 0.2.2` are the only versions present; `cargo tree -d`
-  lists neither `digest` nor `sha2` as duplicated, and `sha2 0.10.x` and
-  `crypto-common 0.1.x` appear nowhere. `sha2 0.11.0` requires Rust 1.85
-  (`sha2-0.11.0/Cargo.toml`), below the workspace minimum supported Rust
-  version (MSRV) of 1.89 (`Cargo.toml:19`). Note that
-  `chutoro-bench-datasets/Cargo.toml` declares no `rust-version` of its own and
-  does not inherit `rust-version.workspace`; that is pre-existing and this plan
-  leaves it unchanged. Impact: the ticket's premise that moving to `sha2 0.11`
+  against the lockfile at `main`'s `c23348e` (re-confirmed at `f8b48922`: still
+  exactly one generation of each, and `deny.toml:97-102` now enforces it for
+  `digest`): `sha2 0.11.0`, `digest 0.11.3`, and `crypto-common 0.2.2` are the
+  only versions present; `cargo tree -d` lists neither `digest` nor `sha2` as
+  duplicated, and `sha2 0.10.x` and `crypto-common 0.1.x` appear nowhere.
+  `sha2 0.11.0` requires Rust 1.85 (`sha2-0.11.0/Cargo.toml`). Since `20777aab`
+  the workspace declares no `rust-version` at all (only `chutoro-cli` keeps
+  `1.89.0`), and `chutoro-bench-datasets/Cargo.toml` declares none; the pinned
+  toolchain is `nightly-2026-12-03` (ADR-0018), whose stable MSRV check covers
+  only the published crates, and this crate is `publish = false`. None of these
+  constrains `sha2`. Impact: the ticket's premise that moving to `sha2 0.11`
   compiles two incompatible `digest` generations is false for this lockfile,
   and the dependency rule below is safe.
 - Observation: `cap-std` has no file locking. Evidence: `cap-std 4.0.3`
@@ -455,9 +508,10 @@ Recorded during planning; extend during implementation.
   `lock` or `try_lock`. Impact: the obvious `std::fs::File::lock` route is
   unavailable, because `into_std()` returns the `std::fs::File` that Whitaker
   bans in this crate. Locking goes through `rustix::fs::flock` on the borrowed
-  file descriptor. `rustix 1.1.4` is already in the lockfile via
-  `cap-primitives`, and provides `flock<Fd: AsFd>` at `src/fs/fd.rs:317`, so
-  this adds no new package.
+  file descriptor. `rustix` was already in the lockfile via `cap-primitives`,
+  so this adds no new package. Resolved 2026-12-10: #447 (issue #211)
+  implemented exactly this as `transfer::StagingLock` under ADR-0009; the
+  lockfile now resolves `rustix 1.1.6`.
 - Observation: every upstream this project actually uses honours HTTP range
   requests, with strong validators and no content coding. Evidence: probes on
   2026-08-16 against `ann-benchmarks.com/sift-128-euclidean.hdf5`,
@@ -470,22 +524,30 @@ Recorded during planning; extend during implementation.
   multipart suffix (`-63`, `-115`); they are still syntactically strong, so
   `If-Range` is valid, but they are not digests of content and must not be
   treated as such.
-- Observation: no roadmap dataset ships `.bz2` or `.xz`, and one needs a format
-  that is out of scope. Evidence: ANN-Benchmarks publishes bare `.hdf5`; SNAP
-  com-Amazon, CIFAR-10, and 20 Newsgroups are `.gz`/`.tar.gz`; canonical GloVe
-  is `glove.6B.zip` (862 MB, `Accept-Ranges: bytes`). Impact: `.bz2` and `.xz`
-  are implemented because the roadmap requires them, but each sits behind its
-  own off-by-default feature so neither is on the default build path. The
-  `.zip` gap is raised as a note against roadmap 10.3.10 rather than silently
-  absorbed here.
-- Observation: the repository has no supply-chain gate at all. Evidence: no
-  `deny.toml`, no `audit.toml`, and none of the eight workflows in
-  `.github/workflows/` runs `cargo-deny`, `cargo-audit`, or any advisory check.
-  Impact: Stage 0 exists.
-- Observation: `make verus` is a blocking pull-request gate on every pull
-  request, while `make kani` gates only pull requests that touch a fixed path
-  list. Evidence: `.github/workflows/ci.yml:255` defines a `verus-proofs` job
-  running `make verus` with no path filter. Issue #202 is closed:
+- Observation (the `.zip` half resolved 2026-11-23 by ADR-0008, #437: GloVe
+  comes from the ANN-Benchmarks `glove-{25,50,100,200}-angular.hdf5` files
+  through `ArchiveFormat::None`, and `.zip` is excluded from both 10.1.2 and
+  10.3.10; the `.bz2`/`.xz` half stands): no roadmap dataset ships `.bz2` or
+  `.xz`, and one needs a format that is out of scope. Evidence: ANN-Benchmarks
+  publishes bare `.hdf5`; SNAP com-Amazon, CIFAR-10, and 20 Newsgroups are
+  `.gz`/`.tar.gz`; canonical GloVe is `glove.6B.zip` (862 MB,
+  `Accept-Ranges: bytes`). Impact: `.bz2` and `.xz` are implemented because the
+  roadmap requires them, but each sits behind its own off-by-default feature so
+  neither is on the default build path. The `.zip` gap is raised as a note
+  against roadmap 10.3.10 rather than silently absorbed here.
+- Observation (resolved 2026-12-03 by #479, issue #214): the repository had no
+  supply-chain gate at all. Evidence: no `deny.toml`, no `audit.toml`, and none
+  of the eight workflows in `.github/workflows/` runs `cargo-deny`,
+  `cargo-audit`, or any advisory check. Impact: Stage 0 exists.
+- Observation (superseded 2026-12-10, except for its last sentence: since
+  #474 (issue #396) `kani-pr.yml` has no `paths` filter and runs on every pull
+  request to `main`, harnesses are registered in `tools/kani/harnesses.toml`
+  and the `tools/kani/kani.mk` selectors, and `verus-proofs` is at
+  `.github/workflows/ci.yml:404`; the ruleset still requires only `build-test`
+  and `verus-proofs`): `make verus` is a blocking pull-request gate on every
+  pull request, while `make kani` gates only pull requests that touch a fixed
+  path list. Evidence: `.github/workflows/ci.yml:255` defines a `verus-proofs`
+  job running `make verus` with no path filter. Issue #202 is closed:
   `.github/workflows/kani-pr.yml` now runs `make kani` on pull requests, but its
   `paths` filter covers `chutoro-core` HNSW and MST code, the dense SIMD
   provider, `**/kani_*.rs`, the `Makefile`, and the root manifests — not
@@ -513,6 +575,24 @@ Recorded during planning; extend during implementation.
   `RecipeError::cleanup_with_phase_error`, and Stage A inherits that behaviour.
 
 ## Decision log
+
+- Decision (2026-12-10): treat Stage 0 as delivered by #479 and drop the
+  `make check-dependency-generations` target and the version-floor bans from
+  the plan. Rationale: `deny.toml`'s `[[bans.deny]]` entry for `digest` with
+  `deny-multiple-versions = true` fails CI on exactly the condition both were
+  meant to catch. A second `sha2` or `crypto-common` generation implies a second
+  `digest`, and a `cargo tree -d` target would only duplicate the ban with a
+  weaker failure mode, because it must be run by hand. Date/Author: 2026-12-10,
+  plan author, during the rebase onto `main` at `f8b48922`.
+- Decision (2026-12-10): reuse `main`'s integrity and locking code where it
+  stands instead of re-creating the plan's original layout. `Checksum` and
+  `DigestAlgorithm` stay in `src/newtypes/checksum.rs`, `IntegrityFailure`
+  stays in `src/error/payloads.rs`, and the staging lock stays
+  `transfer::StagingLock`. Only new code (`DigestSink`, `verify_file`) goes in
+  a new `src/integrity/` module. Rationale: moving merged public types would
+  churn their compile-fail fixtures and doctests for no behavioural gain, and
+  ADR-0009 is already the normative reference for the lock. Date/Author:
+  2026-12-10, plan author.
 
 - Decision: add streaming ports rather than widen `Fetcher`.
   Rationale: `Fetcher::fetch_bytes` returns an owned `Bytes` capped by
@@ -639,9 +719,10 @@ Recorded during planning; extend during implementation.
   read-back cost is demonstrated on supported hardware, and an ADR accepts the
   weaker local-cache trust rule. Date/Author: 2026-11-23, plan author, after
   triage of #210.
-- Decision: delete `RecipeError::ChecksumUnsupported` rather than repurpose it.
-  Rationale: repurposing keeps a name saying "unsupported" attached to a
-  failure that is usually "malformed hex", and — decisively — any
+- Decision (carried out on `main` by #439): delete
+  `RecipeError::ChecksumUnsupported` rather than repurpose it. Rationale:
+  repurposing keeps a name saying "unsupported" attached to a failure that is
+  usually "malformed hex", and — decisively — any
   `matches!(e, ChecksumUnsupported)` would silently change meaning instead of
   failing to compile. Deletion is a hard compile error at all three sites.
   Date/Author: 2026-08-16, plan author, after design review.
@@ -728,8 +809,9 @@ differently.
 
 You are working in a Rust workspace called `chutoro`, a clustering library. The
 crate this plan changes is `chutoro-bench-datasets`, which prepares datasets
-used to benchmark the clustering pipeline. It is `publish = false` and no other
-workspace crate depends on it.
+used to benchmark the clustering pipeline. It is `publish = false`. No other
+crate depends on it in production; `chutoro-compile-contracts` takes it as a
+dev-dependency for its `trybuild` fixtures.
 
 Some vocabulary, defined before use.
 
@@ -756,31 +838,33 @@ of data, exhausting disk or memory.
 
 ### What exists today
 
-`chutoro-bench-datasets/src/` at `main` `b73b35b6` contains: `lib.rs`
+At `main` `832e7bfb`, `chutoro-bench-datasets/src/` contains: `lib.rs`
 (re-exports), `recipe.rs` (the `DatasetRecipe` trait), `driver.rs`
 (`run_recipe`), `context.rs` (`RecipeContext`, holding `&dyn Fetcher`,
-`&dyn Storage`, `&dyn Publisher`), `error/` (`RecipeError`, `IntegrityFailure`,
-`CleanupFailure`, and the 32-byte assertion), `info.rs` (`DatasetInfo`),
-`published.rs` (the sealed `PublishedArtefact` trait), `newtypes/` (`RecipeId`,
-`RecipeVersion`, `SourceUrl`, `SourceSpec`, `CacheKey`, `ObjectKey`, `Checksum`,
-`DigestAlgorithm`, `ManifestDigest`, `Phase`, `PortName`, `PartialState`),
-`ports/` (the three port traits), `transfer/` (the staging lock from #447), and
-`testing/` (in-memory and filesystem test doubles, behind the `testing`
-feature).
+`&dyn Storage`, `&dyn Publisher`), `error/` (`mod.rs` with `RecipeError` and
+the 32-byte assertion, `payloads.rs` with `IntegrityFailure` and the other
+boxed payloads, `cleanup_failure.rs` with `CleanupFailure`), `info.rs`
+(`DatasetInfo`), `published.rs` (the sealed `PublishedArtefact` trait),
+`newtypes/` (`RecipeId`, `RecipeVersion`, `SourceUrl`, `SourceSpec`, the opaque
+`CacheKey` and `ObjectKey`, `ManifestDigest`, `Phase`, `PortName`,
+`PartialState`, and `checksum.rs` with `DigestAlgorithm` and `Checksum`),
+`ports/` (the three port traits), `testing/` (in-memory and filesystem test
+doubles, behind the `testing` feature), and `transfer/` (`StagingLock`,
+`LockPolicy`, and the platform `flock` shim, behind the `http` feature).
 
-One placeholder remains for this milestone. `SourceSpec.checksum` is
-`Option<Checksum>` and defaults to `None`, documented "filled by roadmap item
-`10.1.2`". `Checksum` itself is no longer a placeholder: #439 (issue #208) made
-it an inhabited `{ algorithm, bytes: [u8; 32] }` struct in
-`src/newtypes/checksum.rs`, with `Checksum::parse` returning a typed
-`RecipeError::Integrity`; `RecipeError::ChecksumUnsupported` is deleted.
-ADR-004 records that archive extraction is deferred and that 10.1.1 introduces
-no public `Extractor` port.
+The crate's features are `http = ["dep:cap-std", "dep:rustix"]` and
+`testing = ["dep:cap-std"]`. Its dependencies are `bytes`, `camino`, `cap-std`
+(optional), `thiserror`, `tracing`, and `rustix` (optional, scoped to
+`cfg(not(windows))`). There is no `sha2`, so no code computes a digest.
 
-This branch's base predates all of that: it is 58 commits behind `main` at
-`b73b35b6` and 18 ahead. Merge `main` before Stage A. The checksum (#439),
-staging-lock (#447), `PartialState` (#442), and compound-cleanup (#452) changes
-all post-date the base and touch files this plan changes.
+What 10.1.1 deliberately left for this milestone, and what of it remains:
+`Checksum` is now inhabited and parses (#439), but `SourceSpec.checksum` is
+still `Option<Checksum>`, documented as "Fetch-time verification remains part
+of roadmap item `10.1.2`", and both constructors set it to `None`.
+`IntegrityFailure` has four parse-failure variants and no digest-mismatch
+variant. ADR-0004 still records that archive extraction is deferred and that
+10.1.1 introduces no public `Extractor` port. Its 2026-11-22 and 2026-11-24
+addenda record the `Checksum` and `PartialState` changes.
 
 ### Relevant documentation to consult while implementing
 
@@ -788,6 +872,13 @@ all post-date the base and touch files this plan changes.
   truth), §5 (the cost model), §7.13 (DEEP1B), and §9 (key risks).
 - `docs/adrs/adr-0004-bench-dataset-recipe-trait.md` for the existing port and
   phase decisions, which this milestone amends.
+- `docs/adrs/adr-0008-glove-source-and-zip-scope.md` (GloVe source, `.zip`
+  excluded), `docs/adrs/adr-0009-staging-lock-via-rustix-flock.md` (the staging
+  lock and its corrections to this plan), and
+  `docs/adrs/adr-0011-resumable-download-verification-trust-model.md` (the
+  resume and verification trust model Stage B implements).
+- `docs/formal-verification-ledger.md` and its maintenance rule, and
+  `tools/kani/harnesses.toml`, before adding any Kani harness or Verus root.
 - `docs/chutoro-design.md` for project-wide design conventions.
 - `docs/property-testing-design.md` §6.2 for property-test layout conventions,
   and Appendix A for how Verus candidates are framed here.
@@ -825,44 +916,36 @@ Four stages. Each ends with `make check-fmt`, `make lint`, `make test`, then
 `coderabbit review --agent`, then a commit. Stages A, B, and C each end with a
 pull request. Do not begin a stage until the previous stage's gates are green.
 
-### Stage 0: supply chain (M1)
+### Stage 0: supply chain (M1) — delivered on `main`
 
-Create `deny.toml` at the workspace root with `[advisories]`, `[licenses]`, and
-`[bans]` sections. Under `[licenses]`, allow the workspace's existing set and
-add an explicit `bzip2-1.0.6` allowance for `libbz2-rs-sys` with a rationale
-comment in the style of `dylint.toml`'s `excluded_paths`. Under `[bans]`, add
-deny entries for the superseded hash generations (`digest < 0.11`,
-`sha2 < 0.11`, and `crypto-common < 0.2`), so the version decision cannot be
-silently undone by an old generation arriving through a dev-dependency.
+Stage 0 needs no work on this branch. #479 (issue #214) delivered it on `main`
+on 2026-12-03:
 
-Add a `make check-dependency-generations` gate that runs
-`cargo tree -d --workspace` and fails when its output names `digest` or `sha2`
-more than once. Register it in `make all`. This is directly runnable, unlike a
-policy entry that a future reviewer must interpret, and it catches a duplicate
-in either direction. On the tree at the time of writing the command reports
-neither crate as duplicated.
+- `deny.toml` at the workspace root with `[advisories]`, `[licenses]`, and
+  `[bans]`, including the `bzip2-1.0.6` exception for `libbz2-rs-sys`
+  (`deny.toml:62-64`) ahead of that crate entering the lockfile.
+- A `[[bans.deny]]` entry for `digest` with `deny-multiple-versions = true`
+  (`deny.toml:97-102`), with `multiple-versions-include-dev = true` so the
+  dev-only `sha2` edge is seen.
+- `make deny` (`Makefile:323-324`) and the `cargo-deny` job in
+  `.github/workflows/ci.yml:493`.
 
-Add a `cargo-deny` job to `.github/workflows/ci.yml` alongside the existing
-`verus-proofs` job. Add a `make deny` target and register it in `make all`. Run
-`mbake validate Makefile` — it is a gate.
-
-`sha2` follows the generation already in the lockfile (0.11 at the time of
-writing), which resolves once, so no Dependabot ignore entry is needed.
-`sha2 0.11.0` declares `rust-version = "1.85"`, below the workspace's
-`rust-version = "1.89.0"`. `chutoro-bench-datasets/Cargo.toml` declares no
-`rust-version` and does not inherit `rust-version.workspace`; leave that
-unchanged. If a future `digest` major release lands in the lockfile through a
-dev-dependency first, the `[bans]` rule fails loudly and the `sha2` requirement
-moves with it in the same pull request.
-
-Stage 0 validation: `make deny` and `make check-dependency-generations` exit 0
-on the current tree; `mbake validate Makefile` passes; `make check-fmt` and
-`make lint` pass.
+Two pieces of the original Stage 0 were not built, deliberately: the
+version-floor bans (`digest < 0.11`, `sha2 < 0.11`, `crypto-common < 0.2`) and
+the `make check-dependency-generations` target. The single-generation ban on
+`digest` enforces the invariant both were meant to protect: `sha2` and
+`crypto-common` cannot form a second generation without a second `digest`, and
+the ban fails in CI rather than relying on a reviewer to run a target. The
+Decision log records this. Every dependency added in Stages A to C must pass
+`make deny`. Run it from a clean environment: an agent session that routes Git
+through a credential shim cannot fetch the RustSec advisory database.
 
 ### Stage A: integrity domain (M2, M3, M4, M5)
 
 Everything here is pure. No network, no filesystem, no archives. Only one new
-dependency, `sha2`. This stage should pass every gate first time.
+dependency, `sha2`. This stage should pass every gate first time. #439 already
+delivered the parsing half of M2 and M3 on `main`, so Stage A starts from an
+inhabited `Checksum` and extends rather than creates the integrity tests.
 
 Start by merging `main` (see "What exists today"). The checksum half of the
 stage is already there: `DigestAlgorithm`, the inhabited `Checksum`, its parser,
@@ -875,26 +958,31 @@ the current tree before writing anything, because #439 already added
 `integrity_failure_boxed_payload_preserves_source`, and
 `recipe_error_size_budget_is_respected`:
 
-- Add `verify_file` and `DigestSink` cases (in `tests/integrity.rs` or a new
-  `tests/verify.rs`): a matching file returns `Ok(())`; one flipped byte
-  returns a digest mismatch; streaming the same bytes in one pass through
-  `DigestSink`, through `verify_file` over the assembled bytes, and through a
-  reference SHA-256 all agree over arbitrary contents and interruption points.
+- Extend `tests/integrity.rs` and `tests/integrity_proptest.rs` rather than
+  duplicating them: add rstest cases for `DigestSink` against known SHA-256
+  vectors (the empty input and `"abc"`), and for `verify_file` returning the
+  new digest-mismatch variant. Property-test that streaming bytes in one pass
+  through `DigestSink`, `verify_file` over the assembled bytes, and a reference
+  SHA-256 all agree over arbitrary contents and interruption points.
 - Extend `tests/newtypes.rs` for the `Integrity` field: `Pinned` carries both
   checksum and size, `Unpinned` requires a justification, and both constructors
   choose the documented default.
-- Keep `recipe_error_size_budget_is_respected` and the `const _` guard as the
-  size enforcement; adding the `TransferFailure`/`ArchiveFailure` variants must
-  not grow the error past 32 bytes.
+- `tests/error.rs` already holds
+  `integrity_failure_boxed_payload_preserves_source` (line 130) and
+  `recipe_error_size_budget_is_respected` (line 146). Reuse both. Add a case
+  for the digest-mismatch variant's boxed payload, and a `FailureClass` table
+  test once M3 lands. Adding the `TransferFailure` and `ArchiveFailure`
+  variants must not grow `RecipeError` past 32 bytes; keep the `const _` guard
+  in `src/error/mod.rs` as the compile-time enforcement.
 
 Run them; confirm they fail to compile or fail for the intended reason; capture
 the log.
 
-**Then implement.** `DigestAlgorithm` and `Checksum` already exist in
-`src/newtypes/checksum.rs`, with `Sha256` only and `#[non_exhaustive]`; do not
-add `Blake3` or `blake3` in this milestone. Keep `Checksum::parse` as it is.
-`missing_const_for_fn` fires only when a function *could* be const, so the
-existing parser shape stands.
+**Then implement.** `DigestAlgorithm` and the inhabited `Checksum` already
+exist in `src/newtypes/checksum.rs` (#439). `Checksum::parse` is not `const`,
+and the `checksum_parse_in_const` compile-fail fixture guards that. Do not move
+them; the new integrity code depends on them where they are. Do not add
+`Blake3` or a `blake3` dependency in this milestone.
 
 In `src/integrity/sink.rs`, define `DigestSink`. **`sha2::Digest` is not
 object-safe** — `update<B: AsRef<[u8]>>` is generic and `new() -> Self` requires
@@ -913,12 +1001,22 @@ digest from `verify_file` over the assembled bytes, and the reference SHA-256
 all agree. Add a mutation case: flip one byte anywhere in the input, and
 `verify_file` must return a digest mismatch.
 
-In `src/error/mod.rs`, keep the landed `Integrity(Box<IntegrityFailure>)`
-variant and add the `TransferFailure` and `ArchiveFailure` boxed variants plus
-the second-tier size assertions. Add `FailureClass` (deliberately **not**
-`#[non_exhaustive]`, so a new class is a compile error at every dispatch site)
-and `RecipeError::class()`. Classify `Other` as `Contract`, not `Transient`: an
-unclassified failure must never be retried by default.
+In `src/error/payloads.rs`, add a `DigestMismatch { expected, actual }` variant
+to the `#[non_exhaustive]` `IntegrityFailure`. The
+`integrity_failure_exhaustive` compile-fail fixture in
+`chutoro-compile-contracts` matches the four existing variants; re-run it and
+confirm its `.stderr` still reports E0004 for the missing wildcard rather than
+blessing a different error. In `src/error/mod.rs`, add the boxed
+`TransferFailure` and `ArchiveFailure` variants alongside the existing
+`Integrity` variant, and add the second-tier size assertions. Add
+`FailureClass` (deliberately **not** `#[non_exhaustive]`, so a new class is a
+compile error at every dispatch site) and `RecipeError::class()`. Classify
+`Other` as `Contract`, not `Transient`: an unclassified failure must never be
+retried by default. Classify the four staging-lock variants that #447 added
+(`src/error/mod.rs:43-62`) by cause. `StagingLockContended` is `Transient`.
+`StagingLockInvalidName` and `StagingLockUnsupportedPlatform` are `Contract`.
+`StagingLockIo` goes through the same `io::ErrorKind` mapping as every other
+I/O failure; a lock path that is not a regular file arrives this way.
 
 In `src/newtypes/mod.rs`, add `Integrity` and change
 `SourceSpec.checksum: Option<Checksum>` to `SourceSpec.integrity: Integrity`.
@@ -930,16 +1028,19 @@ and C only add variants.
 Add a `make audit-unpinned` target that greps for `Integrity::Unpinned` and
 prints each occurrence with its justification.
 
-The live sites that must change are the four `checksum` assertions in the
-current-state table under "Surprises & discoveries" (pinned to `main`
-`b73b35b6`): `tests/newtypes.rs:47`, `tests/newtypes.rs:59-61`,
-`src/newtypes/mod.rs:213` and `src/newtypes/mod.rs:237`. The historical
-`ChecksumUnsupported` deletion targets are already closed by #439; the only
-remaining references are the compile-fail fixtures. Keep the post-#439 parser
-doctest at `src/newtypes/checksum.rs:176-188` green, and keep its `expect_err`
-and `matches!` calls together. If either `SourceSpec` constructor changes
-signature, also update
-`chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs` and
+The historical catalogue in "Surprises & discoveries" is pinned to `e4b1c6f`,
+and pull request #439 has since resolved its `ChecksumUnsupported` and
+parser-doctest rows; the `checksum_unsupported_variant_removed` compile-fail
+fixture now guards the deletion. At `832e7bfb` the sites M4 must change are:
+`tests/newtypes.rs:47` (`source_spec_with_role_sets_role_and_no_checksum`),
+`tests/newtypes.rs:59-61` (a test #439 added that asserts the field starts
+`None`, then assigns `Some(checksum)` and reads it back), and the
+`SourceSpec::primary` and `SourceSpec::with_role` doctests at
+`src/newtypes/mod.rs:213` and `:237`, whose constructors set `checksum: None` at
+`:221` and `:245`. Keep the post-#439 parser doctest at
+`src/newtypes/checksum.rs:176-188` green, with its `expect_err` and `matches!`
+calls together. If either `SourceSpec` constructor changes signature, also
+update `chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs` and
 re-bless `dataset_recipe_skip_phase.stderr` in the same directory with
 `TRYBUILD=overwrite`, reviewing the snapshot diff before committing it. The
 snapshot must still show the phase-order E0308 (`Validated` expected, `Fetched`
@@ -953,8 +1054,10 @@ current-state table in "Surprises & discoveries":
   on `main` at `b73b35b6`); do not redefine them.
 - [ ] M4: update `source_spec_with_role_sets_role_and_no_checksum`
   (`tests/newtypes.rs:47`).
-- [ ] M4: update `source_spec_checksum_accepts_a_parsed_checksum`
-  (`tests/newtypes.rs:59-61`), the newer `SourceSpec.checksum` test.
+- [ ] M4: rewrite `source_spec_checksum_accepts_a_parsed_checksum`
+  (`tests/newtypes.rs:59-61`) for `integrity`, keeping its intent: a
+  default-constructed spec is not pinned, and a pin, once set, reads back
+  unchanged.
 - [ ] M4: update the `SourceSpec::primary` doctest
   (`src/newtypes/mod.rs:213`).
 - [ ] M4: update the `SourceSpec::with_role` doctest
@@ -962,6 +1065,10 @@ current-state table in "Surprises & discoveries":
 - [ ] M4: keep the `Checksum::parse` doctest
   (`src/newtypes/checksum.rs:176-188`) green as one unit, keeping `expect_err`
   and `matches!` together.
+- [x] M3: replace the `Checksum::parse` doctest. Done on `main` by #439; the
+  doctest now lives in `src/newtypes/checksum.rs`.
+- [x] M3: delete the production `ChecksumUnsupported` sites. Done on `main` by
+  #439; guarded by `trybuild/checksum_unsupported_variant_removed.rs`.
 - [ ] M4: if a constructor signature changes, update
   `src/testing/stub_recipe.rs:48`, `tests/recipe_lifecycle.rs:276` and
   `chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs:30`, and
@@ -1028,14 +1135,15 @@ TLS certificate expiry are terminal — retrying an expired certificate burns th
 whole schedule waiting for time to run backwards.
 
 **Verus** (M7): `verus/download_backoff.rs` proves the jitter bound and the
-saturation property. Register it in `VERUS_PROOF_FILES` in the `Makefile`
-(currently `verus/edge_harvest_proofs.rs verus/session_core_distance.rs`; Verus
-accepts one root file per invocation and `rust-prover-tools` runs them in
-order) — note that `edge_harvest_extract.rs` and `edge_harvest_ordering.rs` are
-*not* listed there because they are pulled in as `mod` declarations, so getting
-this wrong means the proof silently never runs. Use `by(nonlinear_arith)` for
-the multiply-shift bound; start with `#![auto]` triggers and read the note
-Verus prints, per the developers' guide.
+saturation property. Register it in `VERUS_PROOF_FILES` in the `Makefile` (at
+`832e7bfb`, `Makefile:146-148` lists `verus/edge_harvest_proofs.rs`,
+`verus/session_core_distance.rs`, and `verus/session_refresh.rs`; Verus accepts
+one root file per invocation and `rust-prover-tools` runs them in order) — note
+that `edge_harvest_extract.rs` and `edge_harvest_ordering.rs` are *not* listed
+there because they are pulled in as `mod` declarations, so getting this wrong
+means the proof silently never runs. Use `by(nonlinear_arith)` for the
+multiply-shift bound; start with `#![auto]` triggers and read the note Verus
+prints, per the developers' guide.
 
 A standalone Verus proof cannot fail when production code drifts (issue #394).
 Tie it to the shipped function in two ways. First, keep the production
@@ -1044,10 +1152,13 @@ Tie it to the shipped function in two ways. First, keep the production
 comment naming `verus/download_backoff.rs` as its proof. Second, add an rstest
 case table that calls the production function at the proof's boundary points
 (`sample` and `span` each in `{0, 1, u64::MAX}`) and a proptest over arbitrary
-pairs, both asserting `jitter_offset(sample, span) <= span`. If #394's proof
-ledger exists when Stage B lands, add an entry recording the production symbol,
-the model symbol, the representation relation, the domain, and the connecting
-test.
+pairs, both asserting `jitter_offset(sample, span) <= span`. #394 is closed:
+`docs/formal-verification-ledger.md` exists, and its maintenance rule requires
+a row for every new default Verus root **in the same change**. Add the row to
+its "Verus proofs" section, recording the production symbol, the model symbol,
+the representation relation, the assumptions, the domain, the CI route, the
+connecting test, and the evidence class. The ledger contract test fails on a
+missing row.
 
 **Adapters** (`src/transfer/adapters/`), not a top-level `adapters/` directory
 — AGENTS.md says group by feature, not layer, and nothing here is shared
@@ -1159,17 +1270,27 @@ no read-back; and at least two interruptions with the downloader recreated
 between attempts, which must still produce one verification pass and one
 read-back of `expected_size` bytes.
 
-Locking uses `rustix::fs::flock` on the borrowed file descriptor from
-`cap_std::fs::Dir` — `cap-std` has no `lock`, and `into_std()` returns the
-`std::fs::File` that Whitaker bans here. Use the non-blocking variant in a
-bounded loop with a `warn!` on first contention and a hard timeout; a lock with
-no timeout wedges every other job with no log line. Document that the cache
-root must be a local filesystem, because advisory locks are unreliable on
-network and overlay mounts.
+Locking reuses `transfer::StagingLock` (`src/transfer/lock.rs`), which #447
+delivered under ADR-0009. It wraps non-blocking `rustix::fs::flock` with a
+clock-free `LockPolicy`, a bounded retry, a contention warning, and a
+process-wide registry against intra-process double acquisition. Do not write a
+second lock. ADR-0009's "ExecPlan corrections" section binds this stage to
+three rules:
+
+- `PartialSlot` owns the `StagingLockGuard` for its whole lifetime. Resume,
+  commit, and discard all run while the guard is held, and the guard drops only
+  when the slot operation completes, not when one download attempt returns.
+- `PartialStore::sweep` uses the same non-blocking policy and **skips** any
+  slot whose lock it cannot take. It must never wait for a live writer, because
+  the sweep runs automatically at the start of every download.
+- The cache root must be a local filesystem, because advisory locks are
+  unreliable on NFS and overlay mounts. The retrieval reference and the
+  developers' guide already say so.
 
 Free-space preflight uses `rustix::fs::fstatvfs` against the pinned
 `size_bytes` before a byte moves, failing fast with a typed error instead of
-`ENOSPC` at hour six. `rustix` is already in the lockfile via `cap-primitives`.
+`ENOSPC` at hour six. `rustix` is already a dependency of the `http` feature, so
+`fstatvfs` adds no package.
 
 `PartialStore::sweep(max_age)` removes aged staging pairs, orphaned sidecars,
 and stale extraction temporaries, and is called **automatically at the start of
@@ -1277,29 +1398,33 @@ resume a half-extracted temporary directory; delete and re-extract.
 
 ### Stage D: documentation and final validation (M15, M16)
 
-Three new ADRs, following the template and the
-`docs/adrs/adr-nnnn-title-slug.md` naming convention in
-`docs/documentation-style-guide.md`. Allocate the next free serial numbers when
-the stage starts. As of `main` at `b73b35b6`, serials 0001-0012 are taken: 0005
-is the Cranelift route, 0009 the staging lock, 0011 the resumable-download
-verification trust model, and 0012 upper-layer isolation. Do not hard-code
-0006-0008:
+ADR records, following the template and the `docs/adrs/adr-nnnn-title-slug.md`
+naming convention in `docs/documentation-style-guide.md`. ADR serials 0001 to
+0018 are all taken at `main` `832e7bfb`, and ADR-0006, ADR-0007, and ADR-0008,
+which earlier revisions of this plan proposed, now name unrelated decisions.
+Allocate the next free serials when each record is written, and re-check them
+then, because other work keeps allocating them. At the time of writing the new
+records would be 0019 and 0020:
 
-- A streaming `RangeFetcher` port added *alongside* the byte-oriented `Fetcher`
-  rather than replacing it, with the transport-neutral `RangeOutcome` seam and
-  the reasoning about 10.1.4.
-- The in-repo pin as integrity root because upstream publishes nothing;
-  mandatory `Integrity` with a greppable `Unpinned`; the trust boundary that
-  re-hashes resumed partials before publication, and why chunked digests and a
-  persisted hasher midstate were both rejected; and the divergence from `pooch`
-  on retry after a digest mismatch. Extend ADR-0011 where it already covers the
-  same decision rather than duplicating it.
-- Archive extraction policy — reject symlinks, hardlinks, and sparse entries;
-  never call `Archive::unpack`; the three-axis expansion budget.
+- New ADR (0019 at the time of writing): a streaming `RangeFetcher` port added
+  *alongside* the byte-oriented `Fetcher` rather than replacing it, with the
+  transport-neutral `RangeOutcome` seam and the reasoning about 10.1.4.
+- New ADR (0020 at the time of writing): archive extraction policy. Reject
+  symlinks, hardlinks, and sparse entries; never call `Archive::unpack`; apply
+  the three-axis expansion budget.
+- ADR-0011 (existing, currently **Proposed**): it already records the integrity
+  trust model this plan previously assigned to a new ADR. It covers the
+  no-carried-hash-state rule, the read-back bound, the full-response fallback,
+  and the single clean restart. Move it to **Accepted** when the plan is
+  approved (M0). Amend it, rather than writing a new record, with the in-repo
+  pin as integrity root, the mandatory `Integrity` field with a greppable
+  `Unpinned`, and the divergence from `pooch` on retry after a digest mismatch.
 
 Amend `docs/adrs/adr-0004-bench-dataset-recipe-trait.md`: its "Archive
 extraction is deferred… 10.1.1 does not introduce a public `Extractor` port"
-clause is now superseded. Do not silently contradict a live ADR.
+clause is now superseded. Do not silently contradict a live ADR. ADR-0008's
+context still lists `.bz2` and `.xz` as declared 10.1.2 formats; that remains
+true, so no amendment is needed there.
 
 Update `docs/users-guide.md` §"Preparing benchmark datasets" (feature flags,
 the offline story, the fatal-versus-retryable taxonomy),
@@ -1307,9 +1432,10 @@ the offline story, the fatal-versus-retryable taxonomy),
 feature-flag table, the no-default-features fitness function, scripted-server
 conventions), `docs/benchmark-dataset-retrieval.md` §3.2 (planned to delivered),
 `docs/contents.md` and `docs/repository-layout.md` (new ADRs and new
-subdirectories — the first thing forgotten), and `docs/roadmap.md` (tick
-10.1.2, and add a note against 10.3.10 that canonical GloVe ships as `.zip`,
-which is outside this item's declared format list).
+subdirectories — the first thing forgotten), and `docs/roadmap.md` (tick 10.1.2
+and replace its "draft, on branch" ExecPlan link with the merged path). The
+GloVe and `.zip` question needs no roadmap note: ADR-0008 settled it, and the
+10.1.2 and 10.3.10 entries already cite that record.
 
 ## Concrete steps
 
@@ -1361,27 +1487,37 @@ cargo kani -p chutoro-bench-datasets --default-unwind 4 \
   --harness verify_decide_resume_is_total
 ```
 
-Add the two new harnesses to the `kani` target in the `Makefile`; it names
-harnesses explicitly (currently six across `chutoro-core` and
-`chutoro-providers-dense`), so a harness not listed there is never run via that
-target. Add `chutoro-bench-datasets` to `kani-full` as well, which enumerates
-packages rather than harnesses.
+Since #474 (issue #396), a Kani harness is registered in three places, all in
+the same change as the `#[kani::proof]` declaration. The workflow-contract
+suite fails on a partial edit.
 
-Registering them is necessary but not sufficient for them to run on pull
-requests. Put each harness in a file named `kani_*.rs` or under a
-`kani_proofs/` directory: the workflow-contract inventory
-(`tests/workflow_contracts/kani_pr_test.py`) discovers harnesses by filename,
-and issue #396 found declarations elsewhere that it silently misses. The
-`Kani PR` workflow (`.github/workflows/kani-pr.yml`) runs `make kani` only when
-a pull request touches its `paths` list, which does not include this crate. In
-the Stage B pull request, add `chutoro-bench-datasets/src/**` and
-`chutoro-bench-datasets/Cargo.toml` to that list, so a change to the code under
-proof triggers the proof. Relying on the `**/kani_*.rs` glob alone is not
-enough: it fires when the harness changes, not when the code it verifies does.
-Until that change merges, run both harnesses by hand at each stage boundary and
-record the result in `Progress`. Even after it merges, a green pull request is
-not proof that the harnesses passed until issue #396 makes `kani` a required
-check; read the `Kani PR` job result rather than the overall status.
+1. `tools/kani/harnesses.toml`: one `[[harness]]` entry with
+   `package = "chutoro-bench-datasets"`, the fully qualified `pretty_name` Kani
+   prints, and an explicit `tier`. Both harnesses here are small and bounded,
+   so classify them `fast`.
+2. `tools/kani/kani.mk`: a `kani` target line in the existing pattern,
+   `$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package
+   chutoro-bench-datasets --scope fast -- $(KANI_ENV) $(CARGO) kani -p
+   chutoro-bench-datasets --lib --default-unwind N --exact --harness <path>`,
+   and a `kani-full` package line for `chutoro-bench-datasets`, because that
+   target enumerates packages. The `kani_suite` checker requires a run to
+   complete exactly the harnesses the manifest lists, so an empty or reduced
+   run fails rather than passing.
+3. `docs/formal-verification-ledger.md` "Kani harness ledger": one row per
+   harness, under the maintenance rule quoted in Stage B.
+
+The harnesses need the `http` and `archives` features where their code lives
+behind them. Check that the `kani -p chutoro-bench-datasets --lib` invocation
+enables those features, or put the pure domain modules they verify outside the
+feature gates, which the no-default-features fitness function prefers anyway.
+
+`.github/workflows/kani-pr.yml` now has no `paths` filter, so `make kani` runs
+on every pull request to `main` and needs no path widening. It is still **not**
+a merge gate: the live `main-required-checks` ruleset requires only
+`build-test` and `verus-proofs`, and the workflow header records `kani`
+enforcement as pending an administrator action. Until that changes, read the
+`Kani PR` job result itself at each stage boundary rather than the overall
+pull-request status, and record it in `Progress`.
 
 Expected transcript shape at a stage boundary:
 
@@ -1505,7 +1641,7 @@ exhaustive and pre-authorized; anything else requires escalation.
 ```toml
 [features]
 default    = []
-http       = ["dep:ureq", "dep:rustix", "cap-std"]
+http       = ["dep:cap-std", "dep:rustix", "dep:ureq"]  # extends main's feature
 archives   = ["dep:tar", "dep:flate2"]
 bz2        = ["archives", "dep:bzip2"]
 xz         = ["archives", "dep:liblzma"]
@@ -1521,7 +1657,8 @@ flate2  = { version = "1.1", default-features = false,
             features = ["zlib-rs"], optional = true }
 bzip2   = { version = "0.6", optional = true }
 liblzma = { version = "0.4", optional = true }
-rustix  = { version = "1.1", features = ["fs"], optional = true }
+# rustix stays as main declared it: target-scoped to cfg(not(windows)),
+# version "1.1.4", features ["fs"], optional (ADR-0009).
 metrics = { version = "0.24", optional = true }
 cap-std = { version = "4.0.3", optional = true, features = ["fs_utf8"] }
 ```
@@ -1531,26 +1668,31 @@ cap-std = { version = "4.0.3", optional = true, features = ["fs_utf8"] }
 `rstest-bdd → rust-embed → rust-embed-utils` (`rstest-bdd` declares
 `rust-embed` directly; `i18n-embed` is a parallel dependent of `rust-embed`,
 not a required hop), so the crate adds no second `digest` generation to the
-build. The `cargo tree -d` gate and the `[bans]` entries in `deny.toml` keep it
-that way. `sha2 0.11.0` requires Rust 1.85, below the workspace MSRV of 1.89;
-`chutoro-bench-datasets/Cargo.toml` does not declare or inherit `rust-version`,
-and this milestone leaves that unchanged. `ureq 3.5` and `rustls 0.23` already
-resolve in the lockfile through `chutoro-benches`, and `flate2 1.1` resolves
-there too, so the HTTP and gzip paths add features rather than packages;
-`cap-std 4.0.3` matches the existing testing-only requirement. `flate2` with
-`zlib-rs` matches cargo, rustup, and uv. `bzip2 0.6` defaults to the pure-Rust
-`libbz2-rs-sys` backend, so no C toolchain. `liblzma` replaces the stale `xz2`
-(last released 2022) and is the heaviest item at 5.5 MB of vendored C, hence
-its own feature. `cap-std` moves from testing-only to a real optional
-dependency.
+build. The `digest` single-generation ban in `deny.toml:97-102` keeps it that
+way. `sha2 0.11.0` requires Rust 1.85; the workspace no longer declares a
+`rust-version` (`20777aab`), the pinned toolchain is `nightly-2026-12-03`
+(ADR-0018) with a stable MSRV check only for published crates, and
+`chutoro-bench-datasets/Cargo.toml` declares none, so nothing constrains it. The
+`http` feature and its `cap-std` and `rustix` dependencies already exist on
+`main` (#447); Stage B adds `ureq` to that feature rather than defining a new
+one, and keeps `rustix` exactly as ADR-0009 specifies. `ureq 3.5` (resolving
+3.5.2) and `rustls 0.23` already resolve in the lockfile through
+`chutoro-benches`, and `flate2 1.1` resolves there too, so the HTTP and gzip
+paths add features rather than packages; `cap-std 4.0.3` matches the existing
+testing-only requirement. `flate2` with `zlib-rs` matches cargo, rustup, and uv.
+`bzip2 0.6` defaults to the pure-Rust `libbz2-rs-sys` backend, so no C
+toolchain. `liblzma` replaces the stale `xz2` (last released 2022) and is the
+heaviest item at 5.5 MB of vendored C, hence its own feature. `cap-std` is
+already a real optional dependency of the `http` feature on `main`.
 
 Signatures below are the contract each stage must produce.
 
 ```rust
-// src/newtypes/checksum.rs (landed on main via #439)
+// src/newtypes/checksum.rs — already on `main` (#439); unchanged by this plan.
 pub enum DigestAlgorithm { Sha256 }
 pub struct Checksum { /* private */ }
 impl Checksum {
+    pub const fn new(algorithm: DigestAlgorithm, bytes: [u8; 32]) -> Self;
     pub fn parse(value: &str) -> Result<Self, RecipeError>;
     pub const fn algorithm(&self) -> DigestAlgorithm;
     pub const fn as_bytes(&self) -> &[u8; 32];
@@ -1571,6 +1713,13 @@ pub enum Integrity {
     Pinned { checksum: Checksum, size_bytes: u64 },
     Signed { checksum: Checksum, size_bytes: u64, signature: SignatureSpec },
     Unpinned { justification: &'static str },
+}
+
+// src/error/payloads.rs — add one variant to the existing enum.
+#[non_exhaustive]
+pub enum IntegrityFailure {
+    // ...the four parse-failure variants from #439...
+    DigestMismatch { expected: Checksum, actual: Checksum },
 }
 
 // src/error/mod.rs
@@ -1645,6 +1794,45 @@ goes into `EntryMetadata`, never into the signature.
 
 ## Revision note
 
+2026-12-13 (ninth revision, rebase onto `main` at `832e7bfb`): the branch
+gained #499, a stacked reconciliation of this plan with `main` at `b73b35b6`
+(issue #209). It was replayed with the rest of the branch onto `832e7bfb`, and
+the eighth revision was then reconciled with it hunk by hunk. #499's live
+assertion-site table, its `source_spec_checksum_accepts_a_parsed_checksum` row,
+its post-#439 parser-doctest guidance, and its `Integrity`-field red tests were
+kept and re-verified unchanged at `832e7bfb`. Its "58 commits behind" note and
+its size-budget instructions were superseded, because the rebase carries
+`main`'s test and the rewritten guard comment. Since `f8b48922`, ADR serials
+0017 and 0018 have been taken, so the new records move to 0019 and
+0020. The toolchain is now `nightly-2026-12-03` under ADR-0018, with a stable
+MSRV check for published crates only, and the cited `ci.yml` and `Makefile`
+lines were refreshed. #499 also brought a CI change that this branch now
+carries to `main`: the coverage ratchet's conditional `ratchet-floor` for pull
+requests into non-`main` bases, an `edited` pull-request trigger, the
+`coverage_ratchet_floor_test.py` workflow contract, and the developers' guide
+text describing them.
+
+2026-12-10 (eighth revision, rebase onto `main` at `f8b48922`): 72 commits
+landed, and with them every follow-up issue this plan raised: #208 (#439), #210
+(ADR-0011), #211 (#447, ADR-0009), #212 (#438), #213 (#437, ADR-0008), #214
+(#479), #215 (#404), #216 (#442), #217 (#452), #394 (#498), and #396 (#474).
+The plan now records Stage 0 as delivered and marks which parts of M2, M3, and
+M8 already exist, and rewrites "What exists today". It retargets every live
+file and line reference to `f8b48922`, including `src/error.rs` →
+`src/error/mod.rs`. It marks the overtaken observations as superseded instead
+of deleting them, and replaces the Stage A assertion-site checklist with the
+current sites. It reallocates the proposed ADRs, because 0006 to 0016 are
+taken, and makes ADR-0011's acceptance part of approval (M0). It folds in
+ADR-0009's three corrections, rewrites the Kani steps for the harness manifest,
+the `kani-suite` checker, and the unfiltered `kani-pr` workflow, and adds the
+formal-verification-ledger rows that #498's maintenance rule now requires. The
+rebase hit one conflict: this branch's comment beside the `RecipeError` size
+guard met #452's move of `src/error.rs` to `src/error/mod.rs`. The resolution
+keeps the comment above the guard and points it at `main`'s
+`recipe_error_size_budget_is_respected` test instead of saying that test was
+still to come. Revision labels were also corrected, as two entries were both
+called "fifth".
+
 2026-12-05 (issue #209 reconciliation with `main` at `b73b35b6`): PR #439,
 which resolved issue #208, has landed the inhabited `Checksum`, its
 `sha256:<hex>` parser, `IntegrityFailure`, and the deletion of
@@ -1674,7 +1862,7 @@ the comment beside it says exactly that. Stage A inherits both
 `integrity_failure_boxed_payload_preserves_source` from `main` once #439 has
 merged.
 
-2026-11-23 (sixth revision, issue #210): re-verified the hash dependency and
+2026-11-23 (seventh revision, issue #210): re-verified the hash dependency and
 made the read-back bound testable. `cargo tree -i sha2 -e all --workspace` and
 `cargo tree -d --workspace` show a single `sha2 0.11.0` / `digest 0.11.3` /
 `crypto-common 0.2.2` generation, reached from `rstest-bdd` through
@@ -1716,7 +1904,7 @@ contains only one test is marked as historical. The catalogue also
 distinguishes a hypothetical inhabitation-only change from the M2 change as
 planned, which inhabits `Checksum` and replaces the placeholder parser together.
 
-2026-11-21 (fifth revision, review of #199): retired the checkpointed hasher
+2026-11-21 (sixth revision, review of #199): retired the checkpointed hasher
 midstate. Review raised two points. The serialized state of the buffered
 `Sha256` is 104 bytes, not 40, which is now recorded under Surprises &
 discoveries. More importantly, a successfully deserialized midstate does not
