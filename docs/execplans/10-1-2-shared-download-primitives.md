@@ -295,6 +295,8 @@ Recorded during planning; extend during implementation.
   | `SourceSpec::with_role` doctest                                      | `chutoro-bench-datasets/src/newtypes/mod.rs:231` | `assert!(source.checksum.is_none());`                                                               | M4 replaces `SourceSpec.checksum` with `integrity`            | Compile: no field `checksum`; doctest, so invisible to Nextest alone                                                                                              |
   | `Checksum::parse` doctest                                            | `chutoro-bench-datasets/src/newtypes/keys.rs:93` | `assert!(matches!(error, RecipeError::ChecksumUnsupported));` (paired with `expect_err` at line 91) | M3 deletes `ChecksumUnsupported`; M2 changes parser behaviour | Compile: no variant `ChecksumUnsupported`. Behaviour: `expect_err` panics if `"sha256:abc123"` is accepted; `matches!` fails if parsing returns a different error |
 
+  *Table 1: Assertion sites before #439, pinned to `e4b1c6f`.*
+
   Historical (pre-#439): making `Checksum` inhabited alone — a hypothetical
   change, not a standalone milestone — broke none of these sites: the field
   remained `Option<Checksum>`, both constructors still set `None`, and the
@@ -359,6 +361,8 @@ Recorded during planning; extend during implementation.
   | `SourceSpec::with_role` doctest                                      | `chutoro-bench-datasets/src/newtypes/mod.rs:237`          | `assert!(source.checksum.is_none());`                                                                                                                                           | M4 replaces `SourceSpec.checksum` with `integrity`        | Compile: no field `checksum`; doctest, so invisible to Nextest alone   |
   | `Checksum::parse` doctest (post-#439 replacement)                    | `chutoro-bench-datasets/src/newtypes/checksum.rs:176-188` | `assert!(matches!(error, RecipeError::Integrity(failure) if matches!(failure.as_ref(), IntegrityFailure::InvalidDigestLength { .. })));` (paired with `expect_err` at line 182) | None: the checksum parser and integrity error have landed | Behaviour guard only; it must stay green, but no Stage A compile break |
 
+  *Table 2: Live assertion sites at `main` `b73b35b6`.*
+
   `source_spec_checksum_accepts_a_parsed_checksum` is the newer
   `SourceSpec.checksum` test this plan previously omitted. It proves the field
   is now populatable by assigning `Some(checksum)` after asserting the default
@@ -370,9 +374,9 @@ Recorded during planning; extend during implementation.
   placeholder variant.
 
   `RecipeError::ChecksumUnsupported` has no production references on `main`. It
-  survives only in the compile-fail fixtures
-  `chutoro-compile-contracts/tests/trybuild/checksum_unsupported_variant_removed.rs`
-  and its `.stderr`, included by
+  survives only in the compile-fail fixture
+  `checksum_unsupported_variant_removed.rs` under
+  `chutoro-compile-contracts/tests/trybuild/`, and its `.stderr`, included by
   `chutoro-compile-contracts/tests/checksum_api_surface.rs`, where the E0599
   "no variant" diagnostic is the asserted contract. The three historical
   deletion targets from the paragraph above are therefore closed on `main`; do
