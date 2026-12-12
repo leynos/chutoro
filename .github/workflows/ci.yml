@@ -2,7 +2,10 @@ name: CI
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened]
+    # `edited` covers a base-branch retarget as well as title and body edits.
+    # A stacked pull request may have passed the floor that applies to its old
+    # base; retargeting it to main must run the strict comparison again.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 concurrency:
