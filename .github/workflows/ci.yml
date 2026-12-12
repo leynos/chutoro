@@ -219,9 +219,10 @@ jobs:
           # The stored baseline is trunk's whole-workspace coverage. A stacked
           # branch lags trunk, so its tree can sit far below that baseline
           # before its own work lands. Keep trunk's strict dead-band, but let a
-          # pull request into a non-main base fall to the action's 85% floor;
-          # a restacked branch is judged strictly again. A workflow_dispatch is
-          # warm-cache evidence and takes the strict comparison too.
+          # pull request into a non-main base fall to the action's conditional
+          # 85% floor; a restacked branch is judged strictly again. A
+          # workflow_dispatch is warm-cache evidence and takes the strict
+          # comparison too.
           ratchet-floor: >-
             ${{
             (github.event_name == 'pull_request'

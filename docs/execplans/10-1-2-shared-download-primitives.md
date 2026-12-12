@@ -295,16 +295,16 @@ Recorded during planning; extend during implementation.
   | `SourceSpec::with_role` doctest                                      | `chutoro-bench-datasets/src/newtypes/mod.rs:231` | `assert!(source.checksum.is_none());`                                                               | M4 replaces `SourceSpec.checksum` with `integrity`            | Compile: no field `checksum`; doctest, so invisible to Nextest alone                                                                                              |
   | `Checksum::parse` doctest                                            | `chutoro-bench-datasets/src/newtypes/keys.rs:93` | `assert!(matches!(error, RecipeError::ChecksumUnsupported));` (paired with `expect_err` at line 91) | M3 deletes `ChecksumUnsupported`; M2 changes parser behaviour | Compile: no variant `ChecksumUnsupported`. Behaviour: `expect_err` panics if `"sha256:abc123"` is accepted; `matches!` fails if parsing returns a different error |
 
-  Making `Checksum` inhabited alone — a hypothetical change, not a standalone
-  milestone — breaks none of these sites: the field remains `Option<Checksum>`,
-  both constructors still set `None`, and the placeholder `Checksum::parse`
-  still returns `ChecksumUnsupported`. The breakage belongs to the M2 change as
-  planned, which inhabits `Checksum` **and** replaces the placeholder parser,
-  and to M3 (error-variant deletion) and M4 (field replacement). Keep that
-  distinction when estimating the work: the parser doctest's behaviour failure
-  comes from M2's parser change, not from inhabitation by itself. Treat the
-  parser doctest as one unit: keep its `expect_err` and `matches!` calls
-  together.
+  Historical (pre-#439): making `Checksum` inhabited alone — a hypothetical
+  change, not a standalone milestone — broke none of these sites: the field
+  remained `Option<Checksum>`, both constructors still set `None`, and the
+  placeholder `Checksum::parse` still returned `ChecksumUnsupported`. The
+  breakage belonged to the M2 change as then planned, which inhabited
+  `Checksum` **and** replaced the placeholder parser, and to M3 (error-variant
+  deletion) and M4 (field replacement). Keep that distinction when reading the
+  historical estimate: the parser doctest's behaviour failure came from M2's
+  then-planned parser change, not from inhabitation by itself. Treat the parser
+  doctest as one unit: keep its `expect_err` and `matches!` calls together.
 
   The three production `ChecksumUnsupported` deletion targets are
   `chutoro-bench-datasets/src/error.rs:19-21` (variant definition and display
@@ -340,11 +340,12 @@ Recorded during planning; extend during implementation.
   compile. Validate them with `make test`, or with
   `cargo test --doc -p chutoro-bench-datasets --all-features`.
 
-  Impact: Stage A must budget for three doctest edits and scope its red/green
-  loop to `make test`, not Nextest alone. Stage A's red-test list covers
-  `recipe_error_size_budget_is_respected`; derive whether the tree already has
-  it before writing it, because `main`'s #439 defines it and this branch's tree
-  does not. The Stage A checklist below names every assertion site.
+  Impact: Stage A must budget for two `SourceSpec` doctest edits, both still
+  present on `main`, and keep the post-#439 parser doctest green rather than
+  editing it. Scope the red/green loop to `make test`, not Nextest alone. Stage
+  A's red-test list covers `recipe_error_size_budget_is_respected`; it arrives
+  with the `main` merge, so do not write a duplicate. The Stage A checklist
+  below names every assertion site.
 - Observation (current state at `main` `b73b35b6`, 2026-12-05): #439 has
   landed the checksum change, so the four-row catalogue above is now a
   historical record of the pre-#439 tree, not a list of live sites. Re-derived
@@ -384,18 +385,19 @@ Recorded during planning; extend during implementation.
   must update.
 - Observation: `recipe_error_size_budget_is_respected` already exists on `main`,
   so this layer must not define it again. Evidence: `main`'s #439 (issue #208)
-  added the test to `chutoro-bench-datasets/tests/error.rs:145-153`. Issue #209
-  and #439 were developed in parallel, so both trees gained a function of the
-  same name from the same base, and a plain Git merge of the two reports a
-  conflict in that file even though the intent is identical. This branch
-  therefore drops its own definition and keeps only the catalogue work; its
-  `tests/error.rs` has no size-budget test, because its base predates #439. The
-  compile-time guard
-  `const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);` is at
-  `chutoro-bench-datasets/src/error/mod.rs:328` on `main`, mirrored by that
-  test, and is the only size check on this branch until `main` is merged. #439
-  has now merged, so Stage A inherits both
-  `recipe_error_size_budget_is_respected` and
+  added the test to `chutoro-bench-datasets/tests/error.rs:145-153`. The
+  assessed head does not carry it: this branch's base predates #439, and its
+  `tests/error.rs` has no size-budget test. Issue #209 and #439 were developed
+  in parallel from the same base, so a plain Git merge reports a conflict in
+  that file even though the intent is identical; this branch therefore keeps
+  only the catalogue work. After merging `main` before Stage A, verify that the
+  test and the compile-time guard
+  `const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);` at
+  `chutoro-bench-datasets/src/error/mod.rs:328` survive the merge, and restore
+  the guard comment naming the test if the merge drops it. `main`'s guard
+  currently carries no reciprocal comment, so the test alone is the reference
+  until that comment is added. Do not add a duplicate test. #439 has now
+  merged, so Stage A inherits both `recipe_error_size_budget_is_respected` and
   `integrity_failure_boxed_payload_preserves_source` from `main` rather than
   writing them.
 - Observation (superseded 2026-11-11): the first draft found that
