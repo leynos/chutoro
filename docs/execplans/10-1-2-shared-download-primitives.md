@@ -19,10 +19,15 @@ drops.
 Concretely, three things become possible that are impossible today.
 
 A recipe can declare a source with a pinned SHA-256 digest and a pinned byte
-length, and the crate will refuse to hand over bytes that do not match. Today
-`Checksum::parse` is a placeholder that always returns an error, and
-`SourceSpec.checksum` is an `Option` that is provably always `None`, so no
-recipe can express integrity at all.
+length, and the crate will refuse to hand over bytes that do not match. `main`
+now carries the parsing half of that contract: `Checksum` is an inhabited
+`{ algorithm, bytes: [u8; 32] }` struct in
+`chutoro-bench-datasets/src/newtypes/checksum.rs`, `Checksum::parse` returns a
+typed `RecipeError::Integrity`, and `SourceSpec.checksum` can hold a parsed
+value. What remains is pin enforcement: a mandatory `Integrity` field on
+`SourceSpec`, streaming verification, and a fetch path that refuses mismatched
+bytes. `SourceSpec.checksum` is still optional and still defaults to `None`, so
+no recipe can yet *require* integrity.
 
 A recipe can download a multi-gigabyte artefact through a streaming port that
 writes to disk as bytes arrive, resuming from where it stopped if the transfer
@@ -50,11 +55,13 @@ Hard invariants. Violation requires escalation, not a workaround.
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
 - `size_of::<RecipeError>() <= 32` is asserted at compile time in
-  `chutoro-bench-datasets/src/error.rs:245`. This assertion must survive. It is
-  already fully consumed: `align = 8` means the tag takes 8 bytes and the
-  payload budget is 24, which `PortFailure` and `FetchSizeExceeded` already
-  occupy exactly. A `Checksum` is 33 bytes on its own and cannot be stored
-  inline under any arrangement.
+  `chutoro-bench-datasets/src/error/mod.rs:328` and mirrored by the
+  `recipe_error_size_budget_is_respected` integration test in
+  `chutoro-bench-datasets/tests/error.rs:145` (both on `main` at `b73b35b6`).
+  This assertion must survive. It is already fully consumed: `align = 8` means
+  the tag takes 8 bytes and the payload budget is 24, which `PortFailure` and
+  `FetchSizeExceeded` already occupy exactly. A `Checksum` is 33 bytes on its
+  own and cannot be stored inline under any arrangement.
 - All filesystem access in this crate must go through `cap-std` /
   `cap_std::fs_utf8`. `chutoro_bench_datasets` appears in neither the
   `excluded_crates` nor the `excluded_paths` list for `no_std_fs_operations` in
@@ -207,11 +214,14 @@ Hard invariants. Violation requires escalation, not a workaround.
   implementation may begin before this box is ticked.**
 - [ ] M1 (supply chain, Stage 0): `deny.toml`, a CI advisory and licence job,
   and the `bzip2-1.0.6` allowance recorded with a rationale.
-- [ ] M2 (integrity domain, Stage A): `DigestAlgorithm`, inhabited `Checksum`
-  with real hex parsing, `DigestSink` object-safe façade, `verify_file`.
-- [ ] M3 (error redesign, Stage A): boxed `IntegrityFailure`,
-  `TransferFailure`, `ArchiveFailure` sub-enums; `ChecksumUnsupported` deleted;
-  `FailureClass` and `RecipeError::class()`.
+- [ ] M2 (integrity domain, Stage A): `DigestSink` object-safe façade and
+  `verify_file`. `DigestAlgorithm` and the inhabited `Checksum` with real hex
+  parsing landed on `main` in #439 (issue #208); inherit them rather than
+  re-implementing them.
+- [ ] M3 (error redesign, Stage A): `TransferFailure` and `ArchiveFailure`
+  sub-enums; `FailureClass` and `RecipeError::class()`. The boxed
+  `IntegrityFailure` and the deletion of `ChecksumUnsupported` also landed on
+  `main` in #439.
 - [ ] M4 (pin contract, Stage A): mandatory `Integrity` field on `SourceSpec`
   replacing `Option<Checksum>`; `audit-unpinned` Makefile target.
 - [ ] M5 (Stage A validation): gates green; every assertion-site catalogue row
@@ -248,19 +258,21 @@ Hard invariants. Violation requires escalation, not a workaround.
 
 Recorded during planning; extend during implementation.
 
-- Observation: `Checksum` is currently an **uninhabited** type. Its only
-  variant `Sha256` is gated behind `#[cfg(any())]`, which is never true.
-  Evidence: `chutoro-bench-datasets/src/newtypes/keys.rs:73-77`. Impact:
-  `Option<Checksum>` is provably always `None`, so `SourceSpec.checksum` is a
-  field the type system guarantees can never hold a value. Making it inhabited
-  changes `size_of::<SourceSpec>()`. No production crate depends on
-  `chutoro-bench-datasets`, so no deprecation dance is warranted. The blast
-  radius is not entirely in-crate, however: since the 10.1.1 `trybuild`
-  fixtures moved, `chutoro-compile-contracts` takes this crate as a
-  dev-dependency, and
+- Observation (historical; superseded on `main` 2026-11-22 by #439): at
+  planning time `Checksum` was an **uninhabited** type. Its only variant
+  `Sha256` was gated behind `#[cfg(any())]`, which is never true. Evidence at
+  `e4b1c6f`: `chutoro-bench-datasets/src/newtypes/keys.rs:73-77`. Impact
+  (historical): `Option<Checksum>` was provably always `None`, so
+  `SourceSpec.checksum` was a field the type system guaranteed could never hold
+  a value. Making it inhabited changes `size_of::<SourceSpec>()`. No production
+  crate depends on `chutoro-bench-datasets`, so no deprecation dance is
+  warranted. The blast radius is not entirely in-crate, however: since the
+  10.1.1 `trybuild` fixtures moved, `chutoro-compile-contracts` takes this
+  crate as a dev-dependency, and
   `chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs` calls
   `SourceSpec::primary(source)`. Any constructor change must update that
-  fixture and re-bless the `.stderr` snapshots beside it.
+  fixture and re-bless the `.stderr` snapshots beside it. `main` now carries
+  the inhabited struct; see the current-state observation below.
 - Observation: the tests that break when `Checksum` becomes real are **not**
   the ones an initial reading suggests, and making `Checksum` merely inhabited
   breaks none of the four sites recorded here. One integration test and three
@@ -283,16 +295,18 @@ Recorded during planning; extend during implementation.
   | `SourceSpec::with_role` doctest                                      | `chutoro-bench-datasets/src/newtypes/mod.rs:231` | `assert!(source.checksum.is_none());`                                                               | M4 replaces `SourceSpec.checksum` with `integrity`            | Compile: no field `checksum`; doctest, so invisible to Nextest alone                                                                                              |
   | `Checksum::parse` doctest                                            | `chutoro-bench-datasets/src/newtypes/keys.rs:93` | `assert!(matches!(error, RecipeError::ChecksumUnsupported));` (paired with `expect_err` at line 91) | M3 deletes `ChecksumUnsupported`; M2 changes parser behaviour | Compile: no variant `ChecksumUnsupported`. Behaviour: `expect_err` panics if `"sha256:abc123"` is accepted; `matches!` fails if parsing returns a different error |
 
-  Making `Checksum` inhabited alone — a hypothetical change, not a standalone
-  milestone — breaks none of these sites: the field remains `Option<Checksum>`,
-  both constructors still set `None`, and the placeholder `Checksum::parse`
-  still returns `ChecksumUnsupported`. The breakage belongs to the M2 change as
-  planned, which inhabits `Checksum` **and** replaces the placeholder parser,
-  and to M3 (error-variant deletion) and M4 (field replacement). Keep that
-  distinction when estimating the work: the parser doctest's behaviour failure
-  comes from M2's parser change, not from inhabitation by itself. Treat the
-  parser doctest as one unit: keep its `expect_err` and `matches!` calls
-  together.
+  *Table 1: Assertion sites before #439, pinned to `e4b1c6f`.*
+
+  Historical (pre-#439): making `Checksum` inhabited alone — a hypothetical
+  change, not a standalone milestone — broke none of these sites: the field
+  remained `Option<Checksum>`, both constructors still set `None`, and the
+  placeholder `Checksum::parse` still returned `ChecksumUnsupported`. The
+  breakage belonged to the M2 change as then planned, which inhabited
+  `Checksum` **and** replaced the placeholder parser, and to M3 (error-variant
+  deletion) and M4 (field replacement). Keep that distinction when reading the
+  historical estimate: the parser doctest's behaviour failure came from M2's
+  then-planned parser change, not from inhabitation by itself. Treat the parser
+  doctest as one unit: keep its `expect_err` and `matches!` calls together.
 
   The three production `ChecksumUnsupported` deletion targets are
   `chutoro-bench-datasets/src/error.rs:19-21` (variant definition and display
@@ -328,23 +342,66 @@ Recorded during planning; extend during implementation.
   compile. Validate them with `make test`, or with
   `cargo test --doc -p chutoro-bench-datasets --all-features`.
 
-  Impact: Stage A must budget for three doctest edits and scope its red/green
-  loop to `make test`, not Nextest alone. Stage A's red-test list covers
-  `recipe_error_size_budget_is_respected`; derive whether the tree already has
-  it before writing it, because `main`'s #439 defines it and this branch's tree
-  does not. The Stage A checklist below names every assertion site.
+  Impact: Stage A must budget for two `SourceSpec` doctest edits, both still
+  present on `main`, and keep the post-#439 parser doctest green rather than
+  editing it. Scope the red/green loop to `make test`, not Nextest alone. Stage
+  A's red-test list covers `recipe_error_size_budget_is_respected`; it arrives
+  with the `main` merge, so do not write a duplicate. The Stage A checklist
+  below names every assertion site.
+- Observation (current state at `main` `b73b35b6`, 2026-12-05): #439 has
+  landed the checksum change, so the four-row catalogue above is now a
+  historical record of the pre-#439 tree, not a list of live sites. Re-derived
+  from source at `b73b35b6`:
+
+  | Item name                                                            | Site at `b73b35b6`                                        | Assertion                                                                                                                                                                       | Stage A trigger                                           | Failure kind                                                           |
+  | -------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------------------- |
+  | `source_spec_with_role_sets_role_and_no_checksum` (integration test) | `chutoro-bench-datasets/tests/newtypes.rs:47`             | `assert!(spec.checksum.is_none());`                                                                                                                                             | M4 replaces `SourceSpec.checksum` with `integrity`        | Compile: no field `checksum`                                           |
+  | `source_spec_checksum_accepts_a_parsed_checksum` (integration test)  | `chutoro-bench-datasets/tests/newtypes.rs:59-61`          | `assert!(spec.checksum.is_none());` then `spec.checksum = Some(checksum.clone());` and an equality assertion                                                                    | M4 replaces `SourceSpec.checksum` with `integrity`        | Compile: no field `checksum`                                           |
+  | `SourceSpec::primary` doctest                                        | `chutoro-bench-datasets/src/newtypes/mod.rs:213`          | `assert!(source.checksum.is_none());`                                                                                                                                           | M4 replaces `SourceSpec.checksum` with `integrity`        | Compile: no field `checksum`; doctest, so invisible to Nextest alone   |
+  | `SourceSpec::with_role` doctest                                      | `chutoro-bench-datasets/src/newtypes/mod.rs:237`          | `assert!(source.checksum.is_none());`                                                                                                                                           | M4 replaces `SourceSpec.checksum` with `integrity`        | Compile: no field `checksum`; doctest, so invisible to Nextest alone   |
+  | `Checksum::parse` doctest (post-#439 replacement)                    | `chutoro-bench-datasets/src/newtypes/checksum.rs:176-188` | `assert!(matches!(error, RecipeError::Integrity(failure) if matches!(failure.as_ref(), IntegrityFailure::InvalidDigestLength { .. })));` (paired with `expect_err` at line 182) | None: the checksum parser and integrity error have landed | Behaviour guard only; it must stay green, but no Stage A compile break |
+
+  *Table 2: Live assertion sites at `main` `b73b35b6`.*
+
+  `source_spec_checksum_accepts_a_parsed_checksum` is the newer
+  `SourceSpec.checksum` test this plan previously omitted. It proves the field
+  is now populatable by assigning `Some(checksum)` after asserting the default
+  is `None`; it is the direct regression guard for the "can never hold a value"
+  finding. The `Checksum::parse` row is the post-#439 form of the old
+  `ChecksumUnsupported` doctest: `src/newtypes/keys.rs` no longer defines
+  `Checksum::parse`, the parser lives in `src/newtypes/checksum.rs:196`, and
+  its doctest now asserts the typed `IntegrityFailure` that replaced the
+  placeholder variant.
+
+  `RecipeError::ChecksumUnsupported` has no production references on `main`. It
+  survives only in the compile-fail fixture
+  `checksum_unsupported_variant_removed.rs` under
+  `chutoro-compile-contracts/tests/trybuild/`, and its `.stderr`, included by
+  `chutoro-compile-contracts/tests/checksum_api_surface.rs`, where the E0599
+  "no variant" diagnostic is the asserted contract. The three historical
+  deletion targets from the paragraph above are therefore closed on `main`; do
+  not delete anything further. M4 is now the only Stage A change that breaks
+  any row. Impact: after merging `main`, Stage A's red list shrinks to the
+  `Integrity` field replacement plus the new `DigestSink`/`verify_file` work.
+  Do not rewrite #439's parser or error variants. Leave its other tests alone
+  too; the four `checksum`-field assertions in the table, including
+  `source_spec_checksum_accepts_a_parsed_checksum`, are the exceptions that M4
+  must update.
 - Observation: `recipe_error_size_budget_is_respected` already exists on `main`,
   so this layer must not define it again. Evidence: `main`'s #439 (issue #208)
-  added the test to `chutoro-bench-datasets/tests/error.rs`. Issue #209 and
-  #439 were developed in parallel, so both trees gained a function of the same
-  name from the same base, and a plain Git merge of the two reports a conflict
-  in that file even though the intent is identical. This branch therefore drops
-  its own definition and keeps only the catalogue work; its `tests/error.rs`
-  has no size-budget test. The compile-time guard
-  `const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);` in
-  `chutoro-bench-datasets/src/error.rs` remains the only size check on this
-  branch, and a comment beside it says so. Stage A lands after #439 merges, so
-  it inherits both `recipe_error_size_budget_is_respected` and
+  added the test to `chutoro-bench-datasets/tests/error.rs:145-153`. The
+  assessed head does not carry it: this branch's base predates #439, and its
+  `tests/error.rs` has no size-budget test. Issue #209 and #439 were developed
+  in parallel from the same base, so a plain Git merge reports a conflict in
+  that file even though the intent is identical; this branch therefore keeps
+  only the catalogue work. After merging `main` before Stage A, verify that the
+  test and the compile-time guard
+  `const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);` at
+  `chutoro-bench-datasets/src/error/mod.rs:328` survive the merge, and restore
+  the guard comment naming the test if the merge drops it. `main`'s guard
+  currently carries no reciprocal comment, so the test alone is the reference
+  until that comment is added. Do not add a duplicate test. #439 has now
+  merged, so Stage A inherits both `recipe_error_size_budget_is_respected` and
   `integrity_failure_boxed_payload_preserves_source` from `main` rather than
   writing them.
 - Observation (superseded 2026-11-11): the first draft found that
@@ -441,17 +498,19 @@ Recorded during planning; extend during implementation.
   list; Stage B does both (see Validation and acceptance). Even then they do
   not *gate* a merge: per issue #396, the live `main` ruleset requires only
   `build-test` and `verus-proofs`, not the `kani` job. See also issue #215.
-- Observation: `PartialState::orphaned_cache_key` is structurally always
-  `None`. Evidence: `PartialState::new` hardcodes it
-  (`src/newtypes/keys.rs:169-174`) and `cleanup_after_error` is its only
-  production caller (`src/driver.rs:140`); two test call sites in
-  `tests/recipe_lifecycle.rs` also go through `new`. Impact: it reads as
-  populated and is a trap. Noted for a follow-up; this plan does not extend
-  `PartialState`.
-- Observation: `RecipeError::Cleanup` discards the original error. Evidence:
-  `src/driver.rs:141-152` returns `RecipeError::cleanup(...)` built only from
-  the cleanup failure, with the original surviving solely in a `warn!` field.
-  Impact: noted for a follow-up; out of scope here.
+- Observation (fixed on `main` by #442): `PartialState::orphaned_cache_key` was
+  structurally always `None`. Evidence: `PartialState::new` hardcoded it
+  (`src/newtypes/keys.rs:169-174` at `e4b1c6f`) and `cleanup_after_error` was
+  its only production caller (`src/driver.rs:140`); two test call sites in
+  `tests/recipe_lifecycle.rs` also went through `new`. Impact: it read as
+  populated and was a trap. Issue #216 was fixed on `main`; this plan does not
+  extend `PartialState`, and Stage A inherits the corrected type.
+- Observation (fixed on `main` by #452): `RecipeError::Cleanup` discarded the
+  original error. Evidence: `src/driver.rs:141-152` returned
+  `RecipeError::cleanup(...)` built only from the cleanup failure, with the
+  original surviving solely in a `warn!` field. Impact: issue #217 was fixed on
+  `main`; the driver now retains the phase error through
+  `RecipeError::cleanup_with_phase_error`, and Stage A inherits that behaviour.
 
 ## Decision log
 
@@ -697,22 +756,31 @@ of data, exhausting disk or memory.
 
 ### What exists today
 
-`chutoro-bench-datasets/src/` contains: `lib.rs` (re-exports), `recipe.rs` (the
-`DatasetRecipe` trait), `driver.rs` (`run_recipe`), `context.rs`
-(`RecipeContext`, holding `&dyn Fetcher`, `&dyn Storage`, `&dyn Publisher`),
-`error.rs` (`RecipeError` and the 32-byte assertion), `info.rs` (`DatasetInfo`),
+`chutoro-bench-datasets/src/` at `main` `b73b35b6` contains: `lib.rs`
+(re-exports), `recipe.rs` (the `DatasetRecipe` trait), `driver.rs`
+(`run_recipe`), `context.rs` (`RecipeContext`, holding `&dyn Fetcher`,
+`&dyn Storage`, `&dyn Publisher`), `error/` (`RecipeError`, `IntegrityFailure`,
+`CleanupFailure`, and the 32-byte assertion), `info.rs` (`DatasetInfo`),
 `published.rs` (the sealed `PublishedArtefact` trait), `newtypes/` (`RecipeId`,
-`RecipeVersion`, `SourceUrl`, `SourceSpec`, `CacheKey`, `ObjectKey`,
-`Checksum`, `ManifestDigest`, `Phase`, `PortName`, `PartialState`), `ports/`
-(the three port traits), and `testing/` (in-memory and filesystem test doubles,
-behind the `testing` feature).
+`RecipeVersion`, `SourceUrl`, `SourceSpec`, `CacheKey`, `ObjectKey`, `Checksum`,
+`DigestAlgorithm`, `ManifestDigest`, `Phase`, `PortName`, `PartialState`),
+`ports/` (the three port traits), `transfer/` (the staging lock from #447), and
+`testing/` (in-memory and filesystem test doubles, behind the `testing`
+feature).
 
-Three placeholders were deliberately left for this milestone. `Checksum` is an
-uninhabited enum whose `parse` is a `const fn` always returning
-`RecipeError::ChecksumUnsupported`. `SourceSpec.checksum` is
-`Option<Checksum>`, documented "filled by roadmap item `10.1.2`". ADR-004
-records that archive extraction is deferred and that 10.1.1 introduces no public
-`Extractor` port.
+One placeholder remains for this milestone. `SourceSpec.checksum` is
+`Option<Checksum>` and defaults to `None`, documented "filled by roadmap item
+`10.1.2`". `Checksum` itself is no longer a placeholder: #439 (issue #208) made
+it an inhabited `{ algorithm, bytes: [u8; 32] }` struct in
+`src/newtypes/checksum.rs`, with `Checksum::parse` returning a typed
+`RecipeError::Integrity`; `RecipeError::ChecksumUnsupported` is deleted.
+ADR-004 records that archive extraction is deferred and that 10.1.1 introduces
+no public `Extractor` port.
+
+This branch's base predates all of that: it is 58 commits behind `main` at
+`b73b35b6` and 18 ahead. Merge `main` before Stage A. The checksum (#439),
+staging-lock (#447), `PartialState` (#442), and compound-cleanup (#452) changes
+all post-date the base and touch files this plan changes.
 
 ### Relevant documentation to consult while implementing
 
@@ -796,36 +864,37 @@ on the current tree; `mbake validate Makefile` passes; `make check-fmt` and
 Everything here is pure. No network, no filesystem, no archives. Only one new
 dependency, `sha2`. This stage should pass every gate first time.
 
-**Red first.** Before touching production code, write the failing tests:
+Start by merging `main` (see "What exists today"). The checksum half of the
+stage is already there: `DigestAlgorithm`, the inhabited `Checksum`, its parser,
+`IntegrityFailure`, and `RecipeError::Integrity` landed in #439. Do not
+re-implement them.
 
-- `chutoro-bench-datasets/tests/integrity.rs` — rstest cases asserting
-  `Checksum::parse("sha256:<64 hex>")` succeeds and round-trips through
-  `Display`; that a wrong-length digest, non-hex characters, an unknown
-  algorithm prefix, and a missing prefix each fail with the right
-  `IntegrityFailure` variant.
-- `chutoro-bench-datasets/tests/integrity_proptest.rs` — a round-trip property
-  over arbitrary 32-byte arrays, and a rejection property over arbitrary
-  strings that are not valid digests.
-- Extend `chutoro-bench-datasets/tests/error.rs` with
-  `integrity_failure_boxed_payload_preserves_source` and
-  `recipe_error_size_budget_is_respected` (asserting
-  `size_of::<RecipeError>() <= 32`). This branch's `tests/error.rs` has neither
-  test, but `main`'s #439 (issue #208) adds both, and Stage A lands after that
-  work is merged. Re-derive the current state before writing either test: if
-  the tree already carries them, reuse them instead of defining duplicates.
-  Keep the `const _` guard in `src/error.rs` as the compile-time enforcement.
+**Red first.** Before touching production code, write the failing tests. Derive
+the current tree before writing anything, because #439 already added
+`tests/integrity.rs`, `tests/integrity_proptest.rs`,
+`integrity_failure_boxed_payload_preserves_source`, and
+`recipe_error_size_budget_is_respected`:
+
+- Add `verify_file` and `DigestSink` cases (in `tests/integrity.rs` or a new
+  `tests/verify.rs`): a matching file returns `Ok(())`; one flipped byte
+  returns a digest mismatch; streaming the same bytes in one pass through
+  `DigestSink`, through `verify_file` over the assembled bytes, and through a
+  reference SHA-256 all agree over arbitrary contents and interruption points.
+- Extend `tests/newtypes.rs` for the `Integrity` field: `Pinned` carries both
+  checksum and size, `Unpinned` requires a justification, and both constructors
+  choose the documented default.
+- Keep `recipe_error_size_budget_is_respected` and the `const _` guard as the
+  size enforcement; adding the `TransferFailure`/`ArchiveFailure` variants must
+  not grow the error past 32 bytes.
 
 Run them; confirm they fail to compile or fail for the intended reason; capture
 the log.
 
-**Then implement.** In `src/integrity/digest.rs`, define `DigestAlgorithm`
-(`Sha256`, `Blake3` reserved but not implemented — do not add `blake3` as a
-dependency in this milestone) and an inhabited
-`Checksum { algorithm, bytes: [u8; 32] }` with real hex parsing. Drop the
-`const` from `parse`: `?` on `Result` is not permitted in a const fn on stable,
-and `indexing_slicing` is denied so a hand-rolled const parser is not available.
-`missing_const_for_fn` fires only when a function *could* be const, so it will
-not object.
+**Then implement.** `DigestAlgorithm` and `Checksum` already exist in
+`src/newtypes/checksum.rs`, with `Sha256` only and `#[non_exhaustive]`; do not
+add `Blake3` or `blake3` in this milestone. Keep `Checksum::parse` as it is.
+`missing_const_for_fn` fires only when a function *could* be const, so the
+existing parser shape stands.
 
 In `src/integrity/sink.rs`, define `DigestSink`. **`sha2::Digest` is not
 object-safe** — `update<B: AsRef<[u8]>>` is generic and `new() -> Self` requires
@@ -844,28 +913,31 @@ digest from `verify_file` over the assembled bytes, and the reference SHA-256
 all agree. Add a mutation case: flip one byte anywhere in the input, and
 `verify_file` must return a digest mismatch.
 
-In `src/error.rs`, replace `ChecksumUnsupported` with the three boxed variants
-and add the second-tier size assertions. Add `FailureClass` (deliberately
-**not** `#[non_exhaustive]`, so a new class is a compile error at every
-dispatch site) and `RecipeError::class()`. Classify `Other` as `Contract`, not
-`Transient`: an unclassified failure must never be retried by default.
+In `src/error/mod.rs`, keep the landed `Integrity(Box<IntegrityFailure>)`
+variant and add the `TransferFailure` and `ArchiveFailure` boxed variants plus
+the second-tier size assertions. Add `FailureClass` (deliberately **not**
+`#[non_exhaustive]`, so a new class is a compile error at every dispatch site)
+and `RecipeError::class()`. Classify `Other` as `Contract`, not `Transient`: an
+unclassified failure must never be retried by default.
 
 In `src/newtypes/mod.rs`, add `Integrity` and change
 `SourceSpec.checksum: Option<Checksum>` to `SourceSpec.integrity: Integrity`.
-Update both constructors and both doctests. Add `TransferFailure` and
-`ArchiveFailure` as empty-but-declared enums so Stages B and C only add
-variants.
+Update both constructors, both doctests, and the new
+`source_spec_checksum_accepts_a_parsed_checksum` test. Declare
+`TransferFailure` and `ArchiveFailure` as empty-but-declared enums so Stages B
+and C only add variants.
 
 Add a `make audit-unpinned` target that greps for `Integrity::Unpinned` and
 prints each occurrence with its justification.
 
-The sites that must change, exactly, are catalogued in "Surprises &
-discoveries" and pinned to `e4b1c6f` (whose `chutoro-bench-datasets` tree
-matches `main` at `2222257`). In summary: `src/error.rs:19-21`,
-`src/newtypes/keys.rs:84` and `src/newtypes/keys.rs:97` for
-`ChecksumUnsupported`; `tests/newtypes.rs:45`, `src/newtypes/mod.rs:207` and
-`src/newtypes/mod.rs:231` for `checksum.is_none()`; and the parser doctest at
-`src/newtypes/keys.rs:91-93`. If either `SourceSpec` constructor changes
+The live sites that must change are the four `checksum` assertions in the
+current-state table under "Surprises & discoveries" (pinned to `main`
+`b73b35b6`): `tests/newtypes.rs:47`, `tests/newtypes.rs:59-61`,
+`src/newtypes/mod.rs:213` and `src/newtypes/mod.rs:237`. The historical
+`ChecksumUnsupported` deletion targets are already closed by #439; the only
+remaining references are the compile-fail fixtures. Keep the post-#439 parser
+doctest at `src/newtypes/checksum.rs:176-188` green, and keep its `expect_err`
+and `matches!` calls together. If either `SourceSpec` constructor changes
 signature, also update
 `chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs` and
 re-bless `dataset_recipe_skip_phase.stderr` in the same directory with
@@ -874,21 +946,24 @@ snapshot must still show the phase-order E0308 (`Validated` expected, `Fetched`
 found), not a constructor-argument error.
 
 **Assertion-site catalogue checklist.** Each item maps to one row of the
-catalogue table in "Surprises & discoveries":
+current-state table in "Surprises & discoveries":
 
+- [ ] M2/M3: after merging `main`, confirm #439's checksum types, parser,
+  `IntegrityFailure`, and `ChecksumUnsupported` deletion are present (satisfied
+  on `main` at `b73b35b6`); do not redefine them.
 - [ ] M4: update `source_spec_with_role_sets_role_and_no_checksum`
-  (`tests/newtypes.rs:45`).
+  (`tests/newtypes.rs:47`).
+- [ ] M4: update `source_spec_checksum_accepts_a_parsed_checksum`
+  (`tests/newtypes.rs:59-61`), the newer `SourceSpec.checksum` test.
 - [ ] M4: update the `SourceSpec::primary` doctest
-  (`src/newtypes/mod.rs:207`).
+  (`src/newtypes/mod.rs:213`).
 - [ ] M4: update the `SourceSpec::with_role` doctest
-  (`src/newtypes/mod.rs:231`).
-- [ ] M3: replace the `Checksum::parse` doctest
-  (`src/newtypes/keys.rs:91-93`) as one unit, keeping `expect_err` and
-  `matches!` together.
-- [ ] M3: delete the three production `ChecksumUnsupported` sites:
-  `src/error.rs:19-21`, `src/newtypes/keys.rs:84` and `src/newtypes/keys.rs:97`.
+  (`src/newtypes/mod.rs:237`).
+- [ ] M4: keep the `Checksum::parse` doctest
+  (`src/newtypes/checksum.rs:176-188`) green as one unit, keeping `expect_err`
+  and `matches!` together.
 - [ ] M4: if a constructor signature changes, update
-  `src/testing/stub_recipe.rs:48`, `tests/recipe_lifecycle.rs:215` and
+  `src/testing/stub_recipe.rs:48`, `tests/recipe_lifecycle.rs:276` and
   `chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs:30`, and
   confirm `dataset_recipe_skip_phase.stderr` still shows the phase-order E0308.
 - [ ] M5: verify every row with `make test` (which runs `make test-doc`), not
@@ -1204,20 +1279,23 @@ resume a half-extracted temporary directory; delete and re-extract.
 
 Three new ADRs, following the template and the
 `docs/adrs/adr-nnnn-title-slug.md` naming convention in
-`docs/documentation-style-guide.md`. Allocate the next free serial numbers at
-the time of writing; `adr-0005` is already taken by the Cranelift ADR, so as of
-`main` at `2222257` these would be 0006, 0007, and 0008:
+`docs/documentation-style-guide.md`. Allocate the next free serial numbers when
+the stage starts. As of `main` at `b73b35b6`, serials 0001-0012 are taken: 0005
+is the Cranelift route, 0009 the staging lock, 0011 the resumable-download
+verification trust model, and 0012 upper-layer isolation. Do not hard-code
+0006-0008:
 
-- ADR-0006: a streaming `RangeFetcher` port added *alongside* the byte-oriented
-  `Fetcher` rather than replacing it, with the transport-neutral `RangeOutcome`
-  seam and the reasoning about 10.1.4.
-- ADR-0007: the in-repo pin as integrity root because upstream publishes
-  nothing; mandatory `Integrity` with a greppable `Unpinned`; the trust
-  boundary that re-hashes resumed partials before publication, and why chunked
-  digests and a persisted hasher midstate were both rejected; and the
-  divergence from `pooch` on retry after a digest mismatch.
-- ADR-0008: archive extraction policy — reject symlinks, hardlinks, and sparse
-  entries; never call `Archive::unpack`; the three-axis expansion budget.
+- A streaming `RangeFetcher` port added *alongside* the byte-oriented `Fetcher`
+  rather than replacing it, with the transport-neutral `RangeOutcome` seam and
+  the reasoning about 10.1.4.
+- The in-repo pin as integrity root because upstream publishes nothing;
+  mandatory `Integrity` with a greppable `Unpinned`; the trust boundary that
+  re-hashes resumed partials before publication, and why chunked digests and a
+  persisted hasher midstate were both rejected; and the divergence from `pooch`
+  on retry after a digest mismatch. Extend ADR-0011 where it already covers the
+  same decision rather than duplicating it.
+- Archive extraction policy — reject symlinks, hardlinks, and sparse entries;
+  never call `Archive::unpack`; the three-axis expansion budget.
 
 Amend `docs/adrs/adr-0004-bench-dataset-recipe-trait.md`: its "Archive
 extraction is deferred… 10.1.1 does not introduce a public `Extractor` port"
@@ -1319,12 +1397,16 @@ $ make test
 
 Acceptance is behavioural, not structural.
 
-**Integrity.** `Checksum::parse("sha256:" + 64 hex chars)` returns a checksum
-whose `Display` reproduces the input. A 63-character digest, a non-hex
+**Integrity.** The parsing half is already delivered on `main` by #439 and must
+keep passing: `Checksum::parse("sha256:" + 64 hex chars)` accepts either
+hexadecimal case, and `Display` emits the canonical lowercase `sha256:<hex>`
+form, which parses back to an equal value. A 63-character digest, a non-hex
 character, an unknown algorithm prefix, and a bare digest with no prefix each
 return `RecipeError::Integrity` carrying the matching `IntegrityFailure`
-variant. `size_of::<RecipeError>()` is still at most 32, asserted both at
-compile time and in a test.
+variant. Stage A adds `verify_file`: the same bytes, streamed in one pass or
+read back from a resumed partial, produce the same digest, and a single flipped
+byte is rejected. `size_of::<RecipeError>()` is still at most 32, asserted both
+at compile time and in `recipe_error_size_budget_is_respected`.
 
 **Resume.** With the scripted server configured to send 4 KiB of an 8 KiB body
 and then close the connection, the first attempt fails; the staging file holds
@@ -1465,7 +1547,7 @@ dependency.
 Signatures below are the contract each stage must produce.
 
 ```rust
-// src/integrity/digest.rs
+// src/newtypes/checksum.rs (landed on main via #439)
 pub enum DigestAlgorithm { Sha256 }
 pub struct Checksum { /* private */ }
 impl Checksum {
@@ -1491,7 +1573,7 @@ pub enum Integrity {
     Unpinned { justification: &'static str },
 }
 
-// src/error.rs
+// src/error/mod.rs
 pub enum FailureClass { Transient, Local, Pin, Hostile, Contract }
 impl RecipeError {
     pub fn class(&self) -> FailureClass;
@@ -1562,6 +1644,23 @@ counts toward `too-many-arguments-threshold = 4`; any future per-entry datum
 goes into `EntryMetadata`, never into the signature.
 
 ## Revision note
+
+2026-12-05 (issue #209 reconciliation with `main` at `b73b35b6`): PR #439,
+which resolved issue #208, has landed the inhabited `Checksum`, its
+`sha256:<hex>` parser, `IntegrityFailure`, and the deletion of
+`RecipeError::ChecksumUnsupported`, so M2 and M3 as written had become partly
+historical. M2 now covers only `DigestSink` and `verify_file`; M3 covers
+`TransferFailure`, `ArchiveFailure`, `FailureClass`, and
+`RecipeError::class()`. The four-row catalogue is retained as the historical
+pre-#439 record, and a current-state table pins the live sites to `b73b35b6`;
+it adds the newer `source_spec_checksum_accepts_a_parsed_checksum` test that
+the plan omitted and re-keys the parser row to its post-#439 home in
+`src/newtypes/checksum.rs`. `ChecksumUnsupported` now survives only in the
+compile-fail fixtures, where its absence is the asserted contract. The
+size-budget test is recorded at `tests/error.rs:145` and the compile-time guard
+at `src/error/mod.rs:328`; the branch is 58 commits behind `main` and must
+merge it before Stage A. Also recorded that #442, #447, and #452 post-date the
+branch base, and that ADR serials 0009-0012 are now taken.
 
 2026-11-23 (issue #209 test provenance):
 `recipe_error_size_budget_is_respected` exists on `main`, added by #439 for

@@ -2270,6 +2270,19 @@ report under a step inside itself, which no scan of this file's steps can see,
 so a caller that reaches the action without the opt-out has published the
 report whether or not the workflow declares an artefact step.
 
+Stacked branches lag the trunk, so a branch's whole-tree measurement can sit
+below the trunk baseline before its own work lands. Both the pull-request lane
+and the publisher carry the same `ratchet-floor` expression, which resolves to
+`0` for a push or a pull request into `main` and to `85` for any other base.
+The floor is conditional, not a hard minimum: while the stored baseline is
+above 85 the gate only requires the run to reach 85, and a drop of more than
+one point warns; once the baseline is at or below 85 the one-point dead-band
+applies again, so a run within one point of the baseline still passes. Trunk
+and main-targeted pull requests keep the strict dead-band throughout. cv005's
+selection-parity rule compares the expression text, so the two workflows must
+keep it identical. The stored baseline therefore advances only on a genuine
+trunk improvement.
+
 `make test-workflow-contracts` holds all of this by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
 (`packages/cv005-contracts`), from a full commit named by `CV005_CONTRACTS_REF`

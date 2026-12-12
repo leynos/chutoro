@@ -2,7 +2,10 @@ name: CI
 
 'on':
   pull_request:
-    types: [opened, synchronize, reopened]
+    # `edited` covers a base-branch retarget as well as title and body edits.
+    # A stacked pull request may have passed the floor that applies to its old
+    # base; retargeting it to main must run the strict comparison again.
+    types: [opened, synchronize, reopened, edited]
   workflow_dispatch:
 
 concurrency:
@@ -193,7 +196,7 @@ jobs:
       - name: Workflow contract tests
         run: make test-workflow-contracts
       - name: Test and Measure Coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@a0519a1476ab769ca7b8badfa794f3751213f1ea
+        uses: leynos/shared-actions/.github/actions/generate-coverage@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         env:
           # The cargo watchdog, one of four tiers that can end a run. It must
           # stay above the 80 m nextest global-timeout in .config/nextest.toml
@@ -213,6 +216,18 @@ jobs:
           # but fails under plain cargo test, so coverage stays on nextest.
           use-cargo-nextest: 'true'
           with-ratchet: 'true'
+          # The stored baseline is trunk's whole-workspace coverage. A stacked
+          # branch lags trunk, so its tree can sit far below that baseline
+          # before its own work lands. Keep trunk's strict dead-band, but let a
+          # pull request into a non-main base fall to the action's conditional
+          # 85% floor; a restacked branch is judged strictly again. A
+          # workflow_dispatch is warm-cache evidence and takes the strict
+          # comparison too.
+          ratchet-floor: >-
+            ${{
+            (github.event_name == 'pull_request'
+            && github.base_ref != 'main') && '85' || '0'
+            }}
           # This lane measures and compares; it does not publish. The action
           # archives the report it generated under a step of its own, which no
           # scanner over this file's steps can see, so declining that archive
