@@ -84,7 +84,7 @@ jobs:
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           use-sccache: "false"
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
@@ -164,7 +164,7 @@ jobs:
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           use-sccache: "false"
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
@@ -233,7 +233,7 @@ jobs:
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
-          toolchain: "1.99.1"
+          toolchain: "1.100.1"
           use-sccache: "false"
       - name: Setup uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d

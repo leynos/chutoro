@@ -69,6 +69,6 @@ reason ADR 005 records; this decision does not change that.
 The pin moved to `nightly-2026-12-03`, a Thursday, because the estate follows
 Thursday-dated nightlies so that fewer toolchains are installed. The release
 and packaging workflows (`release.yml`, `release-package.yml`) name the stable
-`1.99.1` explicitly: published artefacts build on a released compiler, and a
+`1.100.1` explicitly: published artefacts build on a released compiler, and a
 stable compiler rejects the nightly-only flags. Every other workflow reads the
 pin from `rust-toolchain.toml` and restates no nightly date.
