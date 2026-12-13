@@ -60,7 +60,7 @@ Hard invariants. Violation requires escalation, not a workaround.
   exceeding the limit.
 - `size_of::<RecipeError>() <= 32` is asserted at compile time in
   `chutoro-bench-datasets/src/error/mod.rs:332` and at test time by
-  `recipe_error_size_budget_is_respected` (`tests/error.rs:146`). Both must
+  `recipe_error_size_budget_is_respected` (`tests/error.rs:152`). Both must
   survive. It is already fully consumed: `align = 8` means the tag takes 8
   bytes and the payload budget is 24, which `PortFailure` and
   `FetchSizeExceeded` already occupy exactly. A `Checksum` is 33 bytes on its
@@ -970,7 +970,7 @@ the current tree before writing anything, because #439 already added
   choose the documented default.
 - `tests/error.rs` already holds
   `integrity_failure_boxed_payload_preserves_source` (line 130) and
-  `recipe_error_size_budget_is_respected` (line 146). Reuse both. Add a case
+  `recipe_error_size_budget_is_respected` (line 152). Reuse both. Add a case
   for the digest-mismatch variant's boxed payload, and a `FailureClass` table
   test once M3 lands. Adding the `TransferFailure` and `ArchiveFailure`
   variants must not grow `RecipeError` past 32 bytes; keep the `const _` guard
