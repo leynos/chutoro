@@ -1276,11 +1276,18 @@ delivered under ADR-0009. It wraps non-blocking `rustix::fs::flock` with a
 clock-free `LockPolicy`, a bounded retry, a contention warning, and a
 process-wide registry against intra-process double acquisition. Do not write a
 second lock. ADR-0009's "ExecPlan corrections" section binds this stage to
-three rules:
+three rules, the first of which ADR-0011 amends:
 
-- `PartialSlot` owns the `StagingLockGuard` for its whole lifetime. Resume,
-  commit, and discard all run while the guard is held, and the guard drops only
-  when the slot operation completes, not when one download attempt returns.
+- Lock lifetime. ADR-0009's correction says `PartialSlot` owns the
+  `StagingLockGuard` for the slot's whole lifetime, dropping it only when the
+  slot operation completes. ADR-0011, which M0 accepts, narrows that to one
+  transfer attempt, and this plan follows ADR-0011: the attempt acquires the
+  guard before it inspects or modifies the slot and holds it through resume,
+  verification, and the publishing rename or the discard. When a transient
+  error returns control to the retry loop, the attempt releases the guard, and
+  the next attempt reacquires it before touching the slot. The trust boundary
+  above and the retry tests already assume this lifetime. Stage D amends
+  ADR-0009's correction to match, so the two records stop disagreeing.
 - `PartialStore::sweep` uses the same non-blocking policy and **skips** any
   slot whose lock it cannot take. It must never wait for a live writer, because
   the sweep runs automatically at the start of every download.
@@ -1354,10 +1361,24 @@ directly.
 
 ### Stage C: archives (M12, M13, M14)
 
-**Domain** (`src/archive/`): `format.rs` sniffs magic bytes, not extensions —
-`1f 8b` gzip, `42 5a 68` bzip2, `fd 37 7a 58 5a 00` xz — and returns
-`ArchiveFormat::None` when nothing matches, which is the common case for bare
-`.hdf5` and raw `.bvecs`.
+**Domain** (`src/archive/`): `format.rs` sniffs magic bytes, not extensions, in
+two layers. The compression layer recognizes `1f 8b` gzip, `42 5a 68` bzip2, and
+`fd 37 7a 58 5a 00` xz. The container layer then inspects the decompressed
+stream (or the raw file, when no compression magic matched) for a tar header:
+the POSIX `ustar\0` magic or the GNU `ustar  \0` magic at byte offset 257 of
+the first 512-byte block. A tar container goes through the tar walker whether
+or not it is compressed, so an uncompressed `.tar` is extracted, never adopted.
+A compressed stream with no tar header decompresses to a single file, as the
+MNIST IDX `.gz` sources need. Only a file with neither compression magic nor a
+tar header yields `ArchiveFormat::None`, the common case for bare `.hdf5` and
+raw `.bvecs`.
+
+A pre-POSIX (V7) tar carries no magic, and this milestone does not detect it. A
+header-checksum heuristic could misclassify a genuine bare binary dataset as an
+archive, which is worse than the failure it would prevent, and no dataset in
+§10.3 ships a V7 tar. Such an input takes the `None` path, and the recipe's
+`validate` phase rejects it because its contents do not parse as the expected
+dataset format. Record this limitation in the archive extraction ADR.
 
 `entry_path.rs` holds `ContainedEntryPath`, constructible only through its
 sanitizer. The name says containment, which is the invariant, rather than
@@ -1423,9 +1444,12 @@ records would be 0019 and 0020:
 
 Amend `docs/adrs/adr-0004-bench-dataset-recipe-trait.md`: its "Archive
 extraction is deferred… 10.1.1 does not introduce a public `Extractor` port"
-clause is now superseded. Do not silently contradict a live ADR. ADR-0008's
-context still lists `.bz2` and `.xz` as declared 10.1.2 formats; that remains
-true, so no amendment is needed there.
+clause is now superseded. Do not silently contradict a live ADR. For the same
+reason, amend ADR-0009's "ExecPlan corrections" lock-lifetime rule
+(`PartialSlot` holding the guard for the slot's whole lifetime) to point at
+ADR-0011's per-attempt lifetime. ADR-0008's context still lists `.bz2` and
+`.xz` as declared 10.1.2 formats; that remains true, so no amendment is needed
+there.
 
 Update `docs/users-guide.md` §"Preparing benchmark datasets" (feature flags,
 the offline story, the fatal-versus-retryable taxonomy),
@@ -1563,8 +1587,11 @@ proves the ports are not stranded.
 **Extraction.** A `.tar.gz` fixture containing a `../escape` entry causes a
 hard error naming the rejected entry, not a silent skip. A fixture containing a
 symlink is refused. A fixture whose expansion exceeds a test-only 16 MiB budget
-aborts with `ArchiveFailure::BudgetExceeded` naming which cap was hit. A bare
-uncompressed file is adopted in place with no copy.
+aborts with `ArchiveFailure::BudgetExceeded` naming which cap was hit. An
+uncompressed `.tar` fixture is recognized by its `ustar` marker and extracted
+through the same walker, with the same containment and budget checks; it is not
+adopted in place. A bare uncompressed file with neither compression magic nor a
+tar header, shaped like an `.hdf5` source, is adopted in place with no copy.
 
 **Fitness.**
 `cargo check -p chutoro-bench-datasets --no-default-features --lib` succeeds,
@@ -1643,7 +1670,7 @@ exhaustive and pre-authorized; anything else requires escalation.
 [features]
 default    = []
 http       = ["dep:cap-std", "dep:rustix", "dep:ureq"]  # extends main's feature
-archives   = ["dep:tar", "dep:flate2"]
+archives   = ["dep:cap-std", "dep:tar", "dep:flate2"]
 bz2        = ["archives", "dep:bzip2"]
 xz         = ["archives", "dep:liblzma"]
 metrics    = ["dep:metrics"]
@@ -1807,11 +1834,16 @@ its size-budget instructions were superseded, because the rebase carries
 0017 and 0018 have been taken, so the new records move to 0019 and
 0020. The toolchain is now `nightly-2026-12-03` under ADR-0018, with a stable
 MSRV check for published crates only, and the cited `ci.yml` and `Makefile`
-lines were refreshed. #499 also brought a CI change that this branch now
-carries to `main`: the coverage ratchet's conditional `ratchet-floor` for pull
-requests into non-`main` bases, an `edited` pull-request trigger, the
-`coverage_ratchet_floor_test.py` workflow contract, and the developers' guide
-text describing them.
+lines were refreshed. #499 also brought a CI change (the coverage ratchet's
+conditional `ratchet-floor` for pull requests into non-`main` bases, an
+`edited` pull-request trigger, the `coverage_ratchet_floor_test.py` workflow
+contract, and the developers' guide text describing them). The formal review of
+pull request 199 found it out of scope for a plan pull request, so it was
+removed from this branch and carried to `main` separately. The same review
+round fixed three plan defects: the lock lifetime now follows ADR-0011's
+per-attempt rule, and Stage D amends ADR-0009 to match; archive sniffing
+recognizes an uncompressed tar by its `ustar` marker, with an acceptance
+fixture; and the `archives` feature enables `cap-std` for its extraction sink.
 
 2026-12-10 (eighth revision, rebase onto `main` at `f8b48922`): 72 commits
 landed, and with them every follow-up issue this plan raised: #208 (#439), #210
