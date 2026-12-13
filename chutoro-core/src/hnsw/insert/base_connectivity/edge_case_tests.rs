@@ -7,6 +7,7 @@
 
 use super::{
     BaseConnectivityRepair, BaseLayerRemovals, bridges, cut_check,
+    link::{RepairConnection, RepairEndpoint, connect},
     tests::{
         BASE_LIMIT, MAX_CONNECTIONS, add_edge, add_raw_neighbour, assert_repaired, fixture,
         fixture_with, fixture_without_entry, level_zero, reachable_from, remove_edge,
@@ -177,4 +178,53 @@ fn require_helpers_report_unpopulated_slots() {
             .expect_err("node 9 is not populated")
     };
     assert_invariant_contains(edge_err, "level-0 edge 0->9 names an unpopulated slot");
+}
+
+#[test]
+fn connect_rejects_identical_endpoints() {
+    let mut graph = fixture(3);
+    let endpoint = RepairEndpoint {
+        node: 1,
+        evicted: None,
+    };
+
+    let err = connect(
+        &mut graph,
+        RepairConnection {
+            endpoint,
+            target: endpoint,
+            limit: BASE_LIMIT,
+        },
+        &mut Vec::new(),
+    )
+    .expect_err("a repair edge must join two different components");
+
+    assert_invariant_contains(err, "repair endpoints must belong to different components");
+}
+
+#[test]
+fn connect_reports_when_neither_endpoint_can_make_room() {
+    // Both lists are at the limit, and no eviction was selected, so the repair
+    // edge cannot be stored without exceeding the degree bound.
+    let mut graph = fixture_with(2, 1);
+    add_edge(&mut graph, 0, 1, 0);
+
+    let err = connect(
+        &mut graph,
+        RepairConnection {
+            endpoint: RepairEndpoint {
+                node: 0,
+                evicted: None,
+            },
+            target: RepairEndpoint {
+                node: 1,
+                evicted: None,
+            },
+            limit: 1,
+        },
+        &mut Vec::new(),
+    )
+    .expect_err("a saturated pair cannot accept the repair edge");
+
+    assert_invariant_contains(err, "could not make room for the repair edge");
 }

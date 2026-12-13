@@ -7,6 +7,7 @@
 //! changing the upper-layer bridge.
 
 use super::*;
+use crate::hnsw::insert::base_connectivity::BaseLayerRemovals;
 use crate::hnsw::params::connection_limit_for_level;
 use crate::hnsw::tests::base_layer_reachability::unreachable_base_layer_nodes;
 
@@ -120,4 +121,75 @@ fn commit_repairs_a_trimmed_base_bridge_and_preserves_the_upper_bridge() {
 
     commit_trimming_insertion(&mut graph, &params);
     assert_bridge_repair(&mut graph, &upper_before);
+}
+
+#[test]
+fn requires_base_repair_forces_a_scan_only_for_an_isolation_without_removals() {
+    let removals = BaseLayerRemovals::new();
+    assert!(
+        !InsertionExecutor::requires_base_repair(&removals, false, false),
+        "a clean commit with no removals and no isolated node must skip repair",
+    );
+    assert!(
+        InsertionExecutor::requires_base_repair(&removals, true, false),
+        "an isolated new node must force the repair scan",
+    );
+    assert!(
+        InsertionExecutor::requires_base_repair(&removals, false, true),
+        "an isolated promoted entry must force the repair scan",
+    );
+
+    let mut recorded = BaseLayerRemovals::new();
+    recorded.record(0, 1);
+    assert!(
+        InsertionExecutor::requires_base_repair(&recorded, false, false),
+        "any recorded removal must run the cut check",
+    );
+}
+
+#[test]
+fn restore_base_connectivity_returns_no_changes_for_a_clean_graph() {
+    let mut graph = build_bridged_triangle_graph();
+    let params = graph.params().clone();
+    let new_node = NewNodeContext { id: 7, level: 0 };
+
+    let changed = InsertionExecutor::restore_base_connectivity(
+        &mut graph,
+        &BaseLayerRemovals::new(),
+        new_node,
+        params.max_connections(),
+    )
+    .expect("a connected graph must not fail the repair check");
+
+    assert!(
+        changed.is_empty(),
+        "a connected graph with no removals needs no repair",
+    );
+}
+
+#[test]
+fn restore_base_connectivity_repairs_an_isolated_new_node() {
+    let mut graph = build_bridged_triangle_graph();
+    let params = graph.params().clone();
+    attach_test_node(&mut graph, 7, 0, 7).expect("attach the isolated node");
+    let new_node = NewNodeContext { id: 7, level: 0 };
+
+    let changed = InsertionExecutor::restore_base_connectivity(
+        &mut graph,
+        &BaseLayerRemovals::new(),
+        new_node,
+        params.max_connections(),
+    )
+    .expect("the forced scan must succeed");
+
+    assert!(
+        !changed.is_empty(),
+        "the isolated new node must gain a base-layer link",
+    );
+    assert!(
+        unreachable_base_layer_nodes(&graph)
+            .expect("the base-layer oracle must evaluate the graph")
+            .is_empty(),
+        "every populated node must be reachable through level 0",
+    );
 }
