@@ -83,15 +83,12 @@ impl<'graph> BaseConnectivityRepair<'graph> {
             return Ok(Vec::new());
         }
 
-        let entry = match self.graph.entry() {
-            Some(entry) => entry,
-            None => {
-                // Route the defensive failure through the same recorder as the
-                // other repair errors, so a missing entry is observable.
-                let err = invariant("populated graph has no entry point");
-                record_repair_failure(&err);
-                return Err(err);
-            }
+        // Route the defensive failure through the same recorder as the other
+        // repair errors, so a missing entry is observable.
+        let Some(entry) = self.graph.entry() else {
+            let err = invariant("populated graph has no entry point");
+            record_repair_failure(&err);
+            return Err(err);
         };
         let limit = compute_connection_limit(0, max_connections);
         let removed_edges = removals.len();
