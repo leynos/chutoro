@@ -145,25 +145,23 @@ fn repair_reports_non_convergence_at_the_node_bound() {
 }
 
 #[test]
-fn require_node_reports_an_unpopulated_slot() {
+fn require_helpers_report_unpopulated_slots() {
     let mut graph = fixture(2);
-    let err = {
+
+    let node_err = {
         let repair = BaseConnectivityRepair::new(&mut graph);
         repair.require_node(9).expect_err("node 9 is not populated")
     };
+    assert_invariant_contains(
+        node_err,
+        "node 9 is not populated during connectivity repair",
+    );
 
-    assert_invariant_contains(err, "node 9 is not populated during connectivity repair");
-}
-
-#[test]
-fn require_edge_target_reports_an_unpopulated_slot() {
-    let mut graph = fixture(2);
-    let err = {
+    let edge_err = {
         let repair = BaseConnectivityRepair::new(&mut graph);
         repair
             .require_edge_target(0, 9)
             .expect_err("node 9 is not populated")
     };
-
-    assert_invariant_contains(err, "level-0 edge 0->9 names an unpopulated slot");
+    assert_invariant_contains(edge_err, "level-0 edge 0->9 names an unpopulated slot");
 }
