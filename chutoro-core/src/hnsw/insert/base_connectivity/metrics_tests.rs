@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 
 use super::{
     BaseConnectivityRepair, BaseLayerRemovals,
-    tests::{MAX_CONNECTIONS, add_edge, add_raw_neighbour, fixture, remove_edge},
+    tests::{
+        MAX_CONNECTIONS, add_edge, add_raw_neighbour, fixture, fixture_without_entry, remove_edge,
+    },
 };
 use metrics_util::debugging::{DebugValue, DebuggingRecorder, Snapshotter};
 
@@ -132,5 +134,29 @@ fn failed_repair_records_failed_outcome() {
         by_outcome(&readings, REPAIRS_TOTAL, "failed"),
         Some(1),
         "a failed repair must be counted with its outcome",
+    );
+}
+
+#[test]
+fn missing_entry_records_failed_outcome() {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+
+    ::metrics::with_local_recorder(&recorder, || {
+        // Attached nodes without `insert_first` leave the graph without an
+        // entry, so the repair fails before its cut check runs.
+        let mut graph = fixture_without_entry(2);
+
+        BaseConnectivityRepair::new(&mut graph)
+            .restore(&BaseLayerRemovals::new(), MAX_CONNECTIONS, true)
+            .expect_err("a populated graph without an entry must fail repair");
+    });
+
+    let readings = read_counters(&snapshotter);
+
+    assert_eq!(
+        by_outcome(&readings, REPAIRS_TOTAL, "failed"),
+        Some(1),
+        "the missing-entry failure must be counted with its outcome",
     );
 }

@@ -9,7 +9,7 @@ use super::{
     BaseConnectivityRepair, BaseLayerRemovals, bridges, cut_check,
     tests::{
         BASE_LIMIT, MAX_CONNECTIONS, add_edge, add_raw_neighbour, assert_repaired, fixture,
-        fixture_with, level_zero, reachable_from, remove_edge,
+        fixture_with, fixture_without_entry, level_zero, reachable_from, remove_edge,
     },
 };
 use crate::hnsw::error::HnswError;
@@ -142,6 +142,19 @@ fn repair_reports_non_convergence_at_the_node_bound() {
     };
 
     assert_invariant_contains(err, "did not converge");
+}
+
+#[test]
+fn repair_reports_a_missing_entry_point() {
+    // Two attached nodes without `insert_first` leave the graph populated but
+    // without an entry, exercising the defensive branch before the cut check.
+    let mut graph = fixture_without_entry(2);
+
+    let err = BaseConnectivityRepair::new(&mut graph)
+        .restore(&BaseLayerRemovals::new(), MAX_CONNECTIONS, true)
+        .expect_err("a populated graph without an entry must fail repair");
+
+    assert_invariant_contains(err, "populated graph has no entry point");
 }
 
 #[test]

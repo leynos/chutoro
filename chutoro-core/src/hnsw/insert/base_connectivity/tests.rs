@@ -15,6 +15,26 @@ pub(super) fn fixture(node_count: usize) -> Graph {
     fixture_with(node_count, MAX_CONNECTIONS)
 }
 
+/// Builds a populated graph whose entry point was never set.
+///
+/// Nodes are attached directly, bypassing `insert_first`, so the graph
+/// exercises the defensive missing-entry branch of the repair.
+pub(super) fn fixture_without_entry(node_count: usize) -> Graph {
+    let params =
+        HnswParams::new(MAX_CONNECTIONS, MAX_CONNECTIONS * 2).expect("parameters must be valid");
+    let mut graph = Graph::with_capacity(params, node_count);
+    for node in 0..node_count {
+        graph
+            .attach_node(NodeContext {
+                node,
+                level: 0,
+                sequence: node as u64,
+            })
+            .expect("nodes must attach without an entry");
+    }
+    graph
+}
+
 pub(super) fn fixture_with(node_count: usize, max_connections: usize) -> Graph {
     let params =
         HnswParams::new(max_connections, max_connections * 2).expect("parameters must be valid");
