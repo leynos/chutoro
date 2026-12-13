@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "run_id": 49114760232,
+  "run_attempt": 1,
+  "workflow": "ci.yml",
+  "workflow_name": "CI",
+  "structural_ok": false,
+  "ok": false,
+  "expected": 0,
+  "recorded": 0,
+  "missing": 0,
+  "invalid": 0,
+  "skipped": 0,
+  "lanes": []
+}
