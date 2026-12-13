@@ -290,3 +290,66 @@ fn deferred_scrub_records_the_level_zero_pair() {
     let removals = reconciler.take_base_removals();
     assert_eq!(removals.iter().collect::<Vec<_>>(), vec![(1, 2)]);
 }
+
+/// Carries the eviction seen while healing an isolated node into the
+/// commit-level removal set.
+///
+/// Removing the reverse edge `(0, 1)` empties node 1 and isolates it. Healing
+/// then links the saturated entry (node 0) to node 1, evicting node 3 from the
+/// entry's full level-0 list. The pair `(0, 3)` exists only in the healer's
+/// record and reaches `take_base_removals` solely through the merge, so this
+/// test fails if that merge is dropped.
+#[test]
+fn reconciler_records_a_removal_evicted_by_healing() {
+    // `max_connections = 1` gives a level-0 limit of two, so the entry with
+    // neighbours `[2, 3]` must evict one of them to accept the healed node 1.
+    let params = HnswParams::new(1, 2).expect("parameters");
+    let mut graph = Graph::with_capacity(params, 4);
+    for node in 0..4 {
+        let context = NodeContext {
+            node,
+            level: 0,
+            sequence: node as u64,
+        };
+        if node == 0 {
+            graph.insert_first(context).expect("insert entry");
+        } else {
+            graph.attach_node(context).expect("attach node");
+        }
+    }
+    // The entry is full at the level-0 limit with `[2, 3]`, and node 1 holds
+    // only the reverse edge to the entry. Removing that reverse edge isolates
+    // node 1, so healing must add the entry -> node 1 link and evict one of the
+    // entry's two neighbours.
+    graph
+        .node_mut(0)
+        .expect("entry")
+        .neighbours_mut(0)
+        .expect("entry layer")
+        .extend([2, 3]);
+    for (node, neighbour) in [(1usize, 0usize), (2, 0), (3, 0)] {
+        graph
+            .node_mut(node)
+            .expect("node")
+            .neighbours_mut(0)
+            .expect("node layer")
+            .push(neighbour);
+    }
+
+    let mut reconciler = EdgeReconciler::new(&mut graph);
+    let ctx = UpdateContext {
+        origin: 0,
+        level: 0,
+        max_connections: 1,
+    };
+    reconciler.reconcile_removed_edges(&ctx, &[1], &[]);
+
+    let removals = reconciler.take_base_removals();
+    let pairs: Vec<(usize, usize)> = removals.iter().collect();
+    assert!(
+        pairs.contains(&(0, 3)),
+        "the entry evicted (0, 3) while healing node 1; that pair exists only \
+         in the healer record and must reach the reconciler through the merge; \
+         got {pairs:?}",
+    );
+}

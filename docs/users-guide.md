@@ -1184,13 +1184,16 @@ capacity. `search(source, query, ef)` returns up to `ef` neighbours of a
 `query` item, closest first. The query item is always included, because every
 item is its own nearest neighbour.
 
-Insertion keeps every link reciprocal and re-links an item that loses its last
-base-layer neighbour, so a level-0 search cannot leave the component it starts
-in. The cross-layer reachability check can still pass when the base layer is
-split, so `index.invariants()` reports the checks it performs rather than a
-promise that every item is reachable from every entry point. Search is still
-approximate: a larger `ef` trades time for recall. Bounded Kani proofs and
-property tests check these invariants.
+Insertion keeps every link reciprocal and, after each insert, restores
+base-layer reachability: every indexed item stays reachable from the entry
+point through level-0 edges alone. This repair follows any level-0 edge the
+insert removes, through trimming, reciprocal-edge cleanup, or an eviction
+scrub, and it can add or evict level-0 edges to reconnect a split. Upper layers
+are left alone. The cross-layer reachability check can still pass when the base
+layer is split, so `index.invariants()` reports the checks it performs rather
+than a promise that every item is reachable from every entry point. Search is
+still approximate: a larger `ef` trades time for recall. Bounded Kani proofs
+and property tests check these invariants.
 
 `EdgeHarvest` exposes the candidate edges through `as_slice`, `iter`, and
 `into_inner`. `as_slice` suits a parallel consumer, because it lends the whole
