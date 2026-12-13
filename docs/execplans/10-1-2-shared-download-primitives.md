@@ -329,19 +329,20 @@ that the reasoning behind each decision stays traceable.
   `recipe_error_other_wraps_arbitrary_source`, which never mentions checksums.
   `main`'s #439 (issue #208) later added
   `recipe_error_size_budget_is_respected` there; see the dedicated observation
-  below. This branch's `tests/error.rs` still has the single test. The
-  conclusion is unchanged: no test in this file mentions checksums. The
-  assertions below were re-derived from source and pinned to commit `e4b1c6f`,
-  whose `chutoro-bench-datasets` tree is identical to `main` at `2222257`; the
-  only difference on that branch is this ExecPlan and `docs/contents.md`. The
-  ticket's line numbers are stale and are superseded by this table.
+  below. Since the rebase onto `main`, this branch's `tests/error.rs` carries
+  that test and #439's others too. The conclusion is unchanged: no test in this
+  file mentions checksums. The assertions below were re-derived from source and
+  pinned to commit `e4b1c6f`, whose `chutoro-bench-datasets` tree is identical
+  to `main` at `2222257`; the only difference on that branch is this ExecPlan
+  and `docs/contents.md`. The ticket's line numbers are stale and are
+  superseded by this table.
 
   | Item name                                                            | Site at `e4b1c6f`                                | Assertion                                                                                           | Stage A trigger                                               | Failure kind                                                                                                                                                      |
   | -------------------------------------------------------------------- | ------------------------------------------------ | --------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
   | `source_spec_with_role_sets_role_and_no_checksum` (integration test) | `chutoro-bench-datasets/tests/newtypes.rs:45`    | `assert!(spec.checksum.is_none());`                                                                 | M4 replaces `SourceSpec.checksum` with `integrity`            | Compile: no field `checksum`                                                                                                                                      |
   | `SourceSpec::primary` doctest                                        | `chutoro-bench-datasets/src/newtypes/mod.rs:207` | `assert!(source.checksum.is_none());`                                                               | M4 replaces `SourceSpec.checksum` with `integrity`            | Compile: no field `checksum`; doctest, so invisible to Nextest alone                                                                                              |
   | `SourceSpec::with_role` doctest                                      | `chutoro-bench-datasets/src/newtypes/mod.rs:231` | `assert!(source.checksum.is_none());`                                                               | M4 replaces `SourceSpec.checksum` with `integrity`            | Compile: no field `checksum`; doctest, so invisible to Nextest alone                                                                                              |
-  | `Checksum::parse` doctest                                            | `chutoro-bench-datasets/src/newtypes/keys.rs:93` | `assert!(matches!(error, RecipeError::ChecksumUnsupported));` (paired with `expect_err` at line 91) | M3 deletes `ChecksumUnsupported`; M2 changes parser behaviour | Compile: no variant `ChecksumUnsupported`. Behaviour: `expect_err` panics if `"sha256:abc123"` is accepted; `matches!` fails if parsing returns a different error |
+  | `Checksum::parse` doctest                                            | `chutoro-bench-datasets/src/newtypes/keys.rs:93` | `assert!(matches!(error, RecipeError::ChecksumUnsupported));` (paired with `expect_err` at line 92) | M3 deletes `ChecksumUnsupported`; M2 changes parser behaviour | Compile: no variant `ChecksumUnsupported`. Behaviour: `expect_err` panics if `"sha256:abc123"` is accepted; `matches!` fails if parsing returns a different error |
 
   *Table 1: Assertion sites before #439, pinned to `e4b1c6f`.*
 

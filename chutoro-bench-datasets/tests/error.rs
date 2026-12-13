@@ -142,11 +142,21 @@ fn integrity_failure_boxed_payload_preserves_source() {
     );
 }
 
+/// Keeps the 32-byte `RecipeError` budget visible from the test suite.
+///
+/// The budget keeps `Result<_, RecipeError>` small enough for the workspace's
+/// denied `clippy::result_large_err` lint. The `const _` guard beside
+/// `RecipeError` in `src/error/mod.rs` enforces the same upper bound at compile
+/// time; this test reports a breach by name.
 #[test]
 fn recipe_error_size_budget_is_respected() {
     assert!(
         std::mem::size_of::<RecipeError>() <= 32,
-        "RecipeError grew past its 32-byte budget: {}",
+        concat!(
+            "RecipeError grew past its 32-byte budget ({} bytes). The budget keeps ",
+            "`Result<_, RecipeError>` within `clippy::result_large_err`, and the ",
+            "`const _` guard in `src/error/mod.rs` enforces the same bound.",
+        ),
         std::mem::size_of::<RecipeError>(),
     );
 }
