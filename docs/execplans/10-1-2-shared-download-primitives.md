@@ -4,7 +4,7 @@ This ExecPlan is a living document. The sections `Constraints`, `Tolerances`,
 `Risks`, `Progress`, `Surprises & discoveries`, `Decision log`, and
 `Outcomes & retrospective` must be kept up to date as work proceeds.
 
-Status: DRAFT
+Status: APPROVED (2026-12-14 by the user; M0 complete, implementation beginning)
 
 Roadmap item: 10.1.2. Requires 10.1.1 (complete). Blocks 10.1.3, 10.1.4,
 10.1.5, and the whole of §10.3.
@@ -216,9 +216,10 @@ Hard invariants. Violation requires escalation, not a workaround.
 
 ## Progress
 
-- [ ] M0 (planning): this ExecPlan reviewed and approved by the user, and
-  ADR-0011 moved from Proposed to Accepted as part of that approval. **No
-  implementation may begin before this box is ticked.**
+- [x] M0 (planning): this ExecPlan reviewed and approved by the user, and
+  ADR-0011 moved from Proposed to Accepted as part of that approval. Approved
+  2026-12-14; implementation may begin. Implementation continues under this
+  single roadmap checkbox.
 - [x] M1 (supply chain, Stage 0): delivered on `main` by #479 (issue #214,
   2026-12-03): `deny.toml` with advisories, licences, and bans; the
   `bzip2-1.0.6` allowance; a single-generation ban on `digest`; `make deny`;
@@ -283,7 +284,7 @@ that the reasoning behind each decision stays traceable.
   | ----- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
   | #208  | #439                           | Inhabited `Checksum`, `DigestAlgorithm`, real `Checksum::parse` (not `const`), boxed `IntegrityFailure` for parse failures, `ChecksumUnsupported` deleted | M2 and M3 partly done; the parser doctest and deletion sites are gone     |
   | #209  | #435 (merged into this branch) | The assertion-site catalogue below; still open on GitHub until this branch merges                                                                         | Catalogue retained as history; current sites are in the Stage A checklist |
-  | #210  | `328aacb7`, ADR-0011           | The resumable-download trust model, status **Proposed**                                                                                                   | Stage B implements ADR-0011; approval accepts it                          |
+  | #210  | `328aacb7`, ADR-0011           | The resumable-download trust model, status **Proposed** at the time; **Accepted** at M0 (2026-12-14)                                                      | Stage B implements ADR-0011; approval accepted it                         |
   | #211  | #447, ADR-0009                 | `transfer::StagingLock` and `LockPolicy` over `rustix::fs::flock`, behind the `http` feature                                                              | M8 reuses it; ADR-0009 lists three corrections this plan has absorbed     |
   | #212  | #438                           | Range-request evidence recorded in `docs/benchmark-dataset-retrieval.md` §3.2.1                                                                           | None; the observation below stands                                        |
   | #213  | #437, ADR-0008                 | GloVe comes from ANN-Benchmarks HDF5; `.zip` is excluded from 10.1.2 and 10.3.10                                                                          | The ZIP question is settled; no note against 10.3.10 is needed            |
@@ -1434,13 +1435,13 @@ records would be 0019 and 0020:
 - New ADR (0020 at the time of writing): archive extraction policy. Reject
   symlinks, hardlinks, and sparse entries; never call `Archive::unpack`; apply
   the three-axis expansion budget.
-- ADR-0011 (existing, currently **Proposed**): it already records the integrity
-  trust model this plan previously assigned to a new ADR. It covers the
-  no-carried-hash-state rule, the read-back bound, the full-response fallback,
-  and the single clean restart. Move it to **Accepted** when the plan is
-  approved (M0). Amend it, rather than writing a new record, with the in-repo
-  pin as integrity root, the mandatory `Integrity` field with a greppable
-  `Unpinned`, and the divergence from `pooch` on retry after a digest mismatch.
+- ADR-0011 (existing, now **Accepted** as of M0, 2026-12-14): it already
+  records the integrity trust model this plan previously assigned to a new ADR.
+  It covers the no-carried-hash-state rule, the read-back bound, the
+  full-response fallback, and the single clean restart. Amend it, rather than
+  writing a new record, with the in-repo pin as integrity root, the mandatory
+  `Integrity` field with a greppable `Unpinned`, and the divergence from
+  `pooch` on retry after a digest mismatch.
 
 Amend `docs/adrs/adr-0004-bench-dataset-recipe-trait.md`: its "Archive
 extraction is deferred… 10.1.1 does not introduce a public `Extractor` port"
