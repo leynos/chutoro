@@ -257,3 +257,36 @@ fn ensure_reverse_edge_rejects_a_self_target_without_mutation(
         "a rejected self-target must not mutate graph state",
     );
 }
+
+/// Records a base-layer forward edge removed during reconciliation.
+#[test]
+fn forward_removal_records_the_level_zero_pair() {
+    let mut graph = graph_with_nodes(0, 4).expect("graph must build");
+    add_edge_if_missing(&mut graph, 0, 1, 0);
+    add_edge_if_missing(&mut graph, 0, 2, 0);
+    let mut reconciler = EdgeReconciler::new(&mut graph);
+
+    reconciler.remove_forward_edge_from(&update_context(0), 1);
+
+    let removals = reconciler.take_base_removals();
+    assert_eq!(removals.iter().collect::<Vec<_>>(), vec![(0, 1)]);
+}
+
+/// Records a deferred scrub that removes an orphaned base-layer forward edge.
+#[test]
+fn deferred_scrub_records_the_level_zero_pair() {
+    let mut graph = graph_with_nodes(0, 3).expect("graph must build");
+    add_edge_if_missing(&mut graph, 2, 1, 0);
+    add_edge_if_missing(&mut graph, 2, 0, 0);
+    let mut reconciler = EdgeReconciler::new(&mut graph);
+    reconciler.deferred_scrubs = vec![DeferredScrub {
+        origin: 2,
+        target: 1,
+        level: 0,
+    }];
+
+    reconciler.apply_deferred_scrubs(2);
+
+    let removals = reconciler.take_base_removals();
+    assert_eq!(removals.iter().collect::<Vec<_>>(), vec![(1, 2)]);
+}

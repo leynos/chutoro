@@ -901,17 +901,20 @@ records nothing.
 
 The HNSW index and its distance cache add the metrics in Table 10.
 
-| Metric                                            | Kind      | Records                                                                |
-| ------------------------------------------------- | --------- | ---------------------------------------------------------------------- |
-| `distance_cache_hits`                             | Counter   | Cache lookups answered from the cache.                                 |
-| `distance_cache_misses`                           | Counter   | Lookups that had to compute the distance, including expired entries.   |
-| `distance_cache_evictions`                        | Counter   | Entries removed by the capacity limit or by expiry.                    |
-| `distance_cache_lookup_latency_histogram`         | Histogram | Lookup latency in seconds, for hits and completed misses.              |
-| `chutoro.hnsw.reconciliation.healed_nodes_total`  | Counter   | Items re-linked to the entry point after losing every base-layer link. |
-| `chutoro.hnsw.reconciliation.orphan_scrubs_total` | Counter   | Removed orphaned edges, labelled `layer` = `base` or `upper`.          |
-| `chutoro.hnsw.trim.jobs_submitted_total`          | Counter   | Neighbour-list trims scored during insertion, including failed ones.   |
-| `chutoro.hnsw.trim.duration_seconds`              | Histogram | Seconds to score one non-empty batch of trims, including failed ones.  |
-| `chutoro.hnsw.constructor.duration_seconds`       | Histogram | Seconds per public constructor, labelled `operation` and `outcome`.    |
+| Metric                                            | Kind      | Records                                                                                           |
+| ------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------- |
+| `distance_cache_hits`                             | Counter   | Cache lookups answered from the cache.                                                            |
+| `distance_cache_misses`                           | Counter   | Lookups that had to compute the distance, including expired entries.                              |
+| `distance_cache_evictions`                        | Counter   | Entries removed by the capacity limit or by expiry.                                               |
+| `distance_cache_lookup_latency_histogram`         | Histogram | Lookup latency in seconds, for hits and completed misses.                                         |
+| `chutoro.hnsw.reconciliation.healed_nodes_total`  | Counter   | Items re-linked to the entry point after losing every base-layer link.                            |
+| `chutoro.hnsw.reconciliation.orphan_scrubs_total` | Counter   | Removed orphaned edges, labelled `layer` = `base` or `upper`.                                     |
+| `chutoro.hnsw.base_connectivity.repairs_total`    | Counter   | Commit-level base-layer checks, labelled `outcome` = `cut_check_clear`, `full_scan`, or `failed`. |
+| `chutoro.hnsw.base_connectivity.links_total`      | Counter   | Level-0 repair edges added to reconnect a component.                                              |
+| `chutoro.hnsw.base_connectivity.evictions_total`  | Counter   | Level-0 edges evicted to make room for a repair edge.                                             |
+| `chutoro.hnsw.trim.jobs_submitted_total`          | Counter   | Neighbour-list trims scored during insertion, including failed ones.                              |
+| `chutoro.hnsw.trim.duration_seconds`              | Histogram | Seconds to score one non-empty batch of trims, including failed ones.                             |
+| `chutoro.hnsw.constructor.duration_seconds`       | Histogram | Seconds per public constructor, labelled `operation` and `outcome`.                               |
 
 _Table 10: HNSW and distance-cache metrics._
 

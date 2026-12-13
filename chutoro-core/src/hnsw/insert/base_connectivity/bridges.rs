@@ -10,7 +10,7 @@ use std::collections::BTreeSet;
 
 use crate::hnsw::{error::HnswError, graph::Graph};
 
-use super::{invariant, removals::canonical_edge};
+use super::{removals::canonical_edge, support::invariant};
 
 /// Returns the first non-bridge level-0 edge in a connected component.
 ///

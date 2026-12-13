@@ -2,20 +2,20 @@
 
 use std::collections::VecDeque;
 
-use super::{BaseConnectivityRepair, BaseLayerRemovals};
+use super::{BaseConnectivityRepair, BaseLayerRemovals, cut_check};
 use crate::hnsw::{
     graph::{Graph, NodeContext},
     params::HnswParams,
 };
 
-const MAX_CONNECTIONS: usize = 2;
-const BASE_LIMIT: usize = 2 * MAX_CONNECTIONS;
+pub(super) const MAX_CONNECTIONS: usize = 2;
+pub(super) const BASE_LIMIT: usize = 2 * MAX_CONNECTIONS;
 
-fn fixture(node_count: usize) -> Graph {
+pub(super) fn fixture(node_count: usize) -> Graph {
     fixture_with(node_count, MAX_CONNECTIONS)
 }
 
-fn fixture_with(node_count: usize, max_connections: usize) -> Graph {
+pub(super) fn fixture_with(node_count: usize, max_connections: usize) -> Graph {
     let params =
         HnswParams::new(max_connections, max_connections * 2).expect("parameters must be valid");
     let mut graph = Graph::with_capacity(params, node_count);
@@ -50,7 +50,7 @@ struct EdgeUpdate {
     should_add: bool,
 }
 
-fn add_edge(graph: &mut Graph, left: usize, right: usize, level: usize) {
+pub(super) fn add_edge(graph: &mut Graph, left: usize, right: usize, level: usize) {
     update_edge(
         graph,
         &EdgeUpdate {
@@ -62,7 +62,7 @@ fn add_edge(graph: &mut Graph, left: usize, right: usize, level: usize) {
     );
 }
 
-fn remove_edge(graph: &mut Graph, left: usize, right: usize, level: usize) {
+pub(super) fn remove_edge(graph: &mut Graph, left: usize, right: usize, level: usize) {
     update_edge(
         graph,
         &EdgeUpdate {
@@ -91,20 +91,20 @@ fn update_edge(graph: &mut Graph, update: &EdgeUpdate) {
 }
 
 /// Runs the forced full repair and returns the changed node identifiers.
-fn run_repair(graph: &mut Graph, max_connections: usize) -> Vec<usize> {
+pub(super) fn run_repair(graph: &mut Graph, max_connections: usize) -> Vec<usize> {
     BaseConnectivityRepair::new(graph)
         .restore(&BaseLayerRemovals::new(), max_connections, true)
         .expect("repair must succeed")
 }
 
 /// Asserts the shared post-repair topology invariants.
-fn assert_repaired(graph: &Graph, limit: usize) {
+pub(super) fn assert_repaired(graph: &Graph, limit: usize) {
     assert_populated_are_reachable(graph, 0);
     assert_reciprocal(graph, 0);
     assert_within_base_limit(graph, limit);
 }
 
-fn level_zero(graph: &Graph, node: usize) -> Vec<usize> {
+pub(super) fn level_zero(graph: &Graph, node: usize) -> Vec<usize> {
     graph
         .node(node)
         .expect("node must exist")
@@ -112,7 +112,7 @@ fn level_zero(graph: &Graph, node: usize) -> Vec<usize> {
         .to_vec()
 }
 
-fn reachable_from(graph: &Graph, entry: usize) -> Vec<usize> {
+pub(super) fn reachable_from(graph: &Graph, entry: usize) -> Vec<usize> {
     let mut seen = vec![false; graph.capacity()];
     let mut queue = VecDeque::from([entry]);
     mark_visited(&mut seen, entry);
@@ -140,7 +140,7 @@ fn mark_visited(visited: &mut [bool], node: usize) -> bool {
     true
 }
 
-fn assert_populated_are_reachable(graph: &Graph, entry: usize) {
+pub(super) fn assert_populated_are_reachable(graph: &Graph, entry: usize) {
     let reached = reachable_from(graph, entry);
     let populated: Vec<usize> = graph.nodes_iter().map(|(node, _)| node).collect();
     assert_eq!(reached, populated, "every populated node must be reachable");
@@ -287,6 +287,11 @@ fn a_removed_non_bridge_edge_does_not_trigger_repair() {
     remove_edge(&mut graph, 0, 1, 0);
     let mut removals = BaseLayerRemovals::new();
     removals.record(0, 1);
+    assert!(
+        !cut_check::removals_are_suspicious(&graph, &removals)
+            .expect("the cut check must inspect valid edges"),
+        "a removed non-bridge edge must clear the bounded cut check",
+    );
     let before: Vec<Vec<usize>> = (0..3).map(|node| level_zero(&graph, node)).collect();
 
     let changed = {
@@ -317,4 +322,13 @@ fn repair_uses_a_spare_reachable_node_when_the_entry_is_full() {
     assert_eq!(level_zero(&graph, 0).len(), BASE_LIMIT);
     assert!(level_zero(&graph, 1).contains(&5));
     assert!(level_zero(&graph, 5).contains(&1));
+}
+
+/// Appends a level-0 neighbour without creating or validating its target.
+pub(super) fn add_raw_neighbour(graph: &mut Graph, origin: usize, target: usize, level: usize) {
+    graph
+        .node_mut(origin)
+        .and_then(|node| node.neighbours_mut(level))
+        .expect("origin and level must exist")
+        .push(target);
 }

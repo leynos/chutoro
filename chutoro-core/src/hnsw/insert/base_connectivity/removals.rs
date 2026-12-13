@@ -40,6 +40,11 @@ impl BaseLayerRemovals {
         self.edges.is_empty()
     }
 
+    /// Returns the number of distinct removed edges.
+    pub(crate) fn len(&self) -> usize {
+        self.edges.len()
+    }
+
     /// Iterates over the recorded canonical endpoint pairs.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (usize, usize)> + '_ {
         self.edges.iter().copied()

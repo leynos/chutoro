@@ -10,7 +10,7 @@ use std::collections::VecDeque;
 
 use crate::hnsw::{error::HnswError, graph::Graph};
 
-use super::{BaseLayerRemovals, invariant};
+use super::{BaseLayerRemovals, support::invariant};
 
 /// Nodes visited by one bounded cut check before it defers to a full scan.
 ///

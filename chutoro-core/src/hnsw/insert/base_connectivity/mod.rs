@@ -15,10 +15,20 @@
 
 mod bridges;
 mod cut_check;
+#[cfg(test)]
+mod edge_case_tests;
 mod link;
+#[cfg(all(test, feature = "metrics"))]
+mod metrics_tests;
 mod removals;
+mod support;
 #[cfg(test)]
 mod tests;
+
+use support::{
+    UnreachableScan, invariant, is_reached, mark_reached, record_repair_failure,
+    record_repair_link, record_repair_outcome,
+};
 
 use std::collections::VecDeque;
 
@@ -28,14 +38,6 @@ use super::limits::compute_connection_limit;
 
 use link::{RepairConnection, RepairEndpoint, connect, degree};
 pub(super) use removals::BaseLayerRemovals;
-
-/// Reachability flags used while collecting one unreachable component.
-struct UnreachableScan<'a> {
-    /// Nodes reachable from the entry point.
-    reachable: &'a [bool],
-    /// Nodes already added to the component.
-    visited: &'a mut [bool],
-}
 
 /// Repairs base-layer reachability for one committed insertion.
 #[derive(Debug)]
@@ -86,12 +88,36 @@ impl<'graph> BaseConnectivityRepair<'graph> {
             .entry()
             .ok_or_else(|| invariant("populated graph has no entry point"))?;
         let limit = compute_connection_limit(0, max_connections);
+        let removed_edges = removals.len();
+        let full_scan = match self.needs_full_scan(removals, force_scan) {
+            Ok(full_scan) => full_scan,
+            Err(err) => {
+                record_repair_failure(&err);
+                return Err(err);
+            }
+        };
+        tracing::debug!(
+            operation = "restore_base_connectivity",
+            removed_edges,
+            force_scan,
+            full_scan,
+            "checked base-layer reachability after insertion commit"
+        );
 
-        if !self.needs_full_scan(removals, force_scan)? {
+        if !full_scan {
+            record_repair_outcome("cut_check_clear");
             return Ok(Vec::new());
         }
-
-        self.repair_components(entry.node, limit, node_bound)
+        match self.repair_components(entry.node, limit, node_bound) {
+            Ok(changed) => {
+                record_repair_outcome("full_scan");
+                Ok(changed)
+            }
+            Err(err) => {
+                record_repair_failure(&err);
+                Err(err)
+            }
+        }
     }
 
     /// Reports whether the final graph needs the full reachability pass.
@@ -132,6 +158,7 @@ impl<'graph> BaseConnectivityRepair<'graph> {
             let component = self.unreachable_component(seed, &reachable)?;
             let endpoint = self.choose_endpoint(&component, limit)?;
             let target = self.choose_reachable_endpoint(&reachable, entry, limit)?;
+            let evicted = endpoint.evicted.iter().count() + target.evicted.iter().count();
             connect(
                 self.graph,
                 RepairConnection {
@@ -141,6 +168,15 @@ impl<'graph> BaseConnectivityRepair<'graph> {
                 },
                 &mut changed,
             )?;
+            tracing::debug!(
+                operation = "repair_base_connectivity",
+                component_size = component.len(),
+                endpoint = endpoint.node,
+                target = target.node,
+                evicted,
+                "linked an unreachable base-layer component to the reachable graph"
+            );
+            record_repair_link(evicted);
         }
         Err(invariant("base-layer connectivity repair did not converge"))
     }
@@ -329,29 +365,5 @@ impl<'graph> BaseConnectivityRepair<'graph> {
         component: &[usize],
     ) -> Result<Option<(usize, usize)>, HnswError> {
         bridges::first_non_bridge_edge(self.graph, component)
-    }
-}
-
-/// Marks a node reached, reporting whether the flag changed.
-fn mark_reached(reached: &mut [bool], node: usize) -> Result<bool, HnswError> {
-    let slot = reached
-        .get_mut(node)
-        .ok_or_else(|| invariant(format!("node {node} is outside graph capacity")))?;
-    if *slot {
-        return Ok(false);
-    }
-    *slot = true;
-    Ok(true)
-}
-
-/// Reports whether a node is marked reached.
-fn is_reached(reached: &[bool], node: usize) -> bool {
-    reached.get(node).copied().unwrap_or(false)
-}
-
-/// Builds a graph-invariant violation error.
-pub(super) fn invariant(message: impl Into<String>) -> HnswError {
-    HnswError::GraphInvariantViolation {
-        message: message.into(),
     }
 }

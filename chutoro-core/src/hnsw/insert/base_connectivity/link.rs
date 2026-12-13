@@ -7,7 +7,7 @@
 
 use crate::hnsw::{error::HnswError, graph::Graph};
 
-use super::invariant;
+use super::support::invariant;
 
 /// One endpoint selected to receive a repair edge.
 #[derive(Clone, Copy, Debug)]

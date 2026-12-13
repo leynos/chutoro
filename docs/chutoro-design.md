@@ -1780,6 +1780,13 @@ layers are not touched. The local
 `ConnectivityHealer::ensure_base_connectivity` path remains for an emptied
 base-layer list and cascades the evictions it causes.
 
+With the `metrics` feature, each commit-level check exports
+`chutoro.hnsw.base_connectivity.repairs_total` with `outcome` equal to
+`cut_check_clear`, `full_scan`, or `failed`. Each repair link increments
+`chutoro.hnsw.base_connectivity.links_total`, and each eviction required to
+make room increments `chutoro.hnsw.base_connectivity.evictions_total`. The
+counters carry no node or edge identifiers.
+
 The cut check searches at most 256 nodes per removed pair. A longer alternate
 path, or no alternate path, defers to the full reachability pass, which either
 confirms that the graph is connected and changes nothing or finds the split and
