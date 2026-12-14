@@ -1239,7 +1239,7 @@ index, so that the Stage A pull request is assessed against a complete plan of
 its own. It carries M2 to M5, the Stage A constraint and risk set, the
 assertion-site catalogues, and every Decision-log entry that governs Stage A;
 milestone-wide entries that also govern Stage B or C are reproduced in those
-plans. No requirement was summarised away. The split entry is recorded in the
+plans. No requirement was summarized away. The split entry is recorded in the
 Decision log above.
 
 2026-12-13 (ninth revision, rebase onto `main` at `832e7bfb`): the branch

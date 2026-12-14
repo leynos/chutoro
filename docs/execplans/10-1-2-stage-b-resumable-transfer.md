@@ -1262,7 +1262,7 @@ index, so that the Stage B pull request is assessed against a complete plan of
 its own. It carries M6 to M11, the transfer-domain design, the Verus proof, the
 adapters, the wiring, the test suite, and every Decision-log and
 Surprises-entry that governs the transfer work; milestone-wide entries are
-reproduced in the sibling plans they also govern. No requirement was summarised
+reproduced in the sibling plans they also govern. No requirement was summarized
 away. The original plan called the documentation and final-validation work
 "Stage D"; in this split it is folded into Stage C's M15 and M16.
 
