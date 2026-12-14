@@ -253,12 +253,18 @@ Hard invariants. Violation requires escalation, not a workaround.
   -D warnings, Whitaker, yamllint, actionlint); a crate-targeted
   `cargo clippy --all-targets --all-features -D warnings` exit 0; focused
   `cargo nextest run -p chutoro-bench-datasets --all-features` 121/121 passed;
-  crate doctests 87/87 passed. The full workspace `make test` could not be
-  observed end to end: its `prepare-nested-builds` warm-ups starved for hours
-  in the host-wide compile-admission queue (the pool stayed
-  `capacity 4, held 4, healthy` with a queue of several hundred requests from
-  other agents). That is an environmental stall, not a code failure; the
-  focused crate run and doctests cover the whole change surface.
+  crate doctests 87/87 passed; `make deny`, `make nixie`,
+  `mbake validate Makefile`, and the three `cargo check --no-default-features`
+  feature-matrix checks (lib, `http`, `testing`) all exit 0. The full workspace
+  `make test` could not be observed locally: its `prepare-nested-builds`
+  warm-ups starved for hours in the host-wide compile-admission queue (the pool
+  stayed `capacity 4, held 4, healthy` with a queue of several hundred requests
+  from other agents). That is an environmental stall, not a code failure; the
+  focused crate run and doctests cover the whole change surface, and hosted CI
+  runs the full `make test`. Hosted CI on the first Stage A push also surfaced
+  one real regression — the two staging-lock fixture lockfiles went stale after
+  `sha2` was added — fixed and re-pushed; the `build-test` and `package` jobs
+  confirm it on the hosted runner.
 - [ ] M6 (transfer domain, Stage B): `ResumeDecision`, `decide_resume`,
   `accept_response`, `ContentRange` value parsing, `RetrySchedule`,
   `RetryClass`.
