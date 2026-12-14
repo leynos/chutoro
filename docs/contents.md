@@ -140,6 +140,18 @@ open each document.
   - [10-1-1 Chutoro bench datasets and dataset recipe
     trait](execplans/10-1-1-chutoro-bench-datasets-and-dataset-recipe-trait.md):
     open for the benchmark dataset lifecycle, port contracts, and test adapters.
+  - [10-1-2 Shared download
+    primitives](execplans/10-1-2-shared-download-primitives.md): index for the
+    approved plan, delivered as three per-stage ExecPlans.
+    - [10-1-2 Stage A: integrity domain and pin
+      contract](execplans/10-1-2-stage-a-integrity-domain.md): pinned sources
+      and checksum verification, in progress.
+    - [10-1-2 Stage B: resumable
+      transfer](execplans/10-1-2-stage-b-resumable-transfer.md): streaming and
+      resume, not started.
+    - [10-1-2 Stage C: archives, documentation, final
+      validation](execplans/10-1-2-stage-c-archives.md): archive extraction and
+      the milestone close-out, not started.
   - [11-1-1 Make edge harvesting hnsw insertion path public](
     execplans/11-1-1-make-edge-harvesting-hnsw-insertion-path-public.md)
   - [11-1-2 Define session config carrying

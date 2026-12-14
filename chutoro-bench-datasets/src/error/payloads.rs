@@ -4,7 +4,7 @@ use std::{fmt, sync::Arc};
 
 use thiserror::Error;
 
-use crate::{DigestAlgorithm, PortName, SourceUrl};
+use crate::{Checksum, DigestAlgorithm, PortName, SourceUrl};
 
 /// Port failure payload useful for tests and future adapters.
 #[non_exhaustive]
@@ -42,7 +42,7 @@ impl fmt::Display for FetchSizeExceeded {
     }
 }
 
-/// Failure raised while parsing a source checksum.
+/// Failure raised while parsing or verifying a source checksum.
 #[non_exhaustive]
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum IntegrityFailure {
@@ -71,4 +71,23 @@ pub enum IntegrityFailure {
         /// Zero-based byte position within the digest payload.
         position: usize,
     },
+    /// Fetched bytes do not match the pinned digest.
+    ///
+    /// [`RecipeError`](crate::RecipeError) boxes the whole `IntegrityFailure`,
+    /// so the two [`Checksum`] payloads stay inline here without affecting
+    /// that type's fixed size budget.
+    #[error("digest mismatch: expected {expected}, found {actual}")]
+    DigestMismatch {
+        /// Digest pinned by the recipe.
+        expected: Checksum,
+        /// Digest computed over the received bytes.
+        actual: Checksum,
+    },
 }
+
+// Second-tier budget. `IntegrityFailure` is boxed inside `RecipeError`, so its
+// own size is free to grow to the `clippy::result_large_err` default of 128
+// bytes; the bound keeps a payload that would silently produce an oversized
+// second-tier `Result` visible, mirroring the `TransferFailure` and
+// `ArchiveFailure` guards.
+const _: () = assert!(std::mem::size_of::<IntegrityFailure>() <= 128);

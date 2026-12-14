@@ -1,9 +1,11 @@
 //! Domain value types used by dataset recipes and ports.
 
 mod checksum;
+mod integrity;
 mod keys;
 
 pub use checksum::{Checksum, DigestAlgorithm};
+pub use integrity::{Integrity, SignatureSpec};
 pub use keys::*;
 
 use std::{fmt::Display, sync::Arc};
@@ -194,23 +196,25 @@ pub struct SourceSpec {
     pub url: SourceUrl,
     /// Role of the source.
     pub role: SourceRole,
-    /// Optional parsed checksum for the source.
+    /// Integrity expectation for the source.
     ///
-    /// A populated value records the digest the source should match.
-    /// Fetch-time verification remains part of roadmap item `10.1.2`.
-    pub checksum: Option<Checksum>,
+    /// A [`Integrity::Pinned`] value carries the digest and byte length the
+    /// fetched bytes must satisfy; [`Integrity::Unpinned`] records why no pin
+    /// is available. The field is mandatory so "unverified" is a greppable
+    /// value rather than a silent default.
+    pub integrity: Integrity,
 }
 
 impl SourceSpec {
-    /// Create a primary source specification.
+    /// Create a primary source specification that is not yet pinned.
     ///
     /// # Examples
     ///
     /// ```
-    /// use chutoro_bench_datasets::{SourceSpec, SourceUrl};
+    /// use chutoro_bench_datasets::{Integrity, SourceSpec, SourceUrl};
     ///
     /// let source = SourceSpec::primary(SourceUrl::parse("file://mnist.bin")?);
-    /// assert!(source.checksum.is_none());
+    /// assert_eq!(source.integrity, Integrity::unpinned("not yet pinned"));
     /// # Ok::<(), chutoro_bench_datasets::RecipeError>(())
     /// ```
     #[must_use]
@@ -218,7 +222,7 @@ impl SourceSpec {
         Self {
             url,
             role: SourceRole::Primary,
-            checksum: None,
+            integrity: Integrity::unpinned("not yet pinned"),
         }
     }
 
@@ -227,14 +231,14 @@ impl SourceSpec {
     /// # Examples
     ///
     /// ```
-    /// use chutoro_bench_datasets::{SourceRole, SourceSpec, SourceUrl};
+    /// use chutoro_bench_datasets::{Integrity, SourceRole, SourceSpec, SourceUrl};
     ///
     /// let source = SourceSpec::with_role(
     ///     SourceUrl::parse("file://mnist-labels.bin")?,
     ///     SourceRole::Secondary,
     /// );
     /// assert_eq!(source.role, SourceRole::Secondary);
-    /// assert!(source.checksum.is_none());
+    /// assert_eq!(source.integrity, Integrity::unpinned("not yet pinned"));
     /// # Ok::<(), chutoro_bench_datasets::RecipeError>(())
     /// ```
     #[must_use]
@@ -242,7 +246,56 @@ impl SourceSpec {
         Self {
             url,
             role,
-            checksum: None,
+            integrity: Integrity::unpinned("not yet pinned"),
         }
+    }
+
+    /// Pin this source to a digest and byte length.
+    ///
+    /// An additive builder so the constructor signatures stay unchanged while
+    /// a caller attaches a real pin. Not `const`: replacing the field drops
+    /// the previous `Integrity`, whose heap allocation cannot be released in a
+    /// constant context.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chutoro_bench_datasets::{Checksum, DigestAlgorithm, SourceSpec, SourceUrl};
+    ///
+    /// let checksum = Checksum::new(DigestAlgorithm::Sha256, [0; 32]);
+    /// let source = SourceSpec::primary(SourceUrl::parse("file://mnist.bin")?)
+    ///     .with_pin(checksum, 1024);
+    /// assert!(source.integrity.is_pinned());
+    /// assert_eq!(source.integrity.expected_size(), Some(1024));
+    /// # Ok::<(), chutoro_bench_datasets::RecipeError>(())
+    /// ```
+    #[must_use]
+    pub fn with_pin(mut self, checksum: Checksum, size_bytes: u64) -> Self {
+        self.integrity = Integrity::pinned(checksum, size_bytes);
+        self
+    }
+
+    /// Set an arbitrary integrity expectation.
+    ///
+    /// Not `const` for the same reason as [`SourceSpec::with_pin`]: the field
+    /// replacement drops the previous value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chutoro_bench_datasets::{Integrity, SourceSpec, SourceUrl};
+    ///
+    /// let source = SourceSpec::primary(SourceUrl::parse("file://mnist.bin")?)
+    ///     .with_integrity(Integrity::unpinned("upstream publishes no digest"));
+    /// assert_eq!(
+    ///     source.integrity.justification(),
+    ///     Some("upstream publishes no digest"),
+    /// );
+    /// # Ok::<(), chutoro_bench_datasets::RecipeError>(())
+    /// ```
+    #[must_use]
+    pub fn with_integrity(mut self, integrity: Integrity) -> Self {
+        self.integrity = integrity;
+        self
     }
 }

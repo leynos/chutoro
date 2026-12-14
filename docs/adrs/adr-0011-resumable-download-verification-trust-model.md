@@ -2,10 +2,11 @@
 
 ## Status
 
-Proposed. This record settles how roadmap 10.1.2 verifies a download that
-resumed after an interruption. It replaces the chunked-digest proposal from
-issue #210 and the checkpointed-hasher-midstate revision that followed it.
-Implementation remains subject to the ExecPlan's gates.
+Accepted (2026-12-14), approved with the 10.1.2 ExecPlan. This record settles
+how roadmap 10.1.2 verifies a download that resumed after an interruption. It
+replaces the chunked-digest proposal from issue #210 and the
+checkpointed-hasher-midstate revision that followed it. Implementation remains
+subject to the ExecPlan's gates.
 
 ## Date
 

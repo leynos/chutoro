@@ -1,10 +1,20 @@
-//! Integration tests for the checksum parsing contract.
+//! Integration tests for checksum parsing and the streaming `DigestSink`.
+//!
+//! The whole-file verifier's read-path tests live in `integrity_verify.rs`;
+//! this file covers [`Checksum::parse`], its display round trip, and that the
+//! object-safe sink agrees with the one-shot sink.
 
-use chutoro_bench_datasets::{Checksum, DigestAlgorithm, IntegrityFailure, RecipeError};
+use chutoro_bench_datasets::{
+    Checksum, DigestAlgorithm, DigestSink, IntegrityFailure, RecipeError, Sha256Sink,
+    new_digest_sink,
+};
 use rstest::rstest;
 
 mod common;
+#[path = "common/integrity_vectors.rs"]
+mod integrity_vectors;
 use common::expect_err;
+use integrity_vectors::{SHA256_ABC, SHA256_EMPTY};
 
 /// Canonical lowercase 64-character hexadecimal digest payload.
 const CANONICAL_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -30,23 +40,36 @@ fn rejected(text: &str) -> IntegrityFailure {
     ))
 }
 
-/// Upper-case every hexadecimal digit of `hex`.
-fn upper_case(hex: &str) -> String {
-    hex.to_uppercase()
+/// How a checksum's hexadecimal digits are re-cased for a parse test.
+#[derive(Clone, Copy, Debug)]
+enum HexCase {
+    /// Every digit upper-cased.
+    Upper,
+    /// Every even-indexed digit upper-cased.
+    Mixed,
 }
 
-/// Upper-case every even-indexed hexadecimal digit of `hex`.
-fn mixed_case(hex: &str) -> String {
-    hex.chars()
-        .enumerate()
-        .map(|(index, character)| {
-            if index.is_multiple_of(2) {
-                character.to_ascii_uppercase()
-            } else {
-                character
-            }
-        })
-        .collect()
+impl HexCase {
+    /// Re-case `hex` according to this style.
+    ///
+    /// Folding both styles into one method removes two string-argument helpers
+    /// that only differed in how they mapped each character.
+    fn apply(self, hex: &str) -> String {
+        match self {
+            Self::Upper => hex.to_uppercase(),
+            Self::Mixed => hex
+                .chars()
+                .enumerate()
+                .map(|(index, character)| {
+                    if index.is_multiple_of(2) {
+                        character.to_ascii_uppercase()
+                    } else {
+                        character
+                    }
+                })
+                .collect(),
+        }
+    }
 }
 
 #[test]
@@ -59,12 +82,12 @@ fn checksum_parse_round_trips_canonical_lowercase() {
 }
 
 #[rstest]
-#[case::uppercase(upper_case as fn(&str) -> String)]
-#[case::mixed(mixed_case as fn(&str) -> String)]
-fn checksum_parse_normalizes_hex_case(#[case] transform: fn(&str) -> String) {
+#[case::uppercase(HexCase::Upper)]
+#[case::mixed(HexCase::Mixed)]
+fn checksum_parse_normalizes_hex_case(#[case] style: HexCase) {
     let canonical =
         Checksum::parse(&checksum_text(CANONICAL_HEX)).expect("lowercase checksum should parse");
-    let variant = Checksum::parse(&checksum_text(&transform(CANONICAL_HEX)))
+    let variant = Checksum::parse(&checksum_text(&style.apply(CANONICAL_HEX)))
         .expect("case variant should parse");
 
     assert_eq!(variant, canonical);
@@ -157,4 +180,26 @@ fn checksum_exposes_algorithm_and_digest_bytes() {
 
     assert_eq!(checksum.algorithm(), DigestAlgorithm::Sha256);
     assert_eq!(leading, vec![0x01, 0x23, 0x45, 0x67]);
+}
+
+#[rstest]
+#[case::empty(b"", SHA256_EMPTY)]
+#[case::abc(b"abc", SHA256_ABC)]
+fn sha256_sink_matches_known_vectors(#[case] input: &[u8], #[case] expected: Checksum) {
+    // Uses the production sink directly against published vectors, so it stays
+    // independent of the `sha256_digest` helper the other tests share.
+    let mut sink = Sha256Sink::new();
+    sink.update(input);
+    assert_eq!(Box::new(sink).finish(), expected);
+}
+
+#[test]
+fn digest_sink_streams_the_same_digest_as_one_shot() {
+    // Chunk boundaries must not change the digest: streaming "ab" then "c"
+    // yields the same SHA-256 as the single input "abc".
+    let mut streamed: Box<dyn DigestSink> = new_digest_sink(DigestAlgorithm::Sha256);
+    streamed.update(b"ab");
+    streamed.update(b"c");
+
+    assert_eq!(streamed.finish(), SHA256_ABC);
 }

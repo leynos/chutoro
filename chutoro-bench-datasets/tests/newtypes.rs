@@ -1,7 +1,8 @@
 //! Integration tests for dataset recipe domain value types.
 
 use chutoro_bench_datasets::{
-    CacheKey, Checksum, ObjectKey, RecipeError, RecipeVersion, SourceRole, SourceSpec, SourceUrl,
+    CacheKey, Checksum, DigestAlgorithm, Integrity, ObjectKey, RecipeError, RecipeVersion,
+    SourceRole, SourceSpec, SourceUrl,
 };
 use rstest::rstest;
 
@@ -37,28 +38,53 @@ fn recipe_version_rejects_malformed_input(#[case] value: &str) {
 }
 
 #[test]
-fn source_spec_with_role_sets_role_and_no_checksum() {
+fn source_spec_with_role_sets_role_and_defaults_unpinned() {
     let url =
         SourceUrl::parse("https://example.test/file").expect("source URL fixture should parse");
     let spec = SourceSpec::with_role(url.clone(), SourceRole::Secondary);
 
     assert_eq!(spec.role, SourceRole::Secondary);
     assert_eq!(spec.url, url);
-    assert!(spec.checksum.is_none());
+    assert_eq!(spec.integrity, Integrity::unpinned("not yet pinned"));
+    assert!(!spec.integrity.is_pinned());
 }
 
 #[test]
-fn source_spec_checksum_accepts_a_parsed_checksum() {
+fn source_spec_integrity_accepts_a_pin() {
     let url =
         SourceUrl::parse("https://example.test/file").expect("source URL fixture should parse");
     let checksum =
         Checksum::parse("sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef")
             .expect("canonical checksum fixture should parse");
-    let mut spec = SourceSpec::primary(url);
+    let spec = SourceSpec::primary(url);
 
-    assert!(spec.checksum.is_none());
-    spec.checksum = Some(checksum.clone());
-    assert_eq!(spec.checksum, Some(checksum));
+    // A default-constructed spec is not pinned; a pin, once set, reads back
+    // unchanged, keeping the intent of the former checksum-field test.
+    assert!(!spec.integrity.is_pinned());
+    let pinned = spec.with_pin(checksum.clone(), 4096);
+    assert_eq!(pinned.integrity, Integrity::pinned(checksum.clone(), 4096));
+    assert_eq!(pinned.integrity.checksum(), Some(&checksum));
+    assert_eq!(pinned.integrity.expected_size(), Some(4096));
+}
+
+#[rstest]
+#[case::pin_keeps_both_fields(Integrity::pinned(
+    Checksum::new(DigestAlgorithm::Sha256, [7; 32]),
+    2048,
+), true, Some(2048))]
+#[case::unpinned_carries_justification(Integrity::unpinned("upstream has no digest"), false, None)]
+fn source_spec_with_integrity_records_expectation(
+    #[case] integrity: Integrity,
+    #[case] expect_pinned: bool,
+    #[case] expected_size: Option<u64>,
+) {
+    let url =
+        SourceUrl::parse("https://example.test/file").expect("source URL fixture should parse");
+    let spec = SourceSpec::primary(url).with_integrity(integrity.clone());
+
+    assert_eq!(spec.integrity, integrity);
+    assert_eq!(spec.integrity.is_pinned(), expect_pinned);
+    assert_eq!(spec.integrity.expected_size(), expected_size);
 }
 
 #[test]

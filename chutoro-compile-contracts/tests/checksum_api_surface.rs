@@ -44,3 +44,12 @@ fn checksum_unsupported_variant_is_removed() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/trybuild/checksum_unsupported_variant_removed.rs");
 }
+
+/// Verifies the integrity verification surface compiles at its documented
+/// shapes: `Integrity`, `SignatureSpec`, `DigestSink`, `new_digest_sink`, and
+/// `verify_file`.
+#[test]
+fn integrity_api_surface_compiles() {
+    let cases = trybuild::TestCases::new();
+    cases.pass("tests/trybuild/integrity_api_surface.rs");
+}
