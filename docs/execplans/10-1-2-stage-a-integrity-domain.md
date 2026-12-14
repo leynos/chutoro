@@ -1133,7 +1133,14 @@ Quality criteria:
 - Lint: `make check-fmt` and `make lint` exit 0. Clippy warnings are denied.
 - Mutation check: deliberately break one production rule — for example, make
   `verify_file` compare only the first byte of the digest — and confirm a test
-  fails with a meaningful message. Restore.
+  fails with a meaningful message. Restore. Done on 2026-12-14: replacing
+  `verify_file`'s `if &actual == expected` with
+  `if true || &actual == expected` made
+  `verify_file_rejects_a_single_flipped_byte`,
+  `verify_file_rejects_truncated_input`, and the
+  `verify_file_rejects_any_single_byte_mutation` property all fail with clear
+  assertions; the mutant was reverted (`git diff` clean) and the three pass
+  again.
 - Supply chain: `make deny` exits 0.
 - Docs: `make markdownlint` and `make nixie` exit 0.
 - Network: no test contacts anything outside `127.0.0.1`. Stage A has no
