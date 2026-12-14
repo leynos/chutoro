@@ -11,8 +11,15 @@
 //! typestate-style handoff means callers cannot accidentally publish fetched
 //! but unvalidated bytes.
 //!
-//! Deferred roadmap items intentionally remain out of this crate. Network
-//! download primitives, extractor ports, canonical manifest schemas, object
+//! Integrity verification is part of the domain: [`verify_file`] streams bytes
+//! through a [`DigestSink`] and compares the result with a pinned [`Checksum`],
+//! and every [`SourceSpec`] carries a mandatory [`Integrity`] expectation whose
+//! [`Integrity::Unpinned`] variant records why a source has no digest. None of
+//! this touches the network or the filesystem, so it compiles into the default
+//! feature set.
+//!
+//! Deferred roadmap items intentionally remain out of this crate. Streaming
+//! transfer adapters, extractor adapters, canonical manifest schemas, object
 //! store adapters, the roadmap 10.1.5 cache lockfile, provenance gates,
 //! licence gates, and property-based metadata verification are added by later
 //! milestones. The `http` feature provides the staging-file lock that
@@ -62,6 +69,7 @@ mod context;
 mod driver;
 mod error;
 mod info;
+pub mod integrity;
 mod newtypes;
 mod ports;
 mod published;
@@ -75,13 +83,17 @@ pub mod testing;
 
 pub use context::RecipeContext;
 pub use driver::run_recipe;
-pub use error::{CleanupFailure, FetchSizeExceeded, IntegrityFailure, PortFailure, RecipeError};
-pub use info::DatasetInfo;
-pub use newtypes::{
-    CacheKey, Checksum, DigestAlgorithm, ManifestDigest, ObjectKey, PartialState, Phase, PortName,
-    RecipeId, RecipeVersion, SourceRole, SourceSpec, SourceUrl,
+pub use error::{
+    ArchiveFailure, CleanupFailure, FailureClass, FetchSizeExceeded, IntegrityFailure, PortFailure,
+    RecipeError, TransferFailure,
 };
-pub use ports::{Fetcher, Publisher, Storage};
+pub use info::DatasetInfo;
+pub use integrity::{DigestSink, Sha256Sink, new_digest_sink, verify_file};
+pub use newtypes::{
+    CacheKey, Checksum, DigestAlgorithm, Integrity, ManifestDigest, ObjectKey, PartialState, Phase,
+    PortName, RecipeId, RecipeVersion, SignatureSpec, SourceRole, SourceSpec, SourceUrl,
+};
+pub use ports::{Fetcher, Publisher, SignatureVerifier, Storage};
 pub use published::{PublishedArtefact, PublishedManifest};
 pub use recipe::DatasetRecipe;
 

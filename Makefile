@@ -323,6 +323,11 @@ spelling: ## Enforce en-GB-oxendict spelling
 deny: ## Check advisories, licences, and duplicate crates
 	$(CARGO) deny --locked --config deny.toml check advisories bans licenses
 
+audit-unpinned: ## List every unpinned source declaration with its justification
+	@grep -rn --include='*.rs' -e 'Integrity::unpinned(' -e 'Integrity::Unpinned {' \
+		chutoro-bench-datasets/src | grep -v ':[0-9]*: *///' || \
+		echo "no unpinned source declarations found"
+
 nixie: ## Validate Mermaid diagrams
 	find . -type f -name '*.md' -not -path './target/*' -not -path './.verus/*' \
 		-not -path './.uv-cache/*' -not -path './.uv-tools/*' -print0 | \

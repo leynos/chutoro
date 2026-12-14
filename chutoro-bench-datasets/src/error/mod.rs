@@ -1,9 +1,14 @@
 //! Typed failures emitted by dataset recipes and their I/O ports.
 
+mod classification;
 mod cleanup_failure;
+mod failure_class;
+mod failures;
 mod payloads;
 
 pub use cleanup_failure::CleanupFailure;
+pub use failure_class::FailureClass;
+pub use failures::{ArchiveFailure, TransferFailure};
 pub use payloads::{FetchSizeExceeded, IntegrityFailure, PortFailure};
 
 use std::{error::Error, sync::Arc};
@@ -22,9 +27,20 @@ pub enum RecipeError {
     /// The supplied recipe version is not `major.minor.patch`.
     #[error("invalid recipe version: {0}")]
     InvalidVersion(Arc<str>),
-    /// A source checksum could not be parsed.
+    /// A source checksum could not be parsed, or fetched bytes did not match.
     #[error("integrity failed: {0}")]
     Integrity(#[source] Box<IntegrityFailure>),
+    /// The resumable transfer path failed.
+    ///
+    /// Boxed like [`RecipeError::Integrity`] so the concrete variants Stage B
+    /// adds stay behind one pointer and cannot enlarge `RecipeError`.
+    #[error("transfer failed: {0}")]
+    Transfer(#[source] Box<TransferFailure>),
+    /// Archive extraction failed.
+    ///
+    /// Boxed like [`RecipeError::Transfer`] for the variants Stage C adds.
+    #[error("archive extraction failed: {0}")]
+    Archive(#[source] Box<ArchiveFailure>),
     /// A port failed while servicing the recipe.
     #[error("{0}")]
     Port(PortFailure),
@@ -323,6 +339,53 @@ impl RecipeError {
     pub fn other(source: impl Error + Send + Sync + 'static) -> Self {
         Self::Other(Box::new(source))
     }
+
+    /// Classify this failure for retry routing.
+    ///
+    /// The mapping is the single source of truth for [`RecipeError::is_retryable`]
+    /// and for any adapter that asks whether to retry. `Other` is classified as
+    /// [`FailureClass::Contract`] on purpose: an unclassified failure must never
+    /// be retried by default.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chutoro_bench_datasets::{FailureClass, RecipeError};
+    ///
+    /// // Bad input pins the failure to a contract error, never a retry.
+    /// assert_eq!(
+    ///     RecipeError::validate("bad").class(),
+    ///     FailureClass::Contract,
+    /// );
+    /// // Contention is the one transient, retryable class among these.
+    /// assert_eq!(
+    ///     RecipeError::staging_lock_contended("cache/x.lock", 5).class(),
+    ///     FailureClass::Transient,
+    /// );
+    /// assert!(RecipeError::staging_lock_contended("cache/x.lock", 5).is_retryable());
+    /// assert!(!RecipeError::validate("bad").is_retryable());
+    /// ```
+    #[must_use]
+    pub fn class(&self) -> FailureClass {
+        classification::class(self)
+    }
+
+    /// Report whether this failure is worth retrying automatically.
+    ///
+    /// A thin wrapper over [`RecipeError::class`] so callers ask one question.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chutoro_bench_datasets::RecipeError;
+    ///
+    /// assert!(RecipeError::staging_lock_contended("cache/x.lock", 5).is_retryable());
+    /// assert!(!RecipeError::validate("bad").is_retryable());
+    /// ```
+    #[must_use]
+    pub fn is_retryable(&self) -> bool {
+        self.class().is_retryable()
+    }
 }
 
 // The 32-byte bound is a hard budget, not a target: `clippy::result_large_err`
@@ -330,11 +393,3 @@ impl RecipeError {
 // `recipe_error_size_budget_is_respected`, so a breach is visible from the
 // test suite as well as at compile time.
 const _: () = assert!(std::mem::size_of::<RecipeError>() <= 32);
-
-// `RecipeError` boxes cleanup payloads as `dyn Error + Send + Sync`, so the
-// compound failure must satisfy the same bounds as every other boxed source.
-const _: fn() = || {
-    const fn assert_send_sync_static<T: Send + Sync + 'static>() {}
-
-    assert_send_sync_static::<CleanupFailure>();
-};

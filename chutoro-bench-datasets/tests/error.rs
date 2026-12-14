@@ -2,7 +2,9 @@
 
 use std::error::Error;
 
-use chutoro_bench_datasets::{CleanupFailure, IntegrityFailure, Phase, PortName, RecipeError};
+use chutoro_bench_datasets::{
+    CleanupFailure, FailureClass, IntegrityFailure, Phase, PortName, RecipeError,
+};
 use rstest::{fixture, rstest};
 
 /// Innermost adapter error reached through the source chain.
@@ -159,4 +161,71 @@ fn recipe_error_size_budget_is_respected() {
         ),
         std::mem::size_of::<RecipeError>(),
     );
+}
+
+/// Each `RecipeError` variant maps to the documented [`FailureClass`].
+///
+/// The table is exhaustive over the constructible variants so a new variant
+/// that forgets to classify itself fails this test rather than defaulting.
+#[rstest]
+#[case::invalid_source(RecipeError::invalid_source("ftp://x"), FailureClass::Contract)]
+#[case::invalid_version(RecipeError::invalid_version("1.2"), FailureClass::Contract)]
+#[case::integrity(
+    RecipeError::integrity(IntegrityFailure::MissingAlgorithmPrefix),
+    FailureClass::Pin
+)]
+#[case::validate(RecipeError::validate("bad"), FailureClass::Contract)]
+#[case::prepare(RecipeError::prepare("bad"), FailureClass::Contract)]
+#[case::publish(RecipeError::publish("bad"), FailureClass::Contract)]
+#[case::port(RecipeError::port(PortName::Storage, "locked"), FailureClass::Local)]
+#[case::unsupported_platform(
+    RecipeError::staging_lock_unsupported_platform(),
+    FailureClass::Contract
+)]
+#[case::invalid_lock_name(
+    RecipeError::staging_lock_invalid_name("../x.lock"),
+    FailureClass::Contract
+)]
+#[case::lock_contended(
+    RecipeError::staging_lock_contended("cache/x.lock", 5),
+    FailureClass::Transient
+)]
+#[case::lock_io_other(
+    RecipeError::staging_lock_io("cache/x.lock", std::io::Error::other("boom")),
+    FailureClass::Local
+)]
+#[case::lock_io_interrupted(
+    RecipeError::staging_lock_io(
+        "cache/x.lock",
+        std::io::Error::from(std::io::ErrorKind::Interrupted),
+    ),
+    FailureClass::Transient
+)]
+#[case::other_is_contract(
+    RecipeError::other(std::io::Error::other("adapter")),
+    FailureClass::Contract
+)]
+fn recipe_error_classifies_each_variant(
+    #[case] error: RecipeError,
+    #[case] expected: FailureClass,
+) {
+    assert_eq!(error.class(), expected);
+    assert_eq!(error.is_retryable(), expected.is_retryable());
+}
+
+/// A compound cleanup failure inherits the retained phase error's class.
+#[rstest]
+fn cleanup_error_inherits_phase_class(compound_cleanup_error: RecipeError) {
+    assert_eq!(compound_cleanup_error.class(), FailureClass::Contract);
+    assert!(!compound_cleanup_error.is_retryable());
+}
+
+/// A fetch-size failure is a contract problem, not a transient one.
+#[test]
+fn fetch_size_exceeded_is_a_contract_failure() {
+    let url = chutoro_bench_datasets::SourceUrl::parse("https://example.test/x")
+        .expect("source URL fixture should parse");
+    let error = RecipeError::fetch_size_exceeded(url, 8);
+
+    assert_eq!(error.class(), FailureClass::Contract);
 }

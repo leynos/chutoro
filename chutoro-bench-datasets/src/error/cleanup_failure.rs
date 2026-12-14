@@ -4,7 +4,7 @@ use std::error::Error;
 
 use thiserror::Error;
 
-use super::RecipeError;
+use super::{FailureClass, RecipeError};
 use crate::Phase;
 
 /// Both failures retained when a recipe phase fails and cleanup also fails.
@@ -89,6 +89,29 @@ impl CleanupFailure {
     #[must_use]
     pub const fn cleanup_error(&self) -> &RecipeError {
         &self.cleanup_error
+    }
+
+    /// Classify the retained phase error, which dominates the compound failure.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chutoro_bench_datasets::{FailureClass, Phase, PortName, RecipeError};
+    ///
+    /// let error = RecipeError::cleanup_with_phase_error(
+    ///     Phase::Fetch,
+    ///     RecipeError::prepare("bad manifest"),
+    ///     RecipeError::port(PortName::Storage, "cache locked"),
+    /// );
+    /// let cleanup = error
+    ///     .cleanup_failure()
+    ///     .ok_or_else(|| std::io::Error::other("cleanup failure should be retained"))?;
+    /// assert_eq!(cleanup.class(), FailureClass::Contract);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn class(&self) -> FailureClass {
+        self.phase_error.class()
     }
 }
 
