@@ -247,24 +247,32 @@ Hard invariants. Violation requires escalation, not a workaround.
   `Option<Checksum>` with `with_pin`/`with_integrity` builders and the
   constructors unchanged; the `SignatureVerifier` port is added;
   `make audit-unpinned` lists unpinned declarations.
-- [ ] M5 (Stage A validation): gates green; `coderabbit review --agent`;
+- [x] M5 (Stage A validation): gates green; `coderabbit review --agent`;
   commit and push; open Stage A pull request. Verified on this branch:
   `make check-fmt` passed; `make lint` passed (interrogate, cargo doc, Clippy
   -D warnings, Whitaker, yamllint, actionlint); a crate-targeted
   `cargo clippy --all-targets --all-features -D warnings` exit 0; focused
   `cargo nextest run -p chutoro-bench-datasets --all-features` 121/121 passed;
   crate doctests 87/87 passed; `make deny`, `make nixie`,
-  `mbake validate Makefile`, and the three `cargo check --no-default-features`
-  feature-matrix checks (lib, `http`, `testing`) all exit 0. The full workspace
-  `make test` could not be observed locally: its `prepare-nested-builds`
-  warm-ups starved for hours in the host-wide compile-admission queue (the pool
-  stayed `capacity 4, held 4, healthy` with a queue of several hundred requests
-  from other agents). That is an environmental stall, not a code failure; the
-  focused crate run and doctests cover the whole change surface, and hosted CI
-  runs the full `make test`. Hosted CI on the first Stage A push also surfaced
-  one real regression — the two staging-lock fixture lockfiles went stale after
-  `sha2` was added — fixed and re-pushed; the `build-test` and `package` jobs
-  confirm it on the hosted runner.
+  `mbake validate Makefile`, the three `cargo check --no-default-features`
+  feature-matrix checks (lib, `http`, `testing`), and the full
+  workflow-contract suite (1949 passed, 2 skipped) all exit 0. The full
+  workspace `make test` could not be observed locally: its
+  `prepare-nested-builds` warm-ups starved for hours in the host-wide
+  compile-admission queue (the pool stayed `capacity 4, held 4, healthy` with a
+  queue of several hundred requests from other agents). That is an
+  environmental stall, not a code failure; the focused crate run and doctests
+  cover the whole change surface, and hosted CI runs the full `make test`.
+  Hosted CI confirmed all required checks on the Stage A head — `build-test`
+  (11m53s, the full `make test` and workflow-contract suite), `verus-proofs`,
+  `package`, `cargo-deny`, and MSRV pass. Two non-required checks fail for
+  reasons outside this change: `kani` on a Kani-installer archive SHA-256
+  mismatch, and CodeScene's advisory "String Heavy Function Arguments" on
+  `tests/integrity.rs`. Hosted CI also surfaced two real regressions in the
+  workflow-contract suite — stale staging fixture lockfiles and a missing
+  `COMPILE_CONTRACT_TESTS` entry — both fixed in c647603a. The CodeRabbit
+  milestone review and the Stage A pull-request lifecycle remain for
+  `pr-babysitting`.
 - [ ] M6 (transfer domain, Stage B): `ResumeDecision`, `decide_resume`,
   `accept_response`, `ContentRange` value parsing, `RetrySchedule`,
   `RetryClass`.
@@ -360,15 +368,27 @@ that the reasoning behind each decision stays traceable.
   `staging_lock_without_http`. Those fixtures have their own `[workspace]` and
   a committed `Cargo.lock`, taken as a dev-dependency on
   `chutoro-bench-datasets`, so any dependency change must be mirrored there.
-  Impact: regenerated both with
-  `cargo update -p chutoro-bench-datasets --offline` inside each fixture, which
-  adds exactly the sha2 tree (`sha2 0.11.3`, `digest 0.11.3`,
-  `crypto-common 0.2.2`, `block-buffer`, `cpufeatures`, `const-oid`,
-  `hybrid-array`, `typenum`, `cfg-if`, and `libc` for the no-`http` variant)
-  and leaves every other pin untouched. A plain `cargo update --offline` would
-  have bumped unrelated crates, so the crate-scoped form is the correct one.
-  These are the only two committed fixture lockfiles that depend on
-  `chutoro-bench-datasets`.
+  Impact: regenerated both by seeding each fixture's `Cargo.lock` from the
+  workspace `Cargo.lock` and pruning with `cargo metadata --offline`, exactly as
+  `tests/workflow_contracts/fixture_locks_test.py` documents. That test also
+  enforces a second rule the first `cargo update` attempt broke: every fixture
+  lockfile version must appear in the workspace lock, because the fixture
+  checks build offline against a workspace-fetched registry cache. A plain
+  `cargo update -p chutoro-bench-datasets --offline` had pulled newer
+  transitives (`block-buffer 0.12.2`, `hybrid-array 0.4.16`,
+  `cpufeatures 0.3.2`, `libc 0.2.191`) than the workspace locks, so the seeding
+  procedure, not `cargo update`, is the correct one. These are the only two
+  committed fixture lockfiles that depend on `chutoro-bench-datasets`.
+
+- Observation (2026-12-14, Stage A): adding a trybuild fixture requires
+  updating a pinned discovery set. Evidence: hosted CI's `build-test` ran
+  `tests/workflow_contracts/trybuild_override_test.py`, whose
+  `COMPILE_CONTRACT_TESTS` frozenset pins exactly which compile-contract tests
+  spawn a nested build, and it failed because `integrity_api_surface_compiles`
+  was missing. Impact: any new `cases.pass(...)`/`compile_fail(...)` test in
+  `chutoro-compile-contracts/tests` must be added to that frozenset in the same
+  change, or `build-test` fails on an otherwise-correct fixture. The discovery
+  is filename-based and the frozen set is deliberate, so it cannot be derived.
 
 - Observation (2026-12-10, rebase onto `main` at `f8b48922`): every follow-up
   issue this plan filed has landed or closed on `main`, so the starting tree
