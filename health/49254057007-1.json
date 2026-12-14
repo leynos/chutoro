@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "run_id": 49254057007,
+  "run_attempt": 1,
+  "workflow": "benchmark-regressions.yml",
+  "workflow_name": "Benchmark Regressions",
+  "structural_ok": true,
+  "ok": true,
+  "expected": 1,
+  "recorded": 0,
+  "missing": 0,
+  "invalid": 0,
+  "skipped": 1,
+  "lanes": [
+    {
+      "workflow": "benchmark-regressions.yml",
+      "job": "benchmark-policy",
+      "matrix_axis": "none",
+      "matrix_value": "none",
+      "state": "skipped",
+      "conclusion": "cancelled",
+      "queue_wait_seconds": 22,
+      "duration_seconds": 53,
+      "cache_restore": null,
+      "sccache_hit_rate": null,
+      "disk_available_bytes": {},
+      "problems": []
+    }
+  ]
+}
