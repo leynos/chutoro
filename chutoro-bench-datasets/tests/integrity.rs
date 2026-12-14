@@ -1,13 +1,20 @@
-//! Integration tests for the checksum parsing and file verification contract.
+//! Integration tests for checksum parsing and the streaming `DigestSink`.
+//!
+//! The whole-file verifier's read-path tests live in `integrity_verify.rs`;
+//! this file covers [`Checksum::parse`], its display round trip, and that the
+//! object-safe sink agrees with the one-shot sink.
 
 use chutoro_bench_datasets::{
     Checksum, DigestAlgorithm, DigestSink, IntegrityFailure, RecipeError, Sha256Sink,
-    new_digest_sink, verify_file,
+    new_digest_sink,
 };
 use rstest::rstest;
 
 mod common;
+#[path = "common/integrity_vectors.rs"]
+mod integrity_vectors;
 use common::expect_err;
+use integrity_vectors::{SHA256_ABC, SHA256_EMPTY};
 
 /// Canonical lowercase 64-character hexadecimal digest payload.
 const CANONICAL_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
@@ -175,33 +182,12 @@ fn checksum_exposes_algorithm_and_digest_bytes() {
     assert_eq!(leading, vec![0x01, 0x23, 0x45, 0x67]);
 }
 
-/// Known SHA-256 digest of the empty input, as a constructed `Checksum`.
-///
-/// Built with [`Checksum::new`] rather than parsed from hex so the constant
-/// needs no fallible conversion and carries no `expect` in a non-test helper.
-const SHA256_EMPTY: Checksum = Checksum::new(
-    DigestAlgorithm::Sha256,
-    [
-        0xe3, 0xb0, 0xc4, 0x42, 0x98, 0xfc, 0x1c, 0x14, 0x9a, 0xfb, 0xf4, 0xc8, 0x99, 0x6f, 0xb9,
-        0x24, 0x27, 0xae, 0x41, 0xe4, 0x64, 0x9b, 0x93, 0x4c, 0xa4, 0x95, 0x99, 0x1b, 0x78, 0x52,
-        0xb8, 0x55,
-    ],
-);
-
-/// Known SHA-256 digest of `"abc"`, as a constructed `Checksum`.
-const SHA256_ABC: Checksum = Checksum::new(
-    DigestAlgorithm::Sha256,
-    [
-        0xba, 0x78, 0x16, 0xbf, 0x8f, 0x01, 0xcf, 0xea, 0x41, 0x41, 0x40, 0xde, 0x5d, 0xae, 0x22,
-        0x23, 0xb0, 0x03, 0x61, 0xa3, 0x96, 0x17, 0x7a, 0x9c, 0xb4, 0x10, 0xff, 0x61, 0xf2, 0x00,
-        0x15, 0xad,
-    ],
-);
-
 #[rstest]
 #[case::empty(b"", SHA256_EMPTY)]
 #[case::abc(b"abc", SHA256_ABC)]
 fn sha256_sink_matches_known_vectors(#[case] input: &[u8], #[case] expected: Checksum) {
+    // Uses the production sink directly against published vectors, so it stays
+    // independent of the `sha256_digest` helper the other tests share.
     let mut sink = Sha256Sink::new();
     sink.update(input);
     assert_eq!(Box::new(sink).finish(), expected);
@@ -216,45 +202,4 @@ fn digest_sink_streams_the_same_digest_as_one_shot() {
     streamed.update(b"c");
 
     assert_eq!(streamed.finish(), SHA256_ABC);
-}
-
-#[rstest]
-#[case::empty(b"".as_slice(), SHA256_EMPTY)]
-#[case::abc(b"abc".as_slice(), SHA256_ABC)]
-fn verify_file_accepts_matching_bytes(#[case] input: &[u8], #[case] expected: Checksum) {
-    verify_file(input, &expected).expect("matching bytes should verify");
-}
-
-/// Unwrap a verification error into its typed integrity failure.
-fn verification_failure(error: RecipeError) -> IntegrityFailure {
-    integrity_failure(error)
-}
-
-#[test]
-fn verify_file_rejects_a_single_flipped_byte() {
-    let mut corrupted = *b"abc";
-    corrupted[1] ^= 0x01;
-
-    let failure = verification_failure(
-        verify_file(&corrupted[..], &SHA256_ABC).expect_err("a one-byte mutation must be rejected"),
-    );
-    let IntegrityFailure::DigestMismatch {
-        expected: reported,
-        actual,
-    } = failure
-    else {
-        panic!("expected DigestMismatch, got: {failure:?}");
-    };
-    assert_eq!(reported, SHA256_ABC);
-    assert_ne!(actual, SHA256_ABC);
-}
-
-#[test]
-fn verify_file_rejects_truncated_input() {
-    let failure = verification_failure(
-        verify_file(&b"ab"[..], &SHA256_ABC)
-            .expect_err("a truncated input must not match the full-length digest"),
-    );
-
-    assert!(matches!(failure, IntegrityFailure::DigestMismatch { .. }));
 }

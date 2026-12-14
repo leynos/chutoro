@@ -327,7 +327,7 @@ audit-unpinned: ## List every unpinned source declaration with its justification
 	@set -eu; \
 	printf '%s\n' '== Explicit Integrity::unpinned declarations (with justification) =='; \
 	rg -n -U --type rust --glob '!**/target/**' \
-		'Integrity::unpinned\((?:[^()]|\n)*?\)|Integrity::Unpinned\s*\{(?:[^}]|\n)*?\}' \
+		'Integrity::unpinned\s*\((?:[^()"]|"(?:[^"\\]|\\.)*")*\)|Integrity::Unpinned\s*\{(?:[^}{"]|"(?:[^"\\]|\\.)*")*\}' \
 		chutoro-bench-datasets/src chutoro-bench-datasets/tests 2>/dev/null || \
 		printf '%s\n' '(none)'; \
 	printf '%s\n' '' '== Sources that inherit the unpinned default from a constructor =='; \

@@ -8,9 +8,16 @@
 //!
 //! [`DigestSink`] is the object-safe façade over `sha2::Digest`, whose
 //! `update` and `new` methods are generic and therefore unusable through a
-//! trait object. [`verify_file`] is the single path by which bytes read back
-//! from disk — such as a resumed partial download — reach publication, so it
-//! trusts nothing except the bytes it actually reads.
+//! trait object. [`verify_file`] is a whole-file digest verifier over a
+//! [`std::io::Read`] source: it trusts nothing except the bytes it actually
+//! reads.
+//!
+//! Stage A provides this check; it does not yet enforce it. Stage B
+//! (resumable transfer) is planned to route bytes read back from disk, such as
+//! a resumed partial download, through [`verify_file`] before publication.
+//! Until that wiring lands, callers that adopt `verify_file` must do so
+//! themselves, and the check is available rather than mandatory on the
+//! publication path.
 
 mod sink;
 mod verify;

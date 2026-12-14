@@ -4948,13 +4948,20 @@ adapter ships in this milestone), and `Integrity::Unpinned` records, as a
 greppable value, why a source has no digest. Run `make audit-unpinned` to list
 every unpinned declaration with its justification.
 
-`verify_file` is the single path by which bytes read back from disk reach
-publication. It streams the reader through a `DigestSink` in one pass, returns
+`verify_file` is a whole-file digest verifier over any `std::io::Read` source.
+It streams the reader through a `DigestSink` in one pass, returns
 `RecipeError::Integrity` carrying `IntegrityFailure::DigestMismatch` when the
-bytes do not match the pin, and returns `RecipeError::Port` for a read failure,
-so a disk fault is never mistaken for tampering. `DigestSink` is the
-object-safe façade over `sha2::Digest`, whose generic `update` and `new`
-methods cannot cross a trait object.
+bytes do not match the pin, and returns `RecipeError::PortIo` for a read
+failure, retaining the `std::io::Error` so a transient read (`TimedOut`,
+`WouldBlock`) classifies as retryable while any other kind stays local, and so a
+disk fault is never mistaken for tampering. `DigestSink` is the object-safe
+façade over `sha2::Digest`, whose generic `update` and `new` methods cannot
+cross a trait object.
+
+Stage A makes the check available; it does not yet route publication through
+it. Stage B (resumable transfer) is planned to call `verify_file` on bytes read
+back from disk before publication, so until that wiring lands the current API
+does not by itself guarantee that published artefacts were verified.
 
 Recipes receive infrastructure through `RecipeContext`. `Fetcher` reads source
 bytes with a mandatory `max_bytes` cap, `Storage` is a mutable cache with

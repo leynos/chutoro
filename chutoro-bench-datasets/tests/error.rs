@@ -189,54 +189,88 @@ fn recipe_error_size_budget_is_respected() {
     );
 }
 
-/// Each `RecipeError` variant maps to the documented [`FailureClass`].
+/// Each `RecipeError` variant maps to the documented [`FailureClass`] and to
+/// the documented retry decision.
 ///
 /// The table is exhaustive over the constructible variants so a new variant
-/// that forgets to classify itself fails this test rather than defaulting.
+/// that forgets to classify itself fails this test rather than defaulting. The
+/// retry expectation is a written-out boolean, not `expected.is_retryable()`,
+/// so changing the production predicate fails here instead of moving both
+/// sides of the assertion together.
 #[rstest]
-#[case::invalid_source(RecipeError::invalid_source("ftp://x"), FailureClass::Contract)]
-#[case::invalid_version(RecipeError::invalid_version("1.2"), FailureClass::Contract)]
+#[case::invalid_source(RecipeError::invalid_source("ftp://x"), FailureClass::Contract, false)]
+#[case::invalid_version(RecipeError::invalid_version("1.2"), FailureClass::Contract, false)]
 #[case::integrity(
     RecipeError::integrity(IntegrityFailure::MissingAlgorithmPrefix),
-    FailureClass::Pin
+    FailureClass::Pin,
+    false
 )]
-#[case::validate(RecipeError::validate("bad"), FailureClass::Contract)]
-#[case::prepare(RecipeError::prepare("bad"), FailureClass::Contract)]
-#[case::publish(RecipeError::publish("bad"), FailureClass::Contract)]
-#[case::port(RecipeError::port(PortName::Storage, "locked"), FailureClass::Local)]
+#[case::validate(RecipeError::validate("bad"), FailureClass::Contract, false)]
+#[case::prepare(RecipeError::prepare("bad"), FailureClass::Contract, false)]
+#[case::publish(RecipeError::publish("bad"), FailureClass::Contract, false)]
+#[case::port(
+    RecipeError::port(PortName::Storage, "locked"),
+    FailureClass::Local,
+    false
+)]
 #[case::unsupported_platform(
     RecipeError::staging_lock_unsupported_platform(),
-    FailureClass::Contract
+    FailureClass::Contract,
+    false
 )]
 #[case::invalid_lock_name(
     RecipeError::staging_lock_invalid_name("../x.lock"),
-    FailureClass::Contract
+    FailureClass::Contract,
+    false
 )]
 #[case::lock_contended(
     RecipeError::staging_lock_contended("cache/x.lock", 5),
-    FailureClass::Transient
+    FailureClass::Transient,
+    true
 )]
 #[case::lock_io_other(
     RecipeError::staging_lock_io("cache/x.lock", std::io::Error::other("boom")),
-    FailureClass::Local
+    FailureClass::Local,
+    false
 )]
 #[case::lock_io_interrupted(
     RecipeError::staging_lock_io(
         "cache/x.lock",
         std::io::Error::from(std::io::ErrorKind::Interrupted),
     ),
-    FailureClass::Transient
+    FailureClass::Transient,
+    true
 )]
 #[case::other_is_contract(
     RecipeError::other(std::io::Error::other("adapter")),
-    FailureClass::Contract
+    FailureClass::Contract,
+    false
 )]
 fn recipe_error_classifies_each_variant(
     #[case] error: RecipeError,
     #[case] expected: FailureClass,
+    #[case] retryable: bool,
 ) {
     assert_eq!(error.class(), expected);
-    assert_eq!(error.is_retryable(), expected.is_retryable());
+    assert_eq!(error.is_retryable(), retryable);
+}
+
+/// `FailureClass::is_retryable` is a written-out decision table over all five
+/// classes, including the ones no constructible `RecipeError` reaches yet.
+///
+/// Each expected boolean is literal rather than derived from the predicate, so
+/// editing the predicate cannot make the test agree with itself.
+#[rstest]
+#[case::transient(FailureClass::Transient, true)]
+#[case::local(FailureClass::Local, false)]
+#[case::pin(FailureClass::Pin, false)]
+#[case::hostile(FailureClass::Hostile, false)]
+#[case::contract(FailureClass::Contract, false)]
+fn failure_class_retryability_covers_every_class(
+    #[case] class: FailureClass,
+    #[case] retryable: bool,
+) {
+    assert_eq!(class.is_retryable(), retryable);
 }
 
 /// A compound cleanup failure inherits the retained phase error's class.

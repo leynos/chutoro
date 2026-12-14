@@ -88,10 +88,10 @@ Hard invariants. Violation requires escalation, not a workaround.
 
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
-- `size_of::<RecipeError>() <= 32` is asserted at compile time in
-  `chutoro-bench-datasets/src/error/mod.rs:332` and at test time by
-  `recipe_error_size_budget_is_respected` (`tests/error.rs:152`). Both must
-  survive. Stage A's `ArchiveFailure` is declared empty at exactly 8 bytes of
+- `size_of::<RecipeError>() <= 32` is asserted at compile time by the `const _`
+  guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at test time
+  by `recipe_error_size_budget_is_respected` in
+  `chutoro-bench-datasets/tests/error.rs`. Both must survive. Stage A's `ArchiveFailure` is declared empty at exactly 8 bytes of
   payload, so Stage C spends no further budget by adding variants to it; keep
   it boxed behind one pointer.
 - All filesystem access in this crate must go through `cap-std` /
@@ -193,9 +193,11 @@ Hard invariants. Violation requires escalation, not a workaround.
   a file with neither compression magic nor a `ustar` header as
   `ArchiveFormat::None`. Let the recipe override the sniff with a `Hint` for
   the two cases magic cannot decide: a `.bvecs` row that contains `ustar\0` at
-  offset 257 by chance (`Hint::Bare`), and an empty or zero-filled leading block
-  (`Hint::Archive`, which makes it a malformed-archive error rather than a
-  silent adoption). A V7 tar is not detected; a header-checksum heuristic would
+  offset 257 by chance (`Hint::Bare`, keeping zero-filled or `ustar`-matching
+  bare data out of the tar walker), and a zero-filled leading block
+  (`Hint::Archive`, which reads it as a valid empty tar and extracts zero
+  entries rather than adopting it as bare bytes). A V7 tar is not detected; a
+  header-checksum heuristic would
   misclassify genuine bare datasets as archives, which is worse, so the
   limitation is documented rather than guessed at.
 - Risk: a half-extracted temporary directory is reused after a crash, producing
@@ -353,9 +355,14 @@ alone.
   cases. A DEEP1B `.bvecs` row can contain `ustar\0` at offset 257 by chance
   (516-byte rows), so `Hint::Bare` forces `ArchiveFormat::None` and never sends
   such a source to the tar walker; and an empty tar or a leading zero-filled
-  block has no `ustar` header, so `Hint::Archive` makes a non-`ustar`,
-  zero-filled first block a malformed-archive error rather than a silent
-  adoption. `Hint::Auto` is the default pure sniff. The recipe, not the file,
+  block has no `ustar` header. `Hint::Archive` therefore treats that zero block
+  as a *valid empty tar* — the tar walker reads it as end-of-archive and yields
+  zero entries, so extraction succeeds empty rather than failing. Only a first
+  block that is neither `ustar`-headed nor zero-filled (and does not decompress
+  to either) is a genuinely malformed archive. `Hint::Bare` keeps a zero-filled
+  bare file out of the tar walker entirely, so it is never mistaken for an empty
+  archive, and `Hint::Auto` (the default pure sniff) sends a headerless,
+  uncompressed zero block to `ArchiveFormat::None`. The recipe, not the file,
   is authoritative about the dataset's true form; sniffing stays a convenience
   default. The hint is a field on the recipe's format declaration, so
   `archive/ports.rs` is unchanged. Rationale: CodeRabbit's PR #199 review
@@ -600,13 +607,25 @@ recipe-supplied hint, not by more heuristics:
   `ArchiveFormat`), sniffing treats it as `ArchiveFormat::None` and never sends
   it to the tar walker, even if the magic matches. The recipe knows its
   dataset's true form; the sniff is a convenience default, not an authority.
-- **Empty or degenerate tar.** An empty tar is two zero-filled 512-byte end
-  blocks with no `ustar` header, and an archive whose first block is entirely
-  zero bytes cannot be told from padding. When a recipe declares that its
-  source is an archive (a `Hint::Archive`), the container layer treats a
-  zero-filled or non-`ustar`, non-zero first block as a malformed archive that
-  fails with an `ArchiveFailure`, rather than silently adopting it as bare
-  bytes. The tar walker then surfaces the real parse error.
+- **Empty or degenerate tar.** An empty tar is a sequence of zero-filled
+  512-byte end blocks (two by convention) with no `ustar` header, and an archive
+  whose first block is entirely zero bytes looks identical to padding. The two
+  cases must be told apart by the recipe's hint, not by the bytes.
+  - Under `Hint::Archive`, a leading zero-filled block is a *valid empty tar*:
+    route it through the tar walker, which reads the zero block as end-of-
+    archive and yields zero entries. Extraction succeeds with an empty result;
+    it must **not** be reported as an `ArchiveFailure`. Do not assume the tar
+    reader raises a parse error for a zero-filled block — the `tar` crate treats
+    it as end-of-archive by default.
+  - Under `Hint::Archive`, a first block that is neither `ustar`-headed nor
+    zero-filled, and does not decompress to either, is a genuinely malformed
+    archive and fails with an `ArchiveFailure`.
+  - Under `Hint::Bare`, a zero-filled file is bare bytes and bypasses the tar
+    walker entirely, so a genuinely bare zero-filled dataset is never misread
+    as an empty archive.
+  - Under `Hint::Auto` (the default), a leading zero-filled block with no
+    compression or `ustar` magic sniffs as `ArchiveFormat::None`; only an
+    explicit `Hint::Archive` opts into treating it as an empty tar.
 
 The default hint (`Hint::Auto`) keeps the pure sniff: compression magic, then a
 `ustar` header, then `None`. The hint is a field on `ArchiveFormat`'s
@@ -651,20 +670,51 @@ this in a comment so nobody "simplifies" it later. Set `liblzma`'s memory limit
 explicitly; it defaults to `u64::MAX`, and the dictionary is allocated up front
 so a byte cap alone cannot catch it. Gzip and bzip2 have no equivalent exposure.
 
+Reaching the decompression cap must fail *distinctly from genuine end-of-file*,
+even when the cap falls exactly on an entry boundary. `Read::take` reports the
+cap as a normal EOF, and `tar` treats a stream that ends cleanly at an entry
+boundary as a complete archive — so a cap that lands there would masquerade as a
+successful extraction. Distinguish the two explicitly: track whether the meter
+was exhausted, and once the last capped read consumes the final permitted byte,
+require the next read to prove the real stream is also at EOF; if it is not, or
+if the meter is exhausted exactly at the boundary, return the expansion-budget
+error. Add an acceptance test with a fixture whose uncompressed size is exactly
+the cap (and one one byte over) and assert extraction fails with the
+expansion-budget error rather than succeeding.
+
 The `ArchiveFormat::None` path renames the already-verified staged file into
 place with no copy and no extraction.
 
 Extraction writes to a sibling temporary directory named deterministically
 (`.extract-<digest>.tmp`), then renames. `rename(2)` on a directory fails when
-the destination exists, so **`ENOTEMPTY` on the destination must be treated as
-success** — that is the idempotence rule and it is easy to get wrong. Never
-resume a half-extracted temporary directory; delete and re-extract.
+the destination exists, so an `ENOTEMPTY` (or `EEXIST`) on the destination may
+be treated as success **only after confirming the existing destination is the
+intended result** — that is the idempotence rule and it is easy to get wrong. A
+non-empty destination is not proof of a correct prior extraction: it may be a
+partial, a corrupted tree, or content from a different archive. Before treating
+it as success, verify the destination matches the archive's expected contents
+(for example, re-walk the archive's entry list against the on-disk tree and
+confirm every pinned file's digest). If the destination does not match, return
+an error rather than reporting idempotent success; do not silently accept a
+wrong tree. Never resume a half-extracted temporary directory; delete and
+re-extract. Apply this check to every `ENOTEMPTY`-as-success path, not just the
+first.
 
 **Tests** (M14): format and path proptests; the `ExpansionMeter` Kani harness;
 extraction behavioural scenarios. The `ExpansionMeter` Kani harness needs its
 inputs fixed-width plain data, as Stage B's `decide_resume` harness does. No
 test may construct real multi-gigabyte fixtures; the bomb scenario uses a
-test-only 16 MiB budget.
+test-only 16 MiB budget. The behavioural scenarios must include the two
+headerless fixtures the sniffing contract distinguishes:
+
+- an *empty tar* (zero-filled end blocks, no `ustar` header) with
+  `Hint::Archive`: extraction succeeds and yields zero entries;
+- a *zero-filled bare file* with `Hint::Bare`: it is `ArchiveFormat::None` and
+  bypasses the tar walker, rather than being read as an empty archive.
+
+Add a third case for completeness: a zero-filled file with `Hint::Auto` sniffs
+to `ArchiveFormat::None`, so the empty-tar success above holds only when the
+recipe opts in with `Hint::Archive`.
 
 Stage C validation: the extraction behavioural scenarios pass; `make kani`
 passes the `ExpansionMeter` harness; gates green.
@@ -744,6 +794,9 @@ cargo nextest run -p chutoro-bench-datasets --all-features \
   2>&1 | tee /tmp/green-chutoro-10-1-2-shared-download-primitives.out
 
 # Gates, sequentially — never in parallel, the build cache depends on it.
+# `set -o pipefail` (with `set -e`) is required so a failing gate's non-zero
+# exit propagates through `tee` and stops the sequence instead of running on.
+set -euo pipefail
 make check-fmt 2>&1 | tee /tmp/check-fmt-chutoro-10-1-2-shared-download-primitives.out
 make lint      2>&1 | tee /tmp/lint-chutoro-10-1-2-shared-download-primitives.out
 make test      2>&1 | tee /tmp/test-chutoro-10-1-2-shared-download-primitives.out
@@ -892,7 +945,7 @@ escalation. Stage A added `sha2`; Stage B adds `ureq` and `metrics`.
 
 ```toml
 [features]
-archives   = ["dep:cap-std", "dep:tar", "dep:flate2"]
+archives   = ["dep:cap-std", "dep:tar", "dep:flate2"]  # activates cap-std directly, independent of http
 bz2        = ["archives", "dep:bzip2"]
 xz         = ["archives", "dep:liblzma"]
 

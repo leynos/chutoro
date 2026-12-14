@@ -80,10 +80,10 @@ Hard invariants. Violation requires escalation, not a workaround.
 
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
-- `size_of::<RecipeError>() <= 32` is asserted at compile time in
-  `chutoro-bench-datasets/src/error/mod.rs:332` and at test time by
-  `recipe_error_size_budget_is_respected` (`tests/error.rs:152`). Both must
-  survive. It is already fully consumed: `align = 8` means the tag takes 8
+- `size_of::<RecipeError>() <= 32` is asserted at compile time by the `const _`
+  guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at test time
+  by `recipe_error_size_budget_is_respected` in
+  `chutoro-bench-datasets/tests/error.rs`. Both must survive. It is already fully consumed: `align = 8` means the tag takes 8
   bytes and the payload budget is 24, which `PortFailure` and
   `FetchSizeExceeded` already occupy exactly. Stage A's `TransferFailure` is
   declared empty at exactly 8 bytes of payload, so Stage B spends no further
@@ -932,10 +932,14 @@ three rules, the first of which ADR-0011 amends:
   unreliable on NFS and overlay mounts. The retrieval reference and the
   developers' guide already say so.
 
-Free-space preflight uses `rustix::fs::fstatvfs` against the pinned
-`size_bytes` before a byte moves, failing fast with a typed error instead of
-`ENOSPC` at hour six. `rustix` is already a dependency of the `http` feature, so
-`fstatvfs` adds no package.
+Free-space preflight uses `rustix::fs::fstatvfs` before a byte moves, failing
+fast with a typed error instead of `ENOSPC` at hour six. `rustix` is already a
+dependency of the `http` feature, so `fstatvfs` adds no package. The amount it
+requires depends on the attempt: a resumed attempt needs
+`size_bytes - staged_len` (the bytes still to fetch), while a fresh start or a
+restart from zero needs the full `size_bytes`, because it discards any staged
+bytes before writing. Checking the full size on a resume would spuriously fail a
+download that is nearly complete on a nearly full disk.
 
 `PartialStore::sweep(max_age)` removes aged staging pairs, orphaned sidecars,
 and stale extraction temporaries, and is called **automatically at the start of
@@ -1021,6 +1025,9 @@ cargo nextest run -p chutoro-bench-datasets --all-features \
   2>&1 | tee /tmp/green-chutoro-10-1-2-shared-download-primitives.out
 
 # Gates, sequentially — never in parallel, the build cache depends on it.
+# `set -o pipefail` (with `set -e`) is required so a failing gate's non-zero
+# exit propagates through `tee` and stops the sequence instead of running on.
+set -euo pipefail
 make check-fmt 2>&1 | tee /tmp/check-fmt-chutoro-10-1-2-shared-download-primitives.out
 make lint      2>&1 | tee /tmp/lint-chutoro-10-1-2-shared-download-primitives.out
 make test      2>&1 | tee /tmp/test-chutoro-10-1-2-shared-download-primitives.out

@@ -29,8 +29,10 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 /// in one pass, and the resulting [`Checksum`] is compared with `expected`. A
 /// single differing byte produces [`RecipeError::Integrity`] carrying
 /// [`IntegrityFailure::DigestMismatch`] with both the pinned and computed
-/// digests. A read failure produces [`RecipeError::Port`] for the storage port,
-/// so a caller can tell a corrupted artefact from a failing disk.
+/// digests. A read failure produces [`RecipeError::PortIo`] for the storage
+/// port, retaining the [`std::io::Error`] so the caller can tell a corrupted
+/// artefact from a failing disk and can classify a transient read as
+/// retryable.
 ///
 /// # Examples
 ///
@@ -71,8 +73,8 @@ const READ_BUFFER_BYTES: usize = 64 * 1024;
 ///
 /// Returns [`RecipeError::Integrity`] carrying
 /// [`IntegrityFailure::DigestMismatch`] when the computed digest differs from
-/// `expected`, and [`RecipeError::Port`] for the storage port when reading from
-/// `reader` fails.
+/// `expected`, and [`RecipeError::PortIo`] for the storage port when reading
+/// from `reader` fails.
 #[must_use = "verification result must be checked"]
 pub fn verify_file(mut reader: impl Read, expected: &Checksum) -> Result<(), RecipeError> {
     let actual = hash_reader(&mut reader)?;

@@ -92,10 +92,11 @@ Hard invariants. Violation requires escalation, not a workaround.
 
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
-- `size_of::<RecipeError>() <= 32` is asserted at compile time in
-  `chutoro-bench-datasets/src/error/mod.rs:332` and at test time by
-  `recipe_error_size_budget_is_respected` (`tests/error.rs:152`). Both must
-  survive. It is already fully consumed: `align = 8` means the tag takes 8
+- `size_of::<RecipeError>() <= 32` is asserted at compile time by the
+  `const _` guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at
+  test time by `recipe_error_size_budget_is_respected` in
+  `chutoro-bench-datasets/tests/error.rs`. Both must survive. It is already
+  fully consumed: `align = 8` means the tag takes 8
   bytes and the payload budget is 24, which `PortFailure` and
   `FetchSizeExceeded` already occupy exactly. A `Checksum` is 33 bytes on its
   own and cannot be stored inline under any arrangement.
@@ -325,14 +326,15 @@ observations are recorded in the sibling plans that act on them.
   from other agents' work for hours) the `prepare-compile-contracts` trybuild
   warm-up alone ran for over an hour without finishing. Evidence: `make test`
   reached 1h47m and was then terminated; the `lint` gate had already passed
-  `cargo doc`, `cargo clippy`, and Whitaker. Impact: the change was validated
-  instead with a filter-scoped
+  `cargo doc`, `cargo clippy`, and Whitaker. Impact: a filter-scoped
   `cargo nextest run -p chutoro-bench-datasets --all-features` (the profile's
   heavy setup scripts are filter-scoped to the benches and compile-contracts
   binaries, so this run only executes the fast `fetch-locked` script) and
-  `cargo test --doc -p chutoro-bench-datasets`: 121/121 and 87/87 passed. The
-  full `make test` should be re-run once the host is quiet; nothing in the
-  change requires the workspace-wide warm-ups to validate it.
+  `cargo test --doc -p chutoro-bench-datasets` were run as *supplemental*
+  evidence: 121/121 and 87/87 passed. They do not replace the required
+  workspace `make test` gate, which stays outstanding until it passes — here in
+  hosted `build-test` CI, which the PR must show green before merge. The local
+  full run should still be repeated once the host is quiet.
 
 - Observation (2026-12-14, Stage A): adding `sha2` to
   `chutoro-bench-datasets` made the two committed fixture lockfiles stale under
@@ -683,8 +685,12 @@ plan can be read alone.
   `DatasetRecipe::sources` returns `&[SourceSpec]`, so a second type forks that
   contract across thirteen downstream recipes with no compile-time check that
   each chose correctly. Putting `size_bytes` in the same variant as `checksum`
-  makes the length-before-digest retry rule true by construction. Date/Author:
-  2026-08-16, plan author, after design review.
+  keeps the two facts together, but it does **not** by itself enforce ordering:
+  `verify_file` takes a `Checksum` and never sees `size_bytes`, so a caller that
+  wants the length-before-digest retry rule must check the pinned length first.
+  Stage B is responsible for that pre-check on the transfer path, before calling
+  `verify_file`; Stage A only documents the obligation. Date/Author: 2026-08-16,
+  plan author, after design review; ordering caveat added 2026-12-14.
 - Decision: keep the 32-byte `RecipeError` budget and box one struct pointer
   per domain, rather than raising the assertion. Rationale:
   `clippy::result_large_err` defaults to a 128-byte threshold and `clippy.toml`
@@ -1054,9 +1060,14 @@ terminal truncates long output:
 LOG=/tmp/$ACTION-chutoro-$(git branch --show-current).out
 ```
 
-Per-stage loop:
+Per-stage loop. `set -o pipefail` (and `set -e`) is required: a bare
+`make ... | tee` pipeline reports `tee`'s status, so a failing gate would look
+green and the sequence would run on. With `pipefail`, the gate's non-zero exit
+propagates and `set -e` stops the sequence at the first failure.
 
 ```bash
+set -euo pipefail
+
 # Red: write the failing test first, then observe the failure.
 cargo nextest run -p chutoro-bench-datasets --all-features \
   2>&1 | tee /tmp/red-chutoro-10-1-2-shared-download-primitives.out
@@ -1069,6 +1080,7 @@ cargo nextest run -p chutoro-bench-datasets --all-features \
 make check-fmt 2>&1 | tee /tmp/check-fmt-chutoro-10-1-2-shared-download-primitives.out
 make lint      2>&1 | tee /tmp/lint-chutoro-10-1-2-shared-download-primitives.out
 make test      2>&1 | tee /tmp/test-chutoro-10-1-2-shared-download-primitives.out
+```
 
 # Architecture fitness: the domain must compile with no infrastructure. Stage A
 # has no archives feature yet, so only the features that exist are checked.
@@ -1084,11 +1096,14 @@ mbake validate Makefile
 coderabbit review --agent
 ```
 
-For Stage A, the `make test` step may be replaced, when the host's
-compile-admission queue makes the workspace-wide warm-ups impractical, by a
+`make test` is the required gate and is not replaced by a focused run. When the
+host's compile-admission queue makes the workspace-wide warm-ups impractical, a
 filter-scoped `cargo nextest run -p chutoro-bench-datasets --all-features` plus
-`cargo test --doc -p chutoro-bench-datasets --all-features`, as the Surprises &
-discoveries entry records, with hosted CI running the full gate.
+`cargo test --doc -p chutoro-bench-datasets --all-features` is *supplemental
+evidence* only: it exercises the crate under change quickly, but the required
+workspace gate stays outstanding until the full `make test` has run and passed,
+either locally or in hosted `build-test` CI, which the PR must show green before
+merge.
 
 Expected transcript shape at the Stage A boundary:
 
@@ -1110,10 +1125,15 @@ hexadecimal case, and `Display` emits the canonical lowercase `sha256:<hex>`
 form, which parses back to an equal value. A 63-character digest, a non-hex
 character, an unknown algorithm prefix, and a bare digest with no prefix each
 return `RecipeError::Integrity` carrying the matching `IntegrityFailure`
-variant. Stage A adds `verify_file`: the same bytes, streamed in one pass or
-read back from a resumed partial, produce the same digest, and a single flipped
-byte is rejected. `size_of::<RecipeError>()` is still at most 32, asserted both
-at compile time and in `recipe_error_size_budget_is_respected`.
+variant. Stage A adds `verify_file` as an available whole-file verifier: the
+same bytes, streamed in one pass or read back from a resumed partial, produce
+the same digest, and a single flipped byte is rejected. It does not yet route
+publication through the check; Stage B wires it in. A read failure during
+verification returns `RecipeError::PortIo`, and its class follows the
+`std::io::ErrorKind` (`TimedOut`, `WouldBlock`, `Interrupted` are `Transient`;
+other kinds are `Local`), so a disk fault is never reported as tampering.
+`size_of::<RecipeError>()` is still at most 32, asserted both at compile time
+and in `recipe_error_size_budget_is_respected`.
 
 **Pin contract.** A `SourceSpec` constructed by either constructor carries
 `Integrity::Unpinned` with the documented default justification; `with_pin` and
@@ -1140,7 +1160,10 @@ Quality criteria:
   `verify_file_rejects_truncated_input`, and the
   `verify_file_rejects_any_single_byte_mutation` property all fail with clear
   assertions; the mutant was reverted (`git diff` clean) and the three pass
-  again.
+  again. The failed property run wrote a `proptest-regressions` seed; it was
+  deleted rather than committed, because the seed reproduces a failure of the
+  mutant build and guards nothing once the mutant is gone. A seed is committed
+  only when it shrinks a failure of the shipping code.
 - Supply chain: `make deny` exits 0.
 - Docs: `make markdownlint` and `make nixie` exit 0.
 - Network: no test contacts anything outside `127.0.0.1`. Stage A has no
