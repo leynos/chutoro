@@ -1007,32 +1007,39 @@ found), not a constructor-argument error.
 **Assertion-site catalogue checklist.** Each item maps to one row of the
 current-state table in "Surprises & discoveries":
 
-- [ ] M2/M3: after merging `main`, confirm #439's checksum types, parser,
+- [x] M2/M3: after merging `main`, confirm #439's checksum types, parser,
   `IntegrityFailure`, and `ChecksumUnsupported` deletion are present (satisfied
-  on `main` at `b73b35b6`); do not redefine them.
-- [ ] M4: update `source_spec_with_role_sets_role_and_no_checksum`
-  (`tests/newtypes.rs:47`).
-- [ ] M4: rewrite `source_spec_checksum_accepts_a_parsed_checksum`
+  on `main` at `b73b35b6`); do not redefine them. Confirmed present; #439's
+  parser and error types are unchanged by this branch.
+- [x] M4: update `source_spec_with_role_sets_role_and_no_checksum`
+  (`tests/newtypes.rs:47`). Renamed to
+  `source_spec_with_role_sets_role_and_defaults_unpinned` and now asserts the
+  `Integrity::unpinned` default.
+- [x] M4: rewrite `source_spec_checksum_accepts_a_parsed_checksum`
   (`tests/newtypes.rs:59-61`) for `integrity`, keeping its intent: a
   default-constructed spec is not pinned, and a pin, once set, reads back
-  unchanged.
-- [ ] M4: update the `SourceSpec::primary` doctest
-  (`src/newtypes/mod.rs:213`).
-- [ ] M4: update the `SourceSpec::with_role` doctest
-  (`src/newtypes/mod.rs:237`).
-- [ ] M4: keep the `Checksum::parse` doctest
+  unchanged. Rewritten as `source_spec_integrity_accepts_a_pin`.
+- [x] M4: update the `SourceSpec::primary` doctest
+  (`src/newtypes/mod.rs:213`). Now asserts the `Integrity::unpinned` default.
+- [x] M4: update the `SourceSpec::with_role` doctest
+  (`src/newtypes/mod.rs:237`). Now asserts the `Integrity::unpinned` default.
+- [x] M4: keep the `Checksum::parse` doctest
   (`src/newtypes/checksum.rs:176-188`) green as one unit, keeping `expect_err`
-  and `matches!` together.
+  and `matches!` together. Left unchanged and green.
 - [x] M3: replace the `Checksum::parse` doctest. Done on `main` by #439; the
   doctest now lives in `src/newtypes/checksum.rs`.
 - [x] M3: delete the production `ChecksumUnsupported` sites. Done on `main` by
   #439; guarded by `trybuild/checksum_unsupported_variant_removed.rs`.
-- [ ] M4: if a constructor signature changes, update
+- [x] M4: if a constructor signature changes, update
   `src/testing/stub_recipe.rs:48`, `tests/recipe_lifecycle.rs:276` and
   `chutoro-compile-contracts/tests/trybuild/ordered_recipe_support.rs:30`, and
   confirm `dataset_recipe_skip_phase.stderr` still shows the phase-order E0308.
-- [ ] M5: verify every row with `make test` (which runs `make test-doc`), not
-  Nextest alone.
+  The constructor signatures did not change (the new capability is the additive
+  `with_pin`/`with_integrity` builders), so these call sites are untouched and
+  the snapshot still shows the phase-order E0308.
+- [x] M5: verify every row with `make test` (which runs `make test-doc`), not
+  Nextest alone. Verified: hosted `build-test` passes the full `make test`
+  including doctests and the trybuild fixtures.
 
 Stage A validation: the red tests now pass; `make check-fmt`, `make lint`,
 `make test` all green; `coderabbit review --agent` clean or findings resolved.
