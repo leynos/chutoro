@@ -33,23 +33,36 @@ fn rejected(text: &str) -> IntegrityFailure {
     ))
 }
 
-/// Upper-case every hexadecimal digit of `hex`.
-fn upper_case(hex: &str) -> String {
-    hex.to_uppercase()
+/// How a checksum's hexadecimal digits are re-cased for a parse test.
+#[derive(Clone, Copy, Debug)]
+enum HexCase {
+    /// Every digit upper-cased.
+    Upper,
+    /// Every even-indexed digit upper-cased.
+    Mixed,
 }
 
-/// Upper-case every even-indexed hexadecimal digit of `hex`.
-fn mixed_case(hex: &str) -> String {
-    hex.chars()
-        .enumerate()
-        .map(|(index, character)| {
-            if index.is_multiple_of(2) {
-                character.to_ascii_uppercase()
-            } else {
-                character
-            }
-        })
-        .collect()
+impl HexCase {
+    /// Re-case `hex` according to this style.
+    ///
+    /// Folding both styles into one method removes two string-argument helpers
+    /// that only differed in how they mapped each character.
+    fn apply(self, hex: &str) -> String {
+        match self {
+            Self::Upper => hex.to_uppercase(),
+            Self::Mixed => hex
+                .chars()
+                .enumerate()
+                .map(|(index, character)| {
+                    if index.is_multiple_of(2) {
+                        character.to_ascii_uppercase()
+                    } else {
+                        character
+                    }
+                })
+                .collect(),
+        }
+    }
 }
 
 #[test]
@@ -62,12 +75,12 @@ fn checksum_parse_round_trips_canonical_lowercase() {
 }
 
 #[rstest]
-#[case::uppercase(upper_case as fn(&str) -> String)]
-#[case::mixed(mixed_case as fn(&str) -> String)]
-fn checksum_parse_normalizes_hex_case(#[case] transform: fn(&str) -> String) {
+#[case::uppercase(HexCase::Upper)]
+#[case::mixed(HexCase::Mixed)]
+fn checksum_parse_normalizes_hex_case(#[case] style: HexCase) {
     let canonical =
         Checksum::parse(&checksum_text(CANONICAL_HEX)).expect("lowercase checksum should parse");
-    let variant = Checksum::parse(&checksum_text(&transform(CANONICAL_HEX)))
+    let variant = Checksum::parse(&checksum_text(&style.apply(CANONICAL_HEX)))
         .expect("case variant should parse");
 
     assert_eq!(variant, canonical);
