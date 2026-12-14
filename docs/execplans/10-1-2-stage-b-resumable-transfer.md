@@ -81,13 +81,14 @@ Hard invariants. Violation requires escalation, not a workaround.
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
 - `size_of::<RecipeError>() <= 32` is asserted at compile time by the `const _`
-  guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at test time
-  by `recipe_error_size_budget_is_respected` in
-  `chutoro-bench-datasets/tests/error.rs`. Both must survive. It is already fully consumed: `align = 8` means the tag takes 8
-  bytes and the payload budget is 24, which `PortFailure` and
-  `FetchSizeExceeded` already occupy exactly. Stage A's `TransferFailure` is
-  declared empty at exactly 8 bytes of payload, so Stage B spends no further
-  budget by adding variants to it; keep it boxed behind one pointer.
+  guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at test
+  time by `recipe_error_size_budget_is_respected` in
+  `chutoro-bench-datasets/tests/error.rs`. Both must survive. It is already
+  fully consumed: `align = 8` means the tag takes 8 bytes and the payload
+  budget is 24, which `PortFailure` and `FetchSizeExceeded` already occupy
+  exactly. Stage A's `TransferFailure` is declared empty at exactly 8 bytes of
+  payload, so Stage B spends no further budget by adding variants to it; keep
+  it boxed behind one pointer.
 - All filesystem access in this crate must go through `cap-std` /
   `cap_std::fs_utf8`. `chutoro_bench_datasets` appears in neither the
   `excluded_crates` nor the `excluded_paths` list for `no_std_fs_operations` in
@@ -938,8 +939,8 @@ dependency of the `http` feature, so `fstatvfs` adds no package. The amount it
 requires depends on the attempt: a resumed attempt needs
 `size_bytes - staged_len` (the bytes still to fetch), while a fresh start or a
 restart from zero needs the full `size_bytes`, because it discards any staged
-bytes before writing. Checking the full size on a resume would spuriously fail a
-download that is nearly complete on a nearly full disk.
+bytes before writing. Checking the full size on a resume would spuriously fail
+a download that is nearly complete on a nearly full disk.
 
 `PartialStore::sweep(max_age)` removes aged staging pairs, orphaned sidecars,
 and stale extraction temporaries, and is called **automatically at the start of

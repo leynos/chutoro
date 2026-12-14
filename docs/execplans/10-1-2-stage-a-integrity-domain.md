@@ -93,13 +93,13 @@ Hard invariants. Violation requires escalation, not a workaround.
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
 - `size_of::<RecipeError>() <= 32` is asserted at compile time by the
-  `const _` guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at
-  test time by `recipe_error_size_budget_is_respected` in
+  `const _` guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and
+  at test time by `recipe_error_size_budget_is_respected` in
   `chutoro-bench-datasets/tests/error.rs`. Both must survive. It is already
-  fully consumed: `align = 8` means the tag takes 8
-  bytes and the payload budget is 24, which `PortFailure` and
-  `FetchSizeExceeded` already occupy exactly. A `Checksum` is 33 bytes on its
-  own and cannot be stored inline under any arrangement.
+  fully consumed: `align = 8` means the tag takes 8 bytes and the payload
+  budget is 24, which `PortFailure` and `FetchSizeExceeded` already occupy
+  exactly. A `Checksum` is 33 bytes on its own and cannot be stored inline
+  under any arrangement.
 - All filesystem access in this crate must go through `cap-std` /
   `cap_std::fs_utf8`. `chutoro_bench_datasets` appears in neither the
   `excluded_crates` nor the `excluded_paths` list for `no_std_fs_operations` in
@@ -331,10 +331,10 @@ observations are recorded in the sibling plans that act on them.
   heavy setup scripts are filter-scoped to the benches and compile-contracts
   binaries, so this run only executes the fast `fetch-locked` script) and
   `cargo test --doc -p chutoro-bench-datasets` were run as *supplemental*
-  evidence: 121/121 and 87/87 passed. They do not replace the required
-  workspace `make test` gate, which stays outstanding until it passes — here in
-  hosted `build-test` CI, which the PR must show green before merge. The local
-  full run should still be repeated once the host is quiet.
+  evidence: 121/121 and 87/87 passed. They do not replace the required workspace
+  `make test` gate, which stays outstanding until it passes — here in hosted
+  `build-test` CI, which the PR must show green before merge. The local full
+  run should still be repeated once the host is quiet.
 
 - Observation (2026-12-14, Stage A): adding `sha2` to
   `chutoro-bench-datasets` made the two committed fixture lockfiles stale under
@@ -686,11 +686,12 @@ plan can be read alone.
   contract across thirteen downstream recipes with no compile-time check that
   each chose correctly. Putting `size_bytes` in the same variant as `checksum`
   keeps the two facts together, but it does **not** by itself enforce ordering:
-  `verify_file` takes a `Checksum` and never sees `size_bytes`, so a caller that
-  wants the length-before-digest retry rule must check the pinned length first.
-  Stage B is responsible for that pre-check on the transfer path, before calling
-  `verify_file`; Stage A only documents the obligation. Date/Author: 2026-08-16,
-  plan author, after design review; ordering caveat added 2026-12-14.
+  `verify_file` takes a `Checksum` and never sees `size_bytes`, so a caller
+  that wants the length-before-digest retry rule must check the pinned length
+  first. Stage B is responsible for that pre-check on the transfer path, before
+  calling `verify_file`; Stage A only documents the obligation. Date/Author:
+  2026-08-16, plan author, after design review; ordering caveat added
+  2026-12-14.
 - Decision: keep the 32-byte `RecipeError` budget and box one struct pointer
   per domain, rather than raising the assertion. Rationale:
   `clippy::result_large_err` defaults to a 128-byte threshold and `clippy.toml`
@@ -1080,7 +1081,6 @@ cargo nextest run -p chutoro-bench-datasets --all-features \
 make check-fmt 2>&1 | tee /tmp/check-fmt-chutoro-10-1-2-shared-download-primitives.out
 make lint      2>&1 | tee /tmp/lint-chutoro-10-1-2-shared-download-primitives.out
 make test      2>&1 | tee /tmp/test-chutoro-10-1-2-shared-download-primitives.out
-```
 
 # Architecture fitness: the domain must compile with no infrastructure. Stage A
 # has no archives feature yet, so only the features that exist are checked.
@@ -1102,8 +1102,8 @@ filter-scoped `cargo nextest run -p chutoro-bench-datasets --all-features` plus
 `cargo test --doc -p chutoro-bench-datasets --all-features` is *supplemental
 evidence* only: it exercises the crate under change quickly, but the required
 workspace gate stays outstanding until the full `make test` has run and passed,
-either locally or in hosted `build-test` CI, which the PR must show green before
-merge.
+either locally or in hosted `build-test` CI, which the PR must show green
+before merge.
 
 Expected transcript shape at the Stage A boundary:
 

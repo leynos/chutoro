@@ -4953,8 +4953,8 @@ It streams the reader through a `DigestSink` in one pass, returns
 `RecipeError::Integrity` carrying `IntegrityFailure::DigestMismatch` when the
 bytes do not match the pin, and returns `RecipeError::PortIo` for a read
 failure, retaining the `std::io::Error` so a transient read (`TimedOut`,
-`WouldBlock`) classifies as retryable while any other kind stays local, and so a
-disk fault is never mistaken for tampering. `DigestSink` is the object-safe
+`WouldBlock`) classifies as retryable while any other kind stays local, and so
+a disk fault is never mistaken for tampering. `DigestSink` is the object-safe
 façade over `sha2::Digest`, whose generic `update` and `new` methods cannot
 cross a trait object.
 

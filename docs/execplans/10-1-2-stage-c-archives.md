@@ -89,11 +89,12 @@ Hard invariants. Violation requires escalation, not a workaround.
 - Keep every source file at or below 400 lines. Split modules before
   exceeding the limit.
 - `size_of::<RecipeError>() <= 32` is asserted at compile time by the `const _`
-  guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at test time
-  by `recipe_error_size_budget_is_respected` in
-  `chutoro-bench-datasets/tests/error.rs`. Both must survive. Stage A's `ArchiveFailure` is declared empty at exactly 8 bytes of
-  payload, so Stage C spends no further budget by adding variants to it; keep
-  it boxed behind one pointer.
+  guard at the end of `chutoro-bench-datasets/src/error/mod.rs` and at test
+  time by `recipe_error_size_budget_is_respected` in
+  `chutoro-bench-datasets/tests/error.rs`. Both must survive. Stage A's
+  `ArchiveFailure` is declared empty at exactly 8 bytes of payload, so Stage C
+  spends no further budget by adding variants to it; keep it boxed behind one
+  pointer.
 - All filesystem access in this crate must go through `cap-std` /
   `cap_std::fs_utf8`. `chutoro_bench_datasets` appears in neither the
   `excluded_crates` nor the `excluded_paths` list for `no_std_fs_operations` in
@@ -197,9 +198,9 @@ Hard invariants. Violation requires escalation, not a workaround.
   bare data out of the tar walker), and a zero-filled leading block
   (`Hint::Archive`, which reads it as a valid empty tar and extracts zero
   entries rather than adopting it as bare bytes). A V7 tar is not detected; a
-  header-checksum heuristic would
-  misclassify genuine bare datasets as archives, which is worse, so the
-  limitation is documented rather than guessed at.
+  header-checksum heuristic would misclassify genuine bare datasets as
+  archives, which is worse, so the limitation is documented rather than guessed
+  at.
 - Risk: a half-extracted temporary directory is reused after a crash, producing
   a destination that is neither the old nor the new contents. Severity: high.
   Likelihood: medium. Mitigation: never resume a half-extracted temporary
@@ -360,8 +361,8 @@ alone.
   zero entries, so extraction succeeds empty rather than failing. Only a first
   block that is neither `ustar`-headed nor zero-filled (and does not decompress
   to either) is a genuinely malformed archive. `Hint::Bare` keeps a zero-filled
-  bare file out of the tar walker entirely, so it is never mistaken for an empty
-  archive, and `Hint::Auto` (the default pure sniff) sends a headerless,
+  bare file out of the tar walker entirely, so it is never mistaken for an
+  empty archive, and `Hint::Auto` (the default pure sniff) sends a headerless,
   uncompressed zero block to `ArchiveFormat::None`. The recipe, not the file,
   is authoritative about the dataset's true form; sniffing stays a convenience
   default. The hint is a field on the recipe's format declaration, so
@@ -608,9 +609,9 @@ recipe-supplied hint, not by more heuristics:
   it to the tar walker, even if the magic matches. The recipe knows its
   dataset's true form; the sniff is a convenience default, not an authority.
 - **Empty or degenerate tar.** An empty tar is a sequence of zero-filled
-  512-byte end blocks (two by convention) with no `ustar` header, and an archive
-  whose first block is entirely zero bytes looks identical to padding. The two
-  cases must be told apart by the recipe's hint, not by the bytes.
+  512-byte end blocks (two by convention) with no `ustar` header, and an
+  archive whose first block is entirely zero bytes looks identical to padding.
+  The two cases must be told apart by the recipe's hint, not by the bytes.
   - Under `Hint::Archive`, a leading zero-filled block is a *valid empty tar*:
     route it through the tar walker, which reads the zero block as end-of-
     archive and yields zero entries. Extraction succeeds with an empty result;
@@ -673,14 +674,14 @@ so a byte cap alone cannot catch it. Gzip and bzip2 have no equivalent exposure.
 Reaching the decompression cap must fail *distinctly from genuine end-of-file*,
 even when the cap falls exactly on an entry boundary. `Read::take` reports the
 cap as a normal EOF, and `tar` treats a stream that ends cleanly at an entry
-boundary as a complete archive — so a cap that lands there would masquerade as a
-successful extraction. Distinguish the two explicitly: track whether the meter
-was exhausted, and once the last capped read consumes the final permitted byte,
-require the next read to prove the real stream is also at EOF; if it is not, or
-if the meter is exhausted exactly at the boundary, return the expansion-budget
-error. Add an acceptance test with a fixture whose uncompressed size is exactly
-the cap (and one one byte over) and assert extraction fails with the
-expansion-budget error rather than succeeding.
+boundary as a complete archive — so a cap that lands there would masquerade as
+a successful extraction. Distinguish the two explicitly: track whether the
+meter was exhausted, and once the last capped read consumes the final permitted
+byte, require the next read to prove the real stream is also at EOF; if it is
+not, or if the meter is exhausted exactly at the boundary, return the
+expansion-budget error. Add an acceptance test with a fixture whose
+uncompressed size is exactly the cap (and one one byte over) and assert
+extraction fails with the expansion-budget error rather than succeeding.
 
 The `ArchiveFormat::None` path renames the already-verified staged file into
 place with no copy and no extraction.
