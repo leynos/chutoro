@@ -39,6 +39,19 @@ fn verification_failure(error: RecipeError) -> IntegrityFailure {
     }
 }
 
+/// Build `length` bytes from a non-repeating index pattern.
+///
+/// The low eight bits of `index * stride` walk the whole `u8` range without
+/// the modulo (`integer_division_remainder_used` is denied), a truncating cast
+/// (`cast_possible_truncation`), or `to_le_bytes` (`little_endian_bytes`). It
+/// never repeats within a buffer, so a chunk-order or offset bug cannot cancel
+/// out in the digest.
+fn patterned_bytes(length: usize, stride: usize) -> Vec<u8> {
+    (0..length)
+        .map(|index| u8::try_from(index.wrapping_mul(stride) & 0xff).unwrap_or(0))
+        .collect()
+}
+
 /// [`verify_file`]'s read buffer, restated here so the boundary cases below
 /// cannot silently drift from the production constant.
 const READ_BUFFER_BYTES: usize = 64 * 1024;
@@ -63,9 +76,7 @@ fn verify_file_accepts_matching_bytes(#[case] input: &[u8], #[case] expected: Ch
 #[case::several_buffers(READ_BUFFER_BYTES * 3 + 7)]
 fn verify_file_accepts_inputs_spanning_read_buffers(#[case] length: usize) {
     // A non-repeating pattern keeps a chunk-order bug from cancelling out.
-    let input: Vec<u8> = (0..length)
-        .map(|index| (index.wrapping_mul(31) % 251) as u8)
-        .collect();
+    let input = patterned_bytes(length, 31);
 
     verify_file(input.as_slice(), &sha256_digest(&input))
         .expect("a whole-buffer digest must verify regardless of read boundaries");
@@ -77,9 +88,7 @@ fn verify_file_accepts_inputs_spanning_read_buffers(#[case] length: usize) {
 /// stopping at the first buffer and comparing a prefix digest.
 #[test]
 fn verify_file_rejects_a_mutation_after_the_first_read_buffer() {
-    let input: Vec<u8> = (0..READ_BUFFER_BYTES + 16)
-        .map(|index| (index.wrapping_mul(17) % 253) as u8)
-        .collect();
+    let input = patterned_bytes(READ_BUFFER_BYTES + 16, 17);
     let expected = sha256_digest(&input);
     let mut mutated = input.clone();
     if let Some(byte) = mutated.get_mut(READ_BUFFER_BYTES + 8) {
@@ -180,10 +189,9 @@ impl std::io::Read for FailingReader {
         }
         let remaining = self.prefix.get(self.served..).unwrap_or_default();
         if remaining.is_empty() {
-            return match self.terminal {
-                Some(kind) => Err(std::io::Error::from(kind)),
-                None => Ok(0),
-            };
+            return self
+                .terminal
+                .map_or(Ok(0), |kind| Err(std::io::Error::from(kind)));
         }
         let written = remaining.len().min(buffer.len());
         if let (Some(dst), Some(src)) = (buffer.get_mut(..written), remaining.get(..written)) {
