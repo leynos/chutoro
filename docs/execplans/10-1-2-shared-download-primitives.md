@@ -345,6 +345,25 @@ that the reasoning behind each decision stays traceable.
   full `make test` should be re-run once the host is quiet; nothing in the
   change requires the workspace-wide warm-ups to validate it.
 
+- Observation (2026-12-14, Stage A): adding `sha2` to
+  `chutoro-bench-datasets` made the two committed fixture lockfiles stale under
+  `cargo package --locked`. Evidence: hosted CI's `package / package` job
+  failed with
+  `Tracked Cargo.lock files are stale after manifest version changes` for
+  `chutoro-compile-contracts/tests/fixtures/staging_lock_with_http` and
+  `staging_lock_without_http`. Those fixtures have their own `[workspace]` and
+  a committed `Cargo.lock`, taken as a dev-dependency on
+  `chutoro-bench-datasets`, so any dependency change must be mirrored there.
+  Impact: regenerated both with
+  `cargo update -p chutoro-bench-datasets --offline` inside each fixture, which
+  adds exactly the sha2 tree (`sha2 0.11.3`, `digest 0.11.3`,
+  `crypto-common 0.2.2`, `block-buffer`, `cpufeatures`, `const-oid`,
+  `hybrid-array`, `typenum`, `cfg-if`, and `libc` for the no-`http` variant)
+  and leaves every other pin untouched. A plain `cargo update --offline` would
+  have bumped unrelated crates, so the crate-scoped form is the correct one.
+  These are the only two committed fixture lockfiles that depend on
+  `chutoro-bench-datasets`.
+
 - Observation (2026-12-10, rebase onto `main` at `f8b48922`): every follow-up
   issue this plan filed has landed or closed on `main`, so the starting tree
   for implementation is substantially different from the one the plan was
