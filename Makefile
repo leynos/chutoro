@@ -324,9 +324,19 @@ deny: ## Check advisories, licences, and duplicate crates
 	$(CARGO) deny --locked --config deny.toml check advisories bans licenses
 
 audit-unpinned: ## List every unpinned source declaration with its justification
-	@grep -rn --include='*.rs' -e 'Integrity::unpinned(' -e 'Integrity::Unpinned {' \
-		chutoro-bench-datasets/src | grep -v ':[0-9]*: *///' || \
-		echo "no unpinned source declarations found"
+	@set -eu; \
+	printf '%s\n' '== Explicit Integrity::unpinned declarations (with justification) =='; \
+	rg -n -U --type rust --glob '!**/target/**' \
+		'Integrity::unpinned\((?:[^()]|\n)*?\)|Integrity::Unpinned\s*\{(?:[^}]|\n)*?\}' \
+		chutoro-bench-datasets/src chutoro-bench-datasets/tests 2>/dev/null || \
+		printf '%s\n' '(none)'; \
+	printf '%s\n' '' '== Sources that inherit the unpinned default from a constructor =='; \
+	rg -n --type rust --glob '!**/target/**' \
+		'SourceSpec::(primary|with_role)\b' \
+		chutoro-bench-datasets/src chutoro-bench-datasets/tests 2>/dev/null || \
+		printf '%s\n' '(none)'; \
+	printf '%s\n' '' 'Both lists above are unpinned sources. Every entry that is not a test' \
+		'must declare Integrity::pinned or record why it is accepted unpinned.'
 
 nixie: ## Validate Mermaid diagrams
 	find . -type f -name '*.md' -not -path './target/*' -not -path './.verus/*' \

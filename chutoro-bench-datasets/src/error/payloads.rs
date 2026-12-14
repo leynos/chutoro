@@ -84,3 +84,10 @@ pub enum IntegrityFailure {
         actual: Checksum,
     },
 }
+
+// Second-tier budget. `IntegrityFailure` is boxed inside `RecipeError`, so its
+// own size is free to grow to the `clippy::result_large_err` default of 128
+// bytes; the bound keeps a payload that would silently produce an oversized
+// second-tier `Result` visible, mirroring the `TransferFailure` and
+// `ArchiveFailure` guards.
+const _: () = assert!(std::mem::size_of::<IntegrityFailure>() <= 128);

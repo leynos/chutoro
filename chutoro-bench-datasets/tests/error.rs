@@ -3,7 +3,8 @@
 use std::error::Error;
 
 use chutoro_bench_datasets::{
-    CleanupFailure, FailureClass, IntegrityFailure, Phase, PortName, RecipeError,
+    Checksum, CleanupFailure, DigestAlgorithm, FailureClass, IntegrityFailure, Phase, PortName,
+    RecipeError,
 };
 use rstest::{fixture, rstest};
 
@@ -144,6 +145,31 @@ fn integrity_failure_boxed_payload_preserves_source() {
     );
 }
 
+/// A digest mismatch keeps both digests and exposes the boxed payload as the
+/// error source, mirroring the parse-failure coverage above.
+#[test]
+fn integrity_failure_digest_mismatch_preserves_source() {
+    let expected = Checksum::new(DigestAlgorithm::Sha256, [0x11; 32]);
+    let actual = Checksum::new(DigestAlgorithm::Sha256, [0x22; 32]);
+    let failure = IntegrityFailure::DigestMismatch {
+        expected: expected.clone(),
+        actual: actual.clone(),
+    };
+    let error = RecipeError::integrity(failure);
+
+    assert_eq!(
+        error.to_string(),
+        format!("integrity failed: digest mismatch: expected {expected}, found {actual}"),
+    );
+    assert_eq!(
+        error
+            .source()
+            .expect("integrity error should preserve source")
+            .to_string(),
+        format!("digest mismatch: expected {expected}, found {actual}"),
+    );
+}
+
 /// Keeps the 32-byte `RecipeError` budget visible from the test suite.
 ///
 /// The budget keeps `Result<_, RecipeError>` small enough for the workspace's
@@ -228,4 +254,36 @@ fn fetch_size_exceeded_is_a_contract_failure() {
     let error = RecipeError::fetch_size_exceeded(url, 8);
 
     assert_eq!(error.class(), FailureClass::Contract);
+}
+
+/// A port I/O failure is classified by its error kind, so a transient read is
+/// retryable and a local read is not. This is the distinction `verify_file`
+/// relies on when it returns `PortIo` rather than flattening the error.
+#[rstest]
+#[case::timed_out(std::io::ErrorKind::TimedOut, FailureClass::Transient)]
+#[case::would_block(std::io::ErrorKind::WouldBlock, FailureClass::Transient)]
+#[case::not_found(std::io::ErrorKind::NotFound, FailureClass::Local)]
+#[case::permission_denied(std::io::ErrorKind::PermissionDenied, FailureClass::Local)]
+fn port_io_classifies_by_error_kind(
+    #[case] kind: std::io::ErrorKind,
+    #[case] expected: FailureClass,
+) {
+    let error = RecipeError::port_io(PortName::Storage, std::io::Error::from(kind));
+
+    assert_eq!(error.class(), expected);
+    assert_eq!(error.is_retryable(), expected == FailureClass::Transient);
+    assert!(
+        !error.to_string().is_empty(),
+        "port I/O error should render a message",
+    );
+}
+
+/// An interrupted read is transient, so a caller retries it.
+#[test]
+fn port_io_treats_interrupted_as_transient() {
+    let error = RecipeError::port_io(
+        PortName::Storage,
+        std::io::Error::from(std::io::ErrorKind::Interrupted),
+    );
+    assert_eq!(error.class(), FailureClass::Transient);
 }

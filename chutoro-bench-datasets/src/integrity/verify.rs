@@ -104,7 +104,10 @@ fn hash_reader(reader: &mut impl Read) -> Result<Checksum, RecipeError> {
             }
             Err(error) if error.kind() == ErrorKind::Interrupted => {}
             Err(error) => {
-                return Err(RecipeError::port(PortName::Storage, error.to_string()));
+                // Keep the error kind so a transient read fault (`TimedOut`,
+                // `WouldBlock`) stays retryable rather than collapsing to a
+                // formatted string that `classify_port` would call `Local`.
+                return Err(RecipeError::port_io(PortName::Storage, error));
             }
         }
     }

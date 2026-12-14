@@ -23,8 +23,10 @@ pub(super) fn class(error: &RecipeError) -> FailureClass {
         RecipeError::Transfer(failure) => failure.class(),
         RecipeError::Archive(failure) => failure.class(),
         RecipeError::Port(failure) => classify_port(failure),
+        RecipeError::PortIo { source, .. } | RecipeError::StagingLockIo { source, .. } => {
+            classify_io(source)
+        }
         RecipeError::StagingLockContended { .. } => FailureClass::Transient,
-        RecipeError::StagingLockIo { source, .. } => classify_io(source),
         RecipeError::Cleanup { source, .. } => classify_cleanup_source(source.as_ref()),
         RecipeError::InvalidSource(_)
         | RecipeError::InvalidVersion(_)

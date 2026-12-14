@@ -44,6 +44,21 @@ pub enum RecipeError {
     /// A port failed while servicing the recipe.
     #[error("{0}")]
     Port(PortFailure),
+    /// A port failed with an I/O error whose kind decides whether to retry.
+    ///
+    /// [`RecipeError::Port`] carries only a formatted string, which loses the
+    /// [`std::io::ErrorKind`] that distinguishes a transient read fault from a
+    /// local one. This variant keeps the source so
+    /// [`RecipeError::class`] can map `TimedOut`/`WouldBlock` to
+    /// [`FailureClass::Transient`](crate::FailureClass).
+    #[error("port {port:?} I/O failed: {source}")]
+    PortIo {
+        /// Port that failed.
+        port: PortName,
+        /// Operating-system failure, retained for its kind.
+        #[source]
+        source: std::io::Error,
+    },
     /// Validation rejected fetched data.
     #[error("validate failed: {0}")]
     Validate(Arc<str>),
@@ -175,6 +190,30 @@ impl RecipeError {
             port,
             reason: reason.into(),
         })
+    }
+
+    /// Create a port I/O failure that keeps the operating-system error kind.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use chutoro_bench_datasets::{FailureClass, PortName, RecipeError};
+    ///
+    /// let transient = RecipeError::port_io(
+    ///     PortName::Storage,
+    ///     std::io::Error::from(std::io::ErrorKind::TimedOut),
+    /// );
+    /// assert_eq!(transient.class(), FailureClass::Transient);
+    ///
+    /// let local = RecipeError::port_io(
+    ///     PortName::Storage,
+    ///     std::io::Error::from(std::io::ErrorKind::NotFound),
+    /// );
+    /// assert_eq!(local.class(), FailureClass::Local);
+    /// ```
+    #[must_use]
+    pub const fn port_io(port: PortName, source: std::io::Error) -> Self {
+        Self::PortIo { port, source }
     }
 
     /// Create a validation failure.
