@@ -191,8 +191,12 @@ Hard invariants. Violation requires escalation, not a workaround.
   misclassified as an archive, or vice versa. Severity: medium. Likelihood:
   low. Mitigation: sniff magic bytes, not extensions, in two layers, and treat
   a file with neither compression magic nor a `ustar` header as
-  `ArchiveFormat::None`. A V7 tar is not detected; a header-checksum heuristic
-  would misclassify genuine bare datasets as archives, which is worse, so the
+  `ArchiveFormat::None`. Let the recipe override the sniff with a `Hint` for
+  the two cases magic cannot decide: a `.bvecs` row that contains `ustar\0` at
+  offset 257 by chance (`Hint::Bare`), and an empty or zero-filled leading block
+  (`Hint::Archive`, which makes it a malformed-archive error rather than a
+  silent adoption). A V7 tar is not detected; a header-checksum heuristic would
+  misclassify genuine bare datasets as archives, which is worse, so the
   limitation is documented rather than guessed at.
 - Risk: a half-extracted temporary directory is reused after a crash, producing
   a destination that is neither the old nor the new contents. Severity: high.
@@ -237,8 +241,9 @@ implemented.
   ports, resume decision, retry schedule and Verus proof, adapters, wiring, and
   test suite this stage's extraction runs after.
 - [ ] M12 (archive domain, Stage C): `ArchiveFormat` sniffing including
-  `ArchiveFormat::None`, `ContainedEntryPath`, `EntryPolicy`, `ExpansionBudget`/
-  `ExpansionMeter`.
+  `ArchiveFormat::None` and the recipe-supplied `Hint` (Bare/Archive/Auto) that
+  disambiguates bare binary from a tar header and empty tar from zero padding,
+  `ContainedEntryPath`, `EntryPolicy`, `ExpansionBudget`/`ExpansionMeter`.
 - [ ] M13 (archive adapters, Stage C): tar walker, decoder dispatch, cap-std
   extraction sink, adopt-in-place fast path.
 - [ ] M14 (Stage C tests): format and path proptests; the `ExpansionMeter` Kani
@@ -343,6 +348,20 @@ alone.
   header-checksum heuristic would misclassify genuine bare binary datasets as
   archives, which is worse than the failure it would prevent, and no dataset in
   §10.3 ships a V7 tar. Date/Author: 2026-08-16, plan author.
+- Decision (2026-12-14, review of PR #199): let a recipe override the sniff with
+  a `Hint` on its declared format, because magic bytes alone cannot decide two
+  cases. A DEEP1B `.bvecs` row can contain `ustar\0` at offset 257 by chance
+  (516-byte rows), so `Hint::Bare` forces `ArchiveFormat::None` and never sends
+  such a source to the tar walker; and an empty tar or a leading zero-filled
+  block has no `ustar` header, so `Hint::Archive` makes a non-`ustar`,
+  zero-filled first block a malformed-archive error rather than a silent
+  adoption. `Hint::Auto` is the default pure sniff. The recipe, not the file,
+  is authoritative about the dataset's true form; sniffing stays a convenience
+  default. The hint is a field on the recipe's format declaration, so
+  `archive/ports.rs` is unchanged. Rationale: CodeRabbit's PR #199 review
+  raised both misclassifications, and a recipe-level hint resolves each without
+  a checksum heuristic that is themselves spoofable. Date/Author: 2026-12-14,
+  implementing agent, after review.
 - Decision: reject symlink, hardlink, device, and sparse entries outright.
   Rationale: a pinned dataset is a fixed byte sequence, so any entry that
   refers to or fabricates other files is hostile by construction; sparse
@@ -567,6 +586,32 @@ A compressed stream with no tar header decompresses to a single file, as the
 MNIST IDX `.gz` sources need. Only a file with neither compression magic nor a
 tar header yields `ArchiveFormat::None`, the common case for bare `.hdf5` and
 raw `.bvecs`.
+
+Two cases the magic-byte rule cannot decide on its own are disambiguated by a
+recipe-supplied hint, not by more heuristics:
+
+- **Bare binary that happens to contain the tar magic.** A DEEP1B `.bvecs` row
+  is a little-endian dimension count followed by `dim` little-endian `f32`
+  values; at 128 dimensions a row is 516 bytes, and the bytes at offset 257 of
+  a file (and of every later row) can coincide with `ustar\0` by chance. A
+  header-checksum heuristic would not remove that risk either, because a
+  crafted or unlucky row can also satisfy the checksum. When a recipe declares
+  that its source is not an archive (a `Hint::Bare` on the declared
+  `ArchiveFormat`), sniffing treats it as `ArchiveFormat::None` and never sends
+  it to the tar walker, even if the magic matches. The recipe knows its
+  dataset's true form; the sniff is a convenience default, not an authority.
+- **Empty or degenerate tar.** An empty tar is two zero-filled 512-byte end
+  blocks with no `ustar` header, and an archive whose first block is entirely
+  zero bytes cannot be told from padding. When a recipe declares that its
+  source is an archive (a `Hint::Archive`), the container layer treats a
+  zero-filled or non-`ustar`, non-zero first block as a malformed archive that
+  fails with an `ArchiveFailure`, rather than silently adopting it as bare
+  bytes. The tar walker then surfaces the real parse error.
+
+The default hint (`Hint::Auto`) keeps the pure sniff: compression magic, then a
+`ustar` header, then `None`. The hint is a field on `ArchiveFormat`'s
+counterpart in the recipe, not a new parameter on the extraction ports, so
+`archive/ports.rs` is unchanged.
 
 A pre-POSIX (V7) tar carries no magic, and this milestone does not detect it. A
 header-checksum heuristic could misclassify a genuine bare binary dataset as an
@@ -904,7 +949,7 @@ extraction behavioural scenarios, the milestone-wide documentation (M15), and
 the final validation (M16); every Decision-log and Surprises-entry that governs
 the archive or documentation work is reproduced here, and the milestone-wide
 entries are also reproduced in the sibling plans they govern. No requirement
-was summarised away. The former plan called this work "Stage D"; in this split
+was summarized away. The former plan called this work "Stage D"; in this split
 it becomes Stage C's second half, because the documentation and the roadmap
 tick belong to the last pull request.
 
