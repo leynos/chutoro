@@ -326,12 +326,14 @@ These changes are additive and need no migration:
   commit removes a level-0 edge, it runs a bounded cut check over the removed
   pairs; if one lost its alternate path, it reconnects the split component. A
   commit that removes no level-0 edge and leaves the new node and entry with a
-  neighbour skips the check entirely, and an isolated new node or entry forces
-  a full scan. This widens the earlier guarantee, which only re-linked an item
-  that lost its last base-layer neighbour, and it is structural reachability,
-  not a recall promise: a level-0 search can now reach every indexed item from
-  the entry point, while approximate search recall is unchanged. No public API
-  changes. See
+  neighbour skips the check entirely. If the new node or the entry has no
+  base-layer neighbour, it skips the bounded check and runs a full scan
+  instead, even when level-0 edges were removed. This widens the earlier
+  guarantee, which only re-linked an item that lost its last base-layer
+  neighbour. It guarantees structural reachability, not approximate-search
+  quality: a level-0 search can now reach every indexed item from the entry
+  point, but the repair can change adjacency, so it does not promise any
+  particular recall. No public API changes. See
   [Work with the HNSW index directly](users-guide.md#work-with-the-hnsw-index-directly).
   With the `metrics` feature, the repair records
   `chutoro.hnsw.base_connectivity.repairs_total` (labelled `outcome`),
