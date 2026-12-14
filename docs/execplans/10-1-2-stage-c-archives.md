@@ -206,10 +206,11 @@ Hard invariants. Violation requires escalation, not a workaround.
   Likelihood: medium. Mitigation: never resume a half-extracted temporary
   directory; delete and re-extract.
 - Risk: `rename(2)` on a directory fails with `ENOTEMPTY` when the destination
-  exists, and treating that as failure makes re-extraction non-idempotent.
-  Severity: medium. Likelihood: high if not known. Mitigation: treat
-  `ENOTEMPTY` on the destination as success — the idempotence rule — and say so
-  in a comment.
+  exists, and treating every such failure as fatal makes re-extraction
+  non-idempotent. Severity: medium. Likelihood: high if not known. Mitigation:
+  treat `ENOTEMPTY` on the destination as success **only after confirming the
+  destination matches the archive's expected contents**; a non-empty but wrong
+  destination is an error, not idempotent success. Say so in a comment.
 - Risk: bzip2's pure-Rust backend `libbz2-rs-sys` ships under the non-SPDX
   `bzip2-1.0.6` licence and will be flagged by any downstream licence scanner.
   Severity: low. Likelihood: high. Mitigation: in place. #479 already records
@@ -400,11 +401,13 @@ alone.
   author, after design review.
 - Decision: extraction writes to a sibling temporary directory named
   deterministically (`.extract-<digest>.tmp`), then renames. Rationale:
-  `rename(2)` on a directory fails when the destination exists, so
-  **`ENOTEMPTY` on the destination must be treated as success** — that is the
+  `rename(2)` on a directory fails when the destination exists, so an
+  `ENOTEMPTY` (or `EEXIST`) may be treated as success — **but only after
+  verifying the destination matches the archive's expected contents**, since a
+  non-empty destination is not proof of a correct prior extraction. That is the
   idempotence rule and it is easy to get wrong. Never resume a half-extracted
   temporary directory; delete and re-extract. Date/Author: 2026-08-16, plan
-  author, after design review.
+  author, after design review; content-check requirement added 2026-12-14.
 - Decision: keep the 32-byte `RecipeError` budget and box one struct pointer
   per domain, rather than raising the assertion. Rationale:
   `clippy::result_large_err` defaults to a 128-byte threshold and `clippy.toml`
