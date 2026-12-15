@@ -65,6 +65,9 @@ jobs:
         uses: leynos/shared-actions/.github/actions/install-prover-tools@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
         with:
           tools: kani
+          # Pin the installer to the revision that carries the republished
+          # Kani 0.67.0 frontend digest, whatever the action's default is.
+          prover-tools-sha: 0576ff63a35f702c727a9db9598b4bddb9926434
           runner-image: ubuntu2404
           # Deliberately uncached, as before: a cold install is quicker than
           # moving the archives, and they would take most of the cache quota.

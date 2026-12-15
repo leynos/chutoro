@@ -687,16 +687,16 @@ pinned, checksum-verified prebuilt archive:
 Table: Each tool CI installs, the installer that fetches it, and where its
 version and digest are pinned.
 
-| Tool          | Installer                                                  | Pin                                                                                       |
-| ------------- | ---------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12, at action commit `46fdc6895e463f3b4eb6f015cdb983ba4b4e705f` |
-| `mold`        | `leynos/shared-actions/.github/actions/setup-rust`         | Action input, currently 2.41.0                                                            |
-| mdtablefix    | `leynos/shared-actions/.github/actions/install-mdtablefix` | Action input, currently 0.6.1                                                             |
-| cargo-nextest | `scripts/install-nextest.sh`                               | `tools/nextest/VERSION` and `SHA256SUMS`                                                  |
-| sccache       | `scripts/install-sccache.sh`                               | `tools/sccache/VERSION` and `SHA256SUMS`                                                  |
-| cargo-deny    | `scripts/install-cargo-deny.sh`                            | `tools/cargo-deny/VERSION` and `SHA256SUMS`                                               |
-| Kani          | `make install-kani`                                        | `tools/kani/VERSION`                                                                      |
-| Verus         | `make install-verus`                                       | `tools/verus/VERSION` and `SHA256SUMS`                                                    |
+| Tool          | Installer                                                  | Pin                                                                                                                 |
+| ------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12, at action commit `46fdc6895e463f3b4eb6f015cdb983ba4b4e705f`                           |
+| `mold`        | `leynos/shared-actions/.github/actions/setup-rust`         | Action input, currently 2.41.0                                                                                      |
+| mdtablefix    | `leynos/shared-actions/.github/actions/install-mdtablefix` | Action input, currently 0.6.1                                                                                       |
+| cargo-nextest | `scripts/install-nextest.sh`                               | `tools/nextest/VERSION` and `SHA256SUMS`                                                                            |
+| sccache       | `scripts/install-sccache.sh`                               | `tools/sccache/VERSION` and `SHA256SUMS`                                                                            |
+| cargo-deny    | `scripts/install-cargo-deny.sh`                            | `tools/cargo-deny/VERSION` and `SHA256SUMS`                                                                         |
+| Kani          | `make install-kani`; `install-prover-tools` in CI          | `tools/kani/VERSION`, the `rust-prover-tools` commit in `Makefile` and `prover-tools-sha` in the two Kani workflows |
+| Verus         | `make install-verus`                                       | `tools/verus/VERSION` and `SHA256SUMS`                                                                              |
 
 The repository installer scripts share `scripts/lib/pinned-download.sh`, which
 reads the pinned version, looks the archive's SHA-256 up in the sibling
@@ -718,10 +718,13 @@ Kani and Verus are installed and run by
 [`rust-prover-tools`](https://github.com/leynos/rust-prover-tools), not by
 repository shell scripts. `Makefile` defines `PROVER_TOOLS_SOURCE` as
 `git+https://…@<commit>` and `PROVER_TOOLS` as
-`uv tool run --from $(PROVER_TOOLS_SOURCE) prover-tools`, so every prover
+`uv tool run --from $(PROVER_TOOLS_SOURCE) prover-tools`, so every local prover
 command resolves through one reviewed commit and no project virtual environment
-is needed. `make install-kani`, `make install-verus`, `make kani-check`, and
-`make verus` are thin delegations;
+is needed. CI does not use that variable: `kani-pr.yml` and `nightly-kani.yml`
+pass the same commit to the shared `install-prover-tools` action through its
+`prover-tools-sha` input, so the installer revision is pinned in three places
+that must move together. `make install-kani`, `make install-verus`,
+`make kani-check`, and `make verus` are thin delegations;
 `tests/workflow_contracts/tool_install_test.py` holds each one to its single
 `prover-tools` subcommand and to the commit pin, and fails if a bespoke
 downloader reappears under `scripts/`.
@@ -3870,7 +3873,11 @@ The Kani fragment `tools/kani/kani.mk`, included by the `Makefile`, derives
 rather than restating it, and a workflow contract test fails the build if a
 version literal reappears in the workflow. Bumping Kani is therefore a change to
 `tools/kani/VERSION` plus, because the prebuilt route only covers the version
-its own manifest pins, a matching `PROVER_TOOLS_SOURCE` bump.
+its own manifest pins, a matching `PROVER_TOOLS_SOURCE` bump in `Makefile` and
+a matching `prover-tools-sha` bump in both `kani-pr.yml` and
+`nightly-kani.yml`. Update all three: the workflow contract test fails if
+`prover-tools-sha` differs from `PROVER_TOOLS_SOURCE`, but a bump that changes
+only the `Makefile` would leave CI on the old installer revision.
 
 The two minimum-spanning-tree (MST) harnesses are fast-tier proofs and run in
 `make kani`. The base-layer connectivity healing proof,

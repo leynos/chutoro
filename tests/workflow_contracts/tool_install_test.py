@@ -298,6 +298,32 @@ def test_the_prover_tool_pin_is_an_immutable_commit() -> None:
     )
 
 
+def test_kani_installs_pin_the_makefile_prover_tools_revision() -> None:
+    """Every CI Kani install passes the revision the Makefile pins.
+
+    Without the explicit ``prover-tools-sha`` the shared action installs
+    through its own default revision, which can lag the Makefile and still
+    carry a digest the upstream publisher has since replaced.
+    """
+    match = PROVER_TOOLS_SOURCE_RE.search(ROOT_MAKEFILE.read_text(encoding="utf-8"))
+    assert match is not None, "the Makefile must pin PROVER_TOOLS_SOURCE to a SHA"
+    installs = [
+        (name, step)
+        for name in workflow_names()
+        for job_definition in jobs(load_workflow(name)).values()
+        if not is_reusable_call(job_definition)
+        for step in steps(job_definition)
+        if installs_prover(step, "kani")
+    ]
+    assert installs, "no workflow installs Kani through the shared action"
+    for name, step in installs:
+        inputs = step.get("with", {})
+        assert inputs.get("prover-tools-sha") == match.group("ref"), (
+            f"{name}: the Kani install must pass prover-tools-sha equal to "
+            "the Makefile's PROVER_TOOLS_SOURCE revision"
+        )
+
+
 @pytest.mark.parametrize(
     ("target", "command"),
     [
