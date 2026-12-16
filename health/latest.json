@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "run_id": 49720166429,
+  "run_id": 49843121707,
   "run_attempt": 1,
-  "workflow": "coverage-main.yml",
-  "workflow_name": "Coverage (main)",
+  "workflow": "benchmark-regressions.yml",
+  "workflow_name": "Benchmark Regressions",
   "structural_ok": true,
   "ok": true,
   "expected": 1,
@@ -13,20 +13,17 @@
   "skipped": 0,
   "lanes": [
     {
-      "workflow": "coverage-main.yml",
-      "job": "coverage-upload",
+      "workflow": "benchmark-regressions.yml",
+      "job": "benchmark-policy",
       "matrix_axis": "none",
       "matrix_value": "none",
       "state": "completed-with-record",
       "conclusion": "success",
-      "queue_wait_seconds": 17,
-      "duration_seconds": 506,
-      "cache_restore": "prefix-hit",
-      "sccache_hit_rate": 0.9359704040978941,
-      "disk_available_bytes": {
-        "end": 82624634880,
-        "start": 89331720192
-      },
+      "queue_wait_seconds": 2,
+      "duration_seconds": 40,
+      "cache_restore": null,
+      "sccache_hit_rate": null,
+      "disk_available_bytes": {},
       "problems": []
     }
   ]
