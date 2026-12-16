@@ -31,9 +31,9 @@ fn bridge_search_skips_a_bridge_at_the_front_of_an_all_full_component() {
     // A lollipop: the tail 0-1-2 is connected to the triangle 2-3-4-2. The
     // first candidate edges are bridges, so the eviction must come from the
     // cycle.
-    let mut graph = fixture_with(5, 1);
+    let mut graph = fixture_with(5, 1).expect("the fixture graph must build");
     for (left, right) in [(0, 1), (1, 2), (2, 3), (3, 4), (4, 2)] {
-        add_edge(&mut graph, left, right, 0);
+        add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
     }
 
     let endpoint = {
@@ -47,7 +47,7 @@ fn bridge_search_skips_a_bridge_at_the_front_of_an_all_full_component() {
     assert_eq!(endpoint.evicted, Some(3));
 
     // Removing the chosen edge must leave the component connected.
-    remove_edge(&mut graph, 2, 3, 0);
+    remove_edge(&mut graph, 2, 3, 0).expect("the fixture edge must update");
     assert_eq!(
         reachable_from(&graph, 0),
         vec![0, 1, 2, 3, 4],
@@ -60,11 +60,11 @@ fn cut_check_treats_budget_exhaustion_as_suspicious() {
     // A 300-node chain whose last edge is removed leaves a 299-node reachable
     // side. The bounded search exhausts at 256 nodes before reaching the goal,
     // so it must defer to the full repair instead of reporting a non-cut.
-    let mut graph = fixture_with(300, 2);
+    let mut graph = fixture_with(300, 2).expect("the fixture graph must build");
     for node in 0..299 {
-        add_edge(&mut graph, node, node + 1, 0);
+        add_edge(&mut graph, node, node + 1, 0).expect("the fixture edge must update");
     }
-    remove_edge(&mut graph, 298, 299, 0);
+    remove_edge(&mut graph, 298, 299, 0).expect("the fixture edge must update");
     let mut removals = BaseLayerRemovals::new();
     removals.record(298, 299);
 
@@ -84,11 +84,11 @@ fn cut_check_treats_budget_exhaustion_as_suspicious() {
 
 #[test]
 fn bridge_search_reports_an_unpopulated_edge_target() {
-    let mut graph = fixture_with(3, 1);
+    let mut graph = fixture_with(3, 1).expect("the fixture graph must build");
     for (left, right) in [(0, 1), (1, 2), (2, 0)] {
-        add_edge(&mut graph, left, right, 0);
+        add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
     }
-    add_raw_neighbour(&mut graph, 0, 9, 0);
+    add_raw_neighbour(&mut graph, 0, 9, 0).expect("the raw edge must attach");
 
     let err = bridges::first_non_bridge_edge(&graph, &[0, 1, 2])
         .expect_err("an edge outside the graph must fail bridge classification");
@@ -98,12 +98,12 @@ fn bridge_search_reports_an_unpopulated_edge_target() {
 
 #[test]
 fn cut_check_reports_an_unpopulated_edge_target() {
-    let mut graph = fixture_with(3, 1);
+    let mut graph = fixture_with(3, 1).expect("the fixture graph must build");
     for (left, right) in [(0, 1), (1, 2), (2, 0)] {
-        add_edge(&mut graph, left, right, 0);
+        add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
     }
-    remove_edge(&mut graph, 0, 1, 0);
-    add_raw_neighbour(&mut graph, 0, 9, 0);
+    remove_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
+    add_raw_neighbour(&mut graph, 0, 9, 0).expect("the raw edge must attach");
     let mut removals = BaseLayerRemovals::new();
     removals.record(0, 1);
 
@@ -115,11 +115,11 @@ fn cut_check_reports_an_unpopulated_edge_target() {
 
 #[test]
 fn repair_reports_an_unpopulated_edge_during_component_scan() {
-    let mut graph = fixture(6);
+    let mut graph = fixture(6).expect("the fixture graph must build");
     for (left, right) in [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)] {
-        add_edge(&mut graph, left, right, 0);
+        add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
     }
-    add_raw_neighbour(&mut graph, 3, 9, 0);
+    add_raw_neighbour(&mut graph, 3, 9, 0).expect("the raw edge must attach");
 
     let err = BaseConnectivityRepair::new(&mut graph)
         .restore(&BaseLayerRemovals::new(), MAX_CONNECTIONS, true)
@@ -130,9 +130,9 @@ fn repair_reports_an_unpopulated_edge_during_component_scan() {
 
 #[test]
 fn repair_reports_non_convergence_at_the_node_bound() {
-    let mut graph = fixture(6);
+    let mut graph = fixture(6).expect("the fixture graph must build");
     for (left, right) in [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)] {
-        add_edge(&mut graph, left, right, 0);
+        add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
     }
 
     let err = {
@@ -149,7 +149,7 @@ fn repair_reports_non_convergence_at_the_node_bound() {
 fn repair_reports_a_missing_entry_point() {
     // Two attached nodes without `insert_first` leave the graph populated but
     // without an entry, exercising the defensive branch before the cut check.
-    let mut graph = fixture_without_entry(2);
+    let mut graph = fixture_without_entry(2).expect("the fixture graph must build");
 
     let err = BaseConnectivityRepair::new(&mut graph)
         .restore(&BaseLayerRemovals::new(), MAX_CONNECTIONS, true)
@@ -160,7 +160,7 @@ fn repair_reports_a_missing_entry_point() {
 
 #[test]
 fn require_helpers_report_unpopulated_slots() {
-    let mut graph = fixture(2);
+    let mut graph = fixture(2).expect("the fixture graph must build");
 
     let node_err = {
         let repair = BaseConnectivityRepair::new(&mut graph);
@@ -182,7 +182,7 @@ fn require_helpers_report_unpopulated_slots() {
 
 #[test]
 fn connect_rejects_identical_endpoints() {
-    let mut graph = fixture(3);
+    let mut graph = fixture(3).expect("the fixture graph must build");
     let endpoint = RepairEndpoint {
         node: 1,
         evicted: None,
@@ -206,8 +206,8 @@ fn connect_rejects_identical_endpoints() {
 fn connect_reports_when_neither_endpoint_can_make_room() {
     // Both lists are at the limit, and no eviction was selected, so the repair
     // edge cannot be stored without exceeding the degree bound.
-    let mut graph = fixture_with(2, 1);
-    add_edge(&mut graph, 0, 1, 0);
+    let mut graph = fixture_with(2, 1).expect("the fixture graph must build");
+    add_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
 
     let err = connect(
         &mut graph,

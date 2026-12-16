@@ -1193,7 +1193,9 @@ are left alone. The cross-layer reachability check can still pass when the base
 layer is split, so `index.invariants()` reports the checks it performs rather
 than a promise that every item is reachable from every entry point. Search is
 still approximate: a larger `ef` trades time for recall. Bounded Kani proofs
-and property tests check these invariants.
+check reciprocal links, self-loop rejection, neighbour uniqueness, entry-point
+validity, and isolation healing on two-node graphs. Property tests check
+base-layer reachability after insertion.
 
 `EdgeHarvest` exposes the candidate edges through `as_slice`, `iter`, and
 `into_inner`. `as_slice` suits a parallel consumer, because it lends the whole

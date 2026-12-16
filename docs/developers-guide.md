@@ -4929,8 +4929,17 @@ is reconciled, and `BaseConnectivityRepair` consumes them after commit.
 Removal recording covers trimming, removed-edge reconciliation, and deferred
 scrubs, including evictions performed by `ConnectivityHealer`. The repair runs
 after the commit writes its final adjacency lists and promotes the new entry
-point, so it evaluates the topology search will use. It first runs a bounded
-cut check: each removed pair is tested with breadth-first search capped at
+point, so it evaluates the topology search will use. Which scan runs depends on
+the commit's removals and on whether the insertion left a node isolated:
+
+- An insertion that removed no level-0 edge, and left both the new node and the
+  entry with a base-layer neighbour, runs neither scan.
+- An isolated new node or promoted entry forces the full scan, even when
+  level-0 edges were removed, so the bounded cut check is skipped.
+- Only an insertion that removed a level-0 edge, with a connected new node and
+  entry, runs the bounded cut check.
+
+The cut check tests each removed pair with breadth-first search capped at
 `CUT_CHECK_NODE_BUDGET` (256) nodes. A longer path, or an unreachable pair,
 defers to a full level-0 reachability pass from the entry.
 

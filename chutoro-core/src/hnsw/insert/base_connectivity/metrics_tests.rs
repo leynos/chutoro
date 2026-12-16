@@ -59,11 +59,11 @@ fn cut_check_clear_records_its_outcome() {
     let snapshotter = recorder.snapshotter();
 
     ::metrics::with_local_recorder(&recorder, || {
-        let mut graph = fixture(3);
+        let mut graph = fixture(3).expect("the fixture graph must build");
         for (left, right) in [(0, 1), (1, 2), (2, 0)] {
-            add_edge(&mut graph, left, right, 0);
+            add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
         }
-        remove_edge(&mut graph, 0, 1, 0);
+        remove_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
         let mut removals = BaseLayerRemovals::new();
         removals.record(0, 1);
 
@@ -90,11 +90,11 @@ fn full_scan_records_links_and_evictions() {
     let snapshotter = recorder.snapshotter();
 
     ::metrics::with_local_recorder(&recorder, || {
-        let mut graph = fixture(7);
-        add_edge(&mut graph, 0, 1, 0);
+        let mut graph = fixture(7).expect("the fixture graph must build");
+        add_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
         for left in 2..7 {
             for right in (left + 1)..7 {
-                add_edge(&mut graph, left, right, 0);
+                add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
             }
         }
 
@@ -117,11 +117,11 @@ fn failed_repair_records_failed_outcome() {
     let snapshotter = recorder.snapshotter();
 
     ::metrics::with_local_recorder(&recorder, || {
-        let mut graph = fixture(6);
+        let mut graph = fixture(6).expect("the fixture graph must build");
         for (left, right) in [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)] {
-            add_edge(&mut graph, left, right, 0);
+            add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
         }
-        add_raw_neighbour(&mut graph, 3, 9, 0);
+        add_raw_neighbour(&mut graph, 3, 9, 0).expect("the raw edge must attach");
 
         BaseConnectivityRepair::new(&mut graph)
             .restore(&BaseLayerRemovals::new(), MAX_CONNECTIONS, true)
@@ -145,7 +145,7 @@ fn missing_entry_records_failed_outcome() {
     ::metrics::with_local_recorder(&recorder, || {
         // Attached nodes without `insert_first` leave the graph without an
         // entry, so the repair fails before its cut check runs.
-        let mut graph = fixture_without_entry(2);
+        let mut graph = fixture_without_entry(2).expect("the fixture graph must build");
 
         BaseConnectivityRepair::new(&mut graph)
             .restore(&BaseLayerRemovals::new(), MAX_CONNECTIONS, true)

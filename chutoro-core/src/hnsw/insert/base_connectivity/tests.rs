@@ -2,8 +2,9 @@
 
 use std::collections::VecDeque;
 
-use super::{BaseConnectivityRepair, BaseLayerRemovals, cut_check};
+use super::{BaseConnectivityRepair, BaseLayerRemovals, cut_check, support::invariant};
 use crate::hnsw::{
+    error::HnswError,
     graph::{Graph, NodeContext},
     params::HnswParams,
 };
@@ -11,7 +12,8 @@ use crate::hnsw::{
 pub(super) const MAX_CONNECTIONS: usize = 2;
 pub(super) const BASE_LIMIT: usize = 2 * MAX_CONNECTIONS;
 
-pub(super) fn fixture(node_count: usize) -> Graph {
+/// Builds a populated graph at the default fixture degree.
+pub(super) fn fixture(node_count: usize) -> Result<Graph, HnswError> {
     fixture_with(node_count, MAX_CONNECTIONS)
 }
 
@@ -19,43 +21,36 @@ pub(super) fn fixture(node_count: usize) -> Graph {
 ///
 /// Nodes are attached directly, bypassing `insert_first`, so the graph
 /// exercises the defensive missing-entry branch of the repair.
-pub(super) fn fixture_without_entry(node_count: usize) -> Graph {
-    let params =
-        HnswParams::new(MAX_CONNECTIONS, MAX_CONNECTIONS * 2).expect("parameters must be valid");
+pub(super) fn fixture_without_entry(node_count: usize) -> Result<Graph, HnswError> {
+    let params = HnswParams::new(MAX_CONNECTIONS, MAX_CONNECTIONS * 2)?;
     let mut graph = Graph::with_capacity(params, node_count);
     for node in 0..node_count {
-        graph
-            .attach_node(NodeContext {
-                node,
-                level: 0,
-                sequence: node as u64,
-            })
-            .expect("nodes must attach without an entry");
+        graph.attach_node(NodeContext {
+            node,
+            level: 0,
+            sequence: node as u64,
+        })?;
     }
-    graph
+    Ok(graph)
 }
 
-pub(super) fn fixture_with(node_count: usize, max_connections: usize) -> Graph {
-    let params =
-        HnswParams::new(max_connections, max_connections * 2).expect("parameters must be valid");
+/// Builds a populated graph whose node zero is the promoted entry point.
+pub(super) fn fixture_with(node_count: usize, max_connections: usize) -> Result<Graph, HnswError> {
+    let params = HnswParams::new(max_connections, max_connections * 2)?;
     let mut graph = Graph::with_capacity(params, node_count);
-    graph
-        .insert_first(NodeContext {
-            node: 0,
-            level: 1,
-            sequence: 0,
-        })
-        .expect("first node must insert");
+    graph.insert_first(NodeContext {
+        node: 0,
+        level: 1,
+        sequence: 0,
+    })?;
     for node in 1..node_count {
-        graph
-            .attach_node(NodeContext {
-                node,
-                level: 1,
-                sequence: node as u64,
-            })
-            .expect("remaining nodes must attach");
+        graph.attach_node(NodeContext {
+            node,
+            level: 1,
+            sequence: node as u64,
+        })?;
     }
-    graph
+    Ok(graph)
 }
 
 /// One reciprocal edge change used by the repair fixtures.
@@ -70,7 +65,12 @@ struct EdgeUpdate {
     should_add: bool,
 }
 
-pub(super) fn add_edge(graph: &mut Graph, left: usize, right: usize, level: usize) {
+pub(super) fn add_edge(
+    graph: &mut Graph,
+    left: usize,
+    right: usize,
+    level: usize,
+) -> Result<(), HnswError> {
     update_edge(
         graph,
         &EdgeUpdate {
@@ -79,10 +79,15 @@ pub(super) fn add_edge(graph: &mut Graph, left: usize, right: usize, level: usiz
             level,
             should_add: true,
         },
-    );
+    )
 }
 
-pub(super) fn remove_edge(graph: &mut Graph, left: usize, right: usize, level: usize) {
+pub(super) fn remove_edge(
+    graph: &mut Graph,
+    left: usize,
+    right: usize,
+    level: usize,
+) -> Result<(), HnswError> {
     update_edge(
         graph,
         &EdgeUpdate {
@@ -91,15 +96,21 @@ pub(super) fn remove_edge(graph: &mut Graph, left: usize, right: usize, level: u
             level,
             should_add: false,
         },
-    );
+    )
 }
 
-fn update_edge(graph: &mut Graph, update: &EdgeUpdate) {
+/// Applies one reciprocal edge change, reporting a missing node or layer.
+fn update_edge(graph: &mut Graph, update: &EdgeUpdate) -> Result<(), HnswError> {
     for (origin, target) in [(update.left, update.right), (update.right, update.left)] {
         let neighbours = graph
             .node_mut(origin)
             .and_then(|node| node.neighbours_mut(update.level))
-            .expect("node and level must exist");
+            .ok_or_else(|| {
+                let level = update.level;
+                invariant(format!(
+                    "node {origin} has no level {level} for a fixture edge"
+                ))
+            })?;
         if update.should_add {
             if !neighbours.contains(&target) {
                 neighbours.push(target);
@@ -108,13 +119,15 @@ fn update_edge(graph: &mut Graph, update: &EdgeUpdate) {
             neighbours.retain(|candidate| *candidate != target);
         }
     }
+    Ok(())
 }
 
 /// Runs the forced full repair and returns the changed node identifiers.
-pub(super) fn run_repair(graph: &mut Graph, max_connections: usize) -> Vec<usize> {
-    BaseConnectivityRepair::new(graph)
-        .restore(&BaseLayerRemovals::new(), max_connections, true)
-        .expect("repair must succeed")
+pub(super) fn run_repair(
+    graph: &mut Graph,
+    max_connections: usize,
+) -> Result<Vec<usize>, HnswError> {
+    BaseConnectivityRepair::new(graph).restore(&BaseLayerRemovals::new(), max_connections, true)
 }
 
 /// Asserts the shared post-repair topology invariants.
@@ -199,14 +212,14 @@ fn removals_record_canonical_pairs_once() {
 
 #[test]
 fn repair_links_an_unreachable_path_without_eviction() {
-    let mut graph = fixture(5);
-    add_edge(&mut graph, 0, 1, 0);
-    add_edge(&mut graph, 2, 3, 0);
-    add_edge(&mut graph, 3, 4, 0);
-    add_edge(&mut graph, 0, 1, 1);
+    let mut graph = fixture(5).expect("the fixture graph must build");
+    add_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
+    add_edge(&mut graph, 2, 3, 0).expect("the fixture edge must update");
+    add_edge(&mut graph, 3, 4, 0).expect("the fixture edge must update");
+    add_edge(&mut graph, 0, 1, 1).expect("the fixture edge must update");
     let upper_before = graph.node(0).expect("node 0").neighbours(1).to_vec();
 
-    let changed = run_repair(&mut graph, MAX_CONNECTIONS);
+    let changed = run_repair(&mut graph, MAX_CONNECTIONS).expect("the forced repair must succeed");
 
     assert_ne!(
         changed,
@@ -226,15 +239,15 @@ fn repair_links_an_unreachable_path_without_eviction() {
 
 #[test]
 fn repair_evicts_a_non_bridge_edge_from_a_full_component() {
-    let mut graph = fixture(7);
-    add_edge(&mut graph, 0, 1, 0);
+    let mut graph = fixture(7).expect("the fixture graph must build");
+    add_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
     for left in 2..7 {
         for right in (left + 1)..7 {
-            add_edge(&mut graph, left, right, 0);
+            add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
         }
     }
 
-    let changed = run_repair(&mut graph, MAX_CONNECTIONS);
+    let changed = run_repair(&mut graph, MAX_CONNECTIONS).expect("the forced repair must succeed");
 
     assert_ne!(
         changed,
@@ -260,12 +273,12 @@ fn repair_evicts_a_non_bridge_edge_from_a_full_component() {
 
 #[test]
 fn repair_joins_two_saturated_base_cycles() {
-    let mut graph = fixture_with(6, 1);
+    let mut graph = fixture_with(6, 1).expect("the fixture graph must build");
     for (left, right) in [(0, 1), (1, 2), (2, 0), (3, 4), (4, 5), (5, 3)] {
-        add_edge(&mut graph, left, right, 0);
+        add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
     }
 
-    run_repair(&mut graph, 1);
+    run_repair(&mut graph, 1).expect("the forced repair must succeed");
 
     assert_repaired(&graph, 2);
     assert_eq!(level_zero(&graph, 0).len(), 2);
@@ -275,11 +288,11 @@ fn repair_joins_two_saturated_base_cycles() {
 
 #[test]
 fn a_removed_bridge_triggers_repair() {
-    let mut graph = fixture(6);
+    let mut graph = fixture(6).expect("the fixture graph must build");
     for (left, right) in [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)] {
-        add_edge(&mut graph, left, right, 0);
+        add_edge(&mut graph, left, right, 0).expect("the fixture edge must update");
     }
-    remove_edge(&mut graph, 2, 3, 0);
+    remove_edge(&mut graph, 2, 3, 0).expect("the fixture edge must update");
     let mut removals = BaseLayerRemovals::new();
     removals.record(2, 3);
 
@@ -300,11 +313,11 @@ fn a_removed_bridge_triggers_repair() {
 
 #[test]
 fn a_removed_non_bridge_edge_does_not_trigger_repair() {
-    let mut graph = fixture(3);
-    add_edge(&mut graph, 0, 1, 0);
-    add_edge(&mut graph, 1, 2, 0);
-    add_edge(&mut graph, 2, 0, 0);
-    remove_edge(&mut graph, 0, 1, 0);
+    let mut graph = fixture(3).expect("the fixture graph must build");
+    add_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
+    add_edge(&mut graph, 1, 2, 0).expect("the fixture edge must update");
+    add_edge(&mut graph, 2, 0, 0).expect("the fixture edge must update");
+    remove_edge(&mut graph, 0, 1, 0).expect("the fixture edge must update");
     let mut removals = BaseLayerRemovals::new();
     removals.record(0, 1);
     assert!(
@@ -330,13 +343,13 @@ fn a_removed_non_bridge_edge_does_not_trigger_repair() {
 
 #[test]
 fn repair_uses_a_spare_reachable_node_when_the_entry_is_full() {
-    let mut graph = fixture(7);
+    let mut graph = fixture(7).expect("the fixture graph must build");
     for target in 1..=4 {
-        add_edge(&mut graph, 0, target, 0);
+        add_edge(&mut graph, 0, target, 0).expect("the fixture edge must update");
     }
-    add_edge(&mut graph, 5, 6, 0);
+    add_edge(&mut graph, 5, 6, 0).expect("the fixture edge must update");
 
-    run_repair(&mut graph, MAX_CONNECTIONS);
+    run_repair(&mut graph, MAX_CONNECTIONS).expect("the forced repair must succeed");
 
     assert_repaired(&graph, BASE_LIMIT);
     assert_eq!(level_zero(&graph, 0).len(), BASE_LIMIT);
@@ -345,10 +358,19 @@ fn repair_uses_a_spare_reachable_node_when_the_entry_is_full() {
 }
 
 /// Appends a level-0 neighbour without creating or validating its target.
-pub(super) fn add_raw_neighbour(graph: &mut Graph, origin: usize, target: usize, level: usize) {
-    graph
+///
+/// Returns an invariant error rather than panicking when the origin has no
+/// such layer, so a broken fixture reports through the test body.
+pub(super) fn add_raw_neighbour(
+    graph: &mut Graph,
+    origin: usize,
+    target: usize,
+    level: usize,
+) -> Result<(), HnswError> {
+    let neighbours = graph
         .node_mut(origin)
         .and_then(|node| node.neighbours_mut(level))
-        .expect("origin and level must exist")
-        .push(target);
+        .ok_or_else(|| invariant(format!("node {origin} has no level {level} for a raw edge")))?;
+    neighbours.push(target);
+    Ok(())
 }
