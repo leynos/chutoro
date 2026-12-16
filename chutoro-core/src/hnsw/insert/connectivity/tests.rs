@@ -7,6 +7,7 @@ use rstest::rstest;
 use super::super::test_helpers::TestHelpers;
 use super::{ConnectivityHealer, LinearVisitedSet};
 use crate::hnsw::{
+    error::HnswError,
     graph::{Graph, NodeContext},
     params::HnswParams,
 };
@@ -190,4 +191,51 @@ fn duplicate_directed_links_do_not_record_touched_nodes() {
         graph.take_touched_nodes().is_empty(),
         "duplicate links must not create touched-node entries"
     );
+}
+
+/// Adds one reciprocal level-0 edge to a test graph.
+///
+/// Returns an error rather than panicking when an endpoint has no base layer,
+/// so the fixture reports through the test body.
+fn add_reciprocal_base_edge(graph: &mut Graph, left: usize, right: usize) -> Result<(), HnswError> {
+    for (origin, target) in [(left, right), (right, left)] {
+        graph
+            .node_mut(origin)
+            .and_then(|node| node.neighbours_mut(0))
+            .ok_or_else(|| HnswError::GraphInvariantViolation {
+                message: format!("node {origin} has no base layer for a fixture edge"),
+            })?
+            .push(target);
+    }
+    Ok(())
+}
+
+/// Records a level-0 edge evicted while healing an isolated node.
+#[test]
+fn healing_eviction_records_the_removed_level_zero_edge() {
+    let params = HnswParams::new(1, 2).expect("parameters");
+    let mut graph = Graph::with_capacity(params, 4);
+    for node in 0..4 {
+        let context = NodeContext {
+            node,
+            level: 0,
+            sequence: node as u64,
+        };
+        if node == 0 {
+            graph.insert_first(context).expect("insert entry");
+        } else {
+            graph.attach_node(context).expect("attach node");
+        }
+    }
+    // The triangle leaves the evicted neighbour connected after cleanup, so
+    // the healer records exactly the edge it displaces from the entry.
+    add_reciprocal_base_edge(&mut graph, 0, 1).expect("the fixture edge must attach");
+    add_reciprocal_base_edge(&mut graph, 1, 2).expect("the fixture edge must attach");
+    add_reciprocal_base_edge(&mut graph, 2, 0).expect("the fixture edge must attach");
+
+    let mut healer = ConnectivityHealer::new(&mut graph);
+    healer.ensure_base_connectivity(3, 1);
+    let removals = healer.take_base_removals();
+
+    assert_eq!(removals.iter().collect::<Vec<_>>(), vec![(0, 2)]);
 }

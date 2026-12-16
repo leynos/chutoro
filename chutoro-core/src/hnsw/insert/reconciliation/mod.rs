@@ -18,10 +18,22 @@
 use crate::hnsw::graph::Graph;
 
 use super::{
+    base_connectivity::BaseLayerRemovals,
     connectivity::ConnectivityHealer,
     limits::compute_connection_limit,
     types::{DeferredScrub, UpdateContext},
 };
+
+/// One forward edge removal and its base-layer healing decision.
+#[derive(Debug)]
+struct ForwardRemoval {
+    /// Neighbour removed from the origin's list.
+    target: usize,
+    /// Whether the edge was present and removed.
+    removed: bool,
+    /// Whether the origin is now isolated at level 0.
+    should_heal: bool,
+}
 
 /// Reconciles forward and reverse edges while committing one insertion.
 #[derive(Debug)]
@@ -30,6 +42,8 @@ pub(super) struct EdgeReconciler<'graph> {
     pub(super) graph: &'graph mut Graph,
     /// Edge removals deferred until all staged updates complete.
     deferred_scrubs: Vec<DeferredScrub>,
+    /// Level-0 edges removed while reconciling this insertion.
+    base_removals: BaseLayerRemovals,
 }
 
 impl<'graph> EdgeReconciler<'graph> {
@@ -38,7 +52,13 @@ impl<'graph> EdgeReconciler<'graph> {
         Self {
             graph,
             deferred_scrubs: Vec::new(),
+            base_removals: BaseLayerRemovals::new(),
         }
+    }
+
+    /// Takes the level-0 edges removed while reconciling this insertion.
+    pub(super) fn take_base_removals(&mut self) -> BaseLayerRemovals {
+        std::mem::take(&mut self.base_removals)
     }
 
     /// Returns mutable access to the underlying graph.
@@ -88,6 +108,9 @@ impl<'graph> EdgeReconciler<'graph> {
         for node in isolated {
             healer.ensure_base_connectivity(node, ctx.max_connections);
         }
+        let removals = healer.take_base_removals();
+        drop(healer);
+        self.base_removals.merge(removals);
     }
 
     /// Removes the target's reciprocal edge to the origin.
@@ -97,25 +120,32 @@ impl<'graph> EdgeReconciler<'graph> {
     /// upper-layer list is the permitted isolation state from design §6.5.1
     /// and does not request healing.
     fn remove_reverse_edge(&mut self, ctx: &UpdateContext, target: usize) -> bool {
-        let Some(target_node) = self.graph.node_mut(target) else {
-            return false;
+        let is_isolated = {
+            let Some(target_node) = self.graph.node_mut(target) else {
+                return false;
+            };
+            if ctx.level >= target_node.level_count() {
+                return false;
+            }
+
+            let Some(neighbours) = target_node.neighbours_mut(ctx.level) else {
+                return false;
+            };
+            let Some(pos) = neighbours.iter().position(|&id| id == ctx.origin) else {
+                return false;
+            };
+
+            neighbours.remove(pos);
+            // Base-only by policy: an emptied upper-layer list is permitted
+            // because the node stays level-0 reachable when the base layer is
+            // connected (ADR 0012); bounded search may stop before visiting it.
+            ctx.level == 0 && neighbours.is_empty()
         };
-        if ctx.level >= target_node.level_count() {
-            return false;
+
+        if ctx.level == 0 {
+            self.base_removals.record(ctx.origin, target);
         }
-
-        let Some(neighbours) = target_node.neighbours_mut(ctx.level) else {
-            return false;
-        };
-        let Some(pos) = neighbours.iter().position(|&id| id == ctx.origin) else {
-            return false;
-        };
-
-        neighbours.remove(pos);
-        // Base-only by policy: an emptied upper-layer list is permitted
-        // because the node stays level-0 reachable when the base layer is
-        // connected (ADR 0012); bounded search may stop before visiting it.
-        ctx.level == 0 && neighbours.is_empty()
+        is_isolated
     }
 
     /// Retains only targets whose reverse edge could be ensured.
@@ -186,6 +216,9 @@ impl<'graph> EdgeReconciler<'graph> {
         }
 
         if let Some(evicted) = evicted_origin {
+            if ctx.level == 0 {
+                self.base_removals.record(target, evicted);
+            }
             self.deferred_scrubs.push(DeferredScrub {
                 origin: evicted,
                 target,
@@ -284,23 +317,54 @@ impl<'graph> EdgeReconciler<'graph> {
     /// Removes the origin's forward edge to `target`, healing base-layer
     /// isolation the removal causes.
     pub(super) fn remove_forward_edge_from(&mut self, ctx: &UpdateContext, target: usize) {
-        let Some(origin_node) = self.graph.node_mut(ctx.origin) else {
+        let Some(removal) = self.remove_forward_neighbour(ctx, target) else {
             return;
         };
+        self.heal_after_forward_removal(ctx, &removal);
+    }
+
+    /// Removes one forward neighbour and reports the removal and healing need.
+    ///
+    /// Returns `None` when the origin or its level is unavailable, in which
+    /// case there is no edge to remove.
+    fn remove_forward_neighbour(
+        &mut self,
+        ctx: &UpdateContext,
+        target: usize,
+    ) -> Option<ForwardRemoval> {
+        let origin_node = self.graph.node_mut(ctx.origin)?;
         if ctx.level >= origin_node.level_count() {
-            return;
+            return None;
         }
 
-        let Some(neighbours) = origin_node.neighbours_mut(ctx.level) else {
-            return;
-        };
+        let neighbours = origin_node.neighbours_mut(ctx.level)?;
         let initial_len = neighbours.len();
-        if let Some(pos) = neighbours.iter().position(|&id| id == target) {
+        let position = neighbours.iter().position(|&id| id == target);
+        if let Some(pos) = position {
             neighbours.remove(pos);
-            if Self::should_heal_connectivity(initial_len, neighbours, ctx.level) {
-                let mut healer = ConnectivityHealer::new(self.graph);
-                healer.ensure_base_connectivity(ctx.origin, ctx.max_connections);
-            }
+        }
+        let removed = position.is_some();
+        let should_heal =
+            removed && Self::should_heal_connectivity(initial_len, neighbours, ctx.level);
+        Some(ForwardRemoval {
+            target,
+            removed,
+            should_heal,
+        })
+    }
+
+    /// Heals the base layer when the removal isolated the origin and records
+    /// the removed level-0 pair for the commit-level cut check.
+    fn heal_after_forward_removal(&mut self, ctx: &UpdateContext, removal: &ForwardRemoval) {
+        if removal.should_heal {
+            let mut healer = ConnectivityHealer::new(self.graph);
+            healer.ensure_base_connectivity(ctx.origin, ctx.max_connections);
+            let removals = healer.take_base_removals();
+            drop(healer);
+            self.base_removals.merge(removals);
+        }
+        if removal.removed && ctx.level == 0 {
+            self.base_removals.record(ctx.origin, removal.target);
         }
     }
 }

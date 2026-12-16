@@ -4914,6 +4914,53 @@ owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
 
+The healer's local pass runs before the final adjacency writes. Once commit has
+written those lists and promoted the new entry point, `BaseConnectivityRepair`
+runs the global level-0 check described next.
+
+### Production base-layer repair
+
+`chutoro-core/src/hnsw/insert/base_connectivity/` owns commit-level enforcement
+of [design §6.5.1](chutoro-design.md#651-layer-specific-connectivity-policy) and
+[ADR 0012](adrs/adr-0012-upper-layer-isolation.md). The module has two owners:
+`BaseLayerRemovals` records canonical level-0 pairs removed while the insertion
+is reconciled, and `BaseConnectivityRepair` consumes them after commit.
+
+Removal recording covers trimming, removed-edge reconciliation, and deferred
+scrubs, including evictions performed by `ConnectivityHealer`. The repair runs
+after the commit writes its final adjacency lists and promotes the new entry
+point, so it evaluates the topology search will use. Which scan runs depends on
+the commit's removals and on whether the insertion left a node isolated:
+
+- An insertion that removed no level-0 edge, and left both the new node and the
+  entry with a base-layer neighbour, runs neither scan.
+- An isolated new node or promoted entry forces the full scan, even when
+  level-0 edges were removed, so the bounded cut check is skipped.
+- Only an insertion that removed a level-0 edge, with a connected new node and
+  entry, runs the bounded cut check.
+
+The cut check tests each removed pair with breadth-first search capped at
+`CUT_CHECK_NODE_BUDGET` (256) nodes. A longer path, or an unreachable pair,
+defers to a full level-0 reachability pass from the entry.
+
+The full pass links each unreachable component back to the reachable part. It
+prefers an endpoint below the degree bound; when every endpoint is full, it
+evicts the first non-bridge edge found by an iterative Tarjan walk, so the
+eviction cannot disconnect the component. The loop is bounded by the graph's
+node capacity and never touches an upper layer; upper-layer isolation remains
+permitted under ADR 0012. Failures return `HnswError::GraphInvariantViolation`
+and emit a tracing error. With the `metrics` feature, the decision and per-link
+outcomes are exported as `chutoro.hnsw.base_connectivity.repairs_total`,
+`chutoro.hnsw.base_connectivity.links_total`, and
+`chutoro.hnsw.base_connectivity.evictions_total`.
+
+Tests live in the module: `base_connectivity/tests.rs` covers repair outcomes,
+`edge_case_tests.rs` covers the cut-check budget, bridge-walk selection, and
+defensive invariant errors, and `metrics_tests.rs` asserts the counters. The
+issue #269 regression in `hnsw/tests/property/bootstrap_regressions.rs` replays
+the exact shrunk manifold fixture, and `mutation_property` asserts the oracle
+after bootstrap before its test-only healing.
+
 ### Base-layer reachability oracle
 
 `chutoro-core/src/hnsw/tests/base_layer_reachability.rs` provides the test-only

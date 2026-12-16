@@ -901,17 +901,20 @@ records nothing.
 
 The HNSW index and its distance cache add the metrics in Table 10.
 
-| Metric                                            | Kind      | Records                                                                |
-| ------------------------------------------------- | --------- | ---------------------------------------------------------------------- |
-| `distance_cache_hits`                             | Counter   | Cache lookups answered from the cache.                                 |
-| `distance_cache_misses`                           | Counter   | Lookups that had to compute the distance, including expired entries.   |
-| `distance_cache_evictions`                        | Counter   | Entries removed by the capacity limit or by expiry.                    |
-| `distance_cache_lookup_latency_histogram`         | Histogram | Lookup latency in seconds, for hits and completed misses.              |
-| `chutoro.hnsw.reconciliation.healed_nodes_total`  | Counter   | Items re-linked to the entry point after losing every base-layer link. |
-| `chutoro.hnsw.reconciliation.orphan_scrubs_total` | Counter   | Removed orphaned edges, labelled `layer` = `base` or `upper`.          |
-| `chutoro.hnsw.trim.jobs_submitted_total`          | Counter   | Neighbour-list trims scored during insertion, including failed ones.   |
-| `chutoro.hnsw.trim.duration_seconds`              | Histogram | Seconds to score one non-empty batch of trims, including failed ones.  |
-| `chutoro.hnsw.constructor.duration_seconds`       | Histogram | Seconds per public constructor, labelled `operation` and `outcome`.    |
+| Metric                                            | Kind      | Records                                                                                           |
+| ------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------- |
+| `distance_cache_hits`                             | Counter   | Cache lookups answered from the cache.                                                            |
+| `distance_cache_misses`                           | Counter   | Lookups that had to compute the distance, including expired entries.                              |
+| `distance_cache_evictions`                        | Counter   | Entries removed by the capacity limit or by expiry.                                               |
+| `distance_cache_lookup_latency_histogram`         | Histogram | Lookup latency in seconds, for hits and completed misses.                                         |
+| `chutoro.hnsw.reconciliation.healed_nodes_total`  | Counter   | Items re-linked to the entry point after losing every base-layer link.                            |
+| `chutoro.hnsw.reconciliation.orphan_scrubs_total` | Counter   | Removed orphaned edges, labelled `layer` = `base` or `upper`.                                     |
+| `chutoro.hnsw.base_connectivity.repairs_total`    | Counter   | Commit-level base-layer checks, labelled `outcome` = `cut_check_clear`, `full_scan`, or `failed`. |
+| `chutoro.hnsw.base_connectivity.links_total`      | Counter   | Level-0 repair edges added to reconnect a component.                                              |
+| `chutoro.hnsw.base_connectivity.evictions_total`  | Counter   | Level-0 edges evicted to make room for a repair edge.                                             |
+| `chutoro.hnsw.trim.jobs_submitted_total`          | Counter   | Neighbour-list trims scored during insertion, including failed ones.                              |
+| `chutoro.hnsw.trim.duration_seconds`              | Histogram | Seconds to score one non-empty batch of trims, including failed ones.                             |
+| `chutoro.hnsw.constructor.duration_seconds`       | Histogram | Seconds per public constructor, labelled `operation` and `outcome`.                               |
 
 _Table 10: HNSW and distance-cache metrics._
 
@@ -1181,13 +1184,18 @@ capacity. `search(source, query, ef)` returns up to `ef` neighbours of a
 `query` item, closest first. The query item is always included, because every
 item is its own nearest neighbour.
 
-Insertion keeps every link reciprocal and re-links an item that loses its last
-base-layer neighbour, so a level-0 search cannot leave the component it starts
-in. The cross-layer reachability check can still pass when the base layer is
-split, so `index.invariants()` reports the checks it performs rather than a
-promise that every item is reachable from every entry point. Search is still
-approximate: a larger `ef` trades time for recall. Bounded Kani proofs and
-property tests check these invariants.
+Insertion keeps every link reciprocal and, after each insert, restores
+base-layer reachability: every indexed item stays reachable from the entry
+point through level-0 edges alone. This repair follows any level-0 edge the
+insert removes, through trimming, reciprocal-edge cleanup, or an eviction
+scrub, and it can add or evict level-0 edges to reconnect a split. Upper layers
+are left alone. The cross-layer reachability check can still pass when the base
+layer is split, so `index.invariants()` reports the checks it performs rather
+than a promise that every item is reachable from every entry point. Search is
+still approximate: a larger `ef` trades time for recall. Bounded Kani proofs
+check reciprocal links, self-loop rejection, neighbour uniqueness, entry-point
+validity, and isolation healing on two-node graphs. Property tests check
+base-layer reachability after insertion.
 
 `EdgeHarvest` exposes the candidate edges through `as_slice`, `iter`, and
 `into_inner`. `as_slice` suits a parallel consumer, because it lends the whole

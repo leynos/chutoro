@@ -322,6 +322,24 @@ These changes are additive and need no migration:
 - With the `metrics` feature, `chutoro.hnsw.constructor.duration_seconds` is a
   new histogram labelled by `operation` and `outcome`; see
   [Observe a run](users-guide.md#observe-a-run).
+- HNSW insertion commit now enforces base-layer reachability globally. When a
+  commit removes a level-0 edge, it runs a bounded cut check over the removed
+  pairs; if one lost its alternate path, it reconnects the split component. A
+  commit that removes no level-0 edge and leaves the new node and entry with a
+  neighbour skips the check entirely. If the new node or the entry has no
+  base-layer neighbour, it skips the bounded check and runs a full scan
+  instead, even when level-0 edges were removed. This widens the earlier
+  guarantee, which only re-linked an item that lost its last base-layer
+  neighbour. It guarantees structural reachability, not approximate-search
+  quality: a level-0 search can now reach every indexed item from the entry
+  point, but the repair can change adjacency, so it does not promise any
+  particular recall. No public API changes. See
+  [Work with the HNSW index directly](users-guide.md#work-with-the-hnsw-index-directly).
+  With the `metrics` feature, the repair records
+  `chutoro.hnsw.base_connectivity.repairs_total` (labelled `outcome`),
+  `chutoro.hnsw.base_connectivity.links_total`, and
+  `chutoro.hnsw.base_connectivity.evictions_total`; none adds an unbounded
+  label.
 - The `hnsw.constructor` INFO spans and the `chutoro::poison_recovery` WARN
   events are new diagnostics, opt-in through `RUST_LOG` where they use tracing;
   see [Observe a run](users-guide.md#observe-a-run).
