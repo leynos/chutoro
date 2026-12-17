@@ -132,7 +132,7 @@ TYPOS_CONFIG_BUILDER = $(UV_ENV) $(UV) tool run --python 3.14 --from \
 # parameters. `uv tool run` keeps a Rust contributor from needing a project
 # virtual environment, and `UV_ENV` keeps uv's state beside the other helper
 # tooling.
-PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@0576ff63a35f702c727a9db9598b4bddb9926434
+PROVER_TOOLS_SOURCE ?= git+https://github.com/leynos/rust-prover-tools@b7e3c3e1b42f74b0b4742367f2972f813f66d69c
 PROVER_TOOLS_PYTHON ?= 3.14
 PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python $(PROVER_TOOLS_PYTHON) \
 	--from $(PROVER_TOOLS_SOURCE) prover-tools

@@ -81,7 +81,7 @@ jobs:
           tools: kani
           # Pin the installer to the revision that carries the republished
           # Kani 0.67.0 frontend digest, whatever the action's default is.
-          prover-tools-sha: 0576ff63a35f702c727a9db9598b4bddb9926434
+          prover-tools-sha: b7e3c3e1b42f74b0b4742367f2972f813f66d69c
           runner-image: ubuntu2404
           cache: 'false'
       - name: Run Kani full suite
