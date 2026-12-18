@@ -364,6 +364,9 @@ def test_toolchain_manifest_requires_a_pinned_channel(
         pytest.param("duplicate", "exactly one rust-toolchain", id="duplicate-entry"),
         pytest.param("directory", "repository root", id="wrong-directory"),
         pytest.param("schedule", "weekly on Thursday", id="wrong-schedule"),
+        pytest.param("early-time", "start at 02:00 UTC or later", id="before-nightly"),
+        pytest.param("no-time", "start at 02:00 UTC or later", id="missing-time"),
+        pytest.param("odd-time", "start at 02:00 UTC or later", id="non-string-time"),
         pytest.param("cooldown", "need no cooldown", id="cooldown"),
         pytest.param("limit", "limit open pull requests to five", id="wrong-limit"),
         pytest.param(
@@ -402,6 +405,12 @@ def test_rust_toolchain_contract_rejects_invalid_entries(
             entry["directory"] = "/crates"
         case "schedule":
             entry["schedule"]["interval"] = "daily"
+        case "early-time":
+            entry["schedule"]["time"] = "01:59"
+        case "no-time":
+            del entry["schedule"]["time"]
+        case "odd-time":
+            entry["schedule"]["time"] = 130
         case "cooldown":
             entry["cooldown"] = {"default-days": 7}
         case "limit":
