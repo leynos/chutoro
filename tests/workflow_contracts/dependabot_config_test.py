@@ -23,11 +23,11 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEPENDABOT_PATH = REPOSITORY_ROOT / ".github" / "dependabot.yml"
 RUST_TOOLCHAIN_MANIFEST = REPOSITORY_ROOT / "rust-toolchain.toml"
 # Thursday-dated nightlies only: the Thursday nightly is published by about
-# 01:15 UTC, so Dependabot runs at 09:00 UTC on Thursday.
+# 01:15 UTC, so Dependabot runs on Thursday. Start times are spread across
+# repositories, so the time of day is not pinned here.
 THURSDAY_SCHEDULE = {
     "interval": "weekly",
     "day": "thursday",
-    "time": "09:00",
     "timezone": "Etc/UTC",
 }
 
@@ -240,8 +240,9 @@ def _assert_rust_toolchain_entry(config: dict[str, Any]) -> dict[str, Any]:
         "rust-toolchain",
     }, "rust-toolchain updates must carry the dependency and toolchain labels"
     schedule = entry.get("schedule")
-    assert schedule == THURSDAY_SCHEDULE, (
-        "rust-toolchain updates must run weekly on Thursday at 09:00 UTC"
+    assert isinstance(schedule, dict), "rust-toolchain updates must declare a schedule"
+    assert {k: v for k, v in schedule.items() if k != "time"} == THURSDAY_SCHEDULE, (
+        "rust-toolchain updates must run weekly on Thursday in Etc/UTC"
     )
     assert "cooldown" not in entry, "weekly rust-toolchain updates need no cooldown"
     return entry
