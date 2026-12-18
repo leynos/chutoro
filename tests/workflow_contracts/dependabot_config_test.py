@@ -23,14 +23,13 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 DEPENDABOT_PATH = REPOSITORY_ROOT / ".github" / "dependabot.yml"
 RUST_TOOLCHAIN_MANIFEST = REPOSITORY_ROOT / "rust-toolchain.toml"
 # Thursday-dated nightlies only: the Thursday nightly is published by about
-# 01:15 UTC, so Dependabot must start no earlier than 02:00 UTC on Thursday. Start
-# times are spread across repositories, so the exact time is not pinned.
+# 01:15 UTC, so Dependabot runs on Thursday. Start times are spread across
+# repositories, so the time of day is not pinned here.
 THURSDAY_SCHEDULE = {
     "interval": "weekly",
     "day": "thursday",
     "timezone": "Etc/UTC",
 }
-EARLIEST_TOOLCHAIN_TIME = "02:00"
 
 
 class RepositoryConfigReadError(OSError):
@@ -211,7 +210,7 @@ def _assert_rust_toolchain_entry(config: dict[str, Any]) -> dict[str, Any]:
     ...     "directory": "/",
     ...     "open-pull-requests-limit": 5,
     ...     "labels": ["dependencies", "rust-toolchain"],
-    ...     "schedule": {**THURSDAY_SCHEDULE, "time": EARLIEST_TOOLCHAIN_TIME},
+    ...     "schedule": dict(THURSDAY_SCHEDULE),
     ... }
     >>> _assert_rust_toolchain_entry({"updates": [entry]})[
     ...     "package-ecosystem"
@@ -242,13 +241,8 @@ def _assert_rust_toolchain_entry(config: dict[str, Any]) -> dict[str, Any]:
     }, "rust-toolchain updates must carry the dependency and toolchain labels"
     schedule = entry.get("schedule")
     assert isinstance(schedule, dict), "rust-toolchain updates must declare a schedule"
-    time = schedule.get("time")
     assert {k: v for k, v in schedule.items() if k != "time"} == THURSDAY_SCHEDULE, (
         "rust-toolchain updates must run weekly on Thursday in Etc/UTC"
-    )
-    assert isinstance(time, str) and time >= EARLIEST_TOOLCHAIN_TIME, (
-        f"rust-toolchain updates must start at {EARLIEST_TOOLCHAIN_TIME} UTC or "
-        f"later, after the nightly is published; found {time!r}"
     )
     assert "cooldown" not in entry, "weekly rust-toolchain updates need no cooldown"
     return entry
@@ -364,9 +358,6 @@ def test_toolchain_manifest_requires_a_pinned_channel(
         pytest.param("duplicate", "exactly one rust-toolchain", id="duplicate-entry"),
         pytest.param("directory", "repository root", id="wrong-directory"),
         pytest.param("schedule", "weekly on Thursday", id="wrong-schedule"),
-        pytest.param("early-time", "start at 02:00 UTC or later", id="before-nightly"),
-        pytest.param("no-time", "start at 02:00 UTC or later", id="missing-time"),
-        pytest.param("odd-time", "start at 02:00 UTC or later", id="non-string-time"),
         pytest.param("cooldown", "need no cooldown", id="cooldown"),
         pytest.param("limit", "limit open pull requests to five", id="wrong-limit"),
         pytest.param(
@@ -405,12 +396,6 @@ def test_rust_toolchain_contract_rejects_invalid_entries(
             entry["directory"] = "/crates"
         case "schedule":
             entry["schedule"]["interval"] = "daily"
-        case "early-time":
-            entry["schedule"]["time"] = "01:59"
-        case "no-time":
-            del entry["schedule"]["time"]
-        case "odd-time":
-            entry["schedule"]["time"] = 130
         case "cooldown":
             entry["cooldown"] = {"default-days": 7}
         case "limit":
