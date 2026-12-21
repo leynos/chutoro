@@ -308,6 +308,7 @@ fn eviction_scrubs_orphaned_forward_edge(
     assert_no_edge(&graph, 1, 2, 1);
 }
 
+mod batches;
 mod deferred_scrub;
 #[cfg(feature = "metrics")]
 mod metrics;
