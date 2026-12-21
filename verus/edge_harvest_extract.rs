@@ -7,6 +7,12 @@ verus! {
 
 use super::*;
 
+proof fn lemma_payload_concat(a: Seq<CandidateEdgeSpec>, b: Seq<CandidateEdgeSpec>)
+    ensures payloads(a + b) == payloads(a) + payloads(b),
+{
+    assert(payloads(a + b) =~= payloads(a) + payloads(b));
+}
+
 proof fn lemma_prepend_first_edge_preserves_common_invariants(
     first_edge: CandidateEdgeSpec,
     rest_edges: Seq<CandidateEdgeSpec>,
@@ -137,6 +143,7 @@ proof fn lemma_extract_from_layer_invariants(
     if neighbours.len() == 0 {
         let edges = extract_from_layer(source_node, source_sequence, neighbours);
         assert(edges.len() == 0);
+        assert(payloads(edges) =~= Seq::<(NodeId, Distance)>::empty());
     } else {
         let head = neighbours.first();
         let rest = neighbours.drop_first();
@@ -167,6 +174,8 @@ proof fn lemma_extract_from_layer_invariants(
                 sequence: source_sequence,
             };
             let prefix = Seq::<CandidateEdgeSpec>::empty().push(first_edge);
+            lemma_payload_concat(prefix, rest_edges);
+            assert(payloads(prefix) =~= seq![(head.id, head.distance)]);
             let rest_expected = count_non_self(rest, source_node);
             assert(prefix.len() == 1);
             assert(edges == prefix.add(rest_edges));
@@ -201,6 +210,7 @@ proof fn lemma_extract_from_layers_invariants(
     if layers.len() == 0 {
         let edges = extract_from_layers(source_node, source_sequence, layers);
         assert(edges.len() == 0);
+        assert(payloads(edges) =~= Seq::<(NodeId, Distance)>::empty());
     } else {
         let head = layers.first();
         let rest = layers.drop_first();
@@ -217,6 +227,7 @@ proof fn lemma_extract_from_layers_invariants(
         let edges = extract_from_layers(source_node, source_sequence, layers);
         assert(count_layers(layers, source_node) == head_expected + rest_expected);
         assert(edges == head_edges.add(rest_edges));
+        lemma_payload_concat(head_edges, rest_edges);
         lemma_concat_preserves_common_invariants(
             head_edges,
             rest_edges,

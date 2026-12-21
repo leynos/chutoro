@@ -240,6 +240,31 @@ pub open spec fn edges_common_invariants(
     &&& forall|i: int| #![auto] 0 <= i < edges.len() ==> edges[i].sequence == source_sequence
 }
 
+/// Project each emitted occurrence independently of the insertion plan.
+pub open spec fn payloads(edges: Seq<CandidateEdgeSpec>) -> Seq<(NodeId, Distance)> {
+    Seq::new(edges.len(), |i: int| (edges[i].target, edges[i].distance))
+}
+
+/// Keep each non-self neighbour, including repeats, in traversal order.
+pub open spec fn expected_layer(ns: Seq<NeighbourSpec>, source: NodeId) -> Seq<(NodeId, Distance)>
+    decreases ns.len(),
+{
+    if ns.len() == 0 { Seq::empty() } else {
+        let rest = expected_layer(ns.drop_first(), source);
+        if ns.first().id == source { rest }
+        else { seq![(ns.first().id, ns.first().distance)] + rest }
+    }
+}
+
+/// Concatenate payloads across empty and non-empty layers.
+pub open spec fn expected_plan(ls: Seq<LayerPlanSpec>, source: NodeId) -> Seq<(NodeId, Distance)>
+    decreases ls.len(),
+{
+    if ls.len() == 0 { Seq::empty() } else {
+        expected_layer(ls.first().neighbours, source) + expected_plan(ls.drop_first(), source)
+    }
+}
+
 /// Invariants for a single layer extraction.
 ///
 /// ## Example
@@ -253,7 +278,8 @@ pub open spec fn extract_layer_invariants(
     source_sequence: Sequence,
 ) -> bool {
     let edges = extract_from_layer(source_node, source_sequence, neighbours);
-    edges_common_invariants(
+    &&& payloads(edges) == expected_layer(neighbours, source_node)
+    &&& edges_common_invariants(
         edges,
         count_non_self(neighbours, source_node),
         source_node,
@@ -274,7 +300,8 @@ pub open spec fn extract_layers_invariants(
     source_sequence: Sequence,
 ) -> bool {
     let edges = extract_from_layers(source_node, source_sequence, layers);
-    edges_common_invariants(
+    &&& payloads(edges) == expected_plan(layers, source_node)
+    &&& edges_common_invariants(
         edges,
         count_layers(layers, source_node),
         source_node,
@@ -295,7 +322,8 @@ pub open spec fn extract_plan_invariants(
     source_sequence: Sequence,
 ) -> bool {
     let edges = extract_candidate_edges(source_node, source_sequence, plan);
-    edges_common_invariants(
+    &&& payloads(edges) == expected_plan(plan.layers, source_node)
+    &&& edges_common_invariants(
         edges,
         count_layers(plan.layers, source_node),
         source_node,

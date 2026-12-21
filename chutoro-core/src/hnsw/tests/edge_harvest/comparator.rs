@@ -89,3 +89,42 @@ fn candidate_edge_equality_matches_total_order() {
     );
     assert_ne!(low_nan, high_nan, "equality must distinguish NaN payloads");
 }
+
+#[test]
+fn extraction_preserves_each_non_self_occurrence_by_bits() {
+    let nan = f32::from_bits(0x7fc0_0023);
+    let input = vec![
+        vec![(7, 3.0), (1, -0.0), (1, nan)],
+        vec![],
+        vec![(1, nan), (7, 0.0), (2, 4.5)],
+    ];
+    let expected = input
+        .iter()
+        .flatten()
+        .filter(|(id, _)| *id != 7)
+        .map(|(id, d)| (7, *id, d.to_bits(), 42))
+        .collect::<Vec<_>>();
+    let edges = extract_candidate_edges(7, 42, &build_insertion_plan(input));
+    let actual = edges
+        .iter()
+        .map(|edge| {
+            (
+                edge.source(),
+                edge.target(),
+                edge.distance().to_bits(),
+                edge.sequence(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    let [first, second, third, last] = actual.as_slice() else {
+        panic!("expected four non-self occurrences");
+    };
+    assert_ne!([*first, *second, *last].as_slice(), expected);
+    assert_ne!([*first, *second, *last, *last].as_slice(), expected);
+    assert_ne!(
+        [(7, 2, first.2, 42), *second, *third, *last].as_slice(),
+        expected
+    );
+    assert_ne!([(7, 1, 0, 42), *second, *third, *last].as_slice(), expected);
+}
