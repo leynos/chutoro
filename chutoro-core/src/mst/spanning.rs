@@ -4,7 +4,7 @@ use super::{CandidateEdge, MstEdge};
 
 /// Each bit row initially includes the vertex itself. Warshall closure uses
 /// no parent links or decisions from the Kruskal implementation.
-fn closure(edges: impl Iterator<Item = (usize, usize)>) -> Option<[u8; 4]> {
+fn adjacency(edges: impl Iterator<Item = (usize, usize)>) -> Option<[u8; 4]> {
     let mut rows = [1, 2, 4, 8];
     for (a, b) in edges {
         if a >= 4 || b >= 4 {
@@ -13,6 +13,12 @@ fn closure(edges: impl Iterator<Item = (usize, usize)>) -> Option<[u8; 4]> {
         *rows.get_mut(a)? |= 1 << b;
         *rows.get_mut(b)? |= 1 << a;
     }
+    Some(rows)
+}
+
+/// Expand the independent adjacency rows through every possible pivot.
+fn closure(edges: impl Iterator<Item = (usize, usize)>) -> Option<[u8; 4]> {
+    let mut rows = adjacency(edges)?;
     for pivot in 0..4 {
         let via = *rows.get(pivot)?;
         for row in &mut rows {
@@ -22,6 +28,16 @@ fn closure(edges: impl Iterator<Item = (usize, usize)>) -> Option<[u8; 4]> {
         }
     }
     Some(rows)
+}
+
+/// Compare all fields so equal-weight substitutions cannot pass as input edges.
+fn belongs_to_input(edge: &MstEdge, input: &[CandidateEdge]) -> bool {
+    input.iter().any(|candidate| {
+        candidate.source() == edge.source()
+            && candidate.target() == edge.target()
+            && candidate.distance().to_bits() == edge.weight().to_bits()
+            && candidate.sequence() == edge.sequence()
+    })
 }
 
 /// Compare every vertex pair and count each component at its lowest vertex.
@@ -35,26 +51,19 @@ pub(super) fn preserves_components(
     if !(1..=4).contains(&nodes) || !(1..=nodes).contains(&reported) {
         return false;
     }
-    for edge in output {
-        if !input.iter().any(|candidate| {
-            candidate.source() == edge.source()
-                && candidate.target() == edge.target()
-                && candidate.distance().to_bits() == edge.weight().to_bits()
-                && candidate.sequence() == edge.sequence()
-        }) {
-            return false;
-        }
+    if !output.iter().all(|edge| belongs_to_input(edge, input)) {
+        return false;
     }
     let Some(expected) = closure(input.iter().map(|e| (e.source(), e.target()))) else {
         return false;
     };
     let actual = closure(output.iter().map(|e| (e.source(), e.target())));
-    let mut components = 0;
-    for (i, row) in expected.iter().enumerate().take(nodes) {
-        if row & ((1 << i) - 1) == 0 {
-            components += 1;
-        }
-    }
+    let components = expected
+        .iter()
+        .take(nodes)
+        .enumerate()
+        .filter(|(i, row)| **row & ((1 << i) - 1) == 0)
+        .count();
     actual == Some(expected) && reported == components
 }
 
