@@ -26,6 +26,8 @@ use crate::distance::types::{Distance, Result, Vector, VectorKind, narrow_to_f32
 ///   when input lengths differ.
 /// - [`crate::distance::DistanceError::NonFinite`] when a value is NaN or
 ///   infinite.
+/// - [`crate::distance::DistanceError::DistanceOverflow`] when narrowing
+///   the computed distance to `f32` would produce infinity.
 pub fn euclidean_distance(left_values: &[f32], right_values: &[f32]) -> Result<Distance> {
     let left_vector = Vector::new(left_values, VectorKind::Left)?;
     let right_vector = Vector::new(right_values, VectorKind::Right)?;
@@ -37,5 +39,10 @@ pub fn euclidean_distance(left_values: &[f32], right_values: &[f32]) -> Result<D
         sum.add_assign(difference.mul(difference));
     }
 
-    Ok(Distance::from_raw(narrow_to_f32(sum.sqrt())))
+    let distance = narrow_to_f32(sum.sqrt());
+    if distance.is_finite() {
+        Ok(Distance::from_raw(distance))
+    } else {
+        Err(super::DistanceError::DistanceOverflow)
+    }
 }

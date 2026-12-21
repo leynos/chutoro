@@ -59,6 +59,9 @@ pub enum DistanceError {
         /// Identifies the vector whose magnitude collapsed to zero.
         which: VectorKind,
     },
+    /// The Euclidean result overflows the public scalar representation.
+    #[error("Euclidean distance exceeds the finite f32 range")]
+    DistanceOverflow,
     /// Provided norms must be finite.
     #[error("provided {which} norm must be finite (got {value})")]
     InvalidNorm {
