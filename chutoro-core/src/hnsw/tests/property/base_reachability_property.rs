@@ -35,7 +35,7 @@ fn sequential_insertion_strategy() -> impl Strategy<Value = (Vec<Vec<f32>>, Hnsw
     (
         2_usize..=20,
         1_usize..=4,
-        8_usize..=16,
+        3_usize..=16,
         0.2_f64..=0.6,
         any::<u64>(),
     )
@@ -119,6 +119,9 @@ proptest! {
             index
                 .insert(node, &source)
                 .map_err(|err| TestCaseError::fail(format!("insert {node}: {err}")))?;
+            index.invariants().check_all().map_err(|err| {
+                TestCaseError::fail(format!("invariants after insert {node}: {err}"))
+            })?;
             let report = index
                 .inspect_graph(inspect_base_layer)
                 .map_err(|err| TestCaseError::fail(format!("inspect after {node}: {err}")))?
