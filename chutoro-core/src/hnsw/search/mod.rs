@@ -121,19 +121,13 @@ impl<'graph> LayerSearcher<'graph> {
         Ok(None)
     }
 
-    /// Look up a node sequence or surface a graph-invariant violation.
-    fn sequence_or_invariant(&self, node: usize, message: String) -> Result<u64, HnswError> {
+    /// Keep formatting off the successful path during neighbour expansion.
+    fn sequence_for_node(&self, node: usize, context: &str) -> Result<u64, HnswError> {
         self.graph
             .node_sequence(node)
-            .ok_or(HnswError::GraphInvariantViolation { message })
-    }
-
-    /// Build an invariant-aware insertion-sequence lookup message.
-    fn sequence_for_node(&self, node: usize, context: &str) -> Result<u64, HnswError> {
-        self.sequence_or_invariant(
-            node,
-            format!("sequence missing for node {node} during {context}"),
-        )
+            .ok_or_else(|| HnswError::GraphInvariantViolation {
+                message: format!("sequence missing for node {node} during {context}"),
+            })
     }
 
     /// Search one layer with bounded best-first exploration.
