@@ -145,3 +145,37 @@ fn commit_retains_workspace_fallback_after_second_owner_reconciliation() {
     owner_adjacency_error(&graph).expect("fallback retention");
     touched_owner_error(&mut graph).expect("mutation tracking");
 }
+
+/// Exercise both possible staging orders, including fallback write-back last.
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn valid_staging_preserves_owner_slots(#[case] reverse: bool) {
+    let params = HnswParams::new(1, 4).expect("valid fan-out");
+    let mut graph = fallback_cycle().expect("cycle");
+    let (mut prepared, jobs) = prepare_two_owner_insertion(&mut graph, &params).expect("stage");
+    prepared.updates.sort_by_key(|update| update.node);
+    let owners = prepared
+        .updates
+        .iter()
+        .map(|update| (update.node, update.ctx.level))
+        .collect::<Vec<_>>();
+    assert_eq!(owners, [(2, 0), (3, 0)]);
+    if reverse {
+        prepared.updates.reverse();
+    }
+    let trims = trim_results(jobs).expect("trim jobs");
+    let before = graph.nodes_iter().count();
+    InsertionExecutor::new(&mut graph)
+        .commit(prepared, trims)
+        .expect("valid commit");
+    assert_eq!(graph.nodes_iter().count(), before + 1);
+    assert_bidirectional_edge!(&graph, 2, 5, 0);
+    for (id, level) in owners {
+        assert!(
+            graph
+                .node(id)
+                .is_some_and(|node| node.level_count() > level)
+        );
+    }
+}

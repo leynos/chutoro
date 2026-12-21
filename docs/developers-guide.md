@@ -4971,6 +4971,23 @@ owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
 
+The Verus model in `verus/insertion_commit.rs` tracks the tail occurrence
+through every subsequent owner. A duplicate request consumes an owner without
+moving the occurrence. A full-list append decreases its index by one. The
+number of entries from that occurrence to the tail plus remaining requests
+never exceeds the limit. No owner can replace the fallback list again.
+
+The planner emits one list per level. Staging takes at most its connection
+limit and keys the map by owner and level. Draining the map produces one update
+per key. Trimming replaces candidate payloads while preserving keys. Under the
+single-writer contract the graph retains every staged owner and allocated level
+until commit. Attachment fills one vacant slot with levels zero through the
+requested height. Reconciliation mutates adjacency only. The slot lemma
+therefore covers missing-owner and missing-level checks during write-back,
+including the new node's lists. It does not establish the success of global
+connectivity repair. The two-owner production fixture exercises both orders and
+checks the node-count increment and reciprocal fallback edge.
+
 The healer's local pass runs before the final adjacency writes. Once commit has
 written those lists and promoted the new entry point, `BaseConnectivityRepair`
 runs the global level-0 check described next.
