@@ -131,3 +131,20 @@ fn dense_point_view_reports_scalar_fallback_preference(
     let view = DensePointView::from_row_indices(matrix, &indices).expect("view must build");
     assert_eq!(view.prefers_scalar_fallback(), expected);
 }
+
+#[rstest]
+#[case(usize::MAX, 1, None)]
+#[case(16, usize::MAX, None)]
+#[case(16, usize::MAX >> 4, None)]
+#[case(0, 2, Some((0, 0)))]
+#[case(17, 2, Some((32, 64)))]
+fn packing_checks_rounding_product_and_allocation(
+    #[case] points: usize,
+    #[case] dimensions: usize,
+    #[case] expected: Option<(usize, usize)>,
+) {
+    assert_eq!(
+        super::super::point_view::packed_layout(points, dimensions),
+        expected
+    );
+}

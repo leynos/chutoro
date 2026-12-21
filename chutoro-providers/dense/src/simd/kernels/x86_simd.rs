@@ -92,6 +92,7 @@ macro_rules! impl_euclidean_distance_query_points_x86_simd {
         #[cfg(all(feature = $cargo_feature, any(target_arch = "x86", target_arch = "x86_64")))]
         #[target_feature(enable = $target_feature)]
         unsafe fn $unsafe_fn(query: &[f32], points: &DensePointView<'_>, out: &mut [f32]) {
+            const _: () = assert!(super::super::MAX_SIMD_LANES.is_multiple_of($lanes));
             let padded_count = points.padded_point_count();
             for offset in (0..padded_count).step_by($lanes) {
                 let mut acc = x86_arch::$setzero();

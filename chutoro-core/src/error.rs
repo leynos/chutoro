@@ -121,6 +121,9 @@ pub enum DataSourceError {
     /// Data source rows must have positive dimension.
     #[error("data source vectors must have positive dimension")]
     ZeroDimension,
+    /// Padded storage would exceed the addressable allocation size.
+    #[error("packed point layout is too large")]
+    PackedLayoutOverflow,
 }
 
 define_error_codes! {
@@ -136,6 +139,8 @@ define_error_codes! {
         EmptyData => EmptyData => "DATA_SOURCE_EMPTY",
         /// Data source rows must have positive dimension.
         ZeroDimension => ZeroDimension => "DATA_SOURCE_ZERO_DIMENSION",
+        /// Packed storage exceeds the addressable allocation size.
+        PackedLayoutOverflow => PackedLayoutOverflow => "DATA_SOURCE_PACKED_LAYOUT_OVERFLOW",
     }
 }
 

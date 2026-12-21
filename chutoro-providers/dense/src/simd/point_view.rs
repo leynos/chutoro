@@ -91,9 +91,9 @@ impl<'a> DensePointView<'a> {
         point_indices: &[RowIndex],
     ) -> Result<Self, DataSourceError> {
         let point_count = point_indices.len();
-        let padded_point_count = padded_point_count(point_count);
         let dimension = matrix.dimension();
-        let total_values = padded_point_count.saturating_mul(dimension.get());
+        let (padded_point_count, total_values) = packed_layout(point_count, dimension.get())
+            .ok_or(DataSourceError::PackedLayoutOverflow)?;
         let mut storage = PackedSoaStorage::zeroed(total_values);
         let packed = storage.as_mut_slice();
 
@@ -195,7 +195,16 @@ impl<'a> DensePointView<'a> {
     }
 }
 
-/// Round a point count up to the SIMD lane width.
-pub(super) const fn padded_point_count(point_count: usize) -> usize {
-    point_count.next_multiple_of(MAX_SIMD_LANES)
+/// Check the stride and scalar capacity before allocation or pointer casts.
+/// For example, 17 points in two dimensions need a stride of 32 and 64 values.
+pub(super) fn packed_layout(points: usize, dimensions: usize) -> Option<(usize, usize)> {
+    let stride = points.checked_next_multiple_of(MAX_SIMD_LANES)?;
+    let len = stride.checked_mul(dimensions)?;
+    std::alloc::Layout::array::<AlignedBlock>(len.div_ceil(MAX_SIMD_LANES)).ok()?;
+    Some((stride, len))
 }
+
+const _: () = {
+    assert!(size_of::<AlignedBlock>() == MAX_SIMD_LANES * size_of::<f32>());
+    assert!(align_of::<AlignedBlock>() == 64);
+};

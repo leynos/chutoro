@@ -84,8 +84,10 @@ unsafe fn euclidean_distance_query_points_neon(
     points: &DensePointView<'_>,
     out: &mut [f32],
 ) {
+    const WIDTH: usize = 4;
+    const _: () = assert!(super::super::MAX_SIMD_LANES.is_multiple_of(WIDTH));
     let padded_count = points.padded_point_count();
-    for offset in (0..padded_count).step_by(4) {
+    for offset in (0..padded_count).step_by(WIDTH) {
         let mut acc = arm_arch::vdupq_n_f32(0.0);
         for (dimension_index, query_value) in query.iter().copied().enumerate() {
             let query_lane = arm_arch::vdupq_n_f32(query_value);
@@ -97,7 +99,7 @@ unsafe fn euclidean_distance_query_points_neon(
             acc = arm_arch::vaddq_f32(acc, arm_arch::vmulq_f32(delta, delta));
         }
 
-        let mut lane = [0.0_f32; 4];
+        let mut lane = [0.0_f32; WIDTH];
         // Safety: `lane` has exactly four `f32` values.
         unsafe { arm_arch::vst1q_f32(lane.as_mut_ptr(), acc) };
         super::write_lane_outputs(out, offset, &lane);

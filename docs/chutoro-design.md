@@ -1343,6 +1343,12 @@ priority order remains:
 - portable SIMD;
 - scalar fallback.
 
+Only the dense point view and its tests use `packed_layout`. It checks lane
+rounding, scalar multiplication and the aligned block allocation layout before
+packing. The constructor harness checks repeated and invalid selections on a
+one-row, two-coordinate matrix, including bit preservation and zero padding.
+Allocation failure due to memory pressure remains outside this contract.
+
 The tail-padding harness proves the bounded lane contract used by packed
 query-to-points kernels for lane widths four, eight, and sixteen. It proves
 that the padded point count is a 16-lane multiple, every full lane load stays
@@ -1353,8 +1359,8 @@ not raw `std::arch` intrinsics.
 
 Concrete `rstest` unit tests keep the proof connected to production storage:
 `DensePointView<'a>` still pads logical point counts around `0`, `1`, `15`,
-`16`, and `17`, and zero-fills unused lanes for tail sizes `15` and `17`. There
-is no public API or user-observable behaviour change.
+`16`, and `17`, and zero-fills unused lanes for tail sizes `15` and `17`.
+Unrepresentable layouts return `PackedLayoutOverflow`.
 
 _Implementation update (2026-06-25)._ Roadmap item `2.3.1` is resolved as an
 evidence-backed verification and boundary decision rather than a speculative
