@@ -18,6 +18,8 @@ import re
 import typing as typ
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from workflow_support import all_workflow_documents, jobs, triggers
 
@@ -283,3 +285,22 @@ def test_a_retarget_reruns_ci() -> None:
     pull_request = triggers(all_workflow_documents()["ci.yml"])["pull_request"]
     assert isinstance(pull_request, dict), "pull_request must declare types"
     assert "edited" in pull_request.get("types", [])
+
+
+@pytest.fixture(scope="module")
+def floor_expression() -> str:
+    """Parse the workflow once, outside the per-example timing window."""
+    return ratchet_floor_expression(all_workflow_documents()["ci.yml"])
+
+
+@given(
+    event=st.one_of(st.just("pull_request"), st.text()),
+    base=st.one_of(st.just("main"), st.text()),
+)
+def test_floor_for_arbitrary_event_and_base(
+    floor_expression: str, event: str, base: str
+) -> None:
+    """Only stacked pull requests may relax the coverage comparison."""
+    context = {"github.event_name": event, "github.base_ref": base}
+    expected = "85" if event == "pull_request" and base != "main" else "0"
+    assert evaluate(floor_expression, context) == expected
