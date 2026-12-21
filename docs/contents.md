@@ -117,6 +117,9 @@ open each document.
   accepted exception for audited unsafe operations in the dense provider, with
   seven conditions.
 
+- [ADR 0019: root selection](adrs/adr-0019-root-selection.md) records the
+  proposed policy for a whole component winning selection.
+
 ## Requests for comments
 
 - [RFC 0001: bounded Fearless SIMD query-to-points

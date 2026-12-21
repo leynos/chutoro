@@ -988,6 +988,10 @@ appended after the selected clusters so labels remain contiguous starting at
 zero. When no clusters are selected, all points are classified as noise and
 receive label `0`.
 
+Every qualifying component root participates in the same selection rule.
+[ADR 0019](adrs/adr-0019-root-selection.md) explains the consequences for a
+single stable group and for components below the minimum size.
+
 #### 6.3. SIMD utilization
 
 - **Distance kernels:** Retain a CPU backend that takes contiguous
