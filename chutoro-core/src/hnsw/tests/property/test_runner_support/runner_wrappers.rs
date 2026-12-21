@@ -216,7 +216,14 @@ fn run_mutation_proptest_with_stack(config: Config, stack_size: usize) -> TestCa
     })
 }
 
-fn run_mutation_proptest(config: Config) -> TestCaseResult {
+fn run_mutation_proptest(mut config: Config) -> TestCaseResult {
+    // Weekly batches use proptest's native seed override. Without it the
+    // fixed project seed still reproduces the original mutation stream.
+    if config.fork
+        && let RngSeed::Fixed(seed) = Config::default().rng_seed
+    {
+        config.rng_seed = RngSeed::Fixed(seed);
+    }
     run_proptest(
         config,
         (hnsw_fixture_strategy(), mutation_plan_strategy()),

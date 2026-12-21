@@ -90,9 +90,15 @@ jobs:
           set -o pipefail
           case "${{ matrix.suite }}" in
             hnsw)
+              mutation=(hnsw::tests::property::tests::hnsw_mutations_preserve_invariants_proptest)
+              if [[ "$CHUTORO_PBT_FORK" == true ]]; then
+                mutation=()
+                timeout --kill-after=15s 1800s bash scripts/run-hnsw-mutation-batches.sh \
+                  2>&1 | tee /tmp/property-hnsw-mutation.log
+              fi
               cargo nextest run --profile "$NEXTEST_PROFILE" -p chutoro-core \
                 hnsw::tests::property::tests::hnsw_search_matches_brute_force_proptest \
-                hnsw::tests::property::tests::hnsw_mutations_preserve_invariants_proptest \
+                "${mutation[@]}" \
                 hnsw::tests::property::tests::hnsw_idempotency_preserved_proptest \
                 hnsw::tests::property::base_reachability_property::sequential_insertions_preserve_base_layer_invariants \
                 2>&1 | tee /tmp/property-${{ matrix.suite }}.log
@@ -127,6 +133,7 @@ jobs:
           path: |
             **/proptest-regressions/**
             /tmp/property-${{ matrix.suite }}.log
+            /tmp/property-hnsw-mutation.log
 
   property-tests-weekly:
     if: ${{ github.event_name != 'pull_request' }}

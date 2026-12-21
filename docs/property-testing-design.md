@@ -825,6 +825,18 @@ workflow.
     files within `src/hnsw/` will only trigger the HNSW PBT job. This prevents
     redundant test runs and provides more targeted feedback.
 
+The weekly HNSW mutation run divides its 25,000 cases into 25 batches of 1,000.
+The first uses the original fixed seed and subsequent batches increment it.
+Each starts with a seed and elapsed-time record in the uploaded mutation log.
+Replay the last started batch with the logged `PROPTEST_RNG_SEED` and the
+environment and exact nextest selector in
+`scripts/run-hnsw-mutation-batches.sh`. A batch allows ten seconds per case and
+thirty seconds of shrinking. The mutation step stops after 1,800 seconds plus
+fifteen seconds for termination. A timeout fails the lane. The logs identify a
+reproducible batch, not an exact case within a stalled batch. The original
+bottleneck remains unresolved. The separate manifold regression runs without
+the weekly draw.
+
 ### Table 5.1: Comparison of CI suite configurations
 
 | **Parameter**          | **PR Suite (Lightweight)**       | **Weekly Suite (Exhaustive)**           |
