@@ -326,3 +326,38 @@ proptest! {
         prop_assert_eq!(incremental, full);
     }
 }
+
+/// Interleaved points change the second distance and ties retain multiplicity.
+#[rstest]
+fn closer_points_and_ties_change_the_saturated_rank(session_builder: ChutoroBuilder) {
+    let (mut session, _) =
+        make_session(session_builder.with_min_cluster_size(2), 9).expect("valid session");
+    for (batch, expected) in [(&[4, 0, 8][..], 4.0_f32), (&[3, 5][..], 1.0)] {
+        session.append(batch).expect("append");
+        session.recompute_core_distances_full().expect("recompute");
+        assert_eq!(session.core_distance(4), Some(expected));
+    }
+}
+
+/// A narrow search after trimming promises a valid estimate, not exact recall.
+#[rstest]
+fn recomputation_beyond_search_width(session_builder: ChutoroBuilder) {
+    let params = HnswParams::new(2, 4)
+        .expect("valid parameters")
+        .with_rng_seed(19);
+    let (mut session, _) = make_session(
+        session_builder
+            .with_min_cluster_size(2)
+            .with_hnsw_params(params),
+        32,
+    )
+    .expect("valid session");
+    for batch in (0..32).collect::<Vec<_>>().chunks(8) {
+        session.append(batch).expect("append");
+        session.recompute_core_distances_full().expect("recompute");
+        for point in 0..session.point_count() {
+            let distance = session.core_distance(point).expect("populated point");
+            assert!((1.0..=31.0).contains(&distance));
+        }
+    }
+}

@@ -3807,7 +3807,11 @@ currently recomputes from scratch. Specifically:
   therefore move core distances downward relative to a literal FISHDBC port.
   This is not a blanket monotonicity guarantee: the batch-compatible fallback
   rule can increase before a point has at least `min_cluster_size` non-self
-  neighbours. Monotonic non-increase applies only after that saturation point.
+  neighbours. After saturation, the exact order statistic can only decrease or
+  stay constant when each old occurrence survives with unchanged distance. This
+  includes closer insertions and tied distances. Approximate HNSW searches may
+  lose old candidates after trimming, even on a full recomputation, so session
+  estimates can increase. Append retains successful prefixes.
 
   **Baseline contract for trigger (b).** The "batch baseline" is a label
   snapshot produced by a full batch `Chutoro::run()` on the current dataset. To
