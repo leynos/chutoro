@@ -43,11 +43,6 @@ TEST_HELPERS_PATH = (
     MAKEFILE_PATH.parent / "chutoro-core" / "src" / "hnsw" / "cpu" / "test_helpers.rs"
 )
 
-#: Re-exported from `dev_fast_filter_contract`, which builds the expected
-#: filter from the same name, so a rename cannot leave the two disagreeing.
-__all__ = ["POISONED_LOCK_TEST"]
-
-
 def test_development_test_excludes_only_the_poisoned_lock_regression() -> None:
     """The Cranelift route gives up the cases its backend cannot run.
 
