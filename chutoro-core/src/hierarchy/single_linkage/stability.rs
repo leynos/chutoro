@@ -16,6 +16,17 @@ fn selected_ancestors(
         .collect()
 }
 
+/// Sum the independent contributions of one proposed selection.
+fn selection_score(forest: &CondensedForest, selected: &BTreeSet<usize>) -> f32 {
+    forest
+        .clusters
+        .iter()
+        .enumerate()
+        .filter(|(id, _)| selected.contains(id))
+        .map(|(_, cluster)| cluster.stability)
+        .sum()
+}
+
 /// Enumerate covering antichains instead of using the production recurrence.
 fn optimal_score(forest: &CondensedForest) -> f32 {
     let count = forest.clusters.len();
@@ -29,14 +40,7 @@ fn optimal_score(forest: &CondensedForest) -> f32 {
             .filter(|(_, cluster)| cluster.children.is_empty())
             .all(|(id, _)| selected_ancestors(forest, &subset, id).len() == 1);
         if covers {
-            let score = forest
-                .clusters
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| subset.contains(i))
-                .map(|(_, c)| c.stability)
-                .sum();
-            best = best.max(score);
+            best = best.max(selection_score(forest, &subset));
         }
     }
     best
@@ -50,18 +54,17 @@ fn check_partition(forest: &CondensedForest, minimum: usize) {
         .into_iter()
         .collect();
     let mut membership = std::collections::BTreeMap::new();
-    let mut score = 0.0_f32;
+    let score = selection_score(forest, &chosen);
     for (id, cluster) in forest.clusters.iter().enumerate() {
         assert!(cluster.stability >= 0.0);
         let path = selected_ancestors(forest, &chosen, id);
         assert!(path.len() <= 1);
-        if chosen.contains(&id) {
-            score += cluster.stability;
-        }
-        for event in &cluster.events {
-            if let CondensedEvent::Point { index, .. } = event {
-                assert!(membership.insert(*index, path.first().copied()).is_none());
-            }
+        let exits = cluster.events.iter().filter_map(|event| match event {
+            CondensedEvent::Point { index, .. } => Some(*index),
+            CondensedEvent::ChildCluster { .. } => None,
+        });
+        for index in exits {
+            assert!(membership.insert(index, path.first().copied()).is_none());
         }
     }
     assert_eq!(score.abs().to_bits(), optimal_score(forest).abs().to_bits());
@@ -76,13 +79,15 @@ fn check_partition(forest: &CondensedForest, minimum: usize) {
     }
     let labels = extract_flat_labels(4, forest).expect("labels");
     assert_eq!(labels.len(), 4);
+    let assignment = |id| membership.get(&id).copied().flatten();
     for (i, left) in labels.iter().enumerate() {
-        for (j, right) in labels.iter().enumerate() {
-            assert_eq!(
-                left == right,
-                membership.get(&i).copied().flatten() == membership.get(&j).copied().flatten()
-            );
-        }
+        assert!(
+            labels
+                .iter()
+                .enumerate()
+                .all(|(j, right)| { (left == right) == (assignment(i) == assignment(j)) }),
+            "partition mismatch at point {i}"
+        );
     }
 }
 
