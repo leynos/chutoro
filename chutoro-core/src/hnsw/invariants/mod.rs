@@ -7,6 +7,7 @@
 mod bidirectional;
 mod degree_bounds;
 mod helpers;
+mod integrity;
 mod layer_consistency;
 mod reachability;
 mod types;
@@ -238,6 +239,9 @@ fn dispatch(
         HnswInvariant::LayerConsistency => check_layer_consistency(ctx, mode),
         HnswInvariant::DegreeBounds => check_degree_bounds(ctx, mode),
         HnswInvariant::Reachability => check_reachability(ctx, mode),
+        HnswInvariant::NeighbourIntegrity => integrity::check_lists(ctx, mode),
+        HnswInvariant::MaximalEntry => integrity::check_entry(ctx, mode),
+        HnswInvariant::BaseReachability => reachability::check_paths(ctx, mode, true),
         HnswInvariant::BidirectionalLinks => check_bidirectional(ctx, mode),
     }
 }

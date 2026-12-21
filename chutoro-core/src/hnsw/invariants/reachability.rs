@@ -47,6 +47,15 @@ pub(super) fn check_reachability(
     ctx: GraphContext<'_>,
     mode: &mut EvaluationMode<'_>,
 ) -> Result<(), HnswInvariantViolation> {
+    check_paths(ctx, mode, false)
+}
+
+/// Use the same validated traversal for the two reachability contracts.
+pub(super) fn check_paths(
+    ctx: GraphContext<'_>,
+    mode: &mut EvaluationMode<'_>,
+    base_only: bool,
+) -> Result<(), HnswInvariantViolation> {
     if ctx.graph.nodes_iter().next().is_none() {
         return Ok(());
     }
@@ -61,6 +70,7 @@ pub(super) fn check_reachability(
     }
 
     let mut context = BfsContext::new(validator.capacity());
+    context.base_only = base_only;
     context.visit(entry.node);
 
     bfs_traverse(ctx.graph, &validator, &mut context, mode)?;
@@ -109,6 +119,9 @@ fn process_single_node(
     };
 
     for (level, target) in node.iter_neighbours() {
+        if context.base_only && level != 0 {
+            continue;
+        }
         let task = NeighbourTask {
             origin: node_id,
             level,
@@ -166,7 +179,11 @@ fn check_all_nodes_visited(
 ) -> Result<(), HnswInvariantViolation> {
     for (node_id, _) in graph.nodes_iter() {
         if !context.is_visited(node_id) {
-            mode.record(HnswInvariantViolation::UnreachableNode { node: node_id })?;
+            mode.record(if context.base_only {
+                HnswInvariantViolation::BaseUnreachable { node: node_id }
+            } else {
+                HnswInvariantViolation::UnreachableNode { node: node_id }
+            })?;
         }
     }
     Ok(())
@@ -174,6 +191,8 @@ fn check_all_nodes_visited(
 
 /// Mutable breadth-first traversal state.
 struct BfsContext {
+    /// Restrict expansion to the layer used for final search.
+    base_only: bool,
     /// Per-node reachability flags.
     visited: Vec<bool>,
     /// Nodes awaiting expansion.
@@ -184,6 +203,7 @@ impl BfsContext {
     /// Allocate traversal state sized for the graph node capacity.
     fn new(capacity: usize) -> Self {
         Self {
+            base_only: false,
             visited: vec![false; capacity],
             queue: VecDeque::new(),
         }

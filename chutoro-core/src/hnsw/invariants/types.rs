@@ -21,6 +21,12 @@ pub enum HnswInvariant {
     Reachability,
     /// Ensures edges are bidirectional at every layer.
     BidirectionalLinks,
+    /// Reject self-loops and repeated targets within a layer.
+    NeighbourIntegrity,
+    /// Require the entry to occupy the highest populated level.
+    MaximalEntry,
+    /// Require traversal from the entry using only level-zero links.
+    BaseReachability,
 }
 
 impl HnswInvariant {
@@ -30,7 +36,7 @@ impl HnswInvariant {
     /// ```rust,ignore
     /// use chutoro_core::HnswInvariant;
     /// let invariants = HnswInvariant::all();
-    /// assert_eq!(invariants.len(), 4);
+    /// assert_eq!(invariants.len(), 7);
     /// assert!(matches!(invariants[0], HnswInvariant::LayerConsistency));
     /// assert!(matches!(
     ///     invariants[3],
@@ -38,12 +44,15 @@ impl HnswInvariant {
     /// ));
     /// ```
     #[must_use]
-    pub const fn all() -> [Self; 4] {
+    pub const fn all() -> [Self; 7] {
         [
             Self::LayerConsistency,
             Self::DegreeBounds,
             Self::Reachability,
             Self::BidirectionalLinks,
+            Self::NeighbourIntegrity,
+            Self::MaximalEntry,
+            Self::BaseReachability,
         ]
     }
 }
@@ -111,6 +120,38 @@ pub enum HnswInvariantViolation {
     #[error("node {node} is unreachable from the entry point")]
     UnreachableNode {
         /// Identifier of the unreachable node.
+        node: usize,
+    },
+    /// A node links to itself.
+    #[error("node {node} links to itself at layer {layer}")]
+    SelfLoop {
+        /// Origin of the loop.
+        node: usize,
+        /// Affected layer.
+        layer: usize,
+    },
+    /// A target occurs more than once in an adjacency list.
+    #[error("node {node} repeats neighbour {target} at layer {layer}")]
+    DuplicateNeighbour {
+        /// List owner.
+        node: usize,
+        /// Repeated target.
+        target: usize,
+        /// Affected layer.
+        layer: usize,
+    },
+    /// The entry does not occupy the graph's highest layer.
+    #[error("entry level {level} is below the maximum {maximum}")]
+    NonMaximalEntry {
+        /// Recorded entry level.
+        level: usize,
+        /// Highest populated level.
+        maximum: usize,
+    },
+    /// No level-zero path exists from the entry.
+    #[error("node {node} is unreachable at level zero")]
+    BaseUnreachable {
+        /// Unreachable node.
         node: usize,
     },
     /// A directed edge is missing its counterpart at the same layer.

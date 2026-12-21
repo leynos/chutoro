@@ -251,6 +251,10 @@ mod tests {
     #[test]
     fn oracle_reports_a_bridged_base_layer_split_that_the_public_check_accepts() {
         let index = bridged_split_index();
+        assert_eq!(
+            index.invariants().check_all(),
+            Err(crate::HnswInvariantViolation::BaseUnreachable { node: 2 })
+        );
 
         index
             .invariants()

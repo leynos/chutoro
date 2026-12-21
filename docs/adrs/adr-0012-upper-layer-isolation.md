@@ -255,3 +255,11 @@ turning it into an unverified production claim.
 - [Issue #495: enforce base-layer reachability in insertion reconciliation](https://github.com/leynos/chutoro/issues/495)
 - [Chutoro design §6.5.1](../chutoro-design.md#651-layer-specific-connectivity-policy)
 - [Property testing design §2.2](../property-testing-design.md#22-core-structural-invariants-of-a-valid-hnsw-graph)
+
+## Checker update for issue #393
+
+This supersedes the checker gap described above. The complete invariant suite
+now requires base-layer reachability alongside cross-layer reachability. The
+dedicated `reachability()` method retains its original scope. Neither check
+requires upper-layer connectivity. The separate test oracle continues to
+provide independent evidence for the level-zero traversal.

@@ -1895,14 +1895,14 @@ that need the normative requirement use the test-only base-layer oracle in
 `chutoro-core/src/hnsw/tests/base_layer_reachability.rs`, which runs a
 breadth-first search from the entry point over level-0 edges only.
 
-**Known divergence.** The public cross-layer `reachability()` checker still
-accepts a base-layer split bridged by an upper-layer edge, so the checker's
-scope remains narrower than the insertion contract. Production insertion no
-longer leaves such a split: the commit-level pass runs whenever a level-0 edge
-was removed or the new node or promoted entry has no base-layer neighbour. The
-checker and oracle work is tracked by
-[issue #393](https://github.com/leynos/chutoro/issues/393). The production
-enforcement requested by
+The complete suite also runs `BaseReachability`. Both traversals use the
+checker's validated breadth-first search, with expansion restricted to level
+zero for the base check. The independent test oracle remains separate.
+`NeighbourIntegrity` rejects loops and repeated targets per layer.
+`MaximalEntry` validates the entry and accepts ties for highest level. These
+diagnostics belong to the read-only checker and never repair the graph.
+
+The production enforcement requested by
 [issue #495](https://github.com/leynos/chutoro/issues/495) is implemented for
 the insertion path here; the issue remains the tracking point for the broader
 observable-signal and regression evidence.
