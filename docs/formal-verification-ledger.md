@@ -70,6 +70,11 @@ That model is a sequential fixed-array implementation with at most four nodes
 and six canonical edges. The `cfg(kani)` substitution omits Rayon, the
 striped-lock union-find, and heap allocation for the forest.
 
+Both MST harnesses use `mst::spanning` only for canonical bounded inputs. Its
+bit rows compute transitive closure independently of union-find. The oracle
+compares every pair, counts components by their lowest vertex, and checks the
+original endpoints, weight bits, and sequence of every output edge.
+
 The equivalence evidence is
 `chutoro-core/src/mst/tests/kani_model_equivalence.rs` and
 `chutoro-core/src/mst/tests/kani_model_equivalence_classes/mod.rs`. The latter

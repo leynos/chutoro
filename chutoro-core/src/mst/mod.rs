@@ -12,6 +12,9 @@ mod union_find;
 #[cfg(any(kani, test))]
 mod kani_model;
 
+#[cfg(any(kani, test))]
+mod spanning;
+
 use std::cmp::Ordering;
 
 #[cfg(not(kani))]
