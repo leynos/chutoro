@@ -15,7 +15,11 @@ verus! {
 pub type NodeId = nat;
 /// Monotonic insertion sequence number for candidate edges.
 pub type Sequence = nat;
-/// Distance metric value used for ordering edges.
+/// Integer rank of the production f32::total_cmp key. For raw bits b,
+/// use !b for negative encodings and b ^ 0x8000_0000 otherwise, interpreted
+/// as unsigned before embedding into int. This separates the two zeros and
+/// preserves NaN payload order. The proofs assume this embedding and verify
+/// field ordering only. They do not verify the Rust bit transformation.
 pub type Distance = int;
 
 /// A neighbour entry in a layer plan.
