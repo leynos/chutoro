@@ -28,6 +28,7 @@ mod labels;
 mod property;
 #[cfg(test)]
 mod root_selection;
+mod stability;
 
 use core::ops::AddAssign;
 use std::num::NonZeroUsize;

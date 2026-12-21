@@ -976,10 +976,14 @@ clusters.
 
 Cluster stability is computed using an excess-of-mass score:
 `stability(cluster) = Σ (lambda_leave - lambda_birth) * child_size`, summing
-over point leaves and child-cluster exits. The extractor then selects clusters
-using a recursive EOM rule (choose the parent if its stability exceeds the sum
-of its children's selected stabilities, otherwise keep the children). An exact
-tie therefore keeps the children: integer-valued metrics such as Levenshtein
+over point leaves and child-cluster exits. A lifetime contributes zero when the
+exit level does not exceed the birth level, including equal infinities from
+zero weights or overflowing reciprocals. A finite birth followed by an infinite
+exit contributes positive infinity. This avoids subtracting two infinities and
+keeps all contributions non-negative. The extractor selects clusters using a
+recursive EOM rule (choose the parent if its stability exceeds the sum of its
+children's selected stabilities, otherwise keep the children). An exact tie
+therefore keeps the children: integer-valued metrics such as Levenshtein
 distance produce such ties routinely, and resolving them towards the parent
 would merge well-separated groups. Flat labels are produced by propagating the
 nearest selected ancestor label to each point. Points that never observe a
