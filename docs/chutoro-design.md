@@ -4029,6 +4029,13 @@ literature.[^32]
 
 #### 13.1. `ClusteringSnapshot`
 
+[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) proposes
+`enum ClusterLabel { Cluster(ClusterId), Noise }` for this extension.
+`ClusterId` wraps a contiguous zero-based index. Preserve selection when
+building labels. Count live noise points separately from genuine clusters. The
+existing batch-compatible snapshot retains its integer representation until
+migration.
+
 The `ClusteringSnapshot` replaces the raw `Arc<Vec<usize>>` label vector as the
 primary output of `ClusteringSession::refresh`. It is an immutable,
 self-describing record of one clustering state:
@@ -4173,15 +4180,16 @@ inspection and restructuring.[^32]
 
 #### 14.1. `ClusterStats`
 
-Each cluster in a `ClusteringSnapshot` carries a `ClusterStats` summary:
+Under [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md), only
+`ClusterLabel::Cluster(id)` has a statistics row. A noise point has none. Each
+cluster in a `ClusteringSnapshot` carries a `ClusterStats` summary:
 
 ```rust,no_run
 /// Per-cluster summary statistics, computed during snapshot
 /// construction.
 pub struct ClusterStats {
-    /// Persistent cluster identifier (if stable-identity matching is
-    /// enabled; otherwise mirrors the raw label).
-    id: ClusterLabel,
+    /// Cluster identifier within this snapshot.
+    id: ClusterId,
 
     /// Number of points assigned to this cluster.
     size: usize,
@@ -4211,7 +4219,7 @@ pub struct ClusterStats {
 
     /// Identifier of the nearest neighbouring cluster by medoid
     /// distance.
-    nearest_cluster: ClusterLabel,
+    nearest_cluster: Option<ClusterId>,
 }
 ```
 

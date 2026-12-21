@@ -1141,10 +1141,12 @@ ______________________________________________________________________
   `ClusterStats`, a `SnapshotVersion` newtype, and `SnapshotLineage` linking it
   to its predecessor. Gate the probabilities field behind a non-default
   `probabilities` Cargo feature. (See `docs/chutoro-design.md` §13.1)
-  - Requires 11.2.1 and 11.2.2, and the noise-representation ADR tracked in
-    [#462](https://github.com/leynos/chutoro/issues/462). Align with the
-    root-selection decision in
-    [#460](https://github.com/leynos/chutoro/issues/460).
+  - Requires 11.2.1 and 11.2.2. Resolve
+    [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) and
+    [ADR 0019](adrs/adr-0019-root-selection.md) before implementation.
+  - Acceptance criteria include explicit `ClusterLabel::Noise` for unassigned
+    points, zero clusters for all noise and one cluster for a selected root
+    covering all points. Noise has no statistics row.
   - Acceptance criteria: `ClusteringSnapshot` is constructible from the
     output of `extract_labels_from_mst`; snapshot version is monotonic;
     `labels.len()` equals the session's total point count.
