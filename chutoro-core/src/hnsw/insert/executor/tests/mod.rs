@@ -5,6 +5,7 @@
 
 mod entry_promotion;
 mod fallback_retention;
+mod finalization;
 mod reachability_repair;
 mod trimming_fixtures;
 

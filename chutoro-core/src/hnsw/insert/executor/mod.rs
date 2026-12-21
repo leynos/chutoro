@@ -271,8 +271,12 @@ impl<'graph> InsertionExecutor<'graph> {
         for update in updates {
             let neighbours = trim_lookup
                 .remove(&(update.node, update.ctx.level))
-                .unwrap_or_else(|| update.candidates.clone());
-            final_updates.push((update, neighbours));
+                .unwrap_or(update.candidates);
+            final_updates.push(FinalizedUpdate {
+                node: update.node,
+                ctx: update.ctx,
+                neighbours,
+            });
         }
 
         final_updates

@@ -75,7 +75,7 @@ impl<'graph> CommitApplicator<'graph> {
         let mut touched: Vec<(usize, usize)> = Vec::with_capacity(final_updates.len());
         let mut reconciler = EdgeReconciler::new(self.graph);
 
-        for (update, neighbours) in final_updates {
+        for update in final_updates {
             let level = update.ctx.level;
             let previous = reconciler
                 .graph()
@@ -85,7 +85,7 @@ impl<'graph> CommitApplicator<'graph> {
                     message: format!("node {} missing during insertion commit", update.node),
                 })?;
 
-            let mut next = neighbours;
+            let mut next = update.neighbours;
             let ctx = UpdateContext {
                 origin: update.node,
                 level,

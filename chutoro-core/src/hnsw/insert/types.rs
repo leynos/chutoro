@@ -79,8 +79,8 @@ pub(crate) struct TrimResult {
     pub(crate) neighbours: Vec<usize>,
 }
 
-/// A staged update paired with its final trimmed neighbours.
-pub(crate) type FinalizedUpdate = (StagedUpdate, Vec<usize>);
+/// Finalization uses the same layout whether scoring was needed or not.
+pub(crate) type FinalizedUpdate = TrimResult;
 
 /// Outcome of staging the insertion layers prior to trimming.
 pub(super) struct LayerProcessingOutcome {
