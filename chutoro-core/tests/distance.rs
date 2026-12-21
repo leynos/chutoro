@@ -235,3 +235,52 @@ fn cosine_is_bounded_zero_to_two(#[case] a: &[f32], #[case] b: &[f32]) {
         d.value()
     );
 }
+
+#[rstest]
+#[case::underflow(f32::from_bits(1))]
+#[case::large(f32::MAX)]
+#[case::normal(f32::MIN_POSITIVE)]
+fn cached_cosine_matches_at_scale_boundaries(#[case] magnitude: f32) {
+    let a = [magnitude, -0.0];
+    let b = [0.0, magnitude];
+    let norms = CosineNorms::from_vectors(&a, &b).expect("representable norms");
+    let direct = cosine_distance(&a, &b, None).expect("nonzero vectors");
+    let cached = cosine_distance(&a, &b, Some(norms)).expect("matching norms");
+    assert_same_float(direct.value(), 1.0);
+    assert_same_float(cached.value(), direct.value());
+    let distance = euclidean_distance(&[magnitude], &[-0.0]).expect("representable difference");
+    assert_same_float(distance.value(), magnitude);
+}
+
+#[rstest]
+fn unrepresentable_distances_and_norms_are_errors() {
+    assert_eq!(
+        euclidean_distance(&[f32::MAX], &[-f32::MAX]),
+        Err(DistanceError::DistanceOverflow)
+    );
+    let large = [f32::MAX; 2];
+    assert!(matches!(
+        cosine_distance(&large, &large, None),
+        Err(DistanceError::InvalidNorm { .. })
+    ));
+}
+
+#[rstest]
+#[case::nan(f32::NAN)]
+#[case::positive(f32::INFINITY)]
+#[case::negative(f32::NEG_INFINITY)]
+fn non_finite_coordinates_are_rejected(#[case] value: f32) {
+    for result in [
+        euclidean_distance(&[value], &[1.0]),
+        cosine_distance(&[value], &[1.0], None),
+    ] {
+        assert!(matches!(
+            result,
+            Err(DistanceError::NonFinite {
+                which: VectorKind::Left,
+                index: 0,
+                ..
+            })
+        ));
+    }
+}
