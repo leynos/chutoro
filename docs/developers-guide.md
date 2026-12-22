@@ -140,15 +140,6 @@ duplicate the dry-run reading. The lexer itself stays in `rust_source_reading`:
 a second Rust scanner here would eventually disagree with the first about where
 a raw string or a nested block comment ends.
 
-`tests/workflow_contracts/dev_test_filter_selection_test.py` executes Nextest's
-own filter evaluation over the workspace and compares it with an unfiltered
-baseline. A filtered listing reports every case with a `filter-match` status,
-so the contract checks that the poisoned-lock case and every `poison_recovery`
-case are rejected, that no benchmark case is selected, and that every other
-runnable case still is. Listing runs no test, and the filter is evaluated over
-the compiled names on the repository pin, so the Cranelift route stays out of
-the merge gate.
-
 Those three development targets declare themselves `.PHONY` beside their
 recipes rather than in the file-wide list at the top of the `Makefile`. The
 file-wide list is a single long line that other work also edits, so appending
@@ -1711,11 +1702,10 @@ Cargo 1.91 stabilized `build.build-dir` and its `CARGO_BUILD_BUILD_DIR`
 environment variable. That setting moves intermediate artefacts, test harnesses
 included, under the build directory while finished binaries stay in
 `<target-dir>/<profile>`. The gate suites therefore take their executable from
-`CARGO_BIN_EXE_<name>` rather than from path arithmetic, and
-`tests/workflow_contracts/gate_binary_split_build_dir_test.py` runs both suites
-with distinct temporary target and build directories. The contract asserts that
-each suite really executed and that the finished gates and hashed harnesses
-landed in their separate directories.
+`CARGO_BIN_EXE_<name>` rather than from path arithmetic. No workflow contract
+runs the suites with the two directories split
+([pull request 555](https://github.com/leynos/chutoro/pull/555) removed it),
+so nothing catches a suite that returns to path arithmetic under that layout.
 
 ## Whitaker lint suite
 
@@ -2248,8 +2238,8 @@ The CI workflow files, the nextest configuration and this guide state the same
 facts in three places, and nothing but a contract notices when they drift.
 `make test-workflow-contracts` runs the Python suites under
 `tests/workflow_contracts/`, which is the standing guard for the runner
-placement, the tool installs, the cache ownership, the CodeScene rule set, the
-gate-binary layout under a split build directory and the timeout tiers below.
+placement, the tool installs, the cache ownership, the CodeScene rule set and
+the timeout tiers below.
 
 The target needs `uv` on the path for its Python harness: it obtains `pytest`,
 `pytest-xdist`, `PyYAML`, `pathspec` and `hypothesis` for the run through
@@ -2259,13 +2249,8 @@ module stays on one worker, so a module-scoped fixture or a real-Cargo contract
 is never shared between workers. A new contract module must not depend on state
 left behind by another module. `hypothesis` is there because the timeout
 derivations are driven as properties over generated configurations, not only
-against the values this repository happens to hold. One contract also needs a
-Rust toolchain and `cargo nextest` on the path:
-`dev_test_filter_selection_test.py` runs `cargo nextest list` over the
-workspace, which compiles the test binaries without running them. CI installs
-the pinned Nextest from `scripts/install-nextest.sh` before the contract step.
-The `build-test` job runs the same target, so a contract that passes here
-passes there.
+against the values this repository happens to hold. The `build-test` job runs
+the same target, so a contract that passes here passes there.
 
 The target runs pytest with `-rs` as well as `--doctest-modules`. Skips are a
 normal outcome here because a contract whose prerequisite is absent declines
