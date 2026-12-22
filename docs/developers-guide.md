@@ -1702,7 +1702,10 @@ Cargo 1.91 stabilized `build.build-dir` and its `CARGO_BUILD_BUILD_DIR`
 environment variable. That setting moves intermediate artefacts, test harnesses
 included, under the build directory while finished binaries stay in
 `<target-dir>/<profile>`. The gate suites therefore take their executable from
-`CARGO_BIN_EXE_<name>` rather than from path arithmetic.
+`CARGO_BIN_EXE_<name>` rather than from path arithmetic. No workflow contract
+runs the suites with the two directories split
+([pull request 555](https://github.com/leynos/chutoro/pull/555) removed it),
+so nothing catches a suite that returns to path arithmetic under that layout.
 
 ## Whitaker lint suite
 

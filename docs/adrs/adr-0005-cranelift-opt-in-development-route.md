@@ -257,3 +257,13 @@ cannot unwind a panic taken while a lock guard is alive, so it stays out of the
 development profile and out of every gate, and the opt-in route stays behind
 the explicit `dev-build` and `dev-test` targets. The accepted text above is
 left as it was written.
+
+## Addendum — 2026-12-22
+
+The contract that had real Nextest evaluate `DEV_TEST_FILTER` over the compiled
+test set, `dev_test_filter_selection_test.py`, no longer runs in `build-test`:
+it was deleted. It built every test binary inside the required job, and the
+Cranelift route it guarded is abandoned until May 2027. What still checks the
+filter is `dev_fast_filter_contract.py` (the expression the recipe emits),
+`dev_fast_selection_contract.py` (the selection decision, over fabricated
+selections) and the opt-in `dev_fast_end_to_end_test.py`.
