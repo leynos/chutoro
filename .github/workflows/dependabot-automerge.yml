@@ -32,6 +32,6 @@ jobs:
       # The token is not used for any external cloud auth.
       id-token: write
     if: ${{ github.event_name == 'workflow_dispatch' || github.actor == 'dependabot[bot]' }}
-    uses: leynos/shared-actions/.github/workflows/dependabot-automerge.yml@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+    uses: leynos/shared-actions/.github/workflows/dependabot-automerge.yml@df9d870007fc64ef769c31987a25a0abb7ce0c3b
     with:
       pull-request-number: ${{ inputs.pull-request-number || github.event.pull_request.number }}
