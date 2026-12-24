@@ -12,12 +12,34 @@
 //! in-bounds lanes of a partial final block. `finalize_distance` canonicalizes
 //! non-finite squared distances to `NaN`.
 
+use super::super::lanes::{lane_blocks, lanes_of};
 use super::{DensePointView, finalize_distance, squared_l2_tail};
 
 #[cfg(target_arch = "aarch64")]
 use std::arch::aarch64 as arm_arch;
 #[cfg(target_arch = "arm")]
 use std::arch::arm as arm_arch;
+
+/// Lanes in one NEON quadword register, taken from the register type.
+const LANES: usize = lanes_of::<arm_arch::float32x4_t>();
+
+/// Load one lane block; `vld1q_f32` needs no more than `f32` alignment.
+#[inline]
+#[target_feature(enable = "neon")]
+fn load(block: &[f32; LANES]) -> arm_arch::float32x4_t {
+    // SAFETY: `block` is valid for reads of exactly one register.
+    unsafe { arm_arch::vld1q_f32(block.as_ptr()) }
+}
+
+/// Copy a register into a lane array.
+#[inline]
+#[target_feature(enable = "neon")]
+fn store(vector: arm_arch::float32x4_t) -> [f32; LANES] {
+    let mut lanes = [0.0_f32; LANES];
+    // SAFETY: `lanes` is valid for writes of exactly one register.
+    unsafe { arm_arch::vst1q_f32(lanes.as_mut_ptr(), vector) };
+    lanes
+}
 
 /// Compute the Euclidean distance of two rows with ARM NEON instructions.
 ///
@@ -38,24 +60,16 @@ pub(super) unsafe fn euclidean_distance_neon(left: &[f32], right: &[f32]) -> f32
     reason = "squared-L2 accumulation adds the scalar tail to the SIMD lane sum"
 )]
 unsafe fn squared_l2_neon(left: &[f32], right: &[f32]) -> f32 {
-    let mut index = 0_usize;
+    let left_blocks = lane_blocks::<LANES>(left);
     let mut acc = arm_arch::vdupq_n_f32(0.0);
-    while index + 4 <= left.len() {
-        // Safety: `index + 4 <= len` ensures in-bounds load.
-        let left_chunk = unsafe { arm_arch::vld1q_f32(left.as_ptr().add(index)) };
-        // Safety: `index + 4 <= len` ensures in-bounds load.
-        let right_chunk = unsafe { arm_arch::vld1q_f32(right.as_ptr().add(index)) };
-        let delta = arm_arch::vsubq_f32(left_chunk, right_chunk);
+    for (left_block, right_block) in left_blocks.iter().zip(lane_blocks(right)) {
+        let delta = arm_arch::vsubq_f32(load(left_block), load(right_block));
         let squared = arm_arch::vmulq_f32(delta, delta);
         acc = arm_arch::vaddq_f32(acc, squared);
-        index += 4;
     }
 
-    let mut lane_sum = [0.0_f32; 4];
-    // Safety: `lane_sum` has exactly four `f32` values.
-    unsafe { arm_arch::vst1q_f32(lane_sum.as_mut_ptr(), acc) };
-    let mut total = lane_sum.iter().sum::<f32>();
-    total += squared_l2_tail(left, right, index);
+    let mut total = store(acc).iter().sum::<f32>();
+    total += squared_l2_tail(left, right, left_blocks.len() * LANES);
     total
 }
 
@@ -84,24 +98,20 @@ unsafe fn euclidean_distance_query_points_neon(
     points: &DensePointView<'_>,
     out: &mut [f32],
 ) {
-    const WIDTH: usize = 4;
-    const _: () = assert!(super::super::MAX_SIMD_LANES.is_multiple_of(WIDTH));
-    let padded_count = points.padded_point_count();
-    for offset in (0..padded_count).step_by(WIDTH) {
+    for block_index in 0..points.padded_point_count().div_euclid(LANES) {
         let mut acc = arm_arch::vdupq_n_f32(0.0);
         for (dimension_index, query_value) in query.iter().copied().enumerate() {
             let query_lane = arm_arch::vdupq_n_f32(query_value);
-            let values = points.coordinate_block(dimension_index);
-            // Safety: `DensePointView` guarantees aligned blocks and
-            // lane-multiple padding, so full-lane loads are in bounds.
-            let point_lane = unsafe { arm_arch::vld1q_f32(values.as_ptr().add(offset)) };
-            let delta = arm_arch::vsubq_f32(query_lane, point_lane);
+            let Some(block) = points.aligned_lane_block(dimension_index, block_index) else {
+                // Unreachable: every coordinate holds the whole stride.
+                // Returning keeps a panic path out of the inner loop.
+                debug_assert!(false, "packed coordinate is shorter than the stride");
+                return;
+            };
+            let delta = arm_arch::vsubq_f32(query_lane, load(block.as_array()));
             acc = arm_arch::vaddq_f32(acc, arm_arch::vmulq_f32(delta, delta));
         }
 
-        let mut lane = [0.0_f32; WIDTH];
-        // Safety: `lane` has exactly four `f32` values.
-        unsafe { arm_arch::vst1q_f32(lane.as_mut_ptr(), acc) };
-        super::write_lane_outputs(out, offset, &lane);
+        super::write_lane_outputs(out, block_index * LANES, &store(acc));
     }
 }

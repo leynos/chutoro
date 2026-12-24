@@ -10,6 +10,19 @@ mod dispatch;
 #[cfg(kani)]
 mod kani_proofs;
 mod kernels;
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512"),
+    ),
+    all(
+        feature = "simd_neon",
+        any(target_arch = "arm", target_arch = "aarch64"),
+    ),
+    test,
+    kani,
+))]
+mod lanes;
 mod point_view;
 #[cfg(test)]
 mod semantics;
