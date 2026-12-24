@@ -184,15 +184,35 @@ git merge-base --is-ancestor "$release_commit" origin/main &&
    the candidate, not merely when the index says so.
 5. `verify-crates-io` downloads all four published archives and compares
    their SHA-256 digests, builds every complete README and users'-guide Rust
-   example against the registry crates, installs the exact CLI beta, replays
-   the documented text-cluster commands, and retains `consumer-evidence.txt`.
-   It holds no credential.
+   example against the registry crates, installs the exact CLI version, replays
+   the documented text-cluster commands, and repeats the build and the install
+   on the
+   [declared minimum Rust version](#the-consumer-on-the-minimum-rust-version).
+   It retains `consumer-evidence.txt` and holds no credential.
 6. `github-release` creates the release last, attaches the four archives and
    `SHA256SUMS`, and marks a hyphenated version as a prerelease.
 
 A packaging pass does not replace the required checks. The publish job skips
 lading's compilation-heavy pre-flight because the commit reached `main` through
 them, and it reproduces the candidate before the token exists.
+
+### The consumer on the minimum Rust version
+
+A published crate can build on the release compiler and still fail for a reader
+on the minimum one, because a consumer resolves its own dependency versions
+without this repository's lockfile. `consumer-smoke.sh` therefore reads
+`rust-version` from `[workspace.package]`, installs that toolchain, and records
+three outcomes, each `passed` or `FAILED`:
+
+- every documented Rust example, checked under resolver 3, which prefers
+  dependency versions that declare support for the minimum;
+- the same examples under resolver 2, which takes the newest compatible
+  versions whatever they declare, so that resolver 3 cannot hide a failure that
+  a resolver-2 project would meet;
+- `cargo install --locked` of the exact CLI version.
+
+Any failure fails the script, so the release is not announced. The crates are
+already uploaded by then: the remedy is a new version.
 
 ## Resume a partial publication
 
@@ -211,7 +231,8 @@ The release is announced only after all of these succeed:
   archive;
 - `consumer-smoke.sh` reports every documented Rust example ran, both providers
   and core resolved exactly once from crates.io, the CLI installed at the exact
-  version, and every documented text run matched its published output;
+  version, every documented text run matched its published output, and every
+  check on the minimum Rust version passed;
 - the `consumer-evidence` artefact is attached to the workflow run;
 - the GitHub release lists the four `.crate` files and `SHA256SUMS`, marked as
   a prerelease.

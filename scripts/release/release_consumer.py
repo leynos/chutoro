@@ -20,7 +20,9 @@ from release_consumer_crate import (
     CLI_CASES,
     LIBRARY_CRATES,
     PUBLISHED_CRATES,
+    ConsumerFloor,
     consumer_manifest,
+    declared_floor,
     materialize,
 )
 from release_consumer_documents import (
@@ -41,9 +43,11 @@ __all__ = [
     "PUBLISHED_CRATES",
     "RUST_EXAMPLES",
     "ConsumerError",
+    "ConsumerFloor",
     "Example",
     "assert_registry",
     "consumer_manifest",
+    "declared_floor",
     "documented_example",
     "load_examples",
     "main",
@@ -164,6 +168,9 @@ def _parser() -> argparse.ArgumentParser:
     materialize_parser.add_argument("--version", required=True)
     materialize_parser.add_argument("--repository-root", required=True, type=pathlib.Path)
     materialize_parser.add_argument("--destination", required=True, type=pathlib.Path)
+    materialize_parser.add_argument("--floor-resolver", choices=("2", "3"))
+    floor_parser = commands.add_parser("floor")
+    floor_parser.add_argument("--repository-root", required=True, type=pathlib.Path)
     assert_parser = commands.add_parser("assert-registry")
     assert_parser.add_argument("--version", required=True)
     assert_parser.add_argument("--metadata", required=True, type=pathlib.Path)
@@ -177,8 +184,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if arguments.command == "materialize":
             materialize(
-                arguments.version, arguments.repository_root, arguments.destination
+                arguments.version,
+                arguments.repository_root,
+                arguments.destination,
+                floor_resolver=arguments.floor_resolver,
             )
+        elif arguments.command == "floor":
+            print(declared_floor(arguments.repository_root))
         else:
             metadata = json.loads(arguments.metadata.read_text(encoding="utf-8"))
             manifest = arguments.manifest.read_text(encoding="utf-8")

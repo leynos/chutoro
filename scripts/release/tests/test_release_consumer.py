@@ -1,6 +1,7 @@
 """Specify the registry consumer built from the tested documentation."""
 
 import pathlib
+import tomllib
 
 import pytest
 from hypothesis import given
@@ -11,8 +12,10 @@ from release_consumer import (
     PUBLISHED_CRATES,
     RUST_EXAMPLES,
     ConsumerError,
+    ConsumerFloor,
     assert_registry,
     consumer_manifest,
+    declared_floor,
     load_examples,
     main,
     materialize,
@@ -256,3 +259,58 @@ def test_a_valid_directory_produces_materialized_files(tmp_path: pathlib.Path) -
 
     assert result == 0
     assert (destination / "Cargo.toml").is_file()
+
+
+@pytest.mark.parametrize("resolver", ["2", "3"])
+def test_a_floor_manifest_declares_the_floor_and_resolver(resolver: str) -> None:
+    """Cargo reads both from the manifest a floor consumer is built with."""
+    manifest = tomllib.loads(
+        consumer_manifest(VERSION, ConsumerFloor("1.89.0", resolver))
+    )
+
+    assert manifest["package"]["rust-version"] == "1.89.0"
+    assert manifest["workspace"]["resolver"] == resolver
+
+
+def test_a_plain_manifest_declares_neither_floor_nor_resolver() -> None:
+    """The pinned-toolchain consumer keeps Cargo's defaults."""
+    manifest = tomllib.loads(consumer_manifest(VERSION))
+
+    assert "rust-version" not in manifest["package"]
+    assert "resolver" not in manifest["workspace"]
+
+
+def test_the_floor_is_the_workspace_rust_version(tmp_path: pathlib.Path) -> None:
+    """The floor has one source: the root manifest's workspace table."""
+    (tmp_path / "Cargo.toml").write_text(
+        '[workspace.package]\nrust-version = "1.89"\n', encoding="utf-8"
+    )
+
+    assert declared_floor(tmp_path) == "1.89"
+
+
+@pytest.mark.parametrize(
+    ("manifest", "reason"),
+    [
+        pytest.param(None, "readable", id="no-manifest"),
+        pytest.param("[workspace", "readable", id="bad-toml"),
+        pytest.param("[workspace.package]\n", "declares no", id="absent"),
+        pytest.param(
+            "[workspace.package]\nrust-version = 1.89\n", "malformed", id="number"
+        ),
+        pytest.param(
+            '[workspace.package]\nrust-version = "stable"\n',
+            "malformed",
+            id="channel",
+        ),
+    ],
+)
+def test_an_unusable_floor_is_refused(
+    tmp_path: pathlib.Path, manifest: str | None, reason: str
+) -> None:
+    """A missing or malformed floor stops the consumer rather than skipping it."""
+    if manifest is not None:
+        (tmp_path / "Cargo.toml").write_text(manifest, encoding="utf-8")
+
+    with pytest.raises(ConsumerError, match=reason):
+        declared_floor(tmp_path)

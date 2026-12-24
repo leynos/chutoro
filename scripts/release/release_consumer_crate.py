@@ -9,7 +9,10 @@ Behavioural coverage lives in
 ``scripts/release/tests/test_release_consumer.py``.
 """
 
+import dataclasses
 import pathlib
+import re
+import tomllib
 import typing as typ
 
 from release_consumer_documents import (
@@ -36,13 +39,62 @@ PUBLISHED_CRATES: typ.Final[tuple[str, ...]] = (*LIBRARY_CRATES, "chutoro-cli")
 #: Arrow crates the dense provider example names directly.
 ARROW_VERSION: typ.Final[str] = "60.2.0"
 
-def consumer_manifest(version: str) -> str:
+_TOOLCHAIN: typ.Final[re.Pattern[str]] = re.compile(r"[0-9]+\.[0-9]+(\.[0-9]+)?")
+
+
+@dataclasses.dataclass(frozen=True, slots=True)
+class ConsumerFloor:
+    """Name the minimum compiler a consumer declares, and its Cargo resolver."""
+
+    rust_version: str
+    resolver: str
+
+
+def declared_floor(repository_root: pathlib.Path) -> str:
+    """Return the minimum Rust version the root manifest promises readers.
+
+    Parameters
+    ----------
+    repository_root
+        Checkout holding the workspace ``Cargo.toml``.
+
+    Returns
+    -------
+    str
+        The ``workspace.package.rust-version`` value, such as ``1.89.0``.
+
+    Raises
+    ------
+    ConsumerError
+        If the manifest is unreadable, or declares no well-formed version.
+    """
+    try:
+        manifest = tomllib.loads(
+            (repository_root / "Cargo.toml").read_text(encoding="utf-8")
+        )
+        floor = manifest["workspace"]["package"]["rust-version"]
+    except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
+        message = f"Cargo.toml is not a readable manifest: {error}"
+        raise ConsumerError(message) from error
+    except (KeyError, TypeError) as error:
+        message = "Cargo.toml declares no workspace.package.rust-version"
+        raise ConsumerError(message) from error
+    if not isinstance(floor, str) or _TOOLCHAIN.fullmatch(floor) is None:
+        message = f"workspace.package.rust-version is malformed: {floor!r}"
+        raise ConsumerError(message)
+    return floor
+
+
+def consumer_manifest(version: str, floor: ConsumerFloor | None = None) -> str:
     """Render the consumer manifest with exact registry requirements.
 
     Parameters
     ----------
     version
         The release version every library requirement pins exactly.
+    floor
+        The declared compiler floor and resolver, for a floor consumer. Without
+        it the manifest leaves both to Cargo's defaults for the edition.
 
     Returns
     -------
@@ -52,11 +104,14 @@ def consumer_manifest(version: str) -> str:
     requirements = "\n".join(
         f'{name} = "={version}"' for name in LIBRARY_CRATES
     )
+    rust_version = f'rust-version = "{floor.rust_version}"\n' if floor else ""
+    resolver = f'resolver = "{floor.resolver}"\n' if floor else ""
     return (
         "[package]\n"
         'name = "chutoro-release-consumer"\n'
         'version = "0.0.0"\n'
         'edition = "2024"\n'
+        f"{rust_version}"
         "publish = false\n"
         "\n"
         "[dependencies]\n"
@@ -65,6 +120,7 @@ def consumer_manifest(version: str) -> str:
         f'arrow-schema = "{ARROW_VERSION}"\n'
         "\n"
         "[workspace]\n"
+        f"{resolver}"
     )
 
 
@@ -93,7 +149,11 @@ def _cli_words(command: str) -> tuple[str, ...]:
 
 
 def materialize(
-    version: str, repository_root: pathlib.Path, destination: pathlib.Path
+    version: str,
+    repository_root: pathlib.Path,
+    destination: pathlib.Path,
+    *,
+    floor_resolver: str | None = None,
 ) -> None:
     """Write the consumer crate and its replayable CLI cases.
 
@@ -105,16 +165,27 @@ def materialize(
         Checkout holding the documented examples.
     destination
         Empty directory that receives the consumer crate and CLI cases.
+    floor_resolver
+        When given, declare the repository's minimum Rust version in the
+        consumer and select this Cargo resolver.
 
     Raises
     ------
     ConsumerError
-        If a documented example the consumer relies on is missing or changed.
+        If a documented example the consumer relies on is missing or changed,
+        or a floor consumer is asked for and no floor is declared.
     """
+    floor = (
+        ConsumerFloor(declared_floor(repository_root), floor_resolver)
+        if floor_resolver
+        else None
+    )
     examples = load_examples(repository_root)
     _check_install_commands(examples, version)
     (destination / "src" / "bin").mkdir(parents=True, exist_ok=True)
-    (destination / "Cargo.toml").write_text(consumer_manifest(version), encoding="utf-8")
+    (destination / "Cargo.toml").write_text(
+        consumer_manifest(version, floor), encoding="utf-8"
+    )
     (destination / "bins.txt").write_text(
         "".join(f"{identifier}\n" for identifier in RUST_EXAMPLES), encoding="utf-8"
     )

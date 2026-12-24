@@ -5,6 +5,8 @@ The smoke script runs outside the checkout. These contracts drive it with a
 fake installed CLI that prints the documented output for its input file. They
 prove the script builds every selected example, installs the exact CLI from
 crates.io, compares the documented output, and fails when either step does.
+They also prove the examples and the CLI are checked again on the declared
+minimum Rust version, and that a failure there fails the script.
 """
 
 from __future__ import annotations
@@ -16,9 +18,11 @@ import shutil
 import stat
 import subprocess
 import sys
+import tomllib
 import typing as typ
 from pathlib import Path
 
+import pytest
 from release_stand_ins import stand_in
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
@@ -50,6 +54,9 @@ class _Smoke(typ.NamedTuple):
 
 
 RELEASE_VERSION = "0.1.0-beta1"
+FLOOR = tomllib.loads(
+    (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8")
+)["workspace"]["package"]["rust-version"]
 METADATA = {
     "packages": [
         {
@@ -113,6 +120,15 @@ def _install_cargo_stand_in(bin_directory: Path, log: Path) -> None:
         "cargo",
         log,
         'argv=("$@"); if [[ ${argv[0]:-} == +* ]]; then argv=("${argv[@]:1}"); fi\n'
+        'if [[ ${argv[0]:-} == check ]]; then\n'
+        '  name=$(basename "$PWD")\n'
+        '  cp Cargo.toml "$MANIFESTS/$name.toml"\n'
+        '  echo "$name $CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS" >>"$MANIFESTS/policy"\n'
+        '  [[ ${FAKE_FLOOR_FAILURE:-} != "$name" ]] || exit 101\n'
+        'fi\n'
+        'if [[ ${argv[0]:-} == install && ${1:-} == "+$FAKE_FLOOR" ]]; then\n'
+        '  [[ ${FAKE_FLOOR_FAILURE:-} != install ]] || exit 101\n'
+        'fi\n'
         'case "${argv[0]:-}" in\n'
         '  run) exit "${FAKE_CARGO_RUN_EXIT:-0}" ;;\n'
         '  metadata) cat "$FAKE_METADATA" ;;\n'
@@ -132,6 +148,7 @@ def _smoke_environment(
     harness: _Harness,
     cargo_run_exit: int,
     cli_mismatch: bool,
+    floor_failure: str,
 ) -> dict[str, str]:
     """Build the caller environment, including the leaked configuration inputs."""
     return {
@@ -142,6 +159,9 @@ def _smoke_environment(
         "FAKE_METADATA": str(harness.metadata),
         "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
         "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
+        "FAKE_FLOOR": FLOOR,
+        "FAKE_FLOOR_FAILURE": floor_failure,
+        "MANIFESTS": str(harness.log.parent / "manifests"),
         "ENV_LOG": str(harness.log),
         "HOME": str(harness.leaked_home),
         "RUSTUP_HOME": os.environ.get("RUSTUP_HOME", str(Path.home() / ".rustup")),
@@ -159,8 +179,9 @@ def _run_smoke(
     *arguments: str,
     cargo_run_exit: int = 0,
     cli_mismatch: bool = False,
+    floor_failure: str = "",
 ) -> _Smoke:
-    """Run the smoke script with stand-ins for cargo and the installed CLI.
+    """Run the smoke script with stand-ins for cargo, rustup, and the CLI.
 
     ``uv`` delegates to the real tool so the consumer helper runs, while
     ``cargo`` records its calls, serves synthetic metadata, and installs the
@@ -180,6 +201,13 @@ def _run_smoke(
     uv = shutil.which("uv")
     assert uv is not None, "running this workflow contract requires uv"
     stand_in(bin_directory, "uv", log, f'exec {shlex.quote(uv)} "$@"')
+    stand_in(
+        bin_directory,
+        "rustup",
+        log,
+        'if [[ ${1:-} == show ]]; then echo "stand-in-toolchain (default)"; fi',
+    )
+    (tmp_path / "manifests").mkdir()
     _install_cargo_stand_in(bin_directory, log)
     harness = _Harness(
         bin_directory=bin_directory,
@@ -193,7 +221,7 @@ def _run_smoke(
     )
     completed = subprocess.run(
         [str(SMOKE), *arguments],
-        env=_smoke_environment(harness, cargo_run_exit, cli_mismatch),
+        env=_smoke_environment(harness, cargo_run_exit, cli_mismatch, floor_failure),
         capture_output=True,
         text=True,
         check=False,
@@ -236,11 +264,13 @@ def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
     assert result.status == 0, result.output
     runs = [call for call in result.calls if call.startswith("cargo ") and " run " in call]
     assert len(runs) == len(RUST_EXAMPLES), runs
-    (install,) = [
+    install, floor_install = [
         call
         for call in result.calls
         if call.startswith("cargo ") and " install " in call
     ]
+    assert floor_install.startswith(f"cargo +{FLOOR} install ")
+    assert f"--version ={RELEASE_VERSION} --locked" in floor_install
     assert f"--version ={RELEASE_VERSION}" in install
     assert "--locked" in install
     assert "--registry crates-io" in install
@@ -267,8 +297,6 @@ def test_the_smoke_fails_when_the_cli_output_differs(tmp_path: Path) -> None:
 
     assert result.status != 0
     assert "printed the documented output" not in result.output
-
-
 
 
 def test_the_smoke_isolates_cli_configuration_from_the_runner(
@@ -298,3 +326,49 @@ def test_the_smoke_isolates_cli_configuration_from_the_runner(
         assert values["HOME"] not in ("", inherited_home)
         assert values["XDG_CONFIG_HOME"] not in ("", inherited_xdg)
         assert values["XDG_CONFIG_DIRS"] not in ("", inherited_xdg_dirs)
+
+
+def test_the_smoke_checks_every_example_on_the_declared_floor(
+    tmp_path: Path,
+) -> None:
+    """The floor is installed, then used under both resolvers."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION)
+
+    assert result.status == 0, result.output
+    install = f"rustup toolchain install {FLOOR} --profile minimal --no-self-update"
+    checks = [call for call in result.calls if " check " in call]
+    assert checks == [f"cargo +{FLOOR} check --bins"] * 2
+    assert result.calls.index(install) < result.calls.index(checks[0])
+    manifests = tmp_path / "manifests"
+    for resolver in ("3", "2"):
+        manifest = tomllib.loads(
+            (manifests / f"floor-resolver{resolver}.toml").read_text(encoding="utf-8")
+        )
+        assert manifest["package"]["rust-version"] == FLOOR
+        assert manifest["workspace"]["resolver"] == resolver
+    assert (manifests / "policy").read_text(encoding="utf-8").splitlines() == [
+        "floor-resolver3 fallback",
+        "floor-resolver2 allow",
+    ]
+    assert f"Rust {FLOOR} examples with resolver 2: passed" in result.output
+    assert f"Rust {FLOOR} examples with resolver 3: passed" in result.output
+
+
+@pytest.mark.parametrize(
+    ("failure", "label"),
+    [
+        ("floor-resolver3", "examples with resolver 3"),
+        ("floor-resolver2", "examples with resolver 2"),
+        ("install", f"install of chutoro-cli {RELEASE_VERSION}"),
+    ],
+)
+def test_a_floor_failure_fails_the_smoke_after_every_floor_check(
+    tmp_path: Path, failure: str, label: str
+) -> None:
+    """One floor failure is fatal, and the other outcomes are still recorded."""
+    result = _run_smoke(tmp_path, RELEASE_VERSION, floor_failure=failure)
+
+    assert result.status == 1, result.output
+    assert f"Rust {FLOOR} {label}: FAILED" in result.output
+    assert result.output.count(": passed") == 2
+    assert "built and ran from crates.io alone" not in result.output
