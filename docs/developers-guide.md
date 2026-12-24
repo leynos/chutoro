@@ -3564,9 +3564,35 @@ progress and budget reporting across the property suites is tracked in
 ## Dense SIMD Kani harnesses
 
 Dense SIMD Kani harnesses live in
-`chutoro-providers/dense/src/simd/kani_proofs.rs` and are compiled only under
-`#[cfg(kani)]`. They prove boundary policy for the safe SIMD seams, not raw
-architecture intrinsics.
+`chutoro-providers/dense/src/simd/kani_proofs.rs` (dispatch and tail
+arithmetic) and `kani_storage_proofs.rs` (packed construction and lane access),
+and are compiled only under `#[cfg(kani)]`. They prove boundary policy for the
+safe SIMD seams, not raw architecture intrinsics.
+
+### Lane access wrappers
+
+`chutoro-providers/dense/src/simd/lanes.rs` owns the blocks that native kernels
+load: `lane_blocks` for unaligned pairwise rows and
+`DensePointView::aligned_lane_block` for packed coordinates. Its scope and
+re-use rules are:
+
+- Only the AVX2, AVX-512 and NEON kernels, their Kani harnesses and unit tests
+  call it. It is private to the `simd` module. The portable-SIMD and scalar
+  kernels use safe slices and do not need it.
+- Every native load takes its pointer from a `[f32; N]`, and every native store
+  returns one. `N` is `lanes_of` the intrinsic's register type, so do not write
+  a numeric lane width in a kernel. A block or intrinsic of another width does
+  not type-check.
+- Call intrinsics that touch memory only from the per-width `load`,
+  `load_aligned` and `store` adapters in the kernel modules.
+- Construct `AlignedLanes` only in `lanes.rs`. Aligned loads rely on it: storage
+  is 64-byte aligned, the stride is a multiple of `MAX_SIMD_LANES`, and `N`
+  divides `MAX_SIMD_LANES`.
+
+The wrappers add no panic path to the query inner loop. `aligned_lane_block`
+returns `Option`, and a kernel returns early on `None` after a debug-only
+assertion. The harness proves that the visited block indices never yield
+`None`. Pairwise kernels iterate complete blocks, which needs no per-load check.
 
 When changing dense SIMD tail padding, lane batching, or runtime backend
 selection:
@@ -5367,11 +5393,11 @@ repository different amounts at review time. The distinction that matters is
 not which tool is stronger but what each one actually checks and what runs
 before a merge.
 
-| Tool       | CI execution                                                                                                                  | Proof selection                                                    | Standing pull-request cost                                                                             | What it checks                                           |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`                | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
-| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; eleven harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
-| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                                | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
+| Tool       | CI execution                                                                                                                  | Proof selection                                                | Standing pull-request cost                                                                             | What it checks                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`            | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
+| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; 19 harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
+| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                            | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
 
 *Table 1: Verification tools, what each checks, and what it costs at review
 time.*

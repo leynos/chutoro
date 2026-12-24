@@ -97,7 +97,6 @@ fn verify_dense_simd_tail_padding_lane_bounds() {
     let (padded_count, capacity) =
         point_view::packed_layout(point_count, 2).expect("bounded layout fits");
     assert_eq!(capacity, padded_count * 2);
-    verify_packed_coordinates();
 
     kani::assert(
         padded_count % super::MAX_SIMD_LANES == 0,
@@ -196,29 +195,4 @@ fn verify_lane_loads(point_count: usize, padded_count: usize, lanes: usize) {
             );
         }
     }
-}
-
-/// Exercise both raw slice casts with a repeated selection and arbitrary bits.
-fn verify_packed_coordinates() {
-    use super::{DensePointView, Dimension, MatrixValues, RowCount, RowIndex, RowMajorMatrix};
-    let values = [f32::from_bits(kani::any()), f32::from_bits(kani::any())];
-    let matrix = RowMajorMatrix::new(
-        MatrixValues::new(&values),
-        RowCount::new(1),
-        Dimension::new(2),
-    );
-    let indices = [RowIndex::new(0); 2];
-    let view = DensePointView::from_row_indices(matrix, &indices).expect("valid rows");
-    for (dimension, expected) in values.iter().enumerate() {
-        let block = view.coordinate_block(dimension);
-        assert_eq!(block.len(), super::MAX_SIMD_LANES);
-        let lane = bounded_usize(super::MAX_SIMD_LANES - 1);
-        let bits = if lane < indices.len() {
-            expected.to_bits()
-        } else {
-            0
-        };
-        assert_eq!(block[lane].to_bits(), bits);
-    }
-    assert!(DensePointView::from_row_indices(matrix, &[RowIndex::new(1)]).is_err());
 }

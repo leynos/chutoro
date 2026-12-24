@@ -24,6 +24,7 @@ use std::sync::OnceLock;
         any(target_arch = "arm", target_arch = "aarch64"),
     ),
     test,
+    kani,
 ))]
 use super::lane_output_count;
 use super::{DensePointView, dispatch};
@@ -313,6 +314,7 @@ const fn finalize_distance(value: f32) -> f32 {
         any(target_arch = "arm", target_arch = "aarch64"),
     ),
     test,
+    kani,
 ))]
 pub(super) fn write_lane_outputs<const LANES: usize>(
     out: &mut [f32],

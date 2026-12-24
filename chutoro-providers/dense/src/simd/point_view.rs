@@ -164,6 +164,13 @@ impl<'a> DensePointView<'a> {
         self.storage.block(dimension_index, self.padded_point_count)
     }
 
+    /// Returns every packed value, so proofs can compare coordinate offsets
+    /// with the length of the allocation.
+    #[cfg(kani)]
+    pub(super) fn packed_values(&self) -> &[f32] {
+        self.storage.as_slice()
+    }
+
     /// Returns whether the packed storage base pointer satisfies `alignment`.
     #[must_use]
     pub(crate) fn is_aligned_to(&self, alignment: usize) -> bool {

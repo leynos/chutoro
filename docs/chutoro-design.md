@@ -1345,9 +1345,16 @@ priority order remains:
 
 Only the dense point view and its tests use `packed_layout`. It checks lane
 rounding, scalar multiplication and the aligned block allocation layout before
-packing. The constructor harness checks repeated and invalid selections on a
-one-row, two-coordinate matrix, including bit preservation and zero padding.
+packing. The constructor harnesses cover one, two and three dimensions,
+repeated, distinct and invalid row selections, and a 17-point batch, including
+allocation length, coordinate offsets, bit preservation and zero padding.
 Allocation failure due to memory pressure remains outside this contract.
+
+Native kernels load and store only through register-width arrays produced by
+`simd/lanes.rs` and the per-width adapters. Further harnesses call those bounds
+wrappers for widths four, eight and sixteen. The
+[developers' guide](./developers-guide.md#lane-access-wrappers) records their
+scope.
 
 The tail-padding harness proves the bounded lane contract used by packed
 query-to-points kernels for lane widths four, eight, and sixteen. It proves

@@ -9,6 +9,8 @@ use chutoro_core::{DataSourceError, PointPair};
 mod dispatch;
 #[cfg(kani)]
 mod kani_proofs;
+#[cfg(kani)]
+mod kani_storage_proofs;
 mod kernels;
 #[cfg(any(
     all(
