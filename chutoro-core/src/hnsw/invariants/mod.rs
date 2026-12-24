@@ -22,7 +22,7 @@ use self::{
 };
 
 #[cfg(kani)]
-pub(crate) use self::helpers::{has_no_self_loops, is_bidirectional};
+pub(crate) use self::helpers::{has_no_self_loops, is_bidirectional, repeats_earlier_entry};
 
 pub use self::types::{HnswInvariant, HnswInvariantViolation, LayerConsistencyDetail};
 

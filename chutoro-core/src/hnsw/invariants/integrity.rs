@@ -1,7 +1,8 @@
 //! Validate per-layer adjacency and the highest occupied layer independently.
 
 use super::{
-    EvaluationMode, GraphContext, HnswInvariantViolation as Violation, helpers::LayerValidator,
+    EvaluationMode, GraphContext, HnswInvariantViolation as Violation,
+    helpers::{LayerValidator, is_self_loop, repeats_earlier_entry},
 };
 
 /// A target may recur across layers, but never within one list.
@@ -17,7 +18,7 @@ pub(super) fn check_lists(
     Ok(())
 }
 
-/// Compare only earlier targets so each extra occurrence produces one report.
+/// Report every self-loop and every extra occurrence in one adjacency list.
 fn check_list(
     node: usize,
     layer: usize,
@@ -25,13 +26,10 @@ fn check_list(
     mode: &mut EvaluationMode<'_>,
 ) -> Result<(), Violation> {
     for (offset, &target) in list.iter().enumerate() {
-        if node == target {
+        if is_self_loop(node, target) {
             mode.record(Violation::SelfLoop { node, layer })?;
         }
-        if list
-            .get(..offset)
-            .is_some_and(|prefix| prefix.contains(&target))
-        {
+        if repeats_earlier_entry(list, offset) {
             mode.record(Violation::DuplicateNeighbour {
                 node,
                 target,

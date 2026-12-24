@@ -111,6 +111,26 @@ pub(crate) fn is_bidirectional(graph: &Graph) -> bool {
     true
 }
 
+/// Reports whether an adjacency entry is a self-loop.
+///
+/// Shared by the runtime checker and the Kani predicates so both apply one
+/// definition.
+pub(crate) const fn is_self_loop(node: usize, target: usize) -> bool {
+    node == target
+}
+
+/// Reports whether the entry at `offset` already occurs earlier in its list.
+///
+/// Comparing only earlier entries flags each extra occurrence exactly once. A
+/// linear scan also avoids the symbolic hashing state that is intractable
+/// under Kani.
+pub(crate) fn repeats_earlier_entry(list: &[usize], offset: usize) -> bool {
+    list.get(offset).is_some_and(|target| {
+        list.get(..offset)
+            .is_some_and(|earlier| earlier.iter().any(|entry| entry == target))
+    })
+}
+
 /// Checks that no node has itself as a neighbour (no self-loops).
 ///
 /// Returns `true` if the invariant holds (no node `u` has `u` in its neighbour
@@ -121,7 +141,7 @@ pub(crate) fn is_bidirectional(graph: &Graph) -> bool {
 pub(crate) fn has_no_self_loops(graph: &Graph) -> bool {
     for (node_id, node) in graph.nodes_iter() {
         for (_level, neighbour) in node.iter_neighbours() {
-            if neighbour == node_id {
+            if is_self_loop(node_id, neighbour) {
                 return false;
             }
         }

@@ -3,7 +3,7 @@
 use crate::hnsw::{
     graph::{Graph, NodeContext},
     insert::{KaniUpdateContext, ensure_reverse_edge_for_kani, test_helpers::add_edge_if_missing},
-    invariants::has_no_self_loops,
+    invariants::{has_no_self_loops, repeats_earlier_entry},
     params::HnswParams,
     types::EntryPoint,
 };
@@ -55,25 +55,12 @@ fn setup_two_node_graph(params: HnswParams) -> Option<Graph> {
     Some(graph)
 }
 
-/// Reports whether a neighbour list is free of duplicate entries.
-fn slice_has_no_duplicates(neighbours: &[usize]) -> bool {
-    // A linear scan keeps the assertion path free of `HashSet`'s symbolic
-    // SipHash state, which is intractable under Kani.
-    for idx in 0..neighbours.len() {
-        for candidate in (idx + 1)..neighbours.len() {
-            if neighbours[idx] == neighbours[candidate] {
-                return false;
-            }
-        }
-    }
-    true
-}
-
 /// Reports whether every neighbour list at every level is duplicate-free.
 fn graph_neighbours_are_unique(graph: &Graph) -> bool {
     for (_node_id, node) in graph.nodes_iter() {
         for level in 0..node.level_count() {
-            if !slice_has_no_duplicates(node.neighbours(level)) {
+            let neighbours = node.neighbours(level);
+            if (0..neighbours.len()).any(|offset| repeats_earlier_entry(neighbours, offset)) {
                 return false;
             }
         }
