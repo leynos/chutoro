@@ -26,12 +26,22 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 - Report stable, machine-readable codes for every `ChutoroError` variant and
   for the HNSW, MST, and hierarchy subsystem errors ([#427], [#434])
 - Publish `chutoro-core`, both data-source crates, and `chutoro-cli` to
-  crates.io ([#410])
+  crates.io ([#489])
 - Rehearse, publish, verify, and announce the four crates through a reusable
   release workflow that checks the packaged candidate and exercises the
   documented consumer from crates.io ([#489], [#500])
 - Document the library in a users' guide and a migration guide whose examples
-  are all compiled or checked by the test suite ([#411])
+  are all compiled or checked by the test suite ([#489])
+- Add `ClusteringSession::labels()`, which returns the latest label snapshot as
+  `Arc<Vec<usize>>` ([#482])
+- Recompute session core distances in parallel ([#509], [#430])
+- Layer CLI configuration from `[cmds.run]`, `[cmds.text]`, and
+  `[cmds.parquet]` TOML tables, `CHUTORO_CMDS_*` environment variables, and
+  `.chutoro.toml` discovery ([#506], [#362])
+- Repair base-layer reachability after HNSW insertion, with
+  `chutoro.hnsw.base_connectivity.*` counters ([#518], [#269])
+- Emit `chutoro::poison_recovery` WARN events and the `hnsw.constructor` span
+  and histogram ([#507], [#166])
 
 [0.1.0-beta1]: https://github.com/leynos/chutoro/releases/tag/v0.1.0-beta1
 [#12]: https://github.com/leynos/chutoro/pull/12
@@ -45,13 +55,20 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#122]: https://github.com/leynos/chutoro/pull/122
 [#128]: https://github.com/leynos/chutoro/pull/128
 [#133]: https://github.com/leynos/chutoro/pull/133
+[#166]: https://github.com/leynos/chutoro/issues/166
+[#269]: https://github.com/leynos/chutoro/issues/269
+[#362]: https://github.com/leynos/chutoro/issues/362
 [#407]: https://github.com/leynos/chutoro/pull/407
 [#408]: https://github.com/leynos/chutoro/pull/408
-[#410]: https://github.com/leynos/chutoro/pull/410
-[#411]: https://github.com/leynos/chutoro/pull/411
 [#427]: https://github.com/leynos/chutoro/pull/427
+[#430]: https://github.com/leynos/chutoro/issues/430
 [#431]: https://github.com/leynos/chutoro/pull/431
 [#434]: https://github.com/leynos/chutoro/pull/434
 [#473]: https://github.com/leynos/chutoro/pull/473
+[#482]: https://github.com/leynos/chutoro/pull/482
 [#489]: https://github.com/leynos/chutoro/pull/489
 [#500]: https://github.com/leynos/chutoro/issues/500
+[#506]: https://github.com/leynos/chutoro/pull/506
+[#507]: https://github.com/leynos/chutoro/pull/507
+[#509]: https://github.com/leynos/chutoro/pull/509
+[#518]: https://github.com/leynos/chutoro/pull/518
