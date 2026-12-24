@@ -146,7 +146,10 @@ fn commit_retains_workspace_fallback_after_second_owner_reconciliation() {
     touched_owner_error(&mut graph).expect("mutation tracking");
 }
 
-/// Exercise both possible staging orders, including fallback write-back last.
+/// Exercise both possible staging orders.
+///
+/// `commit` writes adjacency in `prepared.updates` order, so reversing the
+/// sorted pair writes the fallback owner (node 2) last.
 #[rstest]
 #[case(false)]
 #[case(true)]
@@ -178,4 +181,91 @@ fn valid_staging_preserves_owner_slots(#[case] reverse: bool) {
                 .is_some_and(|node| node.level_count() > level)
         );
     }
+}
+
+/// Builds a full entry owner whose neighbour 2, and owner 3's neighbour 4,
+/// have no other base-layer link.
+fn healer_graph() -> Result<Graph, HnswError> {
+    let mut graph = setup_basic_graph(1, 4, 7)?;
+    insert_entry_node(&mut graph, 0)?;
+    for node in 1..6 {
+        attach_test_node(&mut graph, node, 0, node as u64)?;
+    }
+    for (left, right) in [(0, 1), (0, 2), (1, 5), (5, 3), (3, 4)] {
+        add_edge_if_missing(&mut graph, left, right, 0);
+        add_edge_if_missing(&mut graph, right, left, 0);
+    }
+    Ok(graph)
+}
+
+/// The Verus model omits connectivity healing. Healing an isolated node evicts
+/// the tail of the entry's full list, which is where the fallback sits; the
+/// eviction strands the new node, so the healer relinks it before commit
+/// computes the new node's neighbours.
+#[rstest]
+#[case(false)]
+#[case(true)]
+fn healer_insertions_into_the_fallback_owner_retain_the_new_node(#[case] reverse: bool) {
+    let params = HnswParams::new(1, 4).expect("valid fan-out");
+    let mut graph = healer_graph().expect("healer graph");
+    let node = NodeContext {
+        node: 6,
+        level: 0,
+        sequence: 6,
+    };
+    let neighbours = [0, 3].map(|id| Neighbour { id, distance: 0.0 }).to_vec();
+    let plan = InsertionPlan {
+        layers: vec![LayerPlan {
+            level: 0,
+            neighbours,
+        }],
+    };
+    let (mut prepared, jobs) = InsertionExecutor::new(&mut graph)
+        .apply(
+            node,
+            ApplyContext {
+                params: &params,
+                plan,
+            },
+        )
+        .expect("stage");
+    prepared.updates.sort_by_key(|update| update.node);
+    if reverse {
+        prepared.updates.reverse();
+    }
+    // Neither trimmed list keeps the new node, so the entry takes the fallback.
+    let trims = jobs
+        .iter()
+        .map(|job| TrimResult {
+            node: job.node,
+            ctx: job.ctx,
+            neighbours: if job.node == 0 { vec![1, 2] } else { vec![5] },
+        })
+        .collect();
+    let mut updates = InsertionExecutor::prepare_final_updates(prepared.updates, trims);
+    let original = prepared.new_node_neighbours;
+    ReciprocityWorkspace {
+        filtered: &mut original.clone(),
+        original: &original,
+        final_updates: &mut updates,
+        new_node: node.node,
+        max_connections: 1,
+    }
+    .apply();
+    graph.attach_node(node).expect("attach the new node");
+
+    let (reciprocated, _, _) = CommitApplicator::new(&mut graph)
+        .apply_neighbour_updates(
+            updates,
+            1,
+            NewNodeContext {
+                id: node.node,
+                level: 0,
+            },
+        )
+        .expect("apply neighbour updates");
+
+    assert_eq!(reciprocated, [vec![0]]);
+    let entry = graph.node(0).expect("entry");
+    assert_eq!(entry.neighbours(0), [1, 6]);
 }
