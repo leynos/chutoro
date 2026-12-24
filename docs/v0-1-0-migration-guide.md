@@ -1,24 +1,24 @@
 # Migrating to v0.1.0
 
 This guide covers the changes in the v0.1.0 release series, up to and including
-v0.1.0-beta1, the first release published to crates.io.
+v0.1.0-alpha1, the first release published to crates.io.
 
 New users can skip it and start with the [users' guide](users-guide.md)
 instead. The guide applies to applications that depended on Chutoro through a
-Git or path dependency before v0.1.0-beta1. Most applications need only the
+Git or path dependency before v0.1.0-alpha1. Most applications need only the
 dependency change below; the remaining sections apply only when the API or
 behaviour they name is used.
 
 ## Depend on the published prerelease
 
 Replace the Git or path dependency with the published crate. A plain `"0.1.0"`
-requirement does not match a prerelease, so name the beta explicitly:
+requirement does not match a prerelease, so name the alpha explicitly:
 
 <!-- tested-example: migration-dependency -->
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-beta1"
+chutoro-core = "0.1.0-alpha1"
 ```
 
 The data-source crates and the command-line tool follow the same version:

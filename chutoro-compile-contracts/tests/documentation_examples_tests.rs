@@ -166,7 +166,7 @@ fn examples_use_known_fence_languages() -> Result<()> {
 
 /// Dependency snippets must name published crates at the released version.
 ///
-/// A plain `0.1.0` requirement does not match a `0.1.0-beta1` prerelease, so
+/// A plain `0.1.0` requirement does not match a `0.1.0-alpha1` prerelease, so
 /// a stale version here would fail to resolve for every reader. A detailed
 /// requirement may also enable features, which must exist in that crate.
 ///

@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0-beta1] - 2026-12-05
+## [0.1.0-alpha1] - 2026-12-24
 
 _Initial release. If you depended on Chutoro through a Git or path dependency,
 see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
@@ -43,7 +43,7 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 - Emit `chutoro::poison_recovery` WARN events and the `hnsw.constructor` span
   and histogram ([#507], [#166])
 
-[0.1.0-beta1]: https://github.com/leynos/chutoro/releases/tag/v0.1.0-beta1
+[0.1.0-alpha1]: https://github.com/leynos/chutoro/releases/tag/v0.1.0-alpha1
 [#12]: https://github.com/leynos/chutoro/pull/12
 [#17]: https://github.com/leynos/chutoro/pull/17
 [#25]: https://github.com/leynos/chutoro/pull/25

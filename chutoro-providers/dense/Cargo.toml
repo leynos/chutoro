@@ -24,7 +24,7 @@ bytes = { version = "1.10", optional = true }
 parquet = { workspace = true, features = ["arrow"] }
 thiserror = "2.0.17"
 [dependencies.chutoro-core]
-version = "0.1.0-beta1"
+version = "0.1.0-alpha1"
 path = "../../chutoro-core"
 default-features = false
 

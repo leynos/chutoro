@@ -22,7 +22,7 @@ around can jump straight to a part:
 6. [Advanced building blocks](#advanced-building-blocks): incremental
    sessions, the HNSW index, and the tree and hierarchy stages.
 
-Chutoro v0.1.0-beta1 is a preview release, so interfaces may still change
+Chutoro v0.1.0-alpha1 is a preview release, so interfaces may still change
 before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 [v0.1.0 migration guide](v0-1-0-migration-guide.md).
 
@@ -31,7 +31,7 @@ before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 ### Choose the crates
 
 Chutoro is published as four crates. Every crate in the series shares the
-version `0.1.0-beta1`. The workspace is built and tested on the pinned nightly
+version `0.1.0-alpha1`. The workspace is built and tested on the pinned nightly
 `nightly-2026-12-03`. All four published crates declare a minimum supported
 Rust version of 1.89.0 (`chutoro-cli` needs it for its OrthoConfig dependency,
 and the AVX-512 kernels need Rust 1.89 or later), and a dedicated workflow
@@ -54,7 +54,7 @@ Cargo:
 <!-- tested-example: guide-cli-install -->
 
 ```sh
-cargo install chutoro-cli@0.1.0-beta1
+cargo install chutoro-cli@0.1.0-alpha1
 ```
 
 Save one item per line in a UTF-8 text file. This one is called `fruit.txt`:
@@ -226,7 +226,7 @@ Add `chutoro-core` to `Cargo.toml`:
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-beta1"
+chutoro-core = "0.1.0-alpha1"
 ```
 
 A run needs a `DataSource`, which tells Chutoro how many items there are and
@@ -426,7 +426,7 @@ dependency only, so the builders stay out of release builds:
 
 ```toml
 [dev-dependencies]
-chutoro-providers-dense = { version = "0.1.0-beta1", features = ["testing"] }
+chutoro-providers-dense = { version = "0.1.0-alpha1", features = ["testing"] }
 ```
 
 The feature exposes builders for fixed-size list arrays, feature fields, and

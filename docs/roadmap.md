@@ -737,13 +737,13 @@ ______________________________________________________________________
 
 ### 8.2. Release
 
-- [ ] 8.2.1. Publish `0.1.0-beta1` of `chutoro-core`, `chutoro-cli`,
+- [ ] 8.2.1. Publish `0.1.0-alpha1` of `chutoro-core`, `chutoro-cli`,
   `chutoro-providers-dense`, and `chutoro-providers-text` to crates.io as the
   first public preview of the CPU baseline, following the developers' guide
   publishing checklist. (See §11)
   - Both phases 0 and 1 must be complete.
-  - Success: `cargo install chutoro-cli@0.1.0-beta1` and a
-    `chutoro-core = "0.1.0-beta1"` dependency both resolve, and every tested
+  - Success: `cargo install chutoro-cli@0.1.0-alpha1` and a
+    `chutoro-core = "0.1.0-alpha1"` dependency both resolve, and every tested
     example in `README.md` and the users' guide runs against the published
     crates.
 - [ ] 8.2.2. Publish `v0.1.0` (CPU baseline), feature-gated GPU, and
