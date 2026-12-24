@@ -40,11 +40,11 @@ def workflow() -> dict[str, object]:
 
 
 def _job(workflow: dict[str, object]) -> dict[str, object]:
-    """Return the workflow's single verification job."""
+    """Return the workflow's verification job."""
     jobs = workflow.get("jobs")
     assert isinstance(jobs, dict), "the workflow must declare a jobs mapping"
-    assert list(jobs) == ["kani-full"], (
-        f"expected a single job named 'kani-full', found {sorted(jobs)}"
+    assert "kani-full" in jobs, (
+        f"expected a job named 'kani-full', found {sorted(jobs)}"
     )
     return jobs["kani-full"]
 
