@@ -4971,22 +4971,44 @@ owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
 
-The Verus model in `verus/insertion_commit.rs` tracks the tail occurrence
-through every subsequent owner. A duplicate request consumes an owner without
-moving the occurrence. A full-list append decreases its index by one. The
-number of entries from that occurrence to the tail plus remaining requests
-never exceeds the limit. No owner can replace the fallback list again.
+The Verus model in `verus/insertion_commit.rs` supports part of this argument.
+It is a specification model, not a refinement of the Rust functions, so the
+evidence divides as follows.
 
-The planner emits one list per level. Staging takes at most its connection
-limit and keys the map by owner and level. Draining the map produces one update
-per key. Trimming replaces candidate payloads while preserving keys. Under the
-single-writer contract the graph retains every staged owner and allocated level
-until commit. Attachment fills one vacant slot with levels zero through the
-requested height. Reconciliation mutates adjacency only. The slot lemma
-therefore covers missing-owner and missing-level checks during write-back,
-including the new node's lists. It does not establish the success of global
-connectivity repair. The two-owner production fixture exercises both orders and
-checks the node-count increment and reciprocal fallback edge.
+- Proved, in the model: given distinct owners, at most L of them, a non-empty
+  list of at most L entries, and the new node at its tail, `fallback_retained`
+  shows that reverse-link appends from the later owners, in any order, keep the
+  new node in a list of at most L entries. `attach_preserves_update_slots`
+  shows that filling a vacant slot keeps every other slot and its level, and
+  adds exactly one slot.
+- Tested, in production code:
+  `staging_establishes_fallback_retention_preconditions` generates graphs and
+  one-plan-per-level insertion plans, then checks one update per owner and
+  level, at most L owners per level, deduplicated candidates with the new node
+  first, final lists within L after trim scoring, and a selected fallback at
+  the tail. The two-owner fixture commits in both update orders and checks the
+  node-count increment and the reciprocal fallback edge.
+- Argued, and exercised by one fixture: the model omits `ConnectivityHealer`,
+  which also edits level-0 lists during `apply_neighbour_updates`. Healing
+  inserts by replacing the tail of the entry's full list, so it moves the new
+  node only when the entry is the fallback owner and the new node is at that
+  tail. The eviction leaves the new node without a base-layer link, so the
+  healer queues it and relinks it at the tail.
+  `healer_insertions_into_the_fallback_owner_retain_the_new_node` covers this
+  case.
+- Assumed: a single writer and no deletion between staging and commit; one
+  `LayerPlan` per level, as the planner emits; degree-bounded lists before
+  insertion; and planned neighbours that hold the planned level, which the
+  planner inherits from the graph's layer consistency and staging does not
+  check.
+
+Draining the staging map gives one update per owner and level, and trimming
+replaces candidate lists without changing those keys. Reconciliation and
+healing edit adjacency only. Under the assumptions above, the missing-node and
+missing-level error branches in the write-back of existing and new lists are
+therefore unreachable. This is an argument over the slot lemma, not a proof
+about the Rust branches. Nothing here shows that `BaseConnectivityRepair`
+cannot return its invariant errors; its own tests cover that pass.
 
 The healer's local pass runs before the final adjacency writes. Once commit has
 written those lists and promoted the new entry point, `BaseConnectivityRepair`
@@ -5178,16 +5200,19 @@ pipeline is described in
 ## Verus proofs
 
 Verus is used for formal verification of edge harvest primitives, session
-core-distance logic, and the incremental refresh model, in
-`verus/edge_harvest_proofs.rs`, `verus/session_core_distance.rs`, and
-`verus/session_refresh.rs`. The refresh file discharges two obligations from
-the 11.2.1 plan: OBL-1 reweight faithfulness (the weight is the pointwise
-maximum of the raw distance and both current core distances, so it depends on
-nothing else) and OBL-2 merge multiset preservation (the combined sequence's
-length and each buffer's elements at their concatenation offsets). Its header
-states the model-to-production trust boundary: the proof covers an integer
-abstraction of finite `f32`, not a refinement of the Rust functions. Run proofs
-via `make verus`, which delegates to the pinned `rust-prover-tools` package.
+core-distance logic, the incremental refresh model, and insertion fallback
+retention, in `verus/edge_harvest_proofs.rs`, `verus/session_core_distance.rs`,
+`verus/session_refresh.rs`, and `verus/insertion_commit.rs`. The refresh file
+discharges two obligations from the 11.2.1 plan: OBL-1 reweight faithfulness
+(the weight is the pointwise maximum of the raw distance and both current core
+distances, so it depends on nothing else) and OBL-2 merge multiset preservation
+(the combined sequence's length and each buffer's elements at their
+concatenation offsets). Its header states the model-to-production trust
+boundary: the proof covers an integer abstraction of finite `f32`, not a
+refinement of the Rust functions. The insertion file models one level's bounded
+neighbour list under staged reverse-link appends, and the slot map across node
+attachment; it does not model connectivity healing or repair. Run proofs via
+`make verus`, which delegates to the pinned `rust-prover-tools` package.
 Installation is idempotent: it probes for the installed executable first and
 otherwise downloads the pinned release archive recorded in
 `tools/verus/VERSION` and verifies it against `tools/verus/SHA256SUMS`. Verus
