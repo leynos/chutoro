@@ -1,4 +1,20 @@
-//! Exhaustive selection oracle for tiny condensed forests with repeated weights.
+//! Independent checks of stability arithmetic and stable-cluster selection.
+//!
+//! The condensation stage in the sibling `condense` module accumulates each
+//! cluster's stability, and `select_stable_clusters` then picks the clusters
+//! whose combined stability is greatest. Both stages must agree on zero and
+//! subnormal edge weights, whose reciprocals are infinite.
+//!
+//! Two kinds of check cover that boundary:
+//!
+//! - `stability_matches_lifetimes` states the expected score of the root and
+//!   its children for finite, equal and infinite split levels.
+//! - `four_node_forest` enumerates every covering antichain of a tiny forest
+//!   and compares the best score, the partition and the labels with the
+//!   production result. The enumeration never calls the production recurrence.
+//!
+//! The sibling `property` module generates larger exact ties. This module
+//! trades size for an exhaustive oracle.
 
 use super::{CondensedEvent, CondensedForest, extract_flat_labels, select_stable_clusters};
 use crate::{CandidateEdge, EdgeHarvest, parallel_kruskal};
@@ -113,4 +129,36 @@ fn four_node_forest(#[case] weight: f32) {
             check_partition(&forest, minimum);
         }
     }
+}
+
+/// Two pairs joined by one bridge give a root with two leaf clusters, so each
+/// score follows by hand from the reciprocal weights.
+#[rstest]
+#[case::finite_levels([1.0, 1.0, 2.0], 2.0, 1.0)]
+#[case::equal_finite_levels([1.0; 3], 4.0, 0.0)]
+#[case::finite_birth_infinite_exit([0.0, 0.0, 1.0], 4.0, f32::INFINITY)]
+#[case::overflowing_reciprocal([f32::from_bits(1), f32::from_bits(1), 1.0], 4.0, f32::INFINITY)]
+#[case::equal_infinite_levels([0.0; 3], f32::INFINITY, 0.0)]
+fn stability_matches_lifetimes(#[case] weights: [f32; 3], #[case] root: f32, #[case] child: f32) {
+    let edges = [(0, 3, 0), (1, 2, 1), (2, 3, 2)]
+        .into_iter()
+        .zip(weights)
+        .map(|((a, b, sequence), weight)| CandidateEdge::new(a, b, weight, sequence))
+        .collect();
+    let tree = parallel_kruskal(4, &EdgeHarvest::from_unsorted(edges)).expect("valid forest");
+    let minimum = NonZeroUsize::new(2).expect("positive");
+    let forest = CondensedForest::from_mst(4, tree.edges(), minimum).expect("condensation");
+
+    let (roots, children): (Vec<_>, Vec<_>) = forest
+        .clusters
+        .iter()
+        .partition(|cluster| cluster.parent.is_none());
+    let bits = |clusters: Vec<&super::CondensedCluster>| {
+        clusters
+            .into_iter()
+            .map(|cluster| cluster.stability.to_bits())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(bits(roots), [root.to_bits()]);
+    assert_eq!(bits(children), [child.to_bits(); 2]);
 }
