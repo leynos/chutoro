@@ -1667,17 +1667,17 @@ and expressive input space.
 
 _Implementation update (2025-11-08)._ The CPU graph now exposes a dedicated
 `HnswInvariantChecker` via `CpuHnsw::invariants()`, providing direct access to
-the four structural checks enumerated in `docs/property-testing-design.md`
-(layer consistency, degree bounds, reachability, and bidirectional links). Each
-batch of invariants holds the graph read lock for the entire evaluation so the
-caller observes a consistent view of the topology and avoids repeated lock
-acquisition. Failures are surfaced via the typed `HnswInvariantViolation` enum.
-The payloads capture the offending node, layer, and contextual detail (e.g.,
-whether a neighbour is missing entirely or merely lacks the referenced layer),
-which keeps property failures actionable during shrinking. Degree checks now
-emit a dedicated `ConfigError` variant whenever the configured fan-out would
-overflow the base-layer bound (an early warning that the chosen `HnswParams`
-are unsound).
+the seven structural checks enumerated in `docs/property-testing-design.md`
+(layer consistency, degree bounds, reachability, bidirectional links, neighbour
+integrity, maximal entry, and base reachability). Each batch of invariants
+holds the graph read lock for the entire evaluation so the caller observes a
+consistent view of the topology and avoids repeated lock acquisition. Failures
+are surfaced via the typed `HnswInvariantViolation` enum. The payloads capture
+the offending node, layer, and contextual detail (e.g., whether a neighbour is
+missing entirely or merely lacks the referenced layer), which keeps property
+failures actionable during shrinking. Degree checks now emit a dedicated
+`ConfigError` variant whenever the configured fan-out would overflow the
+base-layer bound (an early warning that the chosen `HnswParams` are unsound).
 
 The checker can run individual invariants (
 `check(HnswInvariant::Reachability)`), subsets (`check_many`), or the entire
@@ -1902,6 +1902,12 @@ zero for the base check. The independent test oracle remains separate.
 `MaximalEntry` validates the entry and accepts ties for highest level. These
 diagnostics belong to the read-only checker and never repair the graph.
 
+The per-entry predicates `is_self_loop` and `repeats_earlier_entry` in
+`chutoro-core/src/hnsw/invariants/helpers.rs` are the single definition of
+neighbour integrity. They are for the runtime checker and the Kani predicates
+only, which compose them per list and keep their own reporting. The test-only
+base-layer oracle deliberately shares no code with the checker.
+
 The production enforcement requested by
 [issue #495](https://github.com/leynos/chutoro/issues/495) is implemented for
 the insertion path here; the issue remains the tracking point for the broader
@@ -1919,9 +1925,9 @@ Focused unit and commit-level tests cover the bounded cut check, the full
 component repair, the spare-degree and non-bridge eviction paths, saturated
 degree-two cycles, the upper-layer exclusion, and the minimum-width public
 insertion. The stateful mutation harness asserts the oracle after bootstrap
-before its cross-layer test healing, then records both observations; after
-bootstrap a remaining split indicates a mutation or healing path rather than an
-unhealed insertion.
+before its cross-layer test healing. Its later observations are diagnostic:
+test-only deletion can leave a bridged base split that healing does not close,
+so mutation steps omit `BaseReachability`.
 
 #### 6.6. Search correctness property
 
@@ -2005,10 +2011,10 @@ strategy pairs each generated fixture with a bounded sequence of `Add`,
 harness materializes the vectors into the in-memory `DenseVectorSource`, seeds
 `CpuHnsw::with_capacity`, and executes the plan with a deterministic
 `MutationPools` tracker that keeps “available” and “inserted” node sets in
-sync. After every successful mutation the test calls `CpuHnsw::invariants()` so
-the first failing operation is reported with exact context, and the summary of
-each step is emitted at `tracing::debug` to make shrinking transcripts
-actionable.
+sync. After every successful mutation the test calls `CpuHnsw::invariants()`,
+omitting `BaseReachability` for the reason given in §6.5.1, so the first
+failing operation is reported with exact context, and the summary of each step
+is emitted at `tracing::debug` to make shrinking transcripts actionable.
 
 Deletions rely on a new graph helper exposed solely to tests: it scrubs the
 removed node from every adjacency list, recomputes the entry point by selecting
