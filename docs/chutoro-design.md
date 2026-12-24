@@ -4031,10 +4031,11 @@ literature.[^32]
 
 [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) proposes
 `enum ClusterLabel { Cluster(ClusterId), Noise }` for this extension.
-`ClusterId` wraps a contiguous zero-based index. Preserve selection when
-building labels. Count live noise points separately from genuine clusters. The
-existing batch-compatible snapshot retains its integer representation until
-migration.
+`ClusterId` wraps a contiguous zero-based index that is meaningful only within
+its snapshot; §13.3 maps it to a persistent `StableClusterId`. Preserve
+selection when building labels. Count live noise points separately from genuine
+clusters. The existing batch-compatible snapshot retains its integer
+representation until migration.
 
 The `ClusteringSnapshot` replaces the raw `Arc<Vec<usize>>` label vector as the
 primary output of `ClusteringSession::refresh`. It is an immutable,
@@ -4116,15 +4117,15 @@ preventing silent use of stale or incompatible state.
 #### 13.3. Stable cluster-identity matching
 
 Cluster label integers are not semantically stable across refreshes (§12.2).
-The stable-identity layer assigns each cluster a persistent `ClusterId` and
-maintains a mapping from the raw extraction labels in each snapshot to these
-persistent identifiers.
+The stable-identity layer assigns each cluster a persistent `StableClusterId`
+and maintains a mapping from the raw extraction labels in each snapshot to
+these persistent identifiers.
 
 Matching uses a bipartite assignment between the previous snapshot's clusters
 and the new snapshot's clusters, scored by Jaccard overlap of point membership.
 Clusters above a configurable overlap threshold (default 0.5) are matched and
-retain their `ClusterId`. Unmatched new clusters receive fresh identifiers.
-Unmatched old clusters are recorded as extinct.
+retain their `StableClusterId`. Unmatched new clusters receive fresh
+identifiers. Unmatched old clusters are recorded as extinct.
 
 To keep matching deterministic, cluster memberships should be materialized in a
 canonical ordered form before scoring, and the algorithm should return an
@@ -4144,7 +4145,7 @@ The diff API compares two `ClusteringSnapshot` values (typically consecutive)
 and emits a stream of `ClusterEvent` values describing structural changes:
 
 - **`Survive { id, size_delta }`**: a cluster persists across snapshots with
-  the same `ClusterId`.
+  the same `StableClusterId`.
 - **`Split { parent_id, child_ids }`**: a cluster from the old snapshot maps
   to two or more clusters in the new snapshot.
 - **`Merge { parent_ids, child_id }`**: two or more old clusters merge into a
@@ -4188,7 +4189,8 @@ cluster in a `ClusteringSnapshot` carries a `ClusterStats` summary:
 /// Per-cluster summary statistics, computed during snapshot
 /// construction.
 pub struct ClusterStats {
-    /// Cluster identifier within this snapshot.
+    /// Cluster identifier within this snapshot. Stable-identity matching
+    /// (§13.3) maps it to a persistent `StableClusterId` when enabled.
     id: ClusterId,
 
     /// Number of points assigned to this cluster.

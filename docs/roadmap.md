@@ -1209,13 +1209,13 @@ ______________________________________________________________________
 
 - [ ] 12.3.1. Implement bipartite Jaccard assignment between consecutive
   snapshots' cluster memberships. Clusters above a configurable overlap
-  threshold (default 0.5) are matched and retain a persistent `ClusterId`.
-  Unmatched new clusters receive fresh identifiers; unmatched old clusters are
-  recorded as extinct. Gate behind an opt-in `SessionConfig` flag. (See
-  `docs/chutoro-design.md` §13.3)
+  threshold (default 0.5) are matched and retain a persistent
+  `StableClusterId`. Unmatched new clusters receive fresh identifiers;
+  unmatched old clusters are recorded as extinct. Gate behind an opt-in
+  `SessionConfig` flag. (See `docs/chutoro-design.md` §13.3)
   - Requires 11.2.1 and 12.1.1.
   - Acceptance criteria: on a no-change refresh (no new points), every
-    cluster retains its previous `ClusterId`. On a small append (1%),
+    cluster retains its previous `StableClusterId`. On a small append (1%),
     ≥ 90% of clusters retain identity.
 - [ ] 12.3.2. Add property-based tests verifying that identity matching
   is deterministic, that unmatched clusters receive monotonically increasing
