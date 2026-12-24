@@ -2,10 +2,14 @@
 
 ## Status
 
-Proposed for #284 on 21 December 2026. Adoption requires maintainer approval of
-the exception to the estate lint policy.
+Proposed for #284. Adoption requires maintainer approval of the exception to
+the estate lint policy.
 
-## Context
+## Date
+
+2026-12-24
+
+## Context and problem statement
 
 The published dense provider supports Rust 1.89, including AVX-512F without
 additional instruction subsets, AVX2, ARM32 and AArch64 NEON. Runtime selection
@@ -20,7 +24,7 @@ criterion before candidate timing. It therefore says nothing about candidate
 performance, and repeating the same AVX2 port would not help. The nightly
 development toolchain does not change the published minimum version.
 
-## Decision
+## Proposed direction
 
 Retain the existing implementations. Propose forbidding unsafe Rust in every
 workspace crate except the dense provider. In that crate deny unsafe Rust by
@@ -57,3 +61,9 @@ by ADR 0007, first run one kernel pair on Rust 1.89. Compare backend parity,
 padding proofs, dispatch on each supported target and representative build and
 query benchmarks against the current implementation. Keep the scalar fallback
 and existing detection behaviour until that evidence supports a change.
+
+## Outstanding decisions
+
+- The maintainer must accept or reject the dense-provider exception.
+- #508 must choose how the lint rollout checks the permitted functions and
+  their unsafe operations.
