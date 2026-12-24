@@ -1,6 +1,6 @@
 """Assert a published release's registry metadata and expose the helper CLI.
 
-The shell driver builds the consumer this module's sibling materialises, then
+The shell driver builds the consumer this module's sibling materializes, then
 passes Cargo's metadata here. Only the three linked libraries must resolve
 exactly once from crates.io; the CLI is installed separately at the same exact
 version. The public names are re-exported so existing callers keep working.

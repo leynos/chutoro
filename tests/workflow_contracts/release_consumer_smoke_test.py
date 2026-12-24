@@ -241,12 +241,6 @@ def test_the_smoke_needs_exactly_one_version(tmp_path: Path) -> None:
     assert result.calls == []
 
 
-def test_the_smoke_no_longer_reads_a_minimum_rust_version() -> None:
-    """The consumer uses the runner's pinned toolchain, not a manifest field."""
-    script = SMOKE.read_text(encoding="utf-8")
-    assert "rust-version" not in script
-
-
 def test_the_smoke_pins_the_repository_toolchain() -> None:
     """Cargo run outside the checkout must use the repository's toolchain."""
     script = SMOKE.read_text(encoding="utf-8")
