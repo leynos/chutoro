@@ -154,3 +154,26 @@ jobs:
           COLLECTED: ${{ runner.temp }}/ci-telemetry-collected
           BIN: ${{ runner.temp }}/ci-telemetry-bin/ci_telemetry
         run: scripts/ci-telemetry-publish.sh
+
+  # Raise an issue when a scheduled run fails, and comment on that issue while
+  # it stays open. Only failed runs join the concurrency group: GitHub cancels
+  # an older waiting job, so a passing run could displace the only report.
+  report-failure:
+    needs: [collect, publish]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && (contains(needs.*.result, 'failure')
+      || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-ci-telemetry
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        with:
+          lane: ci-telemetry
+          needs: ${{ toJSON(needs) }}
+          include-cancelled: "true"
