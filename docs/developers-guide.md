@@ -482,6 +482,8 @@ Table: Every workflow job, the runner it uses, and what it does.
 | `ci.yml`                    | `verus-proofs`               | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Verus edge-harvest proofs                     |
 | `coverage-main.yml`         | `coverage-upload`            | `ubicloud-standard-4`                                                                       | Upload trunk coverage and advance the ratchet |
 | `dependabot-automerge.yml`  | `automerge`                  | callee-selected                                                                             | Reusable workflow, API-bound                  |
+| `fresh-consumer.yml`        | `survey`                     | `ubuntu-latest`                                                                             | Find the newest published release             |
+| `fresh-consumer.yml`        | `fresh-consumer`             | `ubuntu-latest`                                                                             | Weekly check of the published release         |
 | `kani-pr.yml`               | `kani`                       | `ubuntu-latest`                                                                             | Kani practical harnesses                      |
 | `mutation-testing.yml`      | `mutation`                   | callee-selected                                                                             | Reusable workflow, scheduled                  |
 | `nightly-kani.yml`          | `kani-full`                  | `ubuntu-latest`                                                                             | Full Kani harness suite                       |
@@ -1506,6 +1508,12 @@ by the release workflows; do not tag or publish from a development checkout. The
 workspace, the dependency order, and every packaged manifest before retaining
 the candidate. `make test-release-scripts` and `make test-workflow-contracts`
 cover the modules and the workflow boundaries.
+
+`release_published_survey.py` answers one question for `fresh-consumer.yml`:
+which published version is newest, if any. It reuses the allowlisted registry
+transport and response adapter, takes the crate names from `lading.toml`, and
+takes no part in publication decisions; those stay with
+`release_workspace_cli.py survey`, which asks about one candidate version.
 
 The release driver runs on Python 3.14 through `uv`. `make install-lading`
 syncs the locked project under `tools/lading`; `make test-release-scripts` runs

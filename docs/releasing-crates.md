@@ -243,6 +243,21 @@ qualifies the machinery; the published-consumer evidence is what completes
 roadmap 8.2.1. This repository's release tooling lands before the first tag, so
 that evidence is necessarily recorded after the maintainer publishes.
 
+## Weekly fresh-consumer check
+
+A release that passed on the day can stop building later, when a dependency
+publishes a newer version. `fresh-consumer.yml` runs weekly and on
+`workflow_dispatch`, and is not a required check. It asks crates.io for the
+newest unyanked version of the crates in `lading.toml`, then runs that
+version's own `consumer-smoke.sh` from its `v<version>` tag, so the examples
+and the minimum Rust version are the ones the release documented.
+
+While no crate has a published version, the survey reports a
+`Fresh consumer skipped` notice and the run succeeds. A registry that cannot be
+read is a failure, never a skip. A failed scheduled run raises an issue, as the
+other scheduled workflows do. A newest version without its tag, or held by only
+some of the crates, also fails the run.
+
 ## Negative coverage
 
 The workflow contracts include the failure cases that would otherwise be found
