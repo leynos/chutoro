@@ -55,11 +55,64 @@ Record the run link for the proposed release in the pull request; the tag run
 records its own candidate at the tagged commit, because Cargo writes that
 commit into every archive.
 
+## The two packaging checks
+
+`make package-crates` and `make publish-check` package the same four crates,
+but they answer different questions:
+
+| Target                | Sibling crates come from   | Needs an unpublished version |
+| --------------------- | -------------------------- | ---------------------------- |
+| `make package-crates` | The packages just built    | No                           |
+| `make publish-check`  | crates.io, as in a release | Yes                          |
+
+`make package-crates` runs `cargo package --locked` for all four crates
+together and verifies each from its own package. It catches a file left out of
+a package and code that only builds inside the repository, and is meaningful on
+any commit.
+
+`make publish-check` runs `lading publish` as a dry run. While the workspace
+version is still a published one, Cargo resolves a sibling to that older
+release, so the rehearsal belongs after the version bump. Then the siblings are
+not on crates.io yet, and lading may report the providers and the CLI as
+`unverified`, meaning it downgraded Cargo's failure to a warning and built no
+archive for them. `check-rehearsal` accepts that only for a crate after the
+first: `chutoro-core` must verify, or match an existing release. Only
+`make package-crates` shows that the dependent crates build before core is
+published.
+
+### lading's pre-flight
+
+`make publish-check` first runs lading's pre-flight: a workspace check and the
+unit tests (`lading.toml` sets `unit_tests_only`). When the suite has already
+passed on the same commit, skip it:
+
+```sh
+LADING_SKIP_PREFLIGHT=1 make publish-check
+```
+
+The pull-request rehearsal sets the same variable in `release-package.yml`, and
+`make publish-crates`, which the tag run uses, passes `--skip-preflight`.
+
+One hazard is known. The pre-flight runs the tests with plain `cargo test`,
+where tests share a process, whereas this repository's suite runs under
+nextest, which gives each test its own. Tests that install process-wide state
+can then collide and fail the pre-flight although the suite passes.
+[pgtestkit issue 563](https://github.com/leynos/pg-embed-setup-unpriv/issues/563),
+still open when this was written, records that failure there.
+
 ## Prepare a release candidate
 
-1. Set the release version in `[workspace.package]`, the published crates'
-   internal dependency requirements, and the release notes. Refresh
-   `Cargo.lock`.
+1. Set the release version with the pinned lading:
+
+   ```sh
+   uv run --python 3.14 --project tools/lading --locked \
+     lading bump "${release_version:?set the version to release}" --workspace-root .
+   ```
+
+   lading rewrites `[workspace.package] version` and the internal dependency
+   requirements in the member manifests, and refreshes the tracked `Cargo.lock`
+   files. It changes no documentation here, so update the release notes and the
+   documented install commands by hand.
 2. Run `make check-fmt`, `make lint`, `make test`, `make test-doc`,
    `make markdownlint`, and `make nixie`.
 3. Merge the reviewed release pull request and record the landing commit.
@@ -83,12 +136,21 @@ repository `chutoro`, workflow `release.yml`, and environment `crates-io`.
 Those four values are the whole scope: a different workflow file or environment
 cannot exchange an OIDC token for that crate.
 
-Create the GitHub environment named `crates-io` with a required reviewer and a
-deployment rule for version tags. Set the repository Actions variable
-`CRATES_IO_RELEASE_ENABLED` to `true` only when the environment is ready; the
-`require-main` job refuses to open the environment without it. The tagged
-workflow has no API-token fallback: if a crate is not registered for Trusted
-Publishing, the OIDC exchange fails rather than silently using a secret.
+The first upload of a crate name cannot use Trusted Publishing: the crates.io
+documentation says that "initial publish requires an API token" (read on
+2026-12-24). Check [that page](https://crates.io/docs/trusted-publishing) again
+before relying on the rule, since it may be relaxed.
+
+Create the GitHub environment named `crates-io`, with a required reviewer and a
+deployment rule for version tags, **before pushing the first tag**: GitHub
+creates a missing environment without any protection. Once a crate has its
+Trusted Publisher, its settings on crates.io can optionally require Trusted
+Publishing for new versions, which disables publishing that crate with an API
+token. Set the repository Actions variable `CRATES_IO_RELEASE_ENABLED` to
+`true` only when the environment is ready; the `require-main` job refuses to
+open the environment without it. The tagged workflow has no API-token fallback:
+if a crate is not registered for Trusted Publishing, the OIDC exchange fails
+rather than silently using a secret.
 
 ## Bootstrap the first publication
 
@@ -103,7 +165,9 @@ git merge-base --is-ancestor "$release_commit" origin/main
 make install-lading
 make package-crates
 candidate_dir=$(mktemp -d)
-release_tag=v0.1.0-beta1
+version=$(uv run --no-project --python 3.14 python -c \
+  'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["version"])')
+release_tag="v$version"
 uv run --no-project --python 3.14 scripts/release/release_workspace_cli.py record \
   --candidate "$candidate_dir/candidate.json" --package-directory target/package \
   --workspace-root . --commit "$release_commit" --tag "$release_tag"
@@ -160,8 +224,11 @@ annotated tag. Confirm the commit is on `main` before pushing it.
 git fetch origin main
 release_pr=123 # Substitute the number of the merged release PR.
 release_commit=$(gh pr view "$release_pr" --json mergeCommit --jq .mergeCommit.oid)
-release_tag=v0.1.0-beta1
 git merge-base --is-ancestor "$release_commit" origin/main &&
+  version=$(git show "$release_commit:Cargo.toml" |
+    uv run --no-project --python 3.14 python -c \
+      'import sys, tomllib; print(tomllib.loads(sys.stdin.read())["workspace"]["package"]["version"])') &&
+  release_tag="v$version" &&
   git tag -a "$release_tag" -m "Chutoro $release_tag" "$release_commit" &&
   git push origin "$release_tag"
 ```

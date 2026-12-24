@@ -2,9 +2,10 @@
 
 ## Status
 
-Proposed. The machinery is implemented and rehearsed, but the first
-publication, its registry bootstrap, and the published-consumer evidence are
-still outstanding.
+Accepted (2026-12-24): publish the workspace from version tags through Trusted
+Publishing, with packaging, publication, verification, and the announcement as
+separate jobs. The first publication, its registry bootstrap, and the
+published-consumer evidence are still outstanding.
 
 ## Date
 
