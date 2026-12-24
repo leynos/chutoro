@@ -5,7 +5,7 @@
 //! components. The insertion policy in `docs/chutoro-design.md` §6.5.1 and
 //! ADR 0012 requires reachability through level-0 edges alone. This module
 //! supplies the independent traversal that tests use to check that stronger
-//! requirement without changing the public invariant API.
+//! requirement independently of the public checker's base-layer traversal.
 //!
 //! [`HnswInvariantChecker::reachability`]: crate::hnsw::HnswInvariantChecker::reachability
 
@@ -246,10 +246,10 @@ mod tests {
             .expect("oracle must evaluate a valid graph")
     }
 
-    /// Pins the documented bridged split: the public cross-layer check passes,
-    /// while the oracle reports the second component.
+    /// Pins the bridged split: the complete suite and the oracle both reject
+    /// it, while the narrower cross-layer `reachability()` check accepts it.
     #[test]
-    fn oracle_reports_a_bridged_base_layer_split_that_the_public_check_accepts() {
+    fn oracle_and_complete_suite_reject_a_bridged_base_layer_split() {
         let index = bridged_split_index();
         assert_eq!(
             index.invariants().check_all(),
@@ -259,7 +259,7 @@ mod tests {
         index
             .invariants()
             .reachability()
-            .expect("the cross-layer bridge must satisfy the public checker");
+            .expect("the cross-layer bridge must satisfy `reachability()`");
         assert_eq!(
             unreachable_from(&index),
             vec![2, 3],

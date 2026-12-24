@@ -263,12 +263,9 @@ fn bootstrap_uniform_fixture_remains_reachable() {
 
 /// Asserts the normative base-layer requirement after one sequential insert.
 ///
-/// The public `check_all()` uses a cross-layer traversal, so it accepts a
-/// base-layer split bridged by an upper-layer edge. This helper runs the
-/// test-only base-layer oracle, which is the policy stated in design §6.5.1
-/// and ADR 0012. A failure here records the step, the entry point, and the
-/// level-0 edges so the divergence note and the follow-up issue (see
-/// issue #393) can be updated with the observed topology.
+/// This helper runs the test-only base-layer oracle, an independent check of
+/// the policy in design §6.5.1 and ADR 0012 that `check_all()` also enforces.
+/// A failure here records the step, the entry point, and the level-0 edges.
 pub(super) fn assert_base_layer_reachability(index: &CpuHnsw, step: usize) {
     index
         .inspect_graph(|graph| {

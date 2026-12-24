@@ -1,4 +1,4 @@
-//! Single-defect fixtures with an otherwise valid reciprocal base edge.
+//! Single-defect and accepted fixtures over a reciprocal base edge.
 
 use super::*;
 use HnswInvariantViolation as Violation;
@@ -36,4 +36,31 @@ fn diagnoses_corrupt_graph(
         .expect("fixture");
     assert_eq!(index.invariants().check_all(), Err(expected.clone()));
     assert_eq!(index.invariants().collect_all(), [expected]);
+}
+
+/// Either node of a tie at the highest level is a valid entry.
+#[test]
+fn accepts_an_entry_tied_at_the_maximum_level() {
+    let params = HnswParams::new(2, 4).expect("valid bounds");
+    let index = CpuHnsw::with_capacity(params, 2).expect("capacity");
+    index
+        .write_graph(|graph| {
+            graph.insert_first(NodeContext {
+                node: 0,
+                level: 1,
+                sequence: 0,
+            })?;
+            graph.attach_node(NodeContext {
+                node: 1,
+                level: 1,
+                sequence: 1,
+            })?;
+            for level in 0..=1 {
+                add_edge_if_missing(graph, 0, 1, level);
+                add_edge_if_missing(graph, 1, 0, level);
+            }
+            Ok(())
+        })
+        .expect("fixture");
+    assert_eq!(index.invariants().check_all(), Ok(()));
 }
