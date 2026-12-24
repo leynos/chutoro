@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "run_id": 51568115374,
+  "run_id": 51600864759,
   "run_attempt": 1,
   "workflow": "coverage-main.yml",
   "workflow_name": "Coverage (main)",
@@ -20,12 +20,12 @@
       "state": "completed-with-record",
       "conclusion": "success",
       "queue_wait_seconds": 13,
-      "duration_seconds": 425,
+      "duration_seconds": 418,
       "cache_restore": "exact-hit",
       "sccache_hit_rate": 0.9470688673875924,
       "disk_available_bytes": {
-        "end": 82590855168,
-        "start": 89331752960
+        "end": 82590617600,
+        "start": 89331605504
       },
       "problems": []
     }
