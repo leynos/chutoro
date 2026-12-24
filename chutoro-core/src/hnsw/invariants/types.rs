@@ -6,6 +6,7 @@ use thiserror::Error;
 
 /// Enumerates the structural invariants enforced by the CPU HNSW graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum HnswInvariant {
     /// Ensures nodes referenced at a layer are initialized for that layer and
     /// all lower layers.
@@ -16,8 +17,8 @@ pub enum HnswInvariant {
     /// through edges at any layer.
     ///
     /// This is weaker than the normative base-layer requirement: a level-0
-    /// split bridged by an upper-layer edge passes. See
-    /// `docs/chutoro-design.md` §6.5.1.
+    /// split bridged by an upper-layer edge passes, and is rejected only by
+    /// `BaseReachability`. See `docs/chutoro-design.md` §6.5.1.
     Reachability,
     /// Ensures edges are bidirectional at every layer.
     BidirectionalLinks,
@@ -33,7 +34,7 @@ impl HnswInvariant {
     /// Returns all invariants in the order they should be evaluated.
     ///
     /// # Examples
-    /// ```rust,ignore
+    /// ```
     /// use chutoro_core::HnswInvariant;
     /// let invariants = HnswInvariant::all();
     /// assert_eq!(invariants.len(), 7);
@@ -82,6 +83,7 @@ impl fmt::Display for LayerConsistencyDetail {
 
 /// Reports an invariant violation surfaced by [`super::HnswInvariantChecker`].
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum HnswInvariantViolation {
     /// A node references a neighbour at a level the neighbour does not expose.
     #[error("node {origin} references {target} at layer {layer}, but {detail}")]
