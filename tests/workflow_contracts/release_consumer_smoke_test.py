@@ -45,6 +45,17 @@ class _Harness(typ.NamedTuple):
     leaked_xdg_dirs: Path
 
 
+class _Behaviour(typ.NamedTuple):
+    """How the stand-ins misbehave during one smoke run."""
+
+    cargo_run_exit: int = 0
+    cli_mismatch: bool = False
+    floor_failure: str = ""
+
+
+_WELL_BEHAVED = _Behaviour()
+
+
 class _Smoke(typ.NamedTuple):
     """The outcome of one smoke run and the stand-in calls it made."""
 
@@ -146,9 +157,7 @@ def _install_cargo_stand_in(bin_directory: Path, log: Path) -> None:
 
 def _smoke_environment(
     harness: _Harness,
-    cargo_run_exit: int,
-    cli_mismatch: bool,
-    floor_failure: str,
+    behaviour: _Behaviour,
 ) -> dict[str, str]:
     """Build the caller environment, including the leaked configuration inputs."""
     return {
@@ -157,10 +166,10 @@ def _smoke_environment(
         "EXPECTED_DIR": str(harness.expected),
         "FAKE_CLI": str(harness.cli),
         "FAKE_METADATA": str(harness.metadata),
-        "FAKE_CARGO_RUN_EXIT": str(cargo_run_exit),
-        "FAKE_CLI_MISMATCH": "1" if cli_mismatch else "0",
+        "FAKE_CARGO_RUN_EXIT": str(behaviour.cargo_run_exit),
+        "FAKE_CLI_MISMATCH": "1" if behaviour.cli_mismatch else "0",
         "FAKE_FLOOR": FLOOR,
-        "FAKE_FLOOR_FAILURE": floor_failure,
+        "FAKE_FLOOR_FAILURE": behaviour.floor_failure,
         "MANIFESTS": str(harness.log.parent / "manifests"),
         "ENV_LOG": str(harness.log),
         "HOME": str(harness.leaked_home),
@@ -177,9 +186,7 @@ def _smoke_environment(
 def _run_smoke(
     tmp_path: Path,
     *arguments: str,
-    cargo_run_exit: int = 0,
-    cli_mismatch: bool = False,
-    floor_failure: str = "",
+    behaviour: _Behaviour = _WELL_BEHAVED,
 ) -> _Smoke:
     """Run the smoke script with stand-ins for cargo, rustup, and the CLI.
 
@@ -221,7 +228,7 @@ def _run_smoke(
     )
     completed = subprocess.run(
         [str(SMOKE), *arguments],
-        env=_smoke_environment(harness, cargo_run_exit, cli_mismatch, floor_failure),
+        env=_smoke_environment(harness, behaviour),
         capture_output=True,
         text=True,
         check=False,
@@ -276,7 +283,7 @@ def test_the_smoke_builds_each_example_and_installs_the_exact_cli(
 
 def test_the_smoke_fails_when_an_example_does_not_build(tmp_path: Path) -> None:
     """A failing consumer build fails the smoke before the CLI is installed."""
-    result = _run_smoke(tmp_path, RELEASE_VERSION, cargo_run_exit=101)
+    result = _run_smoke(tmp_path, RELEASE_VERSION, behaviour=_Behaviour(cargo_run_exit=101))
 
     assert result.status == 101
     assert not any(
@@ -287,7 +294,7 @@ def test_the_smoke_fails_when_an_example_does_not_build(tmp_path: Path) -> None:
 
 def test_the_smoke_fails_when_the_cli_output_differs(tmp_path: Path) -> None:
     """Documented output is compared, not merely printed."""
-    result = _run_smoke(tmp_path, RELEASE_VERSION, cli_mismatch=True)
+    result = _run_smoke(tmp_path, RELEASE_VERSION, behaviour=_Behaviour(cli_mismatch=True))
 
     assert result.status != 0
     assert "printed the documented output" not in result.output
@@ -360,7 +367,9 @@ def test_a_floor_failure_fails_the_smoke_after_every_floor_check(
     tmp_path: Path, failure: str, label: str
 ) -> None:
     """One floor failure is fatal, and the other outcomes are still recorded."""
-    result = _run_smoke(tmp_path, RELEASE_VERSION, floor_failure=failure)
+    result = _run_smoke(
+        tmp_path, RELEASE_VERSION, behaviour=_Behaviour(floor_failure=failure)
+    )
 
     assert result.status == 1, result.output
     assert f"Rust {FLOOR} {label}: FAILED" in result.output

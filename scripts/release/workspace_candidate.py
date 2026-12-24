@@ -148,7 +148,7 @@ def workspace_version(workspace_root: pathlib.Path) -> str:
     ------
     CandidateError
         If ``Cargo.toml`` is not valid TOML, or declares no string
-        ``package.version``.
+        ``package.version``, or the version carries build metadata.
     """
     manifest = _load_toml(workspace_root / "Cargo.toml")
     try:
@@ -156,8 +156,30 @@ def workspace_version(workspace_root: pathlib.Path) -> str:
     except (KeyError, TypeError) as error:
         message = "Cargo.toml declares no workspace.package.version"
         raise CandidateError(message) from error
+    return _release_version(version)
+
+
+def _release_version(version: object) -> str:
+    """Return ``version`` when it can name a release, or refuse it.
+
+    A version carrying ``+`` build metadata would match its own tag exactly,
+    and the announcement would then treat it as a stable release. A tag with
+    metadata cannot name a version without it, so the tag check covers tags.
+
+    Examples
+    --------
+    >>> _release_version("1.0.0-alpha1")
+    '1.0.0-alpha1'
+    >>> _release_version("1.0.0+x")
+    Traceback (most recent call last):
+        ...
+    workspace_candidate.CandidateError: workspace version '1.0.0+x' carries build metadata (+)
+    """
     if not isinstance(version, str):
         message = "Cargo.toml declares workspace.package.version as something other than text"
+        raise CandidateError(message)
+    if "+" in version:
+        message = f"workspace version {version!r} carries build metadata (+)"
         raise CandidateError(message)
     return version
 
@@ -219,10 +241,7 @@ def _recorded_git(archive: pathlib.Path) -> dict[str, typ.Any]:
 
 
 def require_expectation(expected: Expectation, version: str) -> None:
-    """Refuse a vague commit, build metadata, or a mismatched tag.
-
-    A version or tag carrying ``+`` build metadata would match its own tag
-    exactly, and the announcement would then treat it as a stable release.
+    """Refuse a vague commit, or a tag that names a different version.
 
     Examples
     --------
@@ -234,9 +253,6 @@ def require_expectation(expected: Expectation, version: str) -> None:
     """
     if _COMMIT.fullmatch(expected.commit) is None:
         message = "the commit must be a full lowercase SHA-1"
-        raise CandidateError(message)
-    if "+" in version or "+" in expected.tag:
-        message = f"version {version!r} with tag {expected.tag!r} carries build metadata (+)"
         raise CandidateError(message)
     if expected.tag not in {"", f"v{version}"}:
         message = f"tag {expected.tag!r} does not name version {version}"

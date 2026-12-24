@@ -103,7 +103,7 @@ def test_a_tag_must_name_the_workspace_version(version: str) -> None:
     """Only the version's own tag, or no tag at all, is accepted."""
     require_expectation(Expectation(COMMIT, ""), version)
     require_expectation(Expectation(COMMIT, f"v{version}"), version)
-    for tag in (version, f"v{version}.0", "v"):
+    for tag in (version, f"v{version}.0", "v", f"v{version}+x"):
         with pytest.raises(CandidateError, match="does not name version"):
             require_expectation(Expectation(COMMIT, tag), version)
 
@@ -113,7 +113,6 @@ def test_a_tag_must_name_the_workspace_version(version: str) -> None:
     [
         pytest.param("1.0.0+x", "v1.0.0+x", id="release"),
         pytest.param("1.0.0+x", "", id="rehearsal"),
-        pytest.param("1.0.0", "v1.0.0+x", id="tag-only"),
     ],
 )
 def test_build_metadata_records_nothing(
