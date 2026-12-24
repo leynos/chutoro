@@ -350,11 +350,11 @@ in the command-line example come back as two clusters rather than one.
 
 ### Expect less from very small datasets
 
-Cluster selection may choose the whole dataset as a single cluster when that
-its stability strictly exceeds the combined score of the selected children, or
-when it has no eligible children. Adding `zebra` to the two word families in
-the command-line example gives one genuine cluster of nine words. Prefer tens
-of items or more when judging results, and treat clusterings of a few items as
+Cluster selection may choose the whole dataset as a single cluster when its
+stability strictly exceeds the combined score of its selected children, or when
+it has no child clusters. Adding `zebra` to the two word families in the
+command-line example gives one genuine cluster of nine words. Prefer tens of
+items or more when judging results, and treat clusterings of a few items as
 illustrations rather than benchmarks.
 
 ## Bringing application data
