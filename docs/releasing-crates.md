@@ -32,7 +32,8 @@ the pinned lading tool. The recording step writes a version- and SHA-bound
 same record for lading's `--expect-digests`. The rehearsal writes its report
 and digest file into that directory too, so the `release-candidate` artefact
 carries the archives, the inventory, the digests, and lading's outcome. Every
-later job downloads it and refuses a record for another commit or tag.
+later job downloads it and refuses a record for another commit or tag. It also
+refuses a version or tag that carries `+` build metadata.
 
 `make test-workflow-contracts` holds the workflow boundaries, and
 `make test-release-scripts` covers the candidate, registry, and consumer

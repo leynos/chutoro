@@ -219,7 +219,10 @@ def _recorded_git(archive: pathlib.Path) -> dict[str, typ.Any]:
 
 
 def require_expectation(expected: Expectation, version: str) -> None:
-    """Refuse a vague commit, or a tag that names a different version.
+    """Refuse a vague commit, build metadata, or a mismatched tag.
+
+    A version or tag carrying ``+`` build metadata would match its own tag
+    exactly, and the announcement would then treat it as a stable release.
 
     Examples
     --------
@@ -231,6 +234,9 @@ def require_expectation(expected: Expectation, version: str) -> None:
     """
     if _COMMIT.fullmatch(expected.commit) is None:
         message = "the commit must be a full lowercase SHA-1"
+        raise CandidateError(message)
+    if "+" in version or "+" in expected.tag:
+        message = f"version {version!r} with tag {expected.tag!r} carries build metadata (+)"
         raise CandidateError(message)
     if expected.tag not in {"", f"v{version}"}:
         message = f"tag {expected.tag!r} does not name version {version}"
