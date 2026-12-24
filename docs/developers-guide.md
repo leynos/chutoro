@@ -5196,14 +5196,15 @@ connection check, and evidence class so that hazard is stated rather than
 inferred.
 
 The model's distance is `int`, not `f32`, and that difference is load-bearing.
-`CandidateEdge::PartialEq` follows `f32 ==` while `Ord` follows
-`f32::total_cmp`, so `-0.0` and `+0.0` compare equal under `PartialEq` and
-ordered under `Ord`, and NaN payloads have an `Ord` position but compare
-unequal to themselves. The Verus antisymmetry lemma therefore cannot be
-transferred to the Rust `Eq` implementation; FV01 records the mismatch. The
-edge-extraction lemma does not assert per-edge distance mapping, and the
-saturated-prefix lemma does not prove monotonicity after an HNSW append. Those
-are representation assumptions, not proved facts.
+Since issue 390, equality follows `cmp` for all three types, `CandidateEdge`,
+`Neighbour`, and `MstEdge`, so equality uses `f32::total_cmp`: `-0.0` and
+`+0.0` are unequal, and NaNs are equal only when their bit patterns match. The
+model's distance is `int`, which we understand to be the order-preserving
+unsigned rank of the `total_cmp` key. That mapping is an assumption, not a
+verified refinement, so the Verus lemma still does not verify the Rust
+implementation. The edge-extraction lemma does not assert per-edge distance
+mapping, and the saturated-prefix lemma does not prove monotonicity after an
+HNSW append. Those are representation assumptions, not proved facts.
 
 Bounded Kani harnesses in `hnsw::kani_proofs::edge_harvest` and
 `core_distance::kani_proofs` exercise the shipped comparator, canonicalization,
