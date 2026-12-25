@@ -10,6 +10,7 @@ Behavioural coverage lives in
 ``scripts/release/tests/test_release_consumer_scanning_properties.py``.
 """
 
+import dataclasses
 import re
 import typing as typ
 
@@ -71,6 +72,28 @@ def _code_only(body: str) -> str:
     return " ".join(code)
 
 
+@dataclasses.dataclass(slots=True)
+class _UseTree:
+    """Hold what has been read of one ``use`` tree, a token at a time."""
+
+    names: set[str] = dataclasses.field(default_factory=set)
+    parents: list[str] = dataclasses.field(default_factory=list)
+    last: str = ""
+
+    def read(self, token: str) -> None:
+        """Apply one token: open or close a group, or end an item."""
+        if token == "{":
+            self.parents.append(self.last)
+        if token in (",", "}"):
+            is_self = self.last == "self" and bool(self.parents)
+            self.names.add(self.parents[-1] if is_self else self.last)
+        if token == "}":
+            del self.parents[-1:]
+        # ``as`` is skipped, so that the alias after it replaces the segment.
+        if token != "as":
+            self.last = "" if token in ("{", "}", ",", "*") else token
+
+
 def _bound_names(tree: str) -> set[str]:
     """Return the names one ``use`` tree brings into scope.
 
@@ -78,21 +101,11 @@ def _bound_names(tree: str) -> set[str]:
     has one. ``self`` in a group binds the group's parent segment. A glob and
     an ``_`` alias bind no name.
     """
-    names: set[str] = set()
-    parents: list[str] = []
-    last = ""
+    reading = _UseTree()
     # The added comma ends the final item.
     for token in [*_USE_TOKEN.findall(tree), ","]:
-        if token == "{":
-            parents.append(last)
-        if token in (",", "}"):
-            names.add(parents[-1] if last == "self" and parents else last)
-        if token == "}":
-            del parents[-1:]
-        # ``as`` is skipped, so that the alias after it replaces the segment.
-        if token != "as":
-            last = "" if token in ("{", "}", ",", "*") else token
-    return names - {"", "_"}
+        reading.read(token)
+    return reading.names - {"", "_"}
 
 
 def _use_roots(bindings: list[tuple[str, set[str]]]) -> set[str]:
