@@ -121,7 +121,11 @@ impl<'graph> LayerSearcher<'graph> {
         Ok(None)
     }
 
-    /// Keep formatting off the successful path during neighbour expansion.
+    /// Look up a node's insertion sequence, keeping message formatting off the
+    /// successful path.
+    ///
+    /// Greedy search, the layer-search entry lookup and neighbour expansion all
+    /// share this helper, so `context` names the caller in the error message.
     fn sequence_for_node(&self, node: usize, context: &str) -> Result<u64, HnswError> {
         self.graph
             .node_sequence(node)
