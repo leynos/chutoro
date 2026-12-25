@@ -1003,6 +1003,62 @@ unreachable outlier therefore has the same effect as a remote one.
 [ADR 0019](adrs/adr-0019-root-selection.md) records this policy and its
 consequences.
 
+_Selection maximizes the excess of mass._ Fix the condensed forest and its
+stored stabilities. An _antichain_ is a set of clusters in which none is an
+ancestor of another. Define its score at a cluster `c` as follows:
+
+- the empty set scores `0`, and `{c}` scores `stability(c)`;
+- any other antichain below `c` is a union of one antichain, possibly empty,
+  from each child. It scores the `f32` sum of their scores, accumulated from
+  `0` in child order, as `select_stable_clusters_inner` does.
+
+**Claim.** For every condensed forest and every valid weight, the value
+returned for `c` is the greatest score of any antichain in the subtree of `c`,
+and the clusters selected there attain it.
+
+**Premise.** Every stability lies in `[0, +∞]` and is not NaN. Weights are
+finite and non-negative, so split levels are positive or `+∞`. A contribution
+is added only when the exit level exceeds the birth level. The birth level is
+then finite, the difference is positive, and its product with a size of at
+least one is positive. Sums of such values cannot be NaN.
+
+**Lemma.** On `[0, +∞]`, `f32` addition does not decrease when either operand
+increases. Exact addition has this property, and so does rounding to nearest,
+including overflow to `+∞`.
+
+**Proof.** The proof is by induction on the height of `c`. A cluster without
+children has two antichains, the empty set and `{c}`. Production selects `c`,
+and `stability(c)` is at least `0`.
+
+Otherwise, let `t` be the accumulated sum of the values returned for the
+children. By the induction hypothesis, an antichain that excludes `c` draws
+from each child a score no greater than the value returned for that child.
+Applying the lemma at each addition, its score is at most `t`, and the
+children's selections attain `t`. The only other antichain is `{c}`. Production
+returns `stability(c)` and selects `c` when that strictly exceeds `t`;
+otherwise it returns `t` and keeps the children's selections. In both cases,
+the result is the maximum and is attained. ∎
+
+Each component root is handled separately, so the claim holds for every root.
+The same induction shows that each selection is a non-empty antichain. The
+fallback that selects all roots is therefore reached only when there are no
+roots, where it selects nothing.
+
+The claim is about the score as production computes it:
+
+- **Rounding.** Without rounding, the score is the exact sum of the selected
+  stabilities, so the selection maximizes that sum. With rounding, a cluster
+  that splits has exactly two children, so a score is rounded at most once per
+  level. For a subtree of height `h` whose sums stay finite, the selection's
+  exact sum is at least `((1 - u) / (1 + u))^h` times the best exact sum, where
+  `u = 2^-24`. Rounding can therefore decide between selections that are closer
+  than that.
+- **Stored stabilities.** Each stability is itself an `f32` sum in traversal
+  order. The claim takes that stored value as given.
+- **Infinite scores.** All infinite scores are equal, whether they come from
+  coincident points or overflow. If both sides are infinite, the tie keeps the
+  children.
+
 #### 6.3. SIMD utilization
 
 - **Distance kernels:** Retain a CPU backend that takes contiguous
