@@ -4033,7 +4033,9 @@ literature.[^32]
 `enum ClusterLabel { Cluster(ClusterId), Noise }` for this extension.
 `ClusterId` wraps a contiguous zero-based index that is meaningful only within
 its snapshot; §13.3 maps it to a persistent `StableClusterId`. Preserve
-selection when building labels. Count live noise points separately from genuine
+selection when building labels: hierarchy extraction supplies typed labels,
+because the integer output of `extract_labels_from_mst` cannot tell a selected
+root from an all-noise result. Count live noise points separately from genuine
 clusters. The existing batch-compatible snapshot retains its integer
 representation until migration.
 
@@ -4094,7 +4096,9 @@ The checkpoint captures:
 - Accumulated MST edges.
 - Pending delta edges.
 - Per-point core distances.
-- Current `ClusteringSnapshot` (labels, probabilities, stats, lineage).
+- Current `ClusteringSnapshot` (labels, probabilities, stats, lineage). Each
+  label carries an explicit noise or cluster tag, as
+  [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) specifies.
 - Session configuration (`SessionConfig`).
 
 The serialization format uses a self-describing binary envelope with a version
@@ -4212,15 +4216,15 @@ pub struct ClusterStats {
 
     /// Inter-cluster separation: distance from medoid to the nearest
     /// neighbouring cluster's medoid. Higher values indicate more
-    /// distinct clusters.
-    separation: f32,
+    /// distinct clusters. `None` for a lone cluster.
+    separation: Option<f32>,
 
     /// Fraction of points whose outlier probability (§13.1) falls below
     /// a configurable threshold. Requires the `probabilities` feature.
     noise_ratio: Option<f32>,
 
     /// Identifier of the nearest neighbouring cluster by medoid
-    /// distance.
+    /// distance. `None` for a lone cluster.
     nearest_cluster: Option<ClusterId>,
 }
 ```
@@ -4241,7 +4245,8 @@ behind an opt-in surface.
 
 Verification for this layer should be data-source agnostic: generate tiny
 partitions and symmetric distance matrices, then assert medoid minimality,
-exemplar membership, finite and non-negative cohesion and separation, and
+exemplar membership, finite and non-negative cohesion and separation,
+separation absent exactly when the snapshot has one cluster, and
 probability-bound or noise-ratio consistency when the optional probability
 surface is enabled.
 
