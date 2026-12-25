@@ -1534,7 +1534,7 @@ so provision it with `uv` rather than a distribution package.
 
 `release_consumer.py materialize` writes the consumer crate, and refuses an
 example that names a crate the consumer manifest does not declare.
-`external_crate_roots()` in `release_consumer_documents.py` finds those names
+`external_crate_roots()` in `release_consumer_crate_roots.py` finds those names
 with a lexical reading of the example. It is intended only for that check, and
 does not recognize a grouped root such as `use {a::b, c::d};`. A new
 third-party dependency of an example needs a requirement in

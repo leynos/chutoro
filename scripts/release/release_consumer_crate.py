@@ -15,12 +15,12 @@ import re
 import tomllib
 import typing as typ
 
+from release_consumer_crate_roots import external_crate_roots
 from release_consumer_documents import (
     RUST_EXAMPLES,
     ConsumerError,
     Example,
     documented_example,
-    external_crate_roots,
     load_examples,
 )
 

@@ -25,13 +25,13 @@ from release_consumer_crate import (
     declared_floor,
     materialize,
 )
+from release_consumer_crate_roots import external_crate_roots
 from release_consumer_documents import (
     DOCUMENTS,
     RUST_EXAMPLES,
     ConsumerError,
     Example,
     documented_example,
-    external_crate_roots,
     load_examples,
     parse_document,
 )
