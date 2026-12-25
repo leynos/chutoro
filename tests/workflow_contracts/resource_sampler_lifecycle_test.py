@@ -10,7 +10,6 @@ Run via ``make test-workflow-contracts``.
 
 from __future__ import annotations
 
-import os
 import shlex
 import subprocess
 import typing as typ
@@ -26,6 +25,7 @@ from resource_sampler_support import (
     require_write_denied,
     run_action,
     seed_state,
+    start_stand_in_loop,
     wait_for_value,
     wait_until_gone,
 )
@@ -276,21 +276,15 @@ def test_an_unreadable_pid_file_still_stops_the_loop(tmp_path: Path) -> None:
 
     The pid cannot prove which process to stop, so the report asks through
     the job's pipe and waits for the stopped marker. Only then does it take
-    its final sample.
+    its final sample. The stand-in loop writes that marker only when a message
+    arrives, so a report that never asks cannot pass.
     """
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
     state = seed_state(tmp_path)
     (state / "sampler.pid").write_text("", encoding="utf-8")
-    stop_pipe = state / "sampler.stop"
-    os.mkfifo(stop_pipe)
-    stopped = state / "sampler.stopped"
-    command = (
-        f"exec 3<> {shlex.quote(str(stop_pipe))}; "
-        f"read -r -t 10 _ <&3; : > {shlex.quote(str(stopped))}"
-    )
-    victim = subprocess.Popen(["bash", "-c", command])
+    victim = start_stand_in_loop(state)
     try:
         reported = run_action("report", environment)
 
