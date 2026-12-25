@@ -4,6 +4,11 @@
 # with the crate's sources, for every `cfg` branch at once. Each operation is
 # the token text of one unsafe block. Adding an operation or a function needs an
 # amendment to the ADR first.
+#
+# The `target_arch = "arm"` halves of the NEON predicates below are NOT built or
+# checked. 32-bit Arm NEON does not compile on current toolchains: its
+# intrinsics, target feature and detection macro are unstable. The entries quote
+# the source's `cfg` text, so `arm` appears only because the source names it.
 
 [[function]]
 file = 'src/simd/kernels/mod.rs'
