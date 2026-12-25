@@ -30,21 +30,27 @@ before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 
 ### Choose the crates
 
-Chutoro is published as four crates. Every crate in the series shares the
+Chutoro is published as five crates. Every crate in the series shares the
 version `0.1.0-alpha1`. The workspace is built and tested on the pinned nightly
-`nightly-2026-12-03`. All four published crates declare a minimum supported
+`nightly-2026-12-03`. All five published crates declare a minimum supported
 Rust version of 1.89.0 (`chutoro-cli` needs it for its OrthoConfig dependency,
 and the AVX-512 kernels need Rust 1.89 or later), and a dedicated workflow
 checks them on stable Rust 1.89.0.
 
 | Crate                     | Use it to                                              |
 | ------------------------- | ------------------------------------------------------ |
+| `chutoro`                 | Use Chutoro from Rust through one dependency.          |
 | `chutoro-cli`             | Cluster Parquet vectors or a text file from the shell. |
 | `chutoro-core`            | Run clustering from Rust over any `DataSource`.        |
 | `chutoro-providers-dense` | Load dense `f32` vectors from Parquet or Arrow.        |
 | `chutoro-providers-text`  | Compare lines of UTF-8 text by Levenshtein distance.   |
 
 _Table 1: Published crates and their purpose._
+
+Rust applications should start with `chutoro`. It re-exports `chutoro-core` and
+offers the two providers behind its `dense` and `text` features. The
+`chutoro-core` and provider crates remain usable directly, and a type is the
+same whichever path imports it.
 
 ### Cluster from the command line
 
@@ -223,13 +229,13 @@ command-line parse failure keeps clap's exit status and streams.
 
 ### Cluster from Rust
 
-Add `chutoro-core` to `Cargo.toml`:
+Add `chutoro` to `Cargo.toml`:
 
 <!-- tested-example: guide-core-dependency -->
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-alpha1"
+chutoro = "0.1.0-alpha1"
 ```
 
 A run needs a `DataSource`, which tells Chutoro how many items there are and
@@ -239,7 +245,7 @@ then call `run`:
 <!-- tested-example: guide-first-run -->
 
 ```rust
-use chutoro_core::{ChutoroBuilder, ChutoroError, DataSource, DataSourceError};
+use chutoro::{ChutoroBuilder, ChutoroError, DataSource, DataSourceError};
 
 /// Readings along one axis; distance is the gap between two readings.
 struct Readings(Vec<f32>);
@@ -269,6 +275,12 @@ fn main() -> Result<(), ChutoroError> {
 
 `build` checks the configuration and `run` checks the data, so both return a
 `Result`. [Results and errors](#results-and-errors) covers what each can report.
+
+The examples in the rest of this guide import from `chutoro_core` and the
+provider crates. With the `chutoro` dependency, write `chutoro` in place of
+`chutoro_core`, `chutoro::dense` in place of `chutoro_providers_dense`, and
+`chutoro::text` in place of `chutoro_providers_text`, enabling the `dense` or
+`text` feature as needed.
 
 ## How Chutoro clusters
 
@@ -454,8 +466,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Both crates are added alongside `chutoro-core`. The dense provider's Arrow
-types come from `arrow-array` and `arrow-schema` 60.
+To use these imports as written, add both crates alongside `chutoro-core`.
+Through `chutoro`, enable its `dense` or `text` feature instead. The dense
+provider's Arrow types come from `arrow-array` and `arrow-schema` 60.
 
 Tests that need ready-made Arrow arrays or Parquet files can borrow the dense
 provider's fixture builders. Enable its `testing` feature as a development
@@ -789,16 +802,21 @@ Incremental sessions are CPU-only, so `build_session` always rejects
 
 _Table 8: `chutoro-core` feature flags._
 
+`chutoro` has features of the same three names, with the same defaults, which
+forward to these. It adds `dense` and `text` to include the providers.
+
 A crate that only implements `DataSource`, as the provider crates do, can turn
 off default features and avoid compiling the CPU backend.
 
-`chutoro-providers-dense` has its own feature flags, listed in Table 9. Its
-SIMD features decide which Euclidean distance kernels are compiled. At run
-time, Chutoro picks the first compiled kernel that the host supports, trying
-AVX-512, then AVX2, then NEON, then portable SIMD. When none qualifies, it uses
-the scalar implementation. Disabling a SIMD feature therefore removes that
-kernel from the choice, and the provider still works through the remaining
-kernels or the scalar path.
+`chutoro-providers-dense` has its own feature flags, listed in Table 9. The
+`dense` feature of `chutoro` keeps their defaults and does not forward them; to
+change them, depend on `chutoro-core` and the provider directly. Its SIMD
+features decide which Euclidean distance kernels are compiled. At run time,
+Chutoro picks the first compiled kernel that the host supports, trying AVX-512,
+then AVX2, then NEON, then portable SIMD. When none qualifies, it uses the
+scalar implementation. Disabling a SIMD feature therefore removes that kernel
+from the choice, and the provider still works through the remaining kernels or
+the scalar path.
 
 | Feature                 | Default | Effect                                                                                                     |
 | ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |

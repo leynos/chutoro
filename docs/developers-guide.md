@@ -7,7 +7,7 @@ keeps operational guidance in one place.
 ## Rust toolchain and build routing
 
 The workspace pins the dated nightly `nightly-2026-12-03` in
-`rust-toolchain.toml`, so local builds and CI share one compiler. The four
+`rust-toolchain.toml`, so local builds and CI share one compiler. The five
 published crates inherit `rust-version = "1.89.0"` from `[workspace.package]`:
 the OrthoConfig v0.12.0 floor, as recorded in
 [the CLI configuration boundary](#cli-configuration-boundary), and the version
@@ -1487,17 +1487,26 @@ architectural rationale and boundary details.
 
 ## Publishing crates
 
-Four crates are published to crates.io: `chutoro-core`,
-`chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`. Every
-other workspace member sets `publish = false`. Each published crate inherits
-`version`, `edition`, `license`, and `repository` from `[workspace.package]`
-and declares its own `description`, `keywords`, and `categories`. Each
-published crate inherits `rust-version` too, which the `MSRV` workflow tests
-(see [Rust toolchain and build routing](#rust-toolchain-and-build-routing)).
-The floor is `1.89.0`: the AVX-512 kernels need it, and `chutoro-cli` needs it
-for its OrthoConfig dependency, as
+Five crates are published to crates.io: `chutoro-core`,
+`chutoro-providers-dense`, `chutoro-providers-text`, `chutoro`, and
+`chutoro-cli`. Every other workspace member sets `publish = false`. Each
+published crate inherits `version`, `edition`, `license`, and `repository` from
+`[workspace.package]` and declares its own `description`, `keywords`, and
+`categories`. Each published crate inherits `rust-version` too, which the
+`MSRV` workflow tests (see
+[Rust toolchain and build routing](#rust-toolchain-and-build-routing)). The
+floor is `1.89.0`: the AVX-512 kernels need it, and `chutoro-cli` needs it for
+its OrthoConfig dependency, as
 [the CLI configuration boundary](#cli-configuration-boundary) records.
 `chutoro-core` ships the repository `README.md` as its crates.io page.
+
+`chutoro` is a facade and must stay one: it holds only re-exports and feature
+forwarding, so that a type is the same whichever crate imports it. New
+behaviour belongs in `chutoro-core` or a provider. Its `cpu`, `metrics`, and
+`gpu` features mirror `chutoro-core`'s, including the default, so a new core
+feature needs a matching forward; `dense` and `text` enable the providers. The
+`facade_features` compile contract holds these rules. Its crates.io page is
+`chutoro/README.md`, whose Rust example runs as a doctest of the crate.
 
 The workspace carries a single version. During a prerelease series it is a
 prerelease such as `0.1.0-alpha1`. A plain `0.1.0` requirement does not match a
@@ -1510,7 +1519,7 @@ of the published manifests.
 Packaging, publication, registry verification, and the announcement are owned
 by the release workflows; do not tag or publish from a development checkout. The
 [release guide](releasing-crates.md) gives the operator procedure.
-`make package-crates` builds all four archives together, and
+`make package-crates` builds all five archives together, and
 `make publish-check` rehearses them with the pinned lading tool.
 `release_workspace_cli.py record` then checks the allowlist against the
 workspace, the dependency order, and every packaged manifest before retaining
@@ -1640,8 +1649,8 @@ two lists disagree.
 
 ## Workspace lint and check-cfg policy
 
-The seven workspace crates inherit the root `[workspace.lints]` policy through
-`[lints] workspace = true`: `chutoro-core`, `chutoro-cli`,
+The eight workspace crates inherit the root `[workspace.lints]` policy through
+`[lints] workspace = true`: `chutoro`, `chutoro-core`, `chutoro-cli`,
 `chutoro-providers-dense`, `chutoro-providers-text`, `chutoro-test-support`,
 `chutoro-benches`, and `chutoro-bench-datasets`. Keep that inheritance rather
 than duplicating lint tables in individual manifests. The root policy denies
@@ -1724,7 +1733,7 @@ rather than changing the process's own.
 
 `chutoro-cli` is the only crate that depends on `ortho_config`. The reusable
 `chutoro-core`, provider, benchmark, and test-support crates do not load
-application configuration. All four published crates inherit the workspace
+application configuration. All five published crates inherit the workspace
 `rust-version = "1.89.0"`, which is the OrthoConfig v0.12.0 floor, rather than
 relying on the pinned nightly.
 
@@ -3365,7 +3374,7 @@ or feature-starved crate, not to ship.
   includes dev-dependencies because the only current `digest` path is dev-only.
   Registry wildcards are denied. The path-dependency exemption is narrow: path
   dev-dependencies are exempt in every crate, and path dependencies are exempt
-  in a `publish = false` crate. The four published crates give every ordinary
+  in a `publish = false` crate. The five published crates give every ordinary
   path dependency the workspace version, as
   [publishing crates](#publishing-crates) requires, so no exemption is needed
   for them; the unpublished members' path entries are covered by the exemption.

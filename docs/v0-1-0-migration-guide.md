@@ -24,6 +24,15 @@ chutoro-core = "0.1.0-alpha1"
 The data-source crates and the command-line tool follow the same version:
 `chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`.
 
+## Optionally depend on the `chutoro` facade
+
+This change is additive. From v0.1.0-alpha2, the `chutoro` crate re-exports the
+public API of `chutoro-core` at its root, and offers the providers as
+`chutoro::dense` and `chutoro::text` behind features of the same names. Its
+`cpu`, `metrics`, and `gpu` features match those of `chutoro-core`. Existing
+`chutoro_core::` imports keep working, so nothing needs to change. See
+[Choose the crates](users-guide.md#choose-the-crates).
+
 ## Build batch distances from `PointPair`
 
 `DataSource::distance_batch` no longer accepts `&[(usize, usize)]`. A pair is
