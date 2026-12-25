@@ -2782,10 +2782,12 @@ tree instead. Three details of its shape are deliberate:
   inside another costs its parent nothing unless it is called. A call resolves
   to a declaration in the caller's own body, falling back through the enclosing
   functions and `mod` blocks; `use` and `super::` paths are not followed, so a
-  helper imported from a child or sibling module is missed. A test whose nested
-  build sits behind one of those goes undiscovered and needs its allowance
-  added by hand. `tests/workflow_contracts/rust_call_graph.py` owns this
-  resolution.
+  helper imported from a child or sibling module is missed. So is a helper
+  whose signature puts a braced constant expression in angle brackets, such as
+  `-> Grid<{ N + 1 }>`; one inside the parameter list is read. A test whose
+  nested build sits behind one of those goes undiscovered and needs its
+  allowance added by hand. `tests/workflow_contracts/rust_call_graph.py` owns
+  this resolution.
 - It requires coverage in every profile rather than in any of them. `ci`
   declares no base allowance and so inherits `default`'s, which terminates, and
   pooling the filters would let a name written under one profile satisfy the
