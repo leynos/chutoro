@@ -375,7 +375,10 @@ fn property_tests_runners_satisfy_the_ci_thread_count(
     );
 }
 
-// The module lives in a subdirectory so Cargo does not discover it as a
-// second integration-test crate of its own.
+// These modules live in a subdirectory so Cargo does not discover them as
+// integration-test crates of their own.
 #[path = "nextest_config/dense_parity_overrides.rs"]
 mod dense_parity_overrides;
+
+#[path = "nextest_config/weekly_hnsw_overrides.rs"]
+mod weekly_hnsw_overrides;

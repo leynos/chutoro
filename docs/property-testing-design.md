@@ -836,9 +836,15 @@ seconds plus fifteen seconds for termination; the other HNSW properties then
 run in the same step under their own limits. A timeout fails the lane. The
 logged seed replays a batch's generated inputs. It does not identify an exact
 case within a stalled batch, and it does not fix the graph built from those
-inputs, because insertion staging visits its updates in hash-map order. The
-original bottleneck remains unresolved. The separate manifold regression runs
-without the weekly draw.
+inputs, because insertion staging visits its updates in hash-map order. What
+made the original mutation run stall is not known. The separate manifold
+regression runs without the weekly draw.
+
+The weekly job also runs `sequential_insertions_preserve_base_layer_invariants`
+at 25,000 forked cases. It had no allowance of its own, so the 60-second
+default stopped it on 6, 13 and 20 December 2026. It took 164 seconds on a busy
+32-core host, and the `ci` profile now allows it 600 seconds. Any property
+added to the weekly job needs an allowance measured at that case count.
 
 ### Table 5.1: Comparison of CI suite configurations
 
