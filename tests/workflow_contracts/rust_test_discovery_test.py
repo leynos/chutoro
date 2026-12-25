@@ -256,6 +256,28 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-free-helper-after-a-block-still-counts",
         ),
         pytest.param(
+            'extern "C" {\n    fn check();\n}\n'
+            'fn other() { Command::new("cargo"); }\n'
+            "#[test]\nfn calls_extern() { unsafe { check(); } }",
+            [],
+            id="an-extern-declaration-borrows-no-body",
+        ),
+        pytest.param(
+            "trait Build {\n    fn check() -> u8;\n}\n"
+            'fn other() { Command::new("cargo"); }\n'
+            "#[test]\nfn calls_bare() { check(); }",
+            [],
+            id="a-trait-declaration-borrows-no-body",
+        ),
+        pytest.param(
+            "fn check<T>(sep: [u8; 2]) -> [u8; 2]\n"
+            "where\n    T: Into<[u8; 1]>,\n"
+            '{ let end = ";"; Command::new("cargo"); }\n'
+            "#[test]\nfn calls_it() { check::<u8>([0; 2]); }",
+            ["calls_it"],
+            id="semicolons-inside-a-signature-do-not-end-it",
+        ),
+        pytest.param(
             SPLIT_ATTRIBUTE,
             ["builds_under_a_split_attribute"],
             id="an-attribute-spanning-lines",
