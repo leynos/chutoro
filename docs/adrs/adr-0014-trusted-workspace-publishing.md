@@ -92,9 +92,9 @@ credential values.
 The verification job downloads every published archive and compares its SHA-256
 digest. It then builds every complete README and users'-guide Rust example in a
 consumer outside the checkout, installs the exact CLI from crates.io, replays
-the documented text-cluster commands, and asserts that core, both providers,
-and the facade each resolve exactly once from the registry with no path or
-patch. Its evidence is retained as an artefact before the release is announced.
+the documented text-cluster commands, and asserts that core and both providers
+resolve exactly once from the registry with no path or patch. Its evidence is
+retained as an artefact before the release is announced.
 
 ## Amendments
 
@@ -127,5 +127,6 @@ patch. Its evidence is retained as an artefact before the release is announced.
   name, so its first version needs the token-based bootstrap described above,
   run after the crates before it in that order exist at that version. The
   consumer links the facade beside core and the providers, so the candidate run
-  patches it too, and the registry assertion requires each of them to resolve
-  exactly once. References above to four crates describe the first release.
+  patches it too, and the registry assertion covers the facade as well as core
+  and both providers: each must resolve exactly once. References above to four
+  crates describe the first release.
