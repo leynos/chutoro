@@ -1,4 +1,17 @@
 //! Model the per-layer fallback queue and the single-writer slot invariant.
+//!
+//! This file models how an insertion commit writes back its staged updates in
+//! `chutoro-core/src/hnsw/insert/commit`. `append_bounded` stands for
+//! `ensure_reverse_edge` in the sibling `reconciliation` module, and
+//! `reconcile` applies the owners that follow the fallback. The proofs show
+//! that the fallback owner keeps its link to the new node, and that attaching
+//! the node leaves every staged owner's slot usable.
+//!
+//! The model is not compiled into `chutoro-core`, and the proof is not a
+//! refinement of the Rust code. It assumes a single writer, distinct owners and
+//! degree-bounded lists. It leaves out connectivity healing, deferred scrubs
+//! and base repair. Rust tests check the staging preconditions, both update
+//! orders and one healer eviction. Run the proofs with `make verus`.
 
 use vstd::prelude::*;
 
