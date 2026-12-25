@@ -23,6 +23,15 @@ impl AlignedBlock {
     }
 }
 
+/// Where one point's value sits within every coordinate's blocks.
+#[derive(Clone, Copy, Debug)]
+struct PointSlot {
+    /// Block holding the point.
+    block: usize,
+    /// Lane within that block.
+    lane: usize,
+}
+
 /// Owns lane-aligned blocks for a packed Structure-of-Arrays view.
 #[derive(Debug)]
 struct PackedSoaStorage {
@@ -39,7 +48,37 @@ impl PackedSoaStorage {
         }
     }
 
+    /// Write one point's value into its slot of every coordinate.
+    #[inline]
+    #[expect(
+        clippy::indexing_slicing,
+        reason = "callers derive the slot from a point offset within the packed stride"
+    )]
+    fn write_point(&mut self, blocks_per_coordinate: usize, slot: PointSlot, values: &[f32]) {
+        let coordinates = self.blocks.chunks_exact_mut(blocks_per_coordinate);
+        for (coordinate, value) in coordinates.zip(values) {
+            coordinate[slot.block].0[slot.lane] = *value;
+        }
+    }
+
     /// Return the consecutive blocks holding one coordinate of every point.
+    #[cfg(any(
+        test,
+        kani,
+        all(
+            feature = "simd_avx2",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(
+            feature = "simd_avx512",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(
+            feature = "simd_neon",
+            any(target_arch = "arm", target_arch = "aarch64")
+        ),
+        all(feature = "nightly_portable_simd", nightly),
+    ))]
     #[expect(
         clippy::indexing_slicing,
         reason = "packed storage is allocated for every dimension and padded point before block access"
@@ -68,10 +107,6 @@ pub(crate) struct DensePointView<'a> {
 
 impl<'a> DensePointView<'a> {
     /// Packs the selected row indices into an aligned `SoA` layout.
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "packed storage reserves one padded coordinate block for every validated row dimension"
-    )]
     pub(crate) fn from_row_indices(
         matrix: RowMajorMatrix<'a>,
         point_indices: &[RowIndex],
@@ -83,12 +118,14 @@ impl<'a> DensePointView<'a> {
         let mut storage = PackedSoaStorage::zeroed(total_values);
         let blocks_per_coordinate = padded_point_count.div_euclid(MAX_SIMD_LANES);
 
-        for (point_offset, index) in point_indices.iter().copied().enumerate() {
-            let row = matrix.row(index)?;
-            let block = point_offset.div_euclid(MAX_SIMD_LANES);
-            let lane = point_offset.rem_euclid(MAX_SIMD_LANES);
-            for (dimension_offset, value) in row.as_slice().iter().copied().enumerate() {
-                storage.blocks[dimension_offset * blocks_per_coordinate + block].0[lane] = value;
+        // Filling one block of points at a time keeps the block index fixed in
+        // the inner loops, which the compiler handles faster than a new index
+        // for every value.
+        for (block, group) in point_indices.chunks(MAX_SIMD_LANES).enumerate() {
+            for (lane, index) in group.iter().copied().enumerate() {
+                let row = matrix.row(index)?;
+                let slot = PointSlot { block, lane };
+                storage.write_point(blocks_per_coordinate, slot, row.as_slice());
             }
         }
 
@@ -145,6 +182,23 @@ impl<'a> DensePointView<'a> {
     ///
     /// Block `b` holds points `16 * b .. 16 * (b + 1)`; lanes past the point
     /// count are zero.
+    #[cfg(any(
+        test,
+        kani,
+        all(
+            feature = "simd_avx2",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(
+            feature = "simd_avx512",
+            any(target_arch = "x86", target_arch = "x86_64")
+        ),
+        all(
+            feature = "simd_neon",
+            any(target_arch = "arm", target_arch = "aarch64")
+        ),
+        all(feature = "nightly_portable_simd", nightly),
+    ))]
     #[must_use]
     pub(super) fn coordinate_blocks(&self, dimension_index: usize) -> &[AlignedBlock] {
         debug_assert!(
@@ -153,6 +207,18 @@ impl<'a> DensePointView<'a> {
         );
         self.storage
             .coordinate(dimension_index, self.padded_point_count)
+    }
+
+    /// Returns every coordinate of one 16-point block, in dimension order.
+    ///
+    /// Block 1 of a 17-point view, for example, holds point 16 in lane zero.
+    pub(super) fn point_blocks(&self, block_index: usize) -> impl Iterator<Item = &AlignedBlock> {
+        let blocks_per_coordinate = self.padded_point_count.div_euclid(MAX_SIMD_LANES);
+        self.storage
+            .blocks
+            .iter()
+            .skip(block_index)
+            .step_by(blocks_per_coordinate.max(1))
     }
 
     /// Returns every packed block, so proofs can compare coordinate offsets

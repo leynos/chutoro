@@ -274,20 +274,19 @@ pub(super) fn euclidean_distance_query_points_scalar(
 ) {
     debug_assert_eq!(query.len(), points.dimension().get());
     debug_assert_eq!(out.len(), points.point_count());
-    out.fill(0.0);
-    for (dimension_index, query_value) in query.iter().copied().enumerate() {
-        for (distances, block) in out
-            .chunks_mut(MAX_SIMD_LANES)
-            .zip(points.coordinate_blocks(dimension_index))
-        {
-            for (distance, point_value) in distances.iter_mut().zip(block.values()) {
+    // Finishing 16 points at a time in a local array lets the compiler
+    // vectorize the inner loop, because its length and storage are fixed.
+    for (block_index, distances) in out.chunks_mut(MAX_SIMD_LANES).enumerate() {
+        let mut totals = [0.0_f32; MAX_SIMD_LANES];
+        for (query_value, block) in query.iter().zip(points.point_blocks(block_index)) {
+            for (total, point_value) in totals.iter_mut().zip(block.values()) {
                 let delta = query_value - point_value;
-                *distance += delta * delta;
+                *total += delta * delta;
             }
         }
-    }
-    for value in out.iter_mut() {
-        *value = finalize_distance(value.sqrt());
+        for (distance, total) in distances.iter_mut().zip(totals) {
+            *distance = finalize_distance(total.sqrt());
+        }
     }
 }
 
