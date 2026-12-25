@@ -985,12 +985,13 @@ recursive EOM rule (choose the parent if its stability exceeds the sum of its
 children's selected stabilities, otherwise keep the children). An exact tie
 therefore keeps the children: integer-valued metrics such as Levenshtein
 distance produce such ties routinely, and resolving them towards the parent
-would merge well-separated groups. Flat labels are produced by propagating the
-nearest selected ancestor label to each point. Points that never observe a
-selected ancestor are classified as noise and are assigned a dedicated label
-appended after the selected clusters so labels remain contiguous starting at
-zero. When no clusters are selected, all points are classified as noise and
-receive label `0`.
+would merge well-separated groups. The rule applies at every component root
+that meets the minimum size, so a root can itself be selected. Flat labels are
+produced by propagating the nearest selected ancestor label to each point.
+Points that never observe a selected ancestor are classified as noise and are
+assigned a dedicated label appended after the selected clusters so labels
+remain contiguous starting at zero. When no clusters are selected, all points
+are classified as noise and receive label `0`.
 
 A root that covers the whole dataset is not a candidate unless
 `allow_single_cluster` is set, because its lifetime starts at zero and the

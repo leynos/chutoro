@@ -1,135 +1,16 @@
-//! Independent checks of stability arithmetic and stable-cluster selection.
+//! Hand-calculated cluster stability at each kind of lifetime boundary.
 //!
-//! The condensation stage in the sibling `condense` module accumulates each
-//! cluster's stability, and `select_stable_clusters` then picks the clusters
-//! whose combined stability is greatest. Both stages must agree on zero and
-//! subnormal edge weights, whose reciprocals are infinite.
+//! The sibling `condense` module accumulates a cluster's stability from the
+//! levels at which its points leave. Zero and subnormal edge weights have
+//! infinite reciprocals, so these cases pin finite, equal and infinite levels.
 //!
-//! Two kinds of check cover that boundary:
-//!
-//! - `stability_matches_lifetimes` states the expected score of the root and
-//!   its children for finite, equal and infinite split levels.
-//! - `four_node_forest` enumerates every covering antichain of a tiny forest
-//!   and compares the best score, the partition and the labels with the
-//!   production result. The enumeration never calls the production recurrence.
-//!
-//! The sibling `property` module generates larger exact ties. This module
-//! trades size for an exhaustive oracle.
+//! The sibling `oracle` module checks whole hierarchies, selections and labels
+//! independently. The `property` module generates larger exact ties.
 
-use super::{CondensedEvent, CondensedForest, extract_flat_labels, select_stable_clusters};
+use super::CondensedForest;
 use crate::{CandidateEdge, EdgeHarvest, parallel_kruskal};
 use rstest::rstest;
-use std::{collections::BTreeSet, num::NonZeroUsize};
-
-/// Follow ancestors independently of the production labelling traversal.
-fn selected_ancestors(
-    forest: &CondensedForest,
-    selected: &BTreeSet<usize>,
-    start: usize,
-) -> Vec<usize> {
-    std::iter::successors(Some(start), |&id| forest.clusters.get(id)?.parent)
-        .filter(|id| selected.contains(id))
-        .collect()
-}
-
-/// Sum the independent contributions of one proposed selection.
-fn selection_score(forest: &CondensedForest, selected: &BTreeSet<usize>) -> f32 {
-    forest
-        .clusters
-        .iter()
-        .enumerate()
-        .filter(|(id, _)| selected.contains(id))
-        .map(|(_, cluster)| cluster.stability)
-        .sum()
-}
-
-/// Enumerate covering antichains instead of using the production recurrence.
-fn optimal_score(forest: &CondensedForest) -> f32 {
-    let count = forest.clusters.len();
-    let mut best = 0.0_f32;
-    for mask in 0..(1_usize << count) {
-        let subset: BTreeSet<_> = (0..count).filter(|i| mask & (1 << i) != 0).collect();
-        let covers = forest
-            .clusters
-            .iter()
-            .enumerate()
-            .filter(|(_, cluster)| cluster.children.is_empty())
-            .all(|(id, _)| selected_ancestors(forest, &subset, id).len() == 1);
-        if covers {
-            best = best.max(selection_score(forest, &subset));
-        }
-    }
-    best
-}
-
-/// Reconstruct membership from point exits and compare partitions without
-/// depending on numeric label allocation.
-fn check_partition(forest: &CondensedForest, minimum: usize) {
-    let chosen: BTreeSet<_> = select_stable_clusters(forest)
-        .expect("selection")
-        .into_iter()
-        .collect();
-    let mut membership = std::collections::BTreeMap::new();
-    let score = selection_score(forest, &chosen);
-    for (id, cluster) in forest.clusters.iter().enumerate() {
-        assert!(cluster.stability >= 0.0);
-        let path = selected_ancestors(forest, &chosen, id);
-        assert!(path.len() <= 1);
-        let exits = cluster.events.iter().filter_map(|event| match event {
-            CondensedEvent::Point { index, .. } => Some(*index),
-            CondensedEvent::ChildCluster { .. } => None,
-        });
-        for index in exits {
-            assert!(membership.insert(index, path.first().copied()).is_none());
-        }
-    }
-    assert_eq!(score.abs().to_bits(), optimal_score(forest).abs().to_bits());
-    for id in chosen {
-        assert!(
-            membership
-                .values()
-                .filter(|value| **value == Some(id))
-                .count()
-                >= minimum
-        );
-    }
-    let labels = extract_flat_labels(4, forest).expect("labels");
-    assert_eq!(labels.len(), 4);
-    let assignment = |id| membership.get(&id).copied().flatten();
-    for (i, left) in labels.iter().enumerate() {
-        assert!(
-            labels
-                .iter()
-                .enumerate()
-                .all(|(j, right)| { (left == right) == (assignment(i) == assignment(j)) }),
-            "partition mismatch at point {i}"
-        );
-    }
-}
-
-#[rstest]
-#[case::zero(0.0)]
-#[case::subnormal(f32::from_bits(1))]
-#[case::repeated(1.0)]
-fn four_node_forest(#[case] weight: f32) {
-    for mask in 0..8_u8 {
-        let edges = [(0, 3, 1_u8), (1, 2, 2), (2, 3, 4)]
-            .into_iter()
-            .filter(|(_, _, bit)| mask & bit != 0)
-            .map(|(a, b, bit)| CandidateEdge::new(a, b, weight, u64::from(bit)))
-            .collect();
-        let tree = parallel_kruskal(4, &EdgeHarvest::from_unsorted(edges)).expect("valid forest");
-        for minimum in [1, 2] {
-            let forest = CondensedForest::from_mst(
-                4,
-                tree.edges(),
-                NonZeroUsize::new(minimum).expect("positive"),
-            )
-            .expect("condensation");
-            check_partition(&forest, minimum);
-        }
-    }
-}
+use std::num::NonZeroUsize;
 
 /// Two pairs joined by one bridge give a root with two leaf clusters, so each
 /// score follows by hand from the reciprocal weights.

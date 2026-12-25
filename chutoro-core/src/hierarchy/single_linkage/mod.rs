@@ -25,6 +25,8 @@ mod forest;
 mod labels;
 
 #[cfg(test)]
+mod oracle;
+#[cfg(test)]
 mod property;
 #[cfg(test)]
 mod root_selection;
