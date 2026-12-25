@@ -1,4 +1,8 @@
 //! Detect whether Cargo is compiling this crate with a nightly Rust toolchain.
+//!
+//! The library's lints only deny unsafe Rust, for the sake of its SIMD kernels,
+//! so this script forbids it for itself.
+#![forbid(unsafe_code)]
 
 use mockable::{DefaultEnv, Env};
 use std::error::Error;
