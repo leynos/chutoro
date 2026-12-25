@@ -4,12 +4,12 @@
 //! query-to-points kernels for each enabled x86 SIMD width. They are
 //! instantiated for the `simd_avx2` and `simd_avx512` features, producing
 //! `squared_l2_avx2`, `euclidean_distance_avx2`,
-//! `euclidean_distance_query_points_avx2_entry` and their AVX-512
-//! counterparts. Each generated function carries the matching
-//! `target_feature` so its intrinsic calls are legal.
+//! `euclidean_distance_query_points_avx2` and their AVX-512 counterparts.
+//! Each is a safe function carrying the matching `target_feature`, so its
+//! value intrinsics and lane helpers need no unsafe block.
 //!
-//! `kernels/mod.rs` reaches these entries through the runtime dispatch in
-//! `dispatch.rs`. The kernels read the packed `DensePointView` layout, use
+//! The checked entry points in `kernels/mod.rs` call these kernels once the
+//! runtime dispatch in `dispatch.rs` has established the feature. The kernels read the packed `DensePointView` layout, use
 //! `squared_l2_tail` for dimensions that do not fill a vector, and hand their
 //! lane results to `write_lane_outputs` for bounds-checked finalization.
 
@@ -97,7 +97,7 @@ macro_rules! impl_squared_l2_x86_simd {
             clippy::float_arithmetic,
             reason = "SIMD squared-L2 accumulation is the kernel's numerical operation"
         )]
-        pub(super) unsafe fn $fn_name(left: &[f32], right: &[f32]) -> f32 {
+        pub(super) fn $fn_name(left: &[f32], right: &[f32]) -> f32 {
             let left_blocks = lane_blocks::<{ $io::LANES }>(left);
             let mut acc = x86_arch::$zero();
             for (left_block, right_block) in left_blocks.iter().zip(lane_blocks(right)) {
@@ -116,8 +116,7 @@ macro_rules! impl_squared_l2_x86_simd {
 /// Implement an x86 SIMD query-to-points Euclidean kernel.
 macro_rules! impl_euclidean_distance_query_points_x86_simd {
     (
-        $unsafe_fn:ident,
-        $entry_fn:ident,
+        $fn_name:ident,
         cargo_feature = $cargo_feature:literal,
         target_feature = $target_feature:literal,
         io = $io:ident,
@@ -128,17 +127,8 @@ macro_rules! impl_euclidean_distance_query_points_x86_simd {
         add = $add:ident $(,)?
     ) => {
         #[cfg(all(feature = $cargo_feature, any(target_arch = "x86", target_arch = "x86_64")))]
-        pub(super) fn $entry_fn(query: &[f32], points: &DensePointView<'_>, out: &mut [f32]) {
-            debug_assert_eq!(query.len(), points.dimension().get());
-            debug_assert_eq!(out.len(), points.point_count());
-            // Safety: this entrypoint is selected only after runtime feature
-            // detection for the matching SIMD backend.
-            unsafe { $unsafe_fn(query, points, out) }
-        }
-
-        #[cfg(all(feature = $cargo_feature, any(target_arch = "x86", target_arch = "x86_64")))]
         #[target_feature(enable = $target_feature)]
-        unsafe fn $unsafe_fn(query: &[f32], points: &DensePointView<'_>, out: &mut [f32]) {
+        pub(super) fn $fn_name(query: &[f32], points: &DensePointView<'_>, out: &mut [f32]) {
             for block_index in 0..points.padded_point_count().div_euclid($io::LANES) {
                 let mut acc = x86_arch::$setzero();
                 for (dimension_index, query_value) in query.iter().copied().enumerate() {
@@ -187,8 +177,8 @@ impl_x86_lane_io!(
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
 #[target_feature(enable = "avx512f")]
-pub(super) unsafe fn euclidean_distance_avx512(left: &[f32], right: &[f32]) -> f32 {
-    finalize_distance(unsafe { squared_l2_avx512(left, right) }.sqrt())
+pub(super) fn euclidean_distance_avx512(left: &[f32], right: &[f32]) -> f32 {
+    finalize_distance(squared_l2_avx512(left, right).sqrt())
 }
 
 impl_squared_l2_x86_simd!(
@@ -204,7 +194,6 @@ impl_squared_l2_x86_simd!(
 
 impl_euclidean_distance_query_points_x86_simd!(
     euclidean_distance_query_points_avx512,
-    euclidean_distance_query_points_avx512_entry,
     cargo_feature = "simd_avx512",
     target_feature = "avx512f",
     io = avx512_io,
@@ -221,8 +210,8 @@ impl_euclidean_distance_query_points_x86_simd!(
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
 #[target_feature(enable = "avx2")]
-pub(super) unsafe fn euclidean_distance_avx2(left: &[f32], right: &[f32]) -> f32 {
-    finalize_distance(unsafe { squared_l2_avx2(left, right) }.sqrt())
+pub(super) fn euclidean_distance_avx2(left: &[f32], right: &[f32]) -> f32 {
+    finalize_distance(squared_l2_avx2(left, right).sqrt())
 }
 
 impl_squared_l2_x86_simd!(
@@ -238,7 +227,6 @@ impl_squared_l2_x86_simd!(
 
 impl_euclidean_distance_query_points_x86_simd!(
     euclidean_distance_query_points_avx2,
-    euclidean_distance_query_points_avx2_entry,
     cargo_feature = "simd_avx2",
     target_feature = "avx2",
     io = avx2_io,
