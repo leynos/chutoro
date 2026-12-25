@@ -117,6 +117,7 @@ listed in Table 2.
 | Option                   | Applies to           | Meaning                                                            |
 | ------------------------ | -------------------- | ------------------------------------------------------------------ |
 | `--min-cluster-size <N>` | `run`                | Smallest group reported as a cluster. Defaults to 5.               |
+| `--allow-single-cluster` | `run`                | Let the whole dataset be one cluster. Off by default.              |
 | `--max-bytes <SIZE>`     | `run`                | Refuse runs estimated to need more memory, such as `512M` or `2G`. |
 | `--column <NAME>`        | `parquet`            | Column holding the vectors. Required.                              |
 | `--metric levenshtein`   | `text`               | Distance between lines. Defaults to `levenshtein`.                 |
@@ -147,6 +148,7 @@ source's table:
 ```toml
 [cmds.run]
 min_cluster_size = 8
+allow_single_cluster = true
 max_bytes = "2G"
 
 [cmds.text]
@@ -189,6 +191,7 @@ or malformed file is a configuration error.
 The equivalent environment variables are:
 
 - `CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`
+- `CHUTORO_CMDS_RUN_ALLOW_SINGLE_CLUSTER`
 - `CHUTORO_CMDS_RUN_MAX_BYTES`
 - `CHUTORO_CMDS_TEXT_NAME`
 - `CHUTORO_CMDS_PARQUET_NAME`
@@ -287,8 +290,8 @@ stay together across the widest range of density. The
 Together these mean a group needs **at least `min_cluster_size + 1` members**
 to stand out as its own cluster: only then does each member find enough
 neighbours inside the group to look dense. The readings from the first example
-form two groups of four, which separate with a minimum cluster size of 3 and
-merge with a minimum of 4:
+form two groups of four, which separate with a minimum cluster size of 3. With
+a minimum of 4 neither stands out, so every reading is noise:
 
 <!-- tested-example: guide-min-cluster-size -->
 
@@ -315,7 +318,7 @@ fn clusters(min_cluster_size: usize) -> Result<usize, ChutoroError> {
 
 fn main() -> Result<(), ChutoroError> {
     assert_eq!(clusters(3)?, 2, "each group of four has three neighbours of its own");
-    assert_eq!(clusters(4)?, 1, "a fourth neighbour lies in the other group");
+    assert_eq!(clusters(4)?, 1, "every reading is noise, which is one label");
     Ok(())
 }
 ```
@@ -348,14 +351,50 @@ tie keeps the children. Integer-valued metrics, such as Levenshtein distance
 over short words, produce exact ties often, which is why the two fruit families
 in the command-line example come back as two clusters rather than one.
 
+### Allow a single cluster
+
+By default, Chutoro does not return the whole dataset as one cluster. The
+stability score favours it, so a single outlier could otherwise merge separate
+groups. If the data may really be one group, allow that answer:
+
+<!-- tested-example: guide-allow-single-cluster -->
+
+```rust
+use chutoro_core::ChutoroBuilder;
+use chutoro_providers_text::TextProvider;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let words = [
+        "apple", "apply", "apples", "appel", "banana", "bananas", "bandana", "banane", "zebra",
+    ];
+    let source = TextProvider::new("words", words.map(String::from).to_vec())?;
+    let builder = ChutoroBuilder::new().with_min_cluster_size(2);
+
+    let default = builder.clone().build()?.run(&source)?;
+    assert_eq!(default.cluster_count(), 3, "two word families, plus noise");
+
+    let single = builder.with_allow_single_cluster(true).build()?.run(&source)?;
+    assert_eq!(single.cluster_count(), 2, "one cluster, plus noise");
+    Ok(())
+}
+```
+
+`zebra` is noise in both results. When the whole dataset is chosen, only items
+that stay until its last split belong to the cluster, so a small group can lose
+many items to noise.
+
+Without the option, a dataset that is one group comes back as noise, or as the
+denser parts within it. If the harvested graph falls into separate parts, each
+part can be a cluster under either setting.
+
+On the command line, pass `--allow-single-cluster`, or set
+`allow_single_cluster` in a configuration file. An explicit
+`--allow-single-cluster=false` overrides a configured `true`.
+
 ### Expect less from very small datasets
 
-Cluster selection may choose the whole dataset as a single cluster when that
-explains the data at least as well as any split. Large datasets rarely end up
-there, but a handful of items can: one outlier added to the two word families
-in the command-line example tips the selection towards a single cluster. Prefer
-tens of items or more when judging results, and treat clusterings of a few
-items as illustrations rather than benchmarks.
+Prefer tens of items or more when judging results, and treat clusterings of a
+few items as illustrations rather than benchmarks.
 
 ## Bringing application data
 

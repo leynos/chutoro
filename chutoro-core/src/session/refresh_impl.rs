@@ -149,7 +149,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
                 historical_edges: &self.historical_edges,
                 pending_edges: &self.pending_edges,
                 core_distances: &self.core_distances,
-                min_cluster_size: self.config.min_cluster_size(),
+                hierarchy: self.config.hierarchy_config(),
             },
         )?;
         Ok((node_count, outcome))

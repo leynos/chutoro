@@ -48,6 +48,7 @@ pub(super) fn text_run_command_with_max_bytes(
 ) -> RunCommand {
     RunCommand {
         min_cluster_size,
+        allow_single_cluster: false,
         max_bytes,
         source: RunSource::Text(TextArgs {
             path,
@@ -66,6 +67,7 @@ pub(super) fn parquet_run_command(
 ) -> RunCommand {
     RunCommand {
         min_cluster_size,
+        allow_single_cluster: false,
         max_bytes: None,
         source: RunSource::Parquet(ParquetArgs { path, column, name }),
     }

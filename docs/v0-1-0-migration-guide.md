@@ -238,6 +238,21 @@ report more clusters than before: the eight words in the
 cluster and now form two. Regenerate any stored cluster counts or labels for
 integer-valued metrics; continuous metrics rarely tie.
 
+## Opt in to a single cluster
+
+Chutoro no longer returns the whole dataset as one cluster by default, which
+matches `hdbscan`, scikit-learn and the FISHDBC reference implementation.
+Datasets that used to form one cluster now report separate groups, or noise
+when no smaller cluster qualifies. To allow a single cluster again, call
+`with_allow_single_cluster(true)` on `ChutoroBuilder` or `HierarchyConfig`, or
+pass `--allow-single-cluster` to `chutoro-cli run`. Code that builds
+`RunCommand` or `ResolvedRunSettings` directly must also set the new
+`allow_single_cluster` field.
+
+Even then, items that leave the whole dataset before its last split are now
+noise instead of members. Regenerate stored labels and cluster counts. The
+[users' guide](users-guide.md#allow-a-single-cluster) shows both settings.
+
 ## Expect edge equality to follow distance bits
 
 `CandidateEdge`, `Neighbour`, and `MstEdge` now compare distances with

@@ -1,6 +1,7 @@
 //! Unit tests for the CLI commands and data ingestion helpers.
 
-use super::commands::{derive_data_source_name, run_command};
+use super::commands::run_command;
+use super::source_label::derive_data_source_name;
 use super::{
     Cli, CliError, Command, ExecutionSummary, RunCommand, RunSource, TextMetric, render_summary,
     run_cli,

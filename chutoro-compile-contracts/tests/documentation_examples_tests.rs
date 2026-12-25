@@ -23,6 +23,7 @@ use documented_cli::Workspace;
 /// Adding a fence to a user-facing document means adding its identifier here
 /// and, for anything other than Rust, a contract below.
 const EXPECTED_EXAMPLE_IDS: &[&str] = &[
+    "guide-allow-single-cluster",
     "guide-cli-config-file",
     "guide-cli-config-precedence",
     "guide-cli-install",
