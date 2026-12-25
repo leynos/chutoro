@@ -1,8 +1,19 @@
-//! Generated batches that remove base-layer neighbours while forcing an
+//! Generated insertions that remove base-layer neighbours while forcing an
 //! upper-layer eviction.
+//!
+//! Each batch goes through [`InsertionExecutor::commit`], so the properties
+//! hold for the finished graph, after deferred scrubs, new-node healing and
+//! base-layer repair. Batches are staged by hand because the planner would
+//! rarely choose lists that isolate a node.
+
+use std::collections::HashSet;
 
 use super::*;
-use crate::hnsw::CpuHnsw;
+use crate::hnsw::{
+    CpuHnsw,
+    insert::{executor::InsertionExecutor, types::PreparedInsertion},
+    tests::base_layer_reachability::unreachable_base_layer_nodes,
+};
 use proptest::{
     prelude::*,
     strategy::ValueTree as _,
@@ -11,20 +22,23 @@ use proptest::{
 
 /// Entry node, and the origin of the generated base-layer update.
 const ENTRY: usize = 0;
-/// Node inserted by every batch.
-const NEW_NODE: usize = 4;
 /// Node whose only base-layer neighbour is the entry.
-const LEAF: usize = 5;
+const LEAF: usize = 4;
+/// Node inserted by every batch.
+const NEW_NODE: usize = 5;
 /// Slots for the path, the new node and the leaf.
 const NODE_COUNT: usize = 6;
 
 /// How the batch rewrites the entry's base list, seeded as `[1, LEAF]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum EntryBaseUpdate {
     /// The entry is not a base-layer update origin.
     Keep,
     /// Remove the leaf and retain the path neighbour.
     DropLeaf,
+    /// Remove the path neighbour and retain the leaf. Every node keeps a
+    /// neighbour, so only a reachability check can find the split.
+    DropPath,
     /// Remove both neighbours in favour of the new node.
     ReplaceWithNewNode,
 }
@@ -35,14 +49,9 @@ impl EntryBaseUpdate {
         match self {
             Self::Keep => None,
             Self::DropLeaf => Some(vec![1]),
+            Self::DropPath => Some(vec![LEAF]),
             Self::ReplaceWithNewNode => Some(vec![NEW_NODE]),
         }
-    }
-
-    /// Reports whether the update removes the leaf's only base-layer edge, so
-    /// the leaf stays isolated unless the commit path repairs it.
-    fn isolates_leaf(self) -> bool {
-        self.neighbours().is_some_and(|list| !list.contains(&LEAF))
     }
 }
 
@@ -59,6 +68,9 @@ struct BatchCase {
     entry_base: EntryBaseUpdate,
     /// Whether that rewrite precedes the other updates.
     entry_first: bool,
+    /// Level of the inserted node. Healing links it at level 1 only when it
+    /// reaches that level.
+    new_level: usize,
 }
 
 /// Generates the batch shapes.
@@ -70,57 +82,93 @@ fn batch_case() -> impl Strategy<Value = BatchCase> {
         prop_oneof![
             Just(EntryBaseUpdate::Keep),
             Just(EntryBaseUpdate::DropLeaf),
+            Just(EntryBaseUpdate::DropPath),
             Just(EntryBaseUpdate::ReplaceWithNewNode),
         ],
         any::<bool>(),
+        0_usize..=1,
     )
         .prop_map(
-            |(order, reconnect, replace_first, entry_base, entry_first)| BatchCase {
+            |(order, reconnect, replace_first, entry_base, entry_first, new_level)| BatchCase {
                 order,
                 reconnect,
                 replace_first,
                 entry_base,
                 entry_first,
+                new_level,
             },
         )
 }
 
-/// Builds a saturated upper layer over a connected base path with one leaf.
-fn seeded_batch(case: BatchCase) -> Result<EvictionTestContext, HnswError> {
+/// Seeds a saturated upper layer over a connected base path with one leaf.
+fn seed_graph(graph: &mut Graph, case: BatchCase) -> Result<(), HnswError> {
     let [owner, full, victim, spare] = case.order;
-    let new_node = NewNodeContext {
-        id: NEW_NODE,
-        level: 1,
-    };
-    let params = params_one_connection()?;
-    let mut batch = EvictionTestContext::seeded(params, NODE_COUNT, (full, victim), new_node)?;
-    // The base limit is two, so the entry starts full.
-    for (left, right) in [(ENTRY, 1), (1, 2), (2, 3), (ENTRY, LEAF)] {
-        add_edge_if_missing(&mut batch.graph, left, right, 0);
-        add_edge_if_missing(&mut batch.graph, right, left, 0);
+    for (node, sequence) in (0..NEW_NODE).zip(0..) {
+        insert_node(graph, node, 1, sequence)?;
     }
+    let mut edges = vec![
+        (full, victim, 1),
+        // The base limit is two, so the entry starts full.
+        (ENTRY, 1, 0),
+        (1, 2, 0),
+        (2, 3, 0),
+        (ENTRY, LEAF, 0),
+    ];
     if case.replace_first {
-        add_edge_if_missing(&mut batch.graph, owner, spare, 1);
-        add_edge_if_missing(&mut batch.graph, spare, owner, 1);
+        edges.push((owner, spare, 1));
     }
-    Ok(batch)
+    for (left, right, level) in edges {
+        add_edge_if_missing(graph, left, right, level);
+        add_edge_if_missing(graph, right, left, level);
+    }
+    Ok(())
 }
 
-/// Builds the ordered staged updates for one case.
-fn batch_updates(case: BatchCase) -> Vec<(StagedUpdate, Vec<usize>)> {
+/// Stages the insertion for one case, with its updates in commit order.
+fn staged_insertion(case: BatchCase) -> PreparedInsertion {
     let [owner, full, victim, spare] = case.order;
-    let mut updates = vec![
+    // The commit writes each update's candidates, since no trims are supplied.
+    let mut staged = vec![
         build_update(3, 0, vec![2, NEW_NODE], 1),
         build_update(owner, 1, vec![full], 1),
     ];
     if case.reconnect {
-        updates.push(build_update(victim, 1, vec![spare], 1));
+        staged.push(build_update(victim, 1, vec![spare], 1));
     }
     if let Some(neighbours) = case.entry_base.neighbours() {
-        let position = if case.entry_first { 0 } else { updates.len() };
-        updates.insert(position, build_update(ENTRY, 0, neighbours, 1));
+        let position = if case.entry_first { 0 } else { staged.len() };
+        staged.insert(position, build_update(ENTRY, 0, neighbours, 1));
     }
-    updates
+    let updates: Vec<_> = staged.into_iter().map(|(update, _)| update).collect();
+    let mut new_node_neighbours = vec![Vec::new(); case.new_level + 1];
+    if let Some(base) = new_node_neighbours.first_mut() {
+        base.extend(
+            updates
+                .iter()
+                .filter(|update| update.ctx.level == 0 && update.candidates.contains(&NEW_NODE))
+                .map(|update| update.node),
+        );
+    }
+    PreparedInsertion {
+        node: NodeContext {
+            node: NEW_NODE,
+            level: case.new_level,
+            sequence: 5,
+        },
+        // The entry already reaches level 1, the highest generated level.
+        promote_entry: false,
+        new_node_neighbours,
+        updates,
+        max_connections: 1,
+    }
+}
+
+/// Reads one adjacency list; a missing node or level has no neighbours.
+fn neighbours_at(graph: &Graph, node: usize, level: usize) -> &[usize] {
+    graph
+        .node(node)
+        .filter(|found| level < found.level_count())
+        .map_or(&[], |found| found.neighbours(level))
 }
 
 /// Lists every node's adjacency, one level list per bracket.
@@ -137,38 +185,55 @@ fn topology(graph: &Graph) -> String {
         .concat()
 }
 
-/// Commits one generated batch and checks the resulting topology.
+/// Commits one generated insertion and checks the finished graph.
 fn check_batch(case: BatchCase) -> Result<(), TestCaseError> {
-    let [owner, full, victim, _] = case.order;
-    let params = params_one_connection().map_err(|err| TestCaseError::fail(err.to_string()))?;
-    let index = CpuHnsw::with_capacity(params, NODE_COUNT)
-        .map_err(|err| TestCaseError::fail(err.to_string()))?;
-    let batch = seeded_batch(case).map_err(|err| TestCaseError::fail(err.to_string()))?;
-    let updates = batch_updates(case);
-    let context = format!(
-        "{case:?}\nupdates (node, level, neighbours): {:?}\nseeded topology:{}",
-        updates
-            .iter()
-            .map(|(update, list)| (update.node, update.ctx.level, list))
-            .collect::<Vec<_>>(),
-        topology(&batch.graph),
-    );
+    let [owner, full, victim, spare] = case.order;
+    let fail = |err: HnswError| TestCaseError::fail(err.to_string());
+    let index =
+        CpuHnsw::with_capacity(params_one_connection().map_err(fail)?, NODE_COUNT).map_err(fail)?;
+    let report = {
+        let mut graph = index
+            .graph
+            .write()
+            .map_err(|err| TestCaseError::fail(err.to_string()))?;
+        seed_graph(&mut graph, case).map_err(fail)?;
+        let insertion = staged_insertion(case);
+        let context = format!(
+            "{case:?}\nupdates (node, level, neighbours): {:?}\nseeded topology:{}",
+            insertion
+                .updates
+                .iter()
+                .map(|update| (update.node, update.ctx.level, &update.candidates))
+                .collect::<Vec<_>>(),
+            topology(&graph),
+        );
+        InsertionExecutor::new(&mut graph)
+            .commit(insertion, Vec::new())
+            .map_err(|err| TestCaseError::fail(format!("commit failed: {err}\n{context}")))?;
+        let report = format!("{context}\ncommitted topology:{}", topology(&graph));
 
-    let graph = batch
-        .apply_updates(updates)
-        .map_err(|err| TestCaseError::fail(format!("commit failed: {err}\n{context}")))?;
-    let report = format!("{context}\ncommitted topology:{}", topology(&graph));
-
-    let node = graph
-        .node(victim)
-        .ok_or_else(|| TestCaseError::fail(format!("victim missing\n{report}")))?;
-    prop_assert_eq!(node.neighbours(1).is_empty(), !case.reconnect, "{}", report);
-    assert_no_edge(&graph, victim, full, 1);
-    assert_bidirectional_edge!(&graph, owner, full, 1);
-    *index
-        .graph
-        .write()
-        .map_err(|err| TestCaseError::fail(err.to_string()))? = graph;
+        // `check_all()` accepts a path through any level, so an upper-layer link
+        // can hide a base-layer split.
+        let unreachable = unreachable_base_layer_nodes(&graph)
+            .map_err(|err| TestCaseError::fail(format!("{err:?}\n{report}")))?;
+        prop_assert!(unreachable.is_empty(), "split at {unreachable:?}\n{report}");
+        let victim_links = neighbours_at(&graph, victim, 1);
+        let full_links = neighbours_at(&graph, full, 1);
+        prop_assert!(!victim_links.contains(&full), "victim kept\n{}", report);
+        prop_assert!(!full_links.contains(&victim), "victim kept\n{}", report);
+        if case.new_level == 0 {
+            // Healing a level-1 node may displace these links; a base-only
+            // node must leave them as the batch wrote them.
+            let rejoined = if case.reconnect {
+                vec![spare]
+            } else {
+                Vec::new()
+            };
+            prop_assert_eq!(full_links, &[owner], "owner lost\n{}", report);
+            prop_assert_eq!(victim_links, rejoined, "victim links\n{}", report);
+        }
+        report
+    };
     let verdict = index.invariants().check_all();
     prop_assert!(verdict.is_ok(), "{verdict:?}\n{report}");
     Ok(())
@@ -181,45 +246,55 @@ proptest! {
     }
 }
 
-/// Guards the generator: it must reach batches that would strand a base node
-/// without repair, as well as batches that leave the base layer alone.
+/// Guards the generator: every entry rewrite must occur at both levels.
 #[test]
-fn batch_strategy_reaches_both_base_isolation_classes() {
+fn batch_strategy_reaches_every_entry_rewrite_and_level() {
     let mut runner = TestRunner::deterministic();
     let strategy = batch_case();
-    let classes = (0..64)
+    let reached = (0..128)
         .map(|_| {
-            strategy
+            let case = strategy
                 .new_tree(&mut runner)
                 .expect("the strategy has no rejection filters")
-                .current()
-                .entry_base
-                .isolates_leaf()
+                .current();
+            (case.entry_base, case.new_level)
         })
-        .collect::<std::collections::HashSet<_>>();
-    assert_eq!(classes.len(), 2, "both classes must be generated");
+        .collect::<HashSet<_>>();
+    assert_eq!(reached.len(), 8, "reached only {reached:?}");
 }
 
-/// Pins the premise of `isolates_leaf`: the entry is the leaf's only base
-/// neighbour before the commit, and the commit links them again.
+/// Pins the premise of the rewrites: each one strands base nodes by itself, so
+/// the property passes only if the commit repairs them.
 #[rstest]
-#[case::drop_leaf(EntryBaseUpdate::DropLeaf)]
-#[case::replace_with_new_node(EntryBaseUpdate::ReplaceWithNewNode)]
-fn entry_base_update_strands_the_leaf_until_repaired(#[case] entry_base: EntryBaseUpdate) {
+#[case::drop_leaf(EntryBaseUpdate::DropLeaf, &[LEAF])]
+#[case::drop_path(EntryBaseUpdate::DropPath, &[1, 2, 3])]
+#[case::replace_with_new_node(EntryBaseUpdate::ReplaceWithNewNode, &[1, 2, 3, LEAF])]
+fn entry_rewrites_strand_base_nodes_without_repair(
+    #[case] entry_base: EntryBaseUpdate,
+    #[case] stranded: &[usize],
+) {
     let case = BatchCase {
         order: [0, 1, 2, 3],
         reconnect: false,
         replace_first: false,
         entry_base,
         entry_first: true,
+        new_level: 0,
     };
-    let batch = seeded_batch(case).expect("seeded batch");
-    let leaf = batch.graph.node(LEAF).expect("leaf exists");
-    assert_eq!(leaf.neighbours(0), [ENTRY]);
-    assert!(entry_base.isolates_leaf());
+    let params = params_one_connection().expect("test parameters must be valid");
+    let mut graph = Graph::with_capacity(params, NODE_COUNT);
+    seed_graph(&mut graph, case).expect("seeded graph");
+    let seeded = unreachable_base_layer_nodes(&graph).expect("the oracle must read the graph");
+    assert!(seeded.is_empty(), "the seed must be connected");
 
-    let graph = batch
-        .apply_updates(batch_updates(case))
-        .expect("production commit");
-    assert_bidirectional_edge!(&graph, ENTRY, LEAF, 0);
+    let kept = entry_base.neighbours().expect("the rewrite has a list");
+    graph
+        .node_mut(ENTRY)
+        .and_then(|node| node.neighbours_mut(0))
+        .expect("entry base list")
+        .retain(|neighbour| kept.contains(neighbour));
+    assert_eq!(
+        unreachable_base_layer_nodes(&graph).expect("the oracle must read the graph"),
+        stranded
+    );
 }
