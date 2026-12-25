@@ -34,9 +34,9 @@ ______________________________________________________________________
 
 ## Quick start
 
-Chutoro v0.1.0-alpha2 is a public preview. Interfaces may still change
-before v0.1.0; the [migration guide](docs/v0-1-0-migration-guide.md) records
-every change.
+Chutoro v0.1.0-alpha2 is a public preview. Interfaces may still change before
+v0.1.0; the [migration guide](docs/v0-1-0-migration-guide.md) records every
+change.
 
 ### Try it from the command line
 
