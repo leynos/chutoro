@@ -220,11 +220,20 @@ fn explicit_distance_bits_equality(
 }
 
 /// Fixed triples that guarantee equal and unequal pairs, whatever the proptest
-/// run draws. Each case names the property it pins down.
+/// run draws. Each case names the property it pins down. The identical triples
+/// always satisfy both premises of the transitivity check.
 #[rstest]
 #[case::equal_pair_split_by_sequence(
     [0x0000_0000, NEGATIVE_ZERO_BITS, QUIET_NAN_BITS],
     [Fields::new(0, 1, 2, 0), Fields::new(0, 1, 2, 0), Fields::new(0, 1, 2, 1)],
+)]
+#[case::identical_zero_triple(
+    [0x0000_0000, NEGATIVE_ZERO_BITS, QUIET_NAN_BITS],
+    [Fields::new(0, 1, 2, 0); 3],
+)]
+#[case::identical_nan_triple(
+    [0x0000_0000, NEGATIVE_ZERO_BITS, QUIET_NAN_BITS],
+    [Fields::new(2, 1, 2, 0); 3],
 )]
 #[case::signed_zero_between_equal_slots(
     [0x0000_0000, NEGATIVE_ZERO_BITS, QUIET_NAN_BITS],
