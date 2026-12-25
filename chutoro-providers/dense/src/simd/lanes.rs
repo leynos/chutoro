@@ -6,7 +6,7 @@
 //! narrower than the register that reads it. The Kani storage harnesses call
 //! these wrappers; the intrinsics themselves stay outside the proof.
 
-use super::{DensePointView, MAX_SIMD_LANES};
+use super::{DensePointView, require_aligned_lane_width};
 
 /// Count the `f32` lanes in the vector register type `V`.
 ///
@@ -46,15 +46,15 @@ impl DensePointView<'_> {
     /// 32-point stride, so eight-lane blocks `0..4` exist and block 4 does not.
     ///
     /// The block is aligned to `N * size_of::<f32>()` bytes: storage is
-    /// 64-byte aligned, the stride is a multiple of `MAX_SIMD_LANES`, and `N`
-    /// divides `MAX_SIMD_LANES`.
+    /// 64-byte aligned, the stride is a multiple of `MAX_SIMD_LANES`, and
+    /// [`require_aligned_lane_width`] accepts only an `N` that divides it.
     #[inline]
     pub(super) fn aligned_lane_block<const N: usize>(
         &self,
         dimension_index: usize,
         block_index: usize,
     ) -> Option<AlignedLanes<'_, N>> {
-        const { assert!(MAX_SIMD_LANES.is_multiple_of(N)) };
+        require_aligned_lane_width::<N>();
         lane_blocks::<N>(self.coordinate_block(dimension_index))
             .get(block_index)
             .map(AlignedLanes)

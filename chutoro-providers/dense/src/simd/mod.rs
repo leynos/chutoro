@@ -41,6 +41,31 @@ pub(crate) const MAX_SIMD_LANES: usize = 16;
 /// Byte alignment required by packed SIMD storage.
 pub(crate) const SIMD_ALIGNMENT_BYTES: usize = 64;
 
+/// Stops compilation unless `N` lanes fit a whole number of times in a stride.
+///
+/// Packed strides are multiples of [`MAX_SIMD_LANES`], so only a divisor of it
+/// keeps every `N`-lane block aligned to its own width. The check runs when a
+/// caller is instantiated, so an unsupported width never reaches run time.
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512"),
+    ),
+    all(
+        feature = "simd_neon",
+        any(target_arch = "arm", target_arch = "aarch64"),
+    ),
+    feature = "testing",
+    test,
+    kani,
+))]
+#[inline]
+pub(crate) const fn require_aligned_lane_width<const N: usize>() {
+    // A message would make rustc quote its own library source in the error, and
+    // the compile test would then pass only where `rust-src` is installed.
+    const { assert!(MAX_SIMD_LANES.is_multiple_of(N)) }
+}
+
 /// Returns how many logical output lanes belong to a SIMD batch.
 #[cfg(any(
     all(

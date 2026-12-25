@@ -3587,7 +3587,9 @@ re-use rules are:
   `load_aligned` and `store` adapters in the kernel modules.
 - Construct `AlignedLanes` only in `lanes.rs`. Aligned loads rely on it: storage
   is 64-byte aligned, the stride is a multiple of `MAX_SIMD_LANES`, and `N`
-  divides `MAX_SIMD_LANES`.
+  divides `MAX_SIMD_LANES`. `require_aligned_lane_width` stops the build for
+  any other `N`, and the `dense_lane_width` trybuild fixtures check that it
+  does.
 
 `aligned_lane_block` returns `Option`. On `None`, a build with debug assertions
 panics at the kernel's `debug_assert!`. Without them, the kernel sets every
