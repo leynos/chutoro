@@ -47,6 +47,20 @@ from release_consumer import external_crate_roots
             id="not-code",
         ),
         pytest.param(
+            'let _ = br#"a "num_cpus::get()" z"#;', set(), id="raw-byte-string"
+        ),
+        pytest.param(
+            'let _ = cr#"a "num_cpus::get()" z"#;', set(), id="raw-c-string"
+        ),
+        pytest.param(
+            'let _ = (b"a \\"x::y", c"b \\"z::w");', set(), id="byte-and-c-strings"
+        ),
+        pytest.param(
+            'let _ = br#"a "b::c" z"#; serde::run(); let _ = cr"d::e";',
+            {"serde"},
+            id="code-after-prefixed-raw-string",
+        ),
+        pytest.param(
             "/* outer /* inner */ num_cpus::get(); */ fn main() {}",
             set(),
             id="nested-comment",

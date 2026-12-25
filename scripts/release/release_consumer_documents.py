@@ -44,9 +44,10 @@ _MARKER_PREFIX = "<!-- tested-example:"
 _MARKER_SUFFIX = "-->"
 
 #: Where a comment or a literal, whose text is not code, starts. A line comment
-#: or a literal is matched whole; a block comment only by its opening.
+#: or a literal is matched whole; a block comment only by its opening. A raw
+#: string may be a byte or C string, and its prefix must not end an identifier.
 _NOT_CODE: typ.Final[re.Pattern[str]] = re.compile(
-    r"""//[^\n]*|/\*|\br(\#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""",
+    r"""//[^\n]*|/\*|(?<!\w)[bc]?r(\#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""",
     re.DOTALL,
 )
 #: The tokens that change how deeply block comments are nested.
