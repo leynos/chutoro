@@ -269,6 +269,36 @@ fn check_staging(case: &StagingCase) -> Result<usize, TestCaseError> {
     check_finalized(case, staged.prepared, staged.trims)
 }
 
+/// Requires the new node to link to exactly the nodes that link to it.
+///
+/// A link that only an existing node holds would mean that cutting the new
+/// node's list to its limit had dropped a node that still links to it.
+fn check_new_node_links(
+    case: &StagingCase,
+    graph: &Graph,
+    level: usize,
+) -> Result<(), TestCaseError> {
+    let added = graph
+        .node(case.new_node)
+        .ok_or_else(|| fail("the new node is missing"))?;
+    prop_assert_eq!(added.level_count(), case.new_level + 1);
+    let links = added.neighbours(level);
+    prop_assert!(!links.is_empty(), "no link at level {}", level);
+    prop_assert!(links.len() <= compute_connection_limit(level, case.max_connections));
+    let mut listed = links.to_vec();
+    listed.sort_unstable();
+    let mut linking: Vec<usize> = graph
+        .nodes_iter()
+        .filter(|(_, node)| {
+            level < node.level_count() && node.neighbours(level).contains(&case.new_node)
+        })
+        .map(|(id, _)| id)
+        .collect();
+    linking.sort_unstable();
+    prop_assert_eq!(listed, linking, "links differ at level {}", level);
+    Ok(())
+}
+
 /// Commits one case and checks its slots and the new node's links.
 ///
 /// Returns how many existing nodes lost every earlier level-0 link and ended
@@ -299,25 +329,8 @@ fn check_commit(case: &StagingCase) -> Result<usize, TestCaseError> {
             && old.neighbours(0).iter().all(|link| !links.contains(link));
         relinked += usize::from(lost_all && entry.is_some_and(|point| links.contains(&point)));
     }
-    let added = graph
-        .node(case.new_node)
-        .ok_or_else(|| fail("the new node is missing"))?;
-    prop_assert_eq!(added.level_count(), case.new_level + 1);
     for level in 0..=case.new_level {
-        let links = added.neighbours(level);
-        prop_assert!(!links.is_empty(), "no link at level {}", level);
-        prop_assert!(links.len() <= compute_connection_limit(level, case.max_connections));
-        for &link in links {
-            let is_mutual = graph
-                .node(link)
-                .is_some_and(|node| node.neighbours(level).contains(&case.new_node));
-            prop_assert!(
-                is_mutual,
-                "node {} has no link back at level {}",
-                link,
-                level
-            );
-        }
+        check_new_node_links(case, &graph, level)?;
     }
     Ok(relinked)
 }

@@ -5000,6 +5000,32 @@ owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
 
+The new node's own lists come last. `compute_reciprocated_edges` scans every
+populated node once and records those that link to the new node.
+`heal_connectivity_gaps` then cuts each list to the level's limit L, and the
+commit writes the result. The written lists still name exactly the nodes that
+link to the new node:
+
+- **The cut drops nothing.** At most L existing nodes can link to the new node
+  at one level. Only an update owner gains that link from staging, and there
+  are at most L owners. Healing can add the link to the entry node, but only
+  when the new node has no level-0 link left. That happens only after an owner
+  has dropped the new node, so the entry takes that owner's place.
+- **Filling a gap changes only an empty list.** The step skips a level whose
+  recorded list is not empty. For an empty one, no node links to the new node
+  yet. The step links the chosen owner in both directions and records that
+  owner. Later evictions concern other nodes, or relink the new node to the
+  same owner.
+
+The healing model matches `process_eviction_queue` as follows. Linking a node
+to a full entry list displaces its tail. The healer queues the displaced node
+only if it has no other level-0 link, and then links it, which displaces the
+node that was linked first. The visited set stops that node from being linked
+again, so the queue ends. `heal_from` models those two links. `fill_gap` starts
+its queue at the displaced node instead, so the new node can still be linked
+once more. Eviction clean-up also edits the displaced nodes' own lists, which
+the model of the entry's list does not need.
+
 The Verus model in `verus/insertion_commit.rs` supports this argument. It is a
 specification model, not a refinement of the Rust functions, so the evidence
 divides as follows.
@@ -5017,10 +5043,13 @@ divides as follows.
     a staged owner or to the new node therefore finds its list, and the graph
     gains exactly one node. The model returns `None` where production returns a
     missing-node or missing-level error.
-  - `new_node_links_are_mutual`: the commit writes each of the new node's lists
-    as the nodes that link to it at that level. If one node per planned level
-    still links to it, which the fallback lemmas establish, no final list is
-    empty and every link in them is mutual.
+  - `truncation_drops_nothing`: when at most L nodes can link to the new node at
+    a level, cutting the scanned list to L leaves it unchanged.
+  - `commit_links_new_node`: the composed theorem. It attaches the new node,
+    applies the staged writes, and derives each level's link from
+    `fallback_retained` or `entry_fallback_linked`. It then cuts and writes the
+    new node's lists. Every write succeeds, one node is added, no planned level
+    is empty, and the new node links to exactly the nodes that link to it.
 - Tested, in production code:
   - `staging_establishes_fallback_retention_preconditions` generates graphs and
     one-plan-per-level insertion plans. It checks one update per owner and level,
@@ -5030,7 +5059,8 @@ divides as follows.
   - `generated_commits_keep_every_slot_and_link_the_new_node` runs the same
     cases through `InsertionExecutor::commit` in a generated update order. It
     checks that the commit succeeds, that one node is added, that no level count
-    changes, and that the new node has a mutual link at every planned level.
+    changes, and that at every planned level the new node has a link and links
+    to exactly the nodes that link to it.
   - `healing_the_fallback_owner_retains_the_new_node` commits a case where
     healing evicts the new node from the entry's list.
   - `healing_relinks_the_neighbour_that_it_strands` runs the healer alone. A
@@ -5049,10 +5079,11 @@ divides as follows.
 The model covers the write-back of existing and new lists, up to the point where
 `BaseConnectivityRepair` runs. It shows neither that the repair keeps those
 links nor that it cannot return its invariant errors; that pass has its own
-contract and tests. That the new node's lists name exactly the nodes linking to
-it is matched by inspection of `compute_reciprocated_edges` and
-`heal_connectivity_gaps`. The generated commits check the resulting mutual
-links in production code.
+contract and tests. The theorem's premises are what the Rust code must supply:
+each fallback owner's list is the one that its modelled edits produce, the scan
+is complete, and at most L nodes link to the new node. The argument above gives
+the reasons. The generated commits check the conclusions in production code,
+after base repair has run.
 
 The healer's local pass runs before the final adjacency writes. Once commit has
 written those lists and promoted the new entry point, `BaseConnectivityRepair`
@@ -5256,15 +5287,17 @@ boundary: the proof covers an integer abstraction of finite `f32`, not a
 refinement of the Rust functions. The insertion file models one fallback
 owner's list under reverse links, removals and connectivity healing, and the
 slot map from node attachment to the final writes. It does not model
-`BaseConnectivityRepair`. Run proofs via `make verus`, which delegates to the
-pinned `rust-prover-tools` package. Installation is idempotent: it probes for
-the installed executable first and otherwise downloads the pinned release
-archive recorded in `tools/verus/VERSION` and verifies it against
-`tools/verus/SHA256SUMS`. Verus accepts one input filename per invocation, so
-the target passes each proof file in turn, in order, stopping at the first
-failure. Add a proof by naming it in `VERUS_PROOF_FILES` or by extending the
-default list in the `verus` target. Continuous integration verifies a new proof
-only if it is in that default list or is a module of a selected root.
+`BaseConnectivityRepair`. Its two modules, `insertion_fallback_list` and
+`insertion_slots`, hold the parts that `commit_links_new_node` joins. Run
+proofs via `make verus`, which delegates to the pinned `rust-prover-tools`
+package. Installation is idempotent: it probes for the installed executable
+first and otherwise downloads the pinned release archive recorded in
+`tools/verus/VERSION` and verifies it against `tools/verus/SHA256SUMS`. Verus
+accepts one input filename per invocation, so the target passes each proof file
+in turn, in order, stopping at the first failure. Add a proof by naming it in
+`VERUS_PROOF_FILES` or by extending the default list in the `verus` target.
+Continuous integration verifies a new proof only if it is in that default list
+or is a module of a selected root.
 
 ### Choosing a verification tool
 
