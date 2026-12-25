@@ -87,8 +87,8 @@ impl CaseStore {
         if after_failure && !self.dir.try_exists(FIRST_FAILURE_PHASE_FILE)? {
             self.keep_first_failure(&log.unwrap_or_default())?;
         }
-        self.dir
-            .write(PHASE_FILE, self.progress_line(&SAVING_INPUT))?;
+        let restarted = self.progress_line(&SAVING_INPUT);
+        self.replace(PHASE_FILE, restarted.as_bytes())?;
         self.replace(LAST_CASE_FILE, input)?;
         self.enter(&"started")?;
         Ok(after_failure)
@@ -157,6 +157,9 @@ impl CaseStore {
     }
 
     /// Replaces `name` whole, so a kill leaves the old content or the new.
+    ///
+    /// Truncating a file just written can wait for the disk: on a busy XFS volume
+    /// that took up to 0.8 s a case, all of it charged to the case's time limit.
     fn replace(&self, name: &str, content: &[u8]) -> io::Result<()> {
         let temporary = format!("{name}.tmp");
         self.dir.write(&temporary, content)?;

@@ -11,6 +11,7 @@ use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     thread,
+    time::Duration,
 };
 
 use cap_std::fs_utf8::camino::Utf8PathBuf;
@@ -32,6 +33,7 @@ pub(in crate::hnsw::tests::property) const CASE_RECORD_DIR_ENV_KEY: &str =
 pub(in crate::hnsw::tests::property) struct CaseRecorder {
     directory: Option<Utf8PathBuf>,
     probes: Probes,
+    limit: Option<Duration>,
 }
 
 impl CaseRecorder {
@@ -44,7 +46,18 @@ impl CaseRecorder {
         Self {
             directory,
             probes: Probes::SYSTEM,
+            limit: None,
         }
+    }
+
+    /// Sets the time a case may take, in milliseconds; zero means no limit.
+    ///
+    /// This must be proptest's own limit. proptest fails a case that passes too
+    /// late, and the recorder cannot see that verdict, so it applies the same
+    /// rule to know which case to keep.
+    pub(in crate::hnsw::tests::property) fn with_limit(self, millis: u32) -> Self {
+        let limit = (millis > 0).then(|| Duration::from_millis(millis.into()));
+        Self { limit, ..self }
     }
 
     /// Runs `evaluate` on one case, recording its input, duration and outcome.
@@ -59,14 +72,18 @@ impl CaseRecorder {
         if self.directory.is_none() {
             return evaluate();
         }
-        let after_failure = self.begin(fixture, plan)?;
+        // proptest's limit covers recording too, so the clock starts before it.
         let started = (self.probes.now)();
+        let after_failure = self.begin(fixture, plan)?;
         // A panic is a failure to proptest, so record it as one and re-raise.
         let outcome: thread::Result<TestCaseResult> = catch_unwind(AssertUnwindSafe(evaluate));
-        let elapsed = (self.probes.now)().duration_since(started);
+        let elapsed = (self.probes.now)()
+            .duration_since(started)
+            .unwrap_or_default();
+        let is_late = self.limit.is_some_and(|limit| elapsed > limit);
         let recorded = self.complete(&Outcome {
-            label: label(&outcome),
-            elapsed: elapsed.unwrap_or_default(),
+            label: label(&outcome, is_late),
+            elapsed,
             after_failure,
             process_peak_kib: (self.probes.process_peak_kib)(),
         });
@@ -130,8 +147,9 @@ impl PhaseObserver for CaseRecorder {
 }
 
 /// Names an outcome as proptest would judge it.
-const fn label(outcome: &thread::Result<TestCaseResult>) -> &'static str {
+const fn label(outcome: &thread::Result<TestCaseResult>, is_late: bool) -> &'static str {
     match outcome {
+        Ok(Ok(())) if is_late => "failed",
         Ok(Ok(())) => "passed",
         Ok(Err(TestCaseError::Reject(_))) => "rejected",
         Ok(Err(TestCaseError::Fail(_))) | Err(_) => "failed",

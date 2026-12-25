@@ -103,3 +103,16 @@ fn interruption_is_read_from_complete_lines(
     let found = Interrupted::find(log).map(|case| (case.began, case.process_peak_kib));
     assert_eq!(found, expected);
 }
+
+/// Truncating the log in place can block on the disk for most of a second.
+#[test]
+fn restarting_the_phase_log_does_not_truncate_the_old_one() {
+    let scratch = Scratch::new().expect("scratch");
+    let store = CaseStore::open(&scratch.0, FIXED).expect("store");
+    store.start_case(b"first").expect("first case");
+    let mut old = store.dir.open(PHASE_FILE).expect("old log");
+    store.start_case(b"second").expect("second case");
+    let mut text = String::new();
+    io::Read::read_to_string(&mut old, &mut text).expect("read the old log");
+    assert_eq!(text.lines().count(), 2, "{text}");
+}

@@ -43,6 +43,7 @@ impl Scratch {
         CaseRecorder {
             directory: Some(self.0.clone()),
             probes: Probes::SYSTEM,
+            limit: None,
         }
     }
 
@@ -309,6 +310,7 @@ fn write_failure_fails_the_case(#[case] file: &str, #[case] subdirectory: &str) 
     let recorder = CaseRecorder {
         directory: Some(path),
         probes: Probes::SYSTEM,
+        limit: None,
     };
     let (fixture, plan) = case();
     let result = recorder.evaluate(&fixture, &plan, || Ok(()));
@@ -353,4 +355,24 @@ fn replay_last_recorded_case() {
         report.rejected
     )
     .expect("stderr");
+}
+
+/// proptest fails a case that passes too late, then shrinks it. The recorder
+/// must keep that case, although nothing interrupted it.
+#[rstest]
+#[case::late(1, "failed")]
+#[case::unlimited(0, "passed")]
+fn case_that_passes_too_late_is_a_failure(#[case] limit_millis: u32, #[case] expected: &str) {
+    let scratch = Scratch::new().expect("scratch");
+    let recorder = scratch.recorder().with_limit(limit_millis);
+    let (fixture, plan) = case();
+    let result = recorder.evaluate(&fixture, &plan, || {
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        Ok(())
+    });
+    assert!(result.is_ok(), "{result:?}");
+    let outcomes = scratch.read(OUTCOME_FILE).expect("outcomes");
+    assert!(outcomes.contains(&format!("\"{expected}\"")), "{outcomes}");
+    let after_failure = recorder.begin(&fixture, &plan).expect("next case");
+    assert_eq!(after_failure, expected == "failed");
 }
