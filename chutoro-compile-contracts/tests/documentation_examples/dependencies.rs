@@ -1,0 +1,132 @@
+//! Checks that documented dependency snippets name what a reader can resolve.
+//!
+//! A `toml` fence in the user-facing documents that declares dependencies must
+//! name each published crate at the workspace version, enabling only features
+//! that crate declares. A third-party crate a guide example needs must repeat
+//! the requirement of the published crate that already depends on it, so a
+//! reader's snippet cannot drift from what Chutoro is built against.
+
+use anyhow::{Context, Result, ensure};
+
+use crate::documentation_examples::{DocumentedExample, read_repository_file};
+use crate::{PUBLISHED_CRATES, WORKSPACE_VERSION};
+
+/// Check every dependency a snippet declares, after confirming that it
+/// declares nothing but dependency sections.
+pub fn check_dependency_snippet(snippet: &DocumentedExample, manifest: &toml::Table) -> Result<()> {
+    dependency_sections(snippet, manifest)?
+        .into_iter()
+        .flatten()
+        .try_for_each(|(name, requirement)| {
+            check_dependency(&Declared {
+                snippet: &snippet.id,
+                name,
+                requirement,
+            })
+        })
+}
+
+/// One dependency a documented snippet declares.
+struct Declared<'a> {
+    /// The snippet's `tested-example` identifier.
+    snippet: &'a str,
+    /// The dependency's crate name.
+    name: &'a str,
+    /// The requirement as written: a version string or a detailed table.
+    requirement: &'a toml::Value,
+}
+
+/// Return a snippet's dependency sections, refusing any other table.
+fn dependency_sections<'a>(
+    snippet: &DocumentedExample,
+    manifest: &'a toml::Table,
+) -> Result<Vec<&'a toml::Table>> {
+    let sections: Vec<&toml::Table> = DEPENDENCY_SECTIONS
+        .iter()
+        .filter_map(|section| manifest.get(*section).and_then(toml::Value::as_table))
+        .collect();
+    ensure!(
+        !sections.is_empty() && sections.len() == manifest.len(),
+        "{} should declare only dependency sections",
+        snippet.id
+    );
+    Ok(sections)
+}
+
+/// Check one declared dependency: a listed third-party crate against the
+/// published manifest that requires it, anything else as a published crate.
+fn check_dependency(dependency: &Declared<'_>) -> Result<()> {
+    match THIRD_PARTY_DEPENDENCIES
+        .iter()
+        .find(|(name, _)| *name == dependency.name)
+    {
+        Some((_, path)) => check_third_party(dependency, path),
+        None => check_requirement(dependency),
+    }
+}
+
+/// Manifest sections a dependency snippet may declare.
+const DEPENDENCY_SECTIONS: &[&str] = &["dependencies", "dev-dependencies"];
+
+/// Third-party crates an example asks a reader to add, each with the manifest
+/// of the published crate whose requirement the snippet repeats.
+const THIRD_PARTY_DEPENDENCIES: &[(&str, &str)] = &[("rayon", "chutoro-core/Cargo.toml")];
+
+/// Require a third-party snippet to repeat the requirement the published
+/// manifest at `manifest_path` declares.
+fn check_third_party(dependency: &Declared<'_>, manifest_path: &str) -> Result<()> {
+    let Declared {
+        snippet: id,
+        name,
+        requirement,
+    } = *dependency;
+    let manifest: toml::Table = toml::from_str(&read_repository_file(manifest_path)?)?;
+    let declared = manifest
+        .get("dependencies")
+        .and_then(|table| table.get(name))
+        .and_then(|entry| entry.get("version").unwrap_or(entry).as_str())
+        .with_context(|| format!("{manifest_path} should require `{name}`"))?;
+    ensure!(
+        requirement.as_str() == Some(declared),
+        "{id} should require `{name}` at \"{declared}\", found {requirement}"
+    );
+    Ok(())
+}
+
+/// Require a published crate at the workspace version, enabling only features
+/// that crate declares.
+fn check_requirement(dependency: &Declared<'_>) -> Result<()> {
+    let Declared {
+        snippet: id,
+        name,
+        requirement,
+    } = *dependency;
+    let manifest_path = PUBLISHED_CRATES
+        .iter()
+        .find(|(crate_name, _)| *crate_name == name)
+        .map(|(_, path)| *path)
+        .with_context(|| format!("{id} names unpublished `{name}`"))?;
+    let (version, features) = match requirement {
+        toml::Value::Table(detail) => (
+            detail.get("version").and_then(toml::Value::as_str),
+            detail.get("features").and_then(toml::Value::as_array),
+        ),
+        other => (other.as_str(), None),
+    };
+    ensure!(
+        version == Some(WORKSPACE_VERSION),
+        "{id} should require `{name}` at \"{WORKSPACE_VERSION}\", found {requirement}"
+    );
+    let crate_manifest: toml::Table = toml::from_str(&read_repository_file(manifest_path)?)?;
+    let declared = crate_manifest
+        .get("features")
+        .and_then(toml::Value::as_table);
+    for value in features.into_iter().flatten() {
+        let feature = value.as_str().context("a feature should be a string")?;
+        ensure!(
+            declared.is_some_and(|table| table.contains_key(feature)),
+            "{id} enables `{feature}`, which `{name}` does not declare"
+        );
+    }
+    Ok(())
+}
