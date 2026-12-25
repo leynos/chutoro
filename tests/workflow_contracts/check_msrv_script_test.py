@@ -36,6 +36,9 @@ STUB: typ.Final[str] = """#!/usr/bin/env bash
     printf 'encoded=%s\\n' "${CARGO_ENCODED_RUSTFLAGS-unset}"
     printf 'target=%s\\n' "${CARGO_TARGET_DIR-unset}"
 } >> "$STUB_LOG"
+if [[ -n ${STUB_FAIL_ON-} && " $* " == *" $STUB_FAIL_ON "* ]]; then
+    exit 101
+fi
 """
 
 
@@ -43,7 +46,7 @@ class Outcome(typ.NamedTuple):
     """The result of one script run: the process and what the stubs saw."""
 
     process: subprocess.CompletedProcess[str]
-    calls: dict[str, dict[str, str]]
+    calls: dict[str, list[dict[str, str]]]
     root: Path
 
 
@@ -80,16 +83,17 @@ def _run(
     return Outcome(process, _read_calls(log), root)
 
 
-def _read_calls(log: Path) -> dict[str, dict[str, str]]:
-    """Group the stub log into one ``key -> value`` record per tool."""
-    calls: dict[str, dict[str, str]] = {}
+def _read_calls(log: Path) -> dict[str, list[dict[str, str]]]:
+    """Group the stub log into one ``key -> value`` record per tool run."""
+    calls: dict[str, list[dict[str, str]]] = {}
     if not log.exists():
         return calls
     current: dict[str, str] = {}
     for line in log.read_text(encoding="utf-8").splitlines():
         key, _, value = line.partition("=")
         if key == "tool":
-            current = calls.setdefault(value, {})
+            current = {}
+            calls.setdefault(value, []).append(current)
         else:
             current[key] = value
     return calls
@@ -117,24 +121,27 @@ def test_the_declared_version_is_installed_and_selected(tmp_path: Path) -> None:
     """``rustup`` installs, and ``cargo`` runs under, the declared version."""
     outcome = _run(tmp_path, MANIFEST)
     assert outcome.process.returncode == 0, outcome.process.stderr
-    assert "toolchain install 1.89.0" in outcome.calls["rustup"]["args"]
-    assert outcome.calls["cargo"]["args"].startswith("+1.89.0 check ")
-    assert "--locked" in outcome.calls["cargo"]["args"].split()
+    assert "toolchain install 1.89.0" in outcome.calls["rustup"][0]["args"]
+    for call in outcome.calls["cargo"]:
+        assert call["args"].startswith("+1.89.0 check ")
+        assert "--locked" in call["args"].split()
 
 
 def test_every_published_crate_is_checked(tmp_path: Path) -> None:
     """The ``-p`` set equals the five published crates, so omitting one fails."""
     outcome = _run(tmp_path, MANIFEST)
-    words = outcome.calls["cargo"]["args"].split()
-    packages = {words[i + 1] for i, word in enumerate(words) if word == "-p"}
+    packages = set()
+    for call in outcome.calls["cargo"]:
+        words = call["args"].split()
+        packages |= {words[i + 1] for i, word in enumerate(words) if word == "-p"}
     assert packages == set(PUBLISHED)
 
 
-def test_the_facade_is_checked_with_its_providers(tmp_path: Path) -> None:
-    """The facade's gated re-exports compile only with their features on."""
-    outcome = _run(tmp_path, MANIFEST)
-    words = outcome.calls["cargo"]["args"].split()
-    assert words[words.index("--features") + 1] == "chutoro/dense,chutoro/text"
+def test_a_failing_facade_combination_fails_the_script(tmp_path: Path) -> None:
+    """A later check's failure is not masked by the checks that passed."""
+    outcome = _run(tmp_path, MANIFEST, {"STUB_FAIL_ON": "--no-default-features"})
+    assert outcome.process.returncode != 0
+    assert "compiles the published crates" not in outcome.process.stdout
 
 
 def test_the_nightly_flags_never_reach_the_stable_compiler(tmp_path: Path) -> None:
@@ -147,19 +154,21 @@ def test_the_nightly_flags_never_reach_the_stable_compiler(tmp_path: Path) -> No
             "CARGO_ENCODED_RUSTFLAGS": "-Zthreads=8",
         },
     )
-    seen = outcome.calls["cargo"]
-    assert seen["rustflags"].strip("[] ") == "", seen
-    assert seen["encoded"] == "unset", "CARGO_ENCODED_RUSTFLAGS must be removed"
+    for seen in outcome.calls["cargo"]:
+        assert seen["rustflags"].strip("[] ") == "", seen
+        assert seen["encoded"] == "unset", "CARGO_ENCODED_RUSTFLAGS must be removed"
 
 
 def test_the_target_directory_defaults_to_a_separate_tree(tmp_path: Path) -> None:
     """Artefacts land in ``target/msrv``, apart from the pinned nightly's."""
     outcome = _run(tmp_path, MANIFEST)
-    assert outcome.calls["cargo"]["target"] == str(outcome.root / "target" / "msrv")
+    assert {call["target"] for call in outcome.calls["cargo"]} == {
+        str(outcome.root / "target" / "msrv")
+    }
 
 
 def test_a_caller_may_override_the_target_directory(tmp_path: Path) -> None:
     """An exported ``CARGO_TARGET_DIR`` wins over the default."""
     custom = str(tmp_path / "elsewhere")
     outcome = _run(tmp_path, MANIFEST, {"CARGO_TARGET_DIR": custom})
-    assert outcome.calls["cargo"]["target"] == custom
+    assert {call["target"] for call in outcome.calls["cargo"]} == {custom}
