@@ -2,11 +2,13 @@
 # See docs/releasing-crates.md for the procedure.
 
 [publish]
-# Publish core before the providers and both providers before the CLI.
+# Publish core before the providers, and both providers before the facade and
+# the CLI.
 order = [
     "chutoro-core",
     "chutoro-providers-dense",
     "chutoro-providers-text",
+    "chutoro",
     "chutoro-cli",
 ]
 strip_patches = "per-crate"

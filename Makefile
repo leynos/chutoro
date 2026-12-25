@@ -99,7 +99,7 @@ UV ?= uv
 UV_ENV = UV_CACHE_DIR=.uv-cache UV_TOOL_DIR=.uv-tools
 LADING = $(UV_ENV) $(UV) run --python 3.14 --project tools/lading --locked lading
 LADING_INSTALLED = $(UV_ENV) $(UV) run --python 3.14 --project tools/lading --no-sync lading
-PUBLISHED_CRATES = chutoro-core chutoro-providers-dense chutoro-providers-text chutoro-cli
+PUBLISHED_CRATES = chutoro-core chutoro-providers-dense chutoro-providers-text chutoro chutoro-cli
 # Override Cargo's development linker configuration on release runners.
 release_empty :=
 RELEASE_RUSTFLAGS := $(release_empty) $(release_empty)
