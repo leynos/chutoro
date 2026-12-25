@@ -992,8 +992,11 @@ A root that covers the whole dataset is not a candidate unless
 `allow_single_cluster` is set, because its lifetime starts at zero and the
 score favours it. When it is selected, points that leave it before its last
 event are noise. Several qualifying component roots compete like any other
-cluster. [ADR 0019](adrs/adr-0019-root-selection.md) records this policy and
-its consequences.
+cluster. A component smaller than `min_cluster_size` is noise and does not
+qualify, so a sole remaining root still stands for the whole dataset. An
+unreachable outlier therefore has the same effect as a remote one.
+[ADR 0019](adrs/adr-0019-root-selection.md) records this policy and its
+consequences.
 
 #### 6.3. SIMD utilization
 

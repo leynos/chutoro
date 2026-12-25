@@ -91,9 +91,6 @@ Adopt Option A with the following contract.
   `5`. The field uses `cli_default_as_absent`, so an omitted flag lets a file
   or environment value win, while an explicit `--min-cluster-size 5` still
   outranks a configured value.
-- `[cmds.run] allow_single_cluster` is configurable and defaults to `false`. It
-  also uses `cli_default_as_absent`. The flag accepts an optional value, so
-  `--allow-single-cluster=false` can override a configured `true`.
 - `[cmds.run] max_bytes` is configurable. File and environment values accept
   the same human-readable suffixes as the flag (`K`, `M`, `G`, `T`, and their
   `B`/`iB` forms) and plain byte counts.
@@ -199,3 +196,11 @@ value; omitting the flag leaves the lower layers in charge.
 - [Chutoro design, section 10.5.2](../chutoro-design.md#1052-layered-cli-configuration).
 - [Roadmap item 0.3.5](../roadmap.md#03-command-line-interface-cli-and-operational-infrastructure).
 - [Developers' guide, CLI configuration boundary](../developers-guide.md#cli-configuration-boundary).
+
+## Addendum — 2026-12-25
+
+[ADR 0019](adr-0019-root-selection.md) adds one setting under this contract.
+`[cmds.run] allow_single_cluster` is configurable, defaults to `false` and uses
+`cli_default_as_absent`. The flag accepts an optional value, so
+`--allow-single-cluster=false` can override a configured `true`. The decision
+above is unchanged.

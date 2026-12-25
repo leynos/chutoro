@@ -1145,6 +1145,8 @@ The architectural rationale for that split lives in
 
 ```rust
 // ChutoroBuilder (cpu feature required for session APIs)
+pub const fn with_allow_single_cluster(self, allow: bool) -> Self;
+pub const fn allow_single_cluster(&self) -> bool;
 pub fn with_hnsw_params(self, params: HnswParams) -> Self;
 pub fn hnsw_params(&self) -> &HnswParams;
 pub fn with_session_refresh_policy(self, policy: SessionRefreshPolicy) -> Self;
@@ -1161,6 +1163,7 @@ pub fn refresh_every_n(&self) -> Option<NonZeroUsize>;
 
 // SessionConfig
 pub fn min_cluster_size(&self) -> NonZeroUsize;
+pub const fn allow_single_cluster(&self) -> bool;
 pub fn hnsw_params(&self) -> &HnswParams;
 pub fn refresh_policy(&self) -> &SessionRefreshPolicy;
 
@@ -1199,12 +1202,17 @@ returns an inert session whose initial observable state is `point_count() == 0`
 and `snapshot_version() == 0`.
 
 The internal `ExecutionConfig` is the single validated source for
-`min_cluster_size` and CPU `HnswParams`. `ChutoroBuilder` creates it after
-validation and passes it unchanged to batch `Chutoro` or `SessionConfig`.
-One-shot runs use these same HNSW settings for both CPU pipeline construction
-and memory estimates. It is a composition boundary only: execution and session
-code may read it, but must not create or revalidate alternate copies of those
-settings.
+`min_cluster_size`, `allow_single_cluster` and CPU `HnswParams`.
+`ChutoroBuilder` creates it after validation and passes it unchanged to batch
+`Chutoro` or `SessionConfig`. Its `hierarchy_config()` derives the
+`HierarchyConfig` for label extraction. Direct callers of
+`extract_labels_from_mst` set the same choice with
+`HierarchyConfig::with_allow_single_cluster`. Within `single_linkage`,
+`select_stable_clusters` and `extract_flat_labels` take it as a parameter, so
+selection and labelling must receive the same value. One-shot runs use these
+same HNSW settings for both CPU pipeline construction and memory estimates. It
+is a composition boundary only: execution and session code may read it, but
+must not create or revalidate alternate copies of those settings.
 
 `append` inserts source indices into the live HNSW index by calling
 `CpuHnsw::insert_harvesting` for each index. It must not duplicate HNSW
@@ -1703,10 +1711,12 @@ application configuration. All four published crates inherit the workspace
 relying on the pinned nightly.
 
 Configuration types live in `chutoro-cli/src/cli/config.rs`; the published clap
-DTOs and execution functions stay in `chutoro-cli/src/cli/commands.rs`. The
-binary parses once through clap's match tree, resolves the effective settings,
-and passes a `ResolvedRunSettings` value to the executor. The resolution is the
-only place that knows about file discovery, environment names, or precedence.
+DTOs and execution functions stay in `chutoro-cli/src/cli/commands.rs`, and
+`chutoro-cli/src/cli/source_label.rs` derives the reported data-source name.
+The binary parses once through clap's match tree, resolves the effective
+settings, and passes a `ResolvedRunSettings` value to the executor. The
+resolution is the only place that knows about file discovery, environment
+names, or precedence.
 
 The settings types derive `OrthoConfig` but are not the command-line parser.
 `RunSettings` mirrors the `run` flags so the match-aware loader can consult the

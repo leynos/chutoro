@@ -57,6 +57,10 @@ fn select_and_label(
 ///
 /// Separate components are numbered in the order that condensation visits them,
 /// so the pair comes before the group of four.
+///
+/// The `small_component` cases leave point 4 unconnected. scikit-learn gives the
+/// same labels when that point is merely remote, at any distance from 100 to 1e12,
+/// so an outlier must not change the result by becoming unreachable.
 #[rstest]
 #[case::families_by_default(WORD_TREE, false, &[1, 2], &[0, 0, 0, 0, 1, 1, 1, 1, 2])]
 #[case::root_on_request(WORD_TREE, true, &[0], &[0, 0, 0, 0, 0, 0, 0, 0, 1])]
@@ -65,6 +69,7 @@ fn select_and_label(
 #[case::components_by_default(TWO_COMPONENTS, false, &[0, 1], &[1, 1, 1, 1, 0, 0])]
 #[case::components_on_request(TWO_COMPONENTS, true, &[0, 1], &[1, 1, 1, 1, 0, 0])]
 #[case::small_component_is_no_rival(ONE_GROUP, false, &[], &[0, 0, 0, 0, 0])]
+#[case::small_component_is_noise_on_request(ONE_GROUP, true, &[0], &[0, 0, 0, 1, 1])]
 #[case::no_eligible_component(&[], true, &[], &[0, 0, 0])]
 fn root_competes_only_when_allowed_or_partial(
     #[case] tree: Tree,

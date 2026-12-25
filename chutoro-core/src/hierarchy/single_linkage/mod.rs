@@ -110,6 +110,10 @@ impl CondensedForest {
     ///
     /// Several retained roots are separate components. Each then competes like
     /// any other cluster, because none of them covers the dataset.
+    ///
+    /// A component below the minimum cluster size is not retained, so it does not
+    /// count as a rival. Its points are noise, just as they would be if they were
+    /// connected to the root by a very long edge.
     const fn whole_dataset_root(&self) -> Option<usize> {
         match self.roots.as_slice() {
             [root] => Some(*root),
