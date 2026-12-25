@@ -130,3 +130,54 @@ fn check_requirement(dependency: &Declared<'_>) -> Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    //! Show that the checker refuses the snippets a reader could not use.
+
+    use anyhow::{Context, Result, bail, ensure};
+    use rstest::rstest;
+
+    use super::check_dependency_snippet;
+    use crate::documentation_examples::{DocumentedExample, read_repository_file};
+
+    /// Check a snippet that declares only `declaration`.
+    fn check(declaration: &str) -> Result<()> {
+        let snippet = DocumentedExample {
+            id: "guide-memory-limit-dependency".to_owned(),
+            source: "docs/users-guide.md",
+            language: "toml".to_owned(),
+            body: format!("[dependencies]\n{declaration}\n"),
+        };
+        check_dependency_snippet(&snippet, &toml::from_str(&snippet.body)?)
+    }
+
+    #[rstest]
+    #[case::another_requirement(r#"rayon = "0.0.0""#, "should require `rayon` at")]
+    #[case::unlisted_crate(r#"num_cpus = "1.0.0""#, "names unpublished `num_cpus`")]
+    fn an_unusable_dependency_is_refused(
+        #[case] declaration: &str,
+        #[case] reason: &str,
+    ) -> Result<()> {
+        let Err(error) = check(declaration) else {
+            bail!("`{declaration}` should be refused");
+        };
+        ensure!(
+            error.to_string().contains(reason),
+            "`{declaration}` was refused for another reason: {error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_requirement_of_the_published_crate_is_accepted() -> Result<()> {
+        let manifest: toml::Table =
+            toml::from_str(&read_repository_file("chutoro-core/Cargo.toml")?)?;
+        let requirement = manifest
+            .get("dependencies")
+            .and_then(|table| table.get("rayon"))
+            .and_then(|entry| entry.get("version"))
+            .context("chutoro-core should require `rayon`")?;
+        check(&format!("rayon = {requirement}"))
+    }
+}
