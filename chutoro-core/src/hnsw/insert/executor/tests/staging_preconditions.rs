@@ -1,8 +1,9 @@
 //! Property evidence that production staging and commit match the model in
 //! `verus/insertion_commit.rs`.
 //!
-//! The generator supplies one layer plan per level, as the planner does, over a
-//! reciprocal graph within its degree bounds. Staging does not fix the order of
+//! The generator supplies one layer plan per level up to the lower of the new
+//! node's and the entry's, as the planner does, over a reciprocal graph within its
+//! degree bounds. Staging does not fix the order of
 //! the updates (it drains a `HashMap`), so no staged order is asserted. Commit
 //! writes in the order it receives, so each case also generates that order.
 
@@ -20,12 +21,17 @@ use crate::{hnsw::CpuHnsw, test_utils::NumericTestSource};
 /// Largest number of existing nodes in a generated graph.
 const MAX_EXISTING: usize = 8;
 
+/// Level of the entry node, which is the tallest existing node.
+const ENTRY_LEVEL: usize = 1;
+
 /// One generated graph and insertion plan.
 #[derive(Clone, Debug)]
 struct StagingCase {
     max_connections: usize,
-    /// Number of nodes already in the graph, all reaching level 1.
+    /// Number of nodes already in the graph.
     existing: usize,
+    /// Level of each node slot. The first existing node is the entry instead.
+    levels: Vec<usize>,
     /// Slot taken by the new node, which moves it through the sorted order.
     new_node: usize,
     new_level: usize,
@@ -47,7 +53,8 @@ fn plan_order() -> impl Strategy<Value = (Vec<usize>, usize)> {
 fn staging_case() -> impl Strategy<Value = StagingCase> {
     let slot = 0..=MAX_EXISTING;
     (
-        (1_usize..=2, 1..=MAX_EXISTING, 0_usize..=1),
+        (1_usize..=2, 1..=MAX_EXISTING, 0..=ENTRY_LEVEL + 2),
+        prop::collection::vec(0..=ENTRY_LEVEL, MAX_EXISTING + 1),
         any::<prop::sample::Index>(),
         prop::collection::vec((slot.clone(), slot, 0_usize..=1), 0..64),
         [plan_order(), plan_order()],
@@ -56,6 +63,7 @@ fn staging_case() -> impl Strategy<Value = StagingCase> {
         .prop_map(
             |(
                 (max_connections, existing, new_level),
+                levels,
                 new_node,
                 edges,
                 plans,
@@ -63,6 +71,7 @@ fn staging_case() -> impl Strategy<Value = StagingCase> {
             )| StagingCase {
                 max_connections,
                 existing,
+                levels,
                 new_node: new_node.index(existing + 1),
                 new_level,
                 edges,
@@ -84,6 +93,19 @@ impl StagingCase {
         (0..=self.existing).filter(move |&id| id != new_node)
     }
 
+    /// Highest level that the planner would search for neighbours.
+    fn planned_top(&self) -> usize {
+        self.new_level.min(ENTRY_LEVEL)
+    }
+
+    /// Whether an existing node reaches `level`.
+    fn reaches(&self, id: usize, level: usize) -> bool {
+        self.existing_ids().any(|existing| existing == id)
+            && (level == 0
+                || self.existing_ids().next() == Some(id)
+                || self.levels.get(id).is_some_and(|&top| level <= top))
+    }
+
     /// Builds the reciprocal, degree-bounded graph.
     fn graph(&self, params: &HnswParams) -> Result<Graph, HnswError> {
         let mut graph = Graph::with_capacity(params.clone(), self.existing + 1);
@@ -92,11 +114,12 @@ impl StagingCase {
             if index == 0 {
                 graph.insert_first(NodeContext {
                     node,
-                    level: 1,
+                    level: ENTRY_LEVEL,
                     sequence,
                 })?;
             } else {
-                attach_test_node(&mut graph, node, 1, sequence)?;
+                let level = usize::from(self.reaches(node, ENTRY_LEVEL));
+                attach_test_node(&mut graph, node, level, sequence)?;
             }
         }
         for &(left, right, level) in &self.edges {
@@ -104,6 +127,7 @@ impl StagingCase {
             let has_room = |id| {
                 graph
                     .node(id)
+                    .filter(|_| self.reaches(id, level))
                     .is_some_and(|node| node.neighbours(level).len() < limit)
             };
             if left != right && [left, right].into_iter().all(has_room) {
@@ -122,14 +146,14 @@ impl StagingCase {
         order
             .iter()
             .copied()
-            .filter(|&id| id <= self.existing && id != self.new_node)
+            .filter(|&id| self.reaches(id, level))
             .take(*count)
             .collect()
     }
 
     /// Builds the one-plan-per-level insertion plan.
     fn plan(&self) -> InsertionPlan {
-        let layers = (0..=self.new_level)
+        let layers = (0..=self.planned_top())
             .map(|level| LayerPlan {
                 level,
                 neighbours: self
@@ -269,7 +293,8 @@ fn check_staging(case: &StagingCase) -> Result<usize, TestCaseError> {
     check_finalized(case, staged.prepared, staged.trims)
 }
 
-/// Requires the new node to link to exactly the nodes that link to it.
+/// Requires the new node to link to exactly the nodes that link to it, with at
+/// least one at each planned level and none above, where it is the only node.
 ///
 /// A link that only an existing node holds would mean that cutting the new
 /// node's list to its limit had dropped a node that still links to it.
@@ -283,7 +308,8 @@ fn check_new_node_links(
         .ok_or_else(|| fail("the new node is missing"))?;
     prop_assert_eq!(added.level_count(), case.new_level + 1);
     let links = added.neighbours(level);
-    prop_assert!(!links.is_empty(), "no link at level {}", level);
+    let is_planned = level <= case.planned_top();
+    prop_assert_eq!(!links.is_empty(), is_planned, "links at level {}", level);
     prop_assert!(links.len() <= compute_connection_limit(level, case.max_connections));
     let mut listed = links.to_vec();
     listed.sort_unstable();
@@ -332,6 +358,8 @@ fn check_commit(case: &StagingCase) -> Result<usize, TestCaseError> {
     for level in 0..=case.new_level {
         check_new_node_links(case, &graph, level)?;
     }
+    let is_promoted = graph.entry().map(|point| point.node) == Some(case.new_node);
+    prop_assert_eq!(is_promoted, case.new_level > ENTRY_LEVEL);
     Ok(relinked)
 }
 

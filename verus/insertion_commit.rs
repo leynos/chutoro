@@ -5,7 +5,8 @@
 //! `insertion_fallback_list` follows the fallback owner's list, and
 //! `insertion_slots` follows the graph. `commit_links_new_node` joins them: the
 //! write-backs succeed, one node is added, and the new node links to exactly the
-//! nodes that link to it, with at least one at every planned level.
+//! nodes that link to it, with at least one at every planned level. A node that is
+//! taller than every other gets unplanned levels above them, which stay empty.
 //!
 //! The model is not compiled into `chutoro-core`, and the proof is not a
 //! refinement of the Rust code. It assumes a single writer, distinct owners and
@@ -86,9 +87,10 @@ proof fn final_list_links_new_node(link: LevelLink, inserted: nat)
     }
 }
 
-/// `heal_connectivity_gaps`: cut each scanned list to its level's limit.
+/// `heal_connectivity_gaps`: cut each scanned list to its level's limit. A level
+/// above the planned ones has an empty list, so there is nothing to cut.
 pub open spec fn truncated(scanned: Seq<Seq<nat>>, links: Seq<LevelLink>) -> Seq<Seq<nat>> {
-    Seq::new(scanned.len(), |level: int| if scanned[level].len() > links[level].limit {
+    Seq::new(scanned.len(), |level: int| if level < links.len() && scanned[level].len() > links[level].limit {
         scanned[level].take(links[level].limit as int)
     } else {
         scanned[level]
@@ -113,7 +115,7 @@ proof fn truncation_drops_nothing(
     slots: Slots, inserted: nat, scanned: Seq<Seq<nat>>, linkers: Seq<Seq<nat>>, links: Seq<LevelLink>,
 )
     requires
-        scanned.len() == links.len(),
+        scanned.len() >= links.len(),
         mirrors(slots, inserted, scanned),
         forall|level: int| 0 <= level < scanned.len() ==> (#[trigger] scanned[level]).no_duplicates(),
         linkers_fit(slots, inserted, linkers, links),
@@ -122,15 +124,18 @@ proof fn truncation_drops_nothing(
 {
     assert forall|level: int| 0 <= level < scanned.len() implies
         truncated(scanned, links)[level] == #[trigger] scanned[level] by {
-        let list = scanned[level];
-        let able = linkers[level];
-        assert forall|node: nat| list.to_set().contains(node) implies able.to_set().contains(node) by {
-            assert(scanned[(level as nat) as int].contains(node));
-            assert(links_to(slots, node, level as nat, inserted));
+        if level < links.len() {
+            let list = scanned[level];
+            let able = linkers[level];
+            assert forall|node: nat| list.to_set().contains(node)
+                implies able.to_set().contains(node) by {
+                assert(scanned[(level as nat) as int].contains(node));
+                assert(links_to(slots, node, level as nat, inserted));
+            }
+            list.unique_seq_to_set();
+            able.lemma_cardinality_of_set();
+            vstd::set_lib::lemma_len_subset(list.to_set(), able.to_set());
         }
-        list.unique_seq_to_set();
-        able.lemma_cardinality_of_set();
-        vstd::set_lib::lemma_len_subset(list.to_set(), able.to_set());
     }
     assert(truncated(scanned, links) =~= scanned);
 }
@@ -139,25 +144,29 @@ proof fn truncation_drops_nothing(
 /// scan for the nodes that link back, cut to the limits and write the result.
 ///
 /// Every step succeeds and one node is added. At every planned level the new
-/// node has a link, and it links to exactly the nodes that link to it.
+/// node has a link, and at every level it links to exactly the nodes that link to
+/// it. `links` covers the planned levels, up to the lower of the new node's
+/// `height` and the entry's. Any levels above those end empty.
 ///
 /// The premises are what the Rust code must supply. `updates` find their lists.
 /// Each level's chosen owner ends with the list that `Retention` describes, and
 /// `scanned` lists each node that links to the new node once.
 pub proof fn commit_links_new_node(
-    slots: Slots, inserted: nat, updates: Seq<Write>, links: Seq<LevelLink>,
+    slots: Slots, inserted: nat, height: nat, updates: Seq<Write>, links: Seq<LevelLink>,
     linkers: Seq<Seq<nat>>, scanned: Seq<Seq<nat>>,
 )
     requires
         slots.dom().finite(),
         !slots.contains_key(inserted),
-        links.len() > 0,
+        links.len() <= height + 1,
+        links.len() < height + 1 ==> forall|node: nat| #[trigger] slots.contains_key(node)
+            ==> slots[node].len() <= links.len(),
         forall|i: int| 0 <= i < updates.len() && (#[trigger] updates[i]).required
             ==> has_level(slots, updates[i].node, updates[i].level),
-        scanned.len() == links.len(),
+        scanned.len() == height + 1,
         forall|level: int| 0 <= level < scanned.len() ==> (#[trigger] scanned[level]).no_duplicates(),
         ({
-            let updated = write_all(attach(slots, inserted, (links.len() - 1) as nat), updates)->0;
+            let updated = write_all(attach(slots, inserted, height), updates)->0;
             &&& mirrors(updated, inserted, scanned)
             &&& linkers_fit(updated, inserted, linkers, links)
             &&& forall|level: int| 0 <= level < links.len() ==> {
@@ -170,7 +179,7 @@ pub proof fn commit_links_new_node(
         }),
     ensures
         ({
-            let attached = attach(slots, inserted, (links.len() - 1) as nat);
+            let attached = attach(slots, inserted, height);
             let updated = write_all(attached, updates);
             let written = write_all(
                 updated->0, new_node_writes(inserted, truncated(scanned, links), 0));
@@ -180,17 +189,18 @@ pub proof fn commit_links_new_node(
             &&& same_shape(attached, written->0)
             &&& forall|level: int| 0 <= level < links.len() ==>
                     links_to(written->0, inserted, level as nat, (#[trigger] links[level]).owner)
-            &&& forall|level: nat, node: nat| level < links.len() && node != inserted ==>
+            &&& forall|level: int| links.len() <= level <= height ==>
+                    (#[trigger] (written->0)[inserted][level]).len() == 0
+            &&& forall|level: nat, node: nat| level <= height && node != inserted ==>
                     (#[trigger] links_to(written->0, inserted, level, node)
                         <==> links_to(written->0, node, level, inserted))
         }),
 {
-    let height = (links.len() - 1) as nat;
     let attached = attach(slots, inserted, height);
     commit_write_backs_succeed(slots, inserted, height, updates);
     let updated = write_all(attached, updates)->0;
-    assert(attached.contains_key(inserted) && attached[inserted].len() == links.len());
-    assert(updated.contains_key(inserted) && updated[inserted].len() == links.len());
+    assert(attached.contains_key(inserted) && attached[inserted].len() == height + 1);
+    assert(updated.contains_key(inserted) && updated[inserted].len() == height + 1);
     let owners = Seq::new(links.len(), |level: int| links[level].owner);
     assert forall|level: nat| level < owners.len() implies
         #[trigger] owners[level as int] != inserted
@@ -206,6 +216,15 @@ pub proof fn commit_links_new_node(
     assert forall|level: int| 0 <= level < links.len() implies
         links_to(written, inserted, level as nat, (#[trigger] links[level]).owner) by {
         assert(owners[(level as nat) as int] == links[level].owner);
+    }
+    assert forall|level: int| links.len() <= level <= height implies
+        (#[trigger] written[inserted][level]).len() == 0 by {
+        if scanned[level].len() > 0 {
+            let node = scanned[level][0];
+            assert(scanned[(level as nat) as int].contains(node));
+            assert(has_level(updated, node, level as nat));
+            assert(attached.contains_key(node) && slots.contains_key(node));
+        }
     }
 }
 

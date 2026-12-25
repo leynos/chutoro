@@ -156,9 +156,9 @@ pub proof fn new_node_lists_written(slots: Slots, inserted: nat, lists: Seq<Seq<
 }
 
 /// After the final writes, the new node has a link at every planned level, and
-/// every link it has is mutual.
+/// every link it has is mutual, at any level.
 ///
-/// `owners` names one node per level that still lists the new node. The two
+/// `owners` names one node per planned level that still lists the new node. The two
 /// fallback lemmas above supply it: `fallback_retained` for a list that healing
 /// does not edit, and `entry_fallback_linked` for the entry node's list.
 pub proof fn new_node_links_are_mutual(
@@ -168,7 +168,7 @@ pub proof fn new_node_links_are_mutual(
         slots.contains_key(inserted),
         slots[inserted].len() == lists.len(),
         mirrors(slots, inserted, lists),
-        owners.len() == lists.len(),
+        owners.len() <= lists.len(),
         forall|level: nat| level < owners.len() ==>
             #[trigger] owners[level as int] != inserted
                 && links_to(slots, owners[level as int], level, inserted),
@@ -176,7 +176,7 @@ pub proof fn new_node_links_are_mutual(
         write_all(slots, new_node_writes(inserted, lists, 0)) is Some,
         ({
             let written = write_all(slots, new_node_writes(inserted, lists, 0))->0;
-            &&& forall|level: nat| level < lists.len() ==>
+            &&& forall|level: nat| level < owners.len() ==>
                 links_to(written, inserted, level, #[trigger] owners[level as int])
             &&& forall|level: nat, node: nat| level < lists.len() && node != inserted ==>
                 (#[trigger] links_to(written, inserted, level, node)
@@ -185,7 +185,7 @@ pub proof fn new_node_links_are_mutual(
 {
     new_node_lists_written(slots, inserted, lists, 0);
     let written = slots.insert(inserted, lists);
-    assert forall|level: nat| level < lists.len() implies
+    assert forall|level: nat| level < owners.len() implies
         links_to(written, inserted, level, #[trigger] owners[level as int]) by {
         assert(lists[level as int].contains(owners[level as int]));
     }

@@ -5006,8 +5006,15 @@ still link to the new node, and `heal_connectivity_gaps` acts on the result:
   the entry node. This happens at upper levels too.
 
 One of the two always applies, so every planned level ends with a link however
-the staged lists were ordered. Fallback retention shows more: the selected link
-itself survives, except in the entry-node case above.
+the staged lists were ordered. The second branch cannot fail there: the planner
+stops at the entry node's level, so the entry node has a list at every planned
+level.
+
+A new node can be taller than the entry node. It then has levels above the
+planned ones, where no other node has a list. Gap filling finds no candidate
+there, so those lists stay empty and the new node becomes the entry point. That
+is the expected state of a level with one node. Fallback retention shows more:
+the selected link itself survives, except in the entry-node case above.
 
 If the original candidate slice is empty, `heal_connectivity_gaps` uses the
 entry node instead. A non-isolated cleanup may queue the entry as a sentinel;
@@ -5069,8 +5076,9 @@ divides as follows.
     applies the staged writes, and derives each level's link from one of three
     cases: a node that the scan found, `fallback_retained` or
     `entry_fallback_linked`. It then cuts and writes the new node's lists.
-    Every write succeeds, one node is added, no planned level is empty, and the
-    new node links to exactly the nodes that link to it.
+    Every write succeeds, one node is added, no planned level is empty, and
+    any level above them is. At every level the new node links to exactly the
+    nodes that link to it.
 - Tested, in production code:
   - `staging_establishes_fallback_retention_preconditions` generates graphs and
     one-plan-per-level insertion plans. It checks one update per owner and level,
