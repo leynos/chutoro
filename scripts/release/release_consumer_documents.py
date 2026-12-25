@@ -7,7 +7,8 @@ fence refers to. It runs without the workspace, so the consumer can be built
 outside the checkout.
 
 Behavioural coverage lives in
-``scripts/release/tests/test_release_consumer.py``.
+``scripts/release/tests/test_release_consumer.py``, and that of the external
+crate reading in ``scripts/release/tests/test_release_consumer_scanning.py``.
 """
 
 import dataclasses
@@ -42,11 +43,14 @@ RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
 _MARKER_PREFIX = "<!-- tested-example:"
 _MARKER_SUFFIX = "-->"
 
-#: Comments and literals, whose text is not code.
+#: Where a comment or a literal, whose text is not code, starts. A line comment
+#: or a literal is matched whole; a block comment only by its opening.
 _NOT_CODE: typ.Final[re.Pattern[str]] = re.compile(
-    r"""//[^\n]*|/\*.*?\*/|\br(\#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""",
+    r"""//[^\n]*|/\*|\br(\#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""",
     re.DOTALL,
 )
+#: The tokens that change how deeply block comments are nested.
+_BLOCK_DELIMITER: typ.Final[re.Pattern[str]] = re.compile(r"/\*|\*/")
 #: One ``use`` declaration: its first segment, then everything it imports.
 _USE: typ.Final[re.Pattern[str]] = re.compile(r"\buse\s+(?:::)?\s*(\w+)([^;]*);")
 #: The first segment of a path, excluding turbofish such as ``size_of::<T>``.
@@ -259,6 +263,33 @@ def documented_example(examples: dict[str, Example], identifier: str, language: 
 
 
 
+def _block_comment_end(body: str, position: int) -> int:
+    """Return where the block comment opened just before ``position`` ends.
+
+    Block comments nest in Rust. An unterminated one runs to the end of the
+    example, as the compiler reads it, so nothing after its opening is code.
+    """
+    depth = 1
+    for delimiter in _BLOCK_DELIMITER.finditer(body, position):
+        depth += 1 if delimiter[0] == "/*" else -1
+        if depth == 0:
+            return delimiter.end()
+    return len(body)
+
+
+def _code_only(body: str) -> str:
+    """Return a Rust example with each comment and literal blanked out."""
+    code: list[str] = []
+    position = 0
+    while found := _NOT_CODE.search(body, position):
+        code.append(body[position : found.start()])
+        position = found.end()
+        if found[0] == "/*":
+            position = _block_comment_end(body, position)
+    code.append(body[position:])
+    return " ".join(code)
+
+
 def external_crate_roots(body: str) -> frozenset[str]:
     """Return the external crates a Rust example refers to by name.
 
@@ -282,7 +313,7 @@ def external_crate_roots(body: str) -> frozenset[str]:
     >>> sorted(external_crate_roots("use std::thread; rayon::join(a, b);"))
     ['rayon']
     """
-    code = _NOT_CODE.sub(" ", body)
+    code = _code_only(body)
     imports = _USE.findall(code)
     local = set(_MODULE.findall(code))
     for _, imported in imports:

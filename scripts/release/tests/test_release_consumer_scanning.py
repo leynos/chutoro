@@ -1,0 +1,72 @@
+"""Specify which external crates a documented Rust example names."""
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+from release_consumer import external_crate_roots
+
+
+@pytest.mark.parametrize(
+    ("body", "roots"),
+    [
+        pytest.param("use serde::Serialize;", {"serde"}, id="use"),
+        pytest.param("use rayon as pool;", {"rayon"}, id="bare-use"),
+        pytest.param("let n = rayon::current_num_threads();", {"rayon"}, id="path"),
+        pytest.param("for _ in 0..rayon::max_num_threads() {}", {"rayon"}, id="range"),
+        pytest.param("::log::info!(\"x\");", {"log"}, id="leading-colons"),
+        pytest.param("#[tokio::main]", {"tokio"}, id="attribute"),
+        pytest.param(
+            "use std::{sync::mpsc, thread}; mpsc::channel(); thread::yield_now();",
+            set(),
+            id="imported-names",
+        ),
+        pytest.param("mod inner {} inner::run();", set(), id="local-module"),
+        pytest.param(
+            "f32::MAX; u64::from(1_u8); Vec::<u8>::new(); crate::a(); self::b();",
+            set(),
+            id="built-ins",
+        ),
+        pytest.param("it.collect::<Vec<_>>(); <T as Tr>::make();", set(), id="turbofish"),
+        pytest.param(
+            '// a::b\n/* c::d */ let s = "e::f"; let r = r#"g::h"#;',
+            set(),
+            id="not-code",
+        ),
+        pytest.param(
+            "/* outer /* inner */ num_cpus::get(); */ fn main() {}",
+            set(),
+            id="nested-comment",
+        ),
+        pytest.param(
+            "/* /* a::b */ */ serde::run(); /* c::d */",
+            {"serde"},
+            id="code-after-nested-comment",
+        ),
+        pytest.param(
+            "serde::run(); /* open /* inner */ num_cpus::get();",
+            {"serde"},
+            id="unterminated-comment",
+        ),
+        pytest.param(
+            'let s = "/*"; num_cpus::get(); // */',
+            {"num_cpus"},
+            id="comment-opening-in-string",
+        ),
+        pytest.param(
+            "// /*\nnum_cpus::get();", {"num_cpus"}, id="comment-opening-in-line-comment"
+        ),
+    ],
+)
+def test_external_crate_roots_reads_only_crate_names(
+    body: str, roots: set[str]
+) -> None:
+    """Only the first segment of a path outside the example is a crate."""
+    assert external_crate_roots(body) == roots
+
+
+@settings(deadline=None, derandomize=True)
+@given(name=st.from_regex(r"ext_[a-z0-9_]{0,12}", fullmatch=True))
+def test_any_named_crate_is_reported_by_use_and_by_path(name: str) -> None:
+    """Both spellings of a dependency are found, whatever its name."""
+    assert external_crate_roots(f"use {name}::Item;") == {name}
+    assert external_crate_roots(f"fn main() {{ {name}::run(); }}") == {name}
