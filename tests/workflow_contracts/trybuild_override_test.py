@@ -19,12 +19,12 @@ Run via ``make test-workflow-contracts``.
 """
 
 import math
-import re
 import tomllib
 import typing as typ
 
 import pytest
 from nextest_durations import NextestDurationError, _seconds
+from nextest_filter_reading import _names_test, _package_name
 from rust_source_fixtures import (
     EXTENDING,
     RETRIES_ONLY,
@@ -169,42 +169,6 @@ def _extending_filters(
     }
 
 
-#: An operator that removes tests from a filterset rather than adding them.
-#: `not test(/costly/)` and `all() - test(/costly/)` both name `costly` and
-#: both exclude it, so a reader that looks for the name in the text reports
-#: coverage exactly where nextest applies none.
-_EXCLUDING_OPERATOR = re.compile(r"(?:^|[^\w])(?:not\b|!|-)")
-
-
-def _names_test(filter_text: str, name: str) -> bool:
-    """Return whether a filter names this test rather than one containing it.
-
-    A substring test is not enough. `dataset_recipe` is a substring of
-    `dataset_recipe_phase_order`, so a filter naming the longer test would
-    report the shorter one as covered and leave it on the base allowance.
-    Identifier boundaries are required on both sides.
-
-    A filter carrying an excluding operator names nothing here. Evaluating a
-    filterset is nextest's work, and a reader that guessed at set arithmetic
-    would be the same defect one layer down; failing closed costs an override
-    that must be written as a positive union, and says so.
-
-    Examples
-    --------
-    >>> _names_test("test(/a_b_c|d_e/)", "a_b_c")
-    True
-    >>> _names_test("test(/a_b_c/)", "a_b")
-    False
-    >>> _names_test("not test(/a_b_c/)", "a_b_c")
-    False
-    >>> _names_test("all() - test(/a_b_c/)", "a_b_c")
-    False
-    """
-    if _EXCLUDING_OPERATOR.search(filter_text):
-        return False
-    return re.search(rf"(?<![0-9A-Za-z_]){re.escape(name)}(?![0-9A-Za-z_])", filter_text) is not None
-
-
 def test_the_base_allowance_terminates() -> None:
     """The premise this contract rests on, asserted rather than assumed.
 
@@ -241,9 +205,10 @@ def test_every_compile_contract_test_inherits_the_package_override() -> None:
     # `ci` inherits the default profile's overrides, so naming it there is
     # enough.
     for name in OWN_ALLOWANCE:
-        assert any(_names_test(found, name) for found in by_profile["default"]), (
-            f"{name} spawns a build outside the package and needs its own override"
-        )
+        package = _package_name(REPO_ROOT / discovered[name])
+        assert any(
+            _names_test(found, name, package) for found in by_profile["default"]
+        ), f"{name} spawns a build outside the package and needs its own override"
     for profile in ("default", "ci"):
         assert "package(chutoro-compile-contracts)" in by_profile[profile], (
             f"{profile} must extend the allowance for the compile-contract package"
@@ -262,54 +227,6 @@ def test_the_discovered_set_is_the_one_this_repository_has() -> None:
         f"the discovery must find exactly {sorted(COMPILE_CONTRACT_TESTS)}; "
         f"it found {sorted(discovered_tests())}. A test that has gained or lost a "
         f"nested build belongs in this set, and so does its allowance"
-    )
-
-
-@pytest.mark.parametrize(
-    ("filter_text", "name", "names_it"),
-    [
-        pytest.param("test(/a_b_c|d_e/)", "a_b_c", True, id="one-alternative-of-many"),
-        pytest.param("test(/a_b_c/)", "a_b_c", True, id="the-only-alternative"),
-        # The case codex raised: a shorter name is a substring of a longer one,
-        # so a filter naming the longer test would report the shorter as
-        # covered and leave it on the base allowance.
-        pytest.param("test(/a_b_c/)", "a_b", False, id="a-prefix-of-another-name"),
-        pytest.param("test(/a_b_c/)", "b_c", False, id="a-suffix-of-another-name"),
-        pytest.param("test(/other/)", "a_b_c", False, id="a-different-name"),
-        # An excluding operator names the test and removes it, which a reader
-        # that searches the text reports as coverage with the sign inverted.
-        pytest.param("not test(/a_b_c/)", "a_b_c", False, id="a-negated-filter"),
-        pytest.param("!test(/a_b_c/)", "a_b_c", False, id="a-negation-in-symbols"),
-        pytest.param(
-            "all() - test(/a_b_c/)", "a_b_c", False, id="a-difference-filterset"
-        ),
-        pytest.param(
-            "test(/a_b_c/) & not test(/d_e/)",
-            "a_b_c",
-            False,
-            id="a-negation-anywhere-in-the-expression",
-        ),
-        # A hyphen inside an identifier is not an operator: `chutoro-benches`
-        # is a package name and this repository's own filters carry it.
-        pytest.param(
-            "package(chutoro-benches) & test(/a_b_c/)",
-            "a_b_c",
-            True,
-            id="a-hyphen-inside-a-package-name",
-        ),
-    ],
-)
-def test_a_filter_names_a_test_only_at_identifier_boundaries(
-    filter_text: str, name: str, *, names_it: bool
-) -> None:
-    """Coverage is a name match, and a substring is not one.
-
-    Every test in this repository has a name no other contains, so over its own
-    configuration a substring test and a boundary test agree exactly. These
-    cases are what separate them.
-    """
-    assert _names_test(filter_text, name) is names_it, (
-        f"`{filter_text}` must {'name' if names_it else 'not name'} `{name}`"
     )
 
 
