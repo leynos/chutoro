@@ -1927,7 +1927,7 @@ degree-two cycles, the upper-layer exclusion, and the minimum-width public
 insertion. The stateful mutation harness asserts the oracle after bootstrap
 before its cross-layer test healing. Its later observations are diagnostic:
 test-only deletion can leave a bridged base split that healing does not close,
-so mutation steps omit `BaseReachability`.
+so steps omit `BaseReachability` once a deletion has been applied.
 
 #### 6.6. Search correctness property
 
@@ -2012,9 +2012,10 @@ harness materializes the vectors into the in-memory `DenseVectorSource`, seeds
 `CpuHnsw::with_capacity`, and executes the plan with a deterministic
 `MutationPools` tracker that keeps “available” and “inserted” node sets in
 sync. After every successful mutation the test calls `CpuHnsw::invariants()`,
-omitting `BaseReachability` for the reason given in §6.5.1, so the first
-failing operation is reported with exact context, and the summary of each step
-is emitted at `tracing::debug` to make shrinking transcripts actionable.
+omitting `BaseReachability` only after a deletion has been applied (§6.5.1), so
+the first failing operation is reported with exact context, and the summary of
+each step is emitted at `tracing::debug` to make shrinking transcripts
+actionable.
 
 Deletions rely on a new graph helper exposed solely to tests: it scrubs the
 removed node from every adjacency list, recomputes the entry point by selecting

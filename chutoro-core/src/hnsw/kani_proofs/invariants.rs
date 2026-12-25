@@ -204,6 +204,7 @@ fn check_self_target_rejected(graph: &mut Graph, ctx: KaniUpdateContext, level: 
         "rejected self-target must not change the target's neighbours",
     );
     kani::assert(has_no_self_loops(graph), "no self-loops invariant violated");
+    kani::cover!(true, "self-target rejection completes");
 }
 
 /// Proves that a valid target gains its reverse edge without a self-loop.
@@ -221,6 +222,7 @@ fn check_valid_target_reconciled(graph: &mut Graph, ctx: KaniUpdateContext, leve
         "valid reconciliation must link the target back to the origin exactly once",
     );
     kani::assert(has_no_self_loops(graph), "no self-loops invariant violated");
+    kani::cover!(true, "valid-target reconciliation completes");
 }
 
 /// Verifies that neighbour lists contain no duplicates.

@@ -369,8 +369,8 @@ common source of subtle bugs like dangling pointers or inconsistent state.
         to the index.
 
     4. After *every* operation, re-verify that the structural invariants still
-        hold. Base reachability is excluded here because test-only deletion does
-        not guarantee it (section 2.2).
+        hold. Base reachability is excluded once a deletion has been applied,
+        because test-only deletion does not guarantee it (section 2.2).
 
 - **Justification:** This property targets bugs that arise from the complex
     state transitions involved in adding or removing nodes from the

@@ -136,6 +136,29 @@ fn rejects_a_stale_entry_in_an_empty_graph() {
     );
 }
 
+/// The entry check itself reports a populated graph that records no entry.
+///
+/// The reachability checks report this too, so `check_all` alone would hide the
+/// loss of this branch.
+#[test]
+fn rejects_a_populated_graph_without_an_entry() {
+    let params = HnswParams::new(2, 4).expect("valid bounds");
+    let index = CpuHnsw::with_capacity(params, 1).expect("capacity");
+    index
+        .write_graph(|graph| {
+            graph.attach_node(NodeContext {
+                node: 0,
+                level: 0,
+                sequence: 0,
+            })
+        })
+        .expect("fixture");
+    assert_eq!(
+        index.invariants().check(HnswInvariant::MaximalEntry),
+        Err(Violation::MissingEntryPoint)
+    );
+}
+
 /// An empty graph that records no entry has nothing to validate.
 #[test]
 fn accepts_an_empty_graph_without_an_entry() {
