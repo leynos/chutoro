@@ -196,16 +196,56 @@ def _read_function(
     )
 
 
+#: What moves the depth of a generic argument list. `->` is matched first, so
+#: the `>` of a return type closes nothing.
+_ANGLE_TOKEN = re.compile(r"->|[<>]")
+_ANGLE_DELTA: typ.Final[dict[str, int]] = {"<": 1, ">": -1}
+
+
+def _after_generics(code: str, opening: int) -> int | None:
+    """Return the offset following the list whose `<` lies at ``opening``.
+
+    Examples
+    --------
+    >>> _after_generics("<Vec<()>>()", 0)
+    9
+    >>> _after_generics("<fn() -> u8", 0) is None
+    True
+    """
+    depth = 0
+    for token in _ANGLE_TOKEN.finditer(code, opening):
+        depth += _ANGLE_DELTA.get(token[0], 0)
+        if depth == 0:
+            return token.end()
+    return None
+
+
+def _calls(code: str, name: str) -> bool:
+    """Report whether the code calls ``name`` bare, with or without turbofish.
+
+    Examples
+    --------
+    >>> _calls("check::<(u8,)>();", "check")
+    True
+    >>> _calls("value.check::<()>(); other::check();", "check")
+    False
+    """
+    for found in re.finditer(rf"(?<![\w.:]){re.escape(name)}(?!\w)", code):
+        end = found.end()
+        if code.startswith("::<", end):
+            end = _after_generics(code, end + 2)
+        if end is not None and code.startswith("(", end):
+            return True
+    return False
+
+
 def _calls_any(code: str, names: set[str]) -> bool:
     """Report whether the code calls one of the names as a bare function.
 
     A method or a path such as ``value.check()`` or ``other::check()`` is not
     a call of the local ``check``.
     """
-    return any(
-        re.search(rf"(?<![\w.:]){re.escape(name)}(?:::<[^()]*>)?\(", code)
-        for name in names
-    )
+    return any(_calls(code, name) for name in names)
 
 
 def _costly_declarations(functions: list[_Function]) -> set[int]:
