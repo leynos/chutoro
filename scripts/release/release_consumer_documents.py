@@ -2,20 +2,15 @@
 
 The README and users' guide are the source of truth. This module owns the
 ``tested-example`` marker grammar and returns each fence with its stable
-identifier, language, and exact body. It also names the external crates a Rust
-fence refers to. It runs without the workspace, so the consumer can be built
-outside the checkout.
+identifier, language, and exact body. It runs without the workspace, so the
+consumer can be built outside the checkout.
 
 Behavioural coverage lives in
-``scripts/release/tests/test_release_consumer.py``, and that of the external
-crate reading in ``scripts/release/tests/test_release_consumer_scanning.py``,
-with its properties in
-``scripts/release/tests/test_release_consumer_scanning_properties.py``.
+``scripts/release/tests/test_release_consumer.py``.
 """
 
 import dataclasses
 import pathlib
-import re
 import typing as typ
 
 #: Documents whose fenced examples are released as user-facing contracts.
@@ -44,31 +39,6 @@ RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
 
 _MARKER_PREFIX = "<!-- tested-example:"
 _MARKER_SUFFIX = "-->"
-
-#: Where a comment or a literal, whose text is not code, starts. A line comment
-#: or a literal is matched whole; a block comment only by its opening. A raw
-#: string may be a byte or C string, and its prefix must not end an identifier.
-_NOT_CODE: typ.Final[re.Pattern[str]] = re.compile(
-    r"""//[^\n]*|/\*|(?<!\w)[bc]?r(\#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""",
-    re.DOTALL,
-)
-#: The tokens that change how deeply block comments are nested.
-_BLOCK_DELIMITER: typ.Final[re.Pattern[str]] = re.compile(r"/\*|\*/")
-#: One ``use`` declaration: any leading ``::``, its first segment, then
-#: everything it imports.
-_USE: typ.Final[re.Pattern[str]] = re.compile(r"\buse\s+(::)?\s*(\w+)([^;]*);")
-#: Any leading ``::`` and the first segment of a path, excluding turbofish such
-#: as ``size_of::<T>``.
-_PATH_ROOT: typ.Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w:>$])(::)?\b([a-z_]\w*)\s*::(?!\s*<)"
-)
-_MODULE: typ.Final[re.Pattern[str]] = re.compile(r"\bmod\s+(\w+)")
-#: Path roots that need no dependency: the language's own crates and keywords,
-#: primitive types, and tool attribute namespaces.
-_BUILT_IN_ROOTS: typ.Final[frozenset[str]] = frozenset(
-    "std core alloc crate self super bool char str f32 f64 i8 i16 i32 i64 "
-    "i128 isize u8 u16 u32 u64 u128 usize clippy rustfmt diagnostic".split()
-)
 
 class ConsumerError(ValueError):
     """Report a consumer that cannot be built, or evidence that is not clean."""
@@ -264,93 +234,3 @@ def documented_example(examples: dict[str, Example], identifier: str, language: 
         message = f"{identifier} should be a {language} fence"
         raise ConsumerError(message)
     return example
-
-
-
-
-def _block_comment_end(body: str, position: int) -> int:
-    """Return where the block comment opened just before ``position`` ends.
-
-    Block comments nest in Rust. An unterminated one runs to the end of the
-    example, as the compiler reads it, so nothing after its opening is code.
-    """
-    depth = 1
-    for delimiter in _BLOCK_DELIMITER.finditer(body, position):
-        depth += 1 if delimiter[0] == "/*" else -1
-        if depth == 0:
-            return delimiter.end()
-    return len(body)
-
-
-def _code_only(body: str) -> str:
-    """Return a Rust example with each comment and literal blanked out."""
-    code: list[str] = []
-    position = 0
-    while found := _NOT_CODE.search(body, position):
-        code.append(body[position : found.start()])
-        position = found.end()
-        if found[0] == "/*":
-            position = _block_comment_end(body, position)
-    code.append(body[position:])
-    return " ".join(code)
-
-
-def _use_roots(imports: list[tuple[str, str, str]]) -> set[str]:
-    """Return each ``use`` root that no differently rooted import names."""
-    return {
-        root
-        for _, root, _ in imports
-        if root[0].islower()
-        and not any(
-            other != root and root in re.findall(r"\w+", imported)
-            for _, other, imported in imports
-        )
-    }
-
-
-def _absolute_roots(
-    imports: list[tuple[str, str, str]], paths: list[tuple[str, str]]
-) -> set[str]:
-    """Return each lower-case root written with a leading ``::``."""
-    mentions = [(colons, root) for colons, root, _ in imports] + paths
-    return {root for colons, root in mentions if colons and root[0].islower()}
-
-
-def external_crate_roots(body: str) -> frozenset[str]:
-    """Return the external crates a Rust example refers to by name.
-
-    This is a lexical reading, not a parse. A root is the lower-case first
-    segment of a ``use`` declaration or of a ``::`` path. Built-in roots are left
-    out, as are modules the example declares. A name the example imports, or an
-    alias it declares, also hides a ``::`` path root of that name. It hides the
-    root of a ``use`` declaration too when the import naming it starts from a
-    different root, as ``use std::sync;`` does for ``use sync::Arc;``. A
-    leading ``::`` names an external crate outright, so neither an import nor a
-    declared module hides such a root. A grouped root, as in
-    ``use {a::b, c::d};``, is not recognized.
-
-    Parameters
-    ----------
-    body
-        The source of one Rust example.
-
-    Returns
-    -------
-    frozenset[str]
-        Crate names as Rust spells them, with underscores for hyphens.
-
-    Examples
-    --------
-    >>> sorted(external_crate_roots("use std::thread; rayon::join(a, b);"))
-    ['rayon']
-    """
-    code = _code_only(body)
-    imports = _USE.findall(code)
-    bindings = {
-        word for *_, imported in imports for word in re.findall(r"\w+", imported)
-    }
-    paths = _PATH_ROOT.findall(_USE.sub(" ", code))
-    path_roots = {root for _, root in paths} - bindings
-    modules = set(_MODULE.findall(code))
-    relative = (_use_roots(imports) | path_roots) - modules
-    return frozenset((relative | _absolute_roots(imports, paths)) - _BUILT_IN_ROOTS)

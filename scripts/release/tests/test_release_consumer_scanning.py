@@ -3,7 +3,7 @@
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
-from release_consumer import external_crate_roots
+from release_consumer_crate_roots import external_crate_roots
 
 
 @pytest.mark.parametrize(
