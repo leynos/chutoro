@@ -30,11 +30,22 @@ def parse_cases(lines: list[str]) -> list[dict]:
     return cases
 
 
+def last_phase(directory: Path) -> str:
+    """Name the last phase logged for the last case.
+
+    The recorder saves a case's input and then restarts the phase log. A run
+    killed in between leaves the new input beside an empty log.
+    """
+    phases = read_lines(directory / "phases.log")
+    if phases:
+        return phases[-1].replace(" ", "_")
+    return "starting" if (directory / "last-case.json").exists() else "none"
+
+
 def summarize(directory: Path, wall_seconds: float) -> str:
     """Describe the cases recorded in `directory` as `key=value` fields."""
     lines = read_lines(directory / "cases.jsonl")
     cases = parse_cases(lines)
-    phases = read_lines(directory / "phases.log")
     outcomes = [case["outcome"] for case in cases]
     elapsed = [case["elapsed_us"] for case in cases]
     peaks = [case["peak_rss_kib"] for case in cases if case["peak_rss_kib"]]
@@ -50,7 +61,7 @@ def summarize(directory: Path, wall_seconds: float) -> str:
         "overhead_s": f"{wall_seconds - case_seconds:.1f}",
         "peak_rss_kib": max(peaks, default="unknown"),
         "unreadable": len(lines) - len(cases),
-        "last_phase": phases[-1].replace(" ", "_") if phases else "none",
+        "last_phase": last_phase(directory),
     }
     return " ".join(f"{key}={value}" for key, value in fields.items())
 

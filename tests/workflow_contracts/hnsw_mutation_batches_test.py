@@ -118,6 +118,39 @@ def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) ->
     assert (tmp_path / "record" / "batch-1" / "last-case.json").is_file()
 
 
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ({}, "none"),
+        ({"last-case.json": "{}", "phases.log": ""}, "starting"),
+        (
+            {"last-case.json": "{}", "phases.log": "started\noperation 3\n"},
+            "operation_3",
+        ),
+    ],
+)
+def test_summary_names_the_phase_reached(
+    files: dict[str, str], expected: str, tmp_path: Path
+) -> None:
+    """A case killed before its first phase is not reported as absent."""
+    for name, text in files.items():
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    result = subprocess.run(
+        [
+            "python3",
+            "scripts/hnsw_batch_summary.py",
+            "incomplete",
+            "1",
+            str(tmp_path),
+            "0",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.split()[-1] == f"last_phase={expected}"
+
+
 @pytest.mark.parametrize("fork", [True, False])
 def test_hnsw_step_runs_the_mutation_property_once(fork: bool) -> None:
     """Forked runs use the bounded batches; unforked runs keep the selector."""
