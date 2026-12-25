@@ -1,6 +1,7 @@
 //! x86 and `x86_64` AVX2 and AVX-512 Euclidean kernels.
 //!
-//! The macros in this module generate the pairwise squared-L2 and
+//! Lane loads and stores are written out per register width, because they
+//! hold this file's only unsafe Rust. The macros in this module generate the pairwise squared-L2 and
 //! query-to-points kernels for each enabled x86 SIMD width. They are
 //! instantiated for the `simd_avx2` and `simd_avx512` features, producing
 //! `squared_l2_avx2`, `euclidean_distance_avx2`,
@@ -21,62 +22,120 @@ use std::arch::x86 as x86_arch;
 #[cfg(target_arch = "x86_64")]
 use std::arch::x86_64 as x86_arch;
 
-/// Implement the loads and stores of one x86 register width.
-///
-/// `LANES` comes from the register type, so no caller states a numeric width:
-/// a block of any other length does not type-check.
-macro_rules! impl_x86_lane_io {
-    (
-        $module:ident,
-        cargo_feature = $cargo_feature:literal,
-        target_feature = $target_feature:literal,
-        vector = $vector:ident,
-        load = $load:ident,
-        loadu = $loadu:ident,
-        storeu = $storeu:ident $(,)?
-    ) => {
-        #[cfg(all(feature = $cargo_feature, any(target_arch = "x86", target_arch = "x86_64")))]
-        mod $module {
-            //! Moves complete lane arrays in and out of one register width.
-            //!
-            //! Each function takes or returns an array sized by the register
-            //! type, so its intrinsic cannot touch memory outside the array.
-            //! Aligned loads accept only [`AlignedLanes`], which guarantees
-            //! register alignment.
+#[cfg(all(
+    feature = "simd_avx512",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+mod avx512_io {
+    //! Moves complete lane arrays in and out of AVX-512 registers.
+    //!
+    //! Each function takes or returns an array sized by the register type, so
+    //! its intrinsic cannot touch memory outside the array. Aligned loads
+    //! accept only [`AlignedLanes`], which guarantees register alignment.
 
-            use super::{AlignedLanes, lanes_of, x86_arch};
+    use super::{AlignedLanes, lanes_of, x86_arch};
 
-            /// Lanes in one register of this width.
-            pub(super) const LANES: usize = lanes_of::<x86_arch::$vector>();
+    /// Lanes in one register of this width.
+    pub(super) const LANES: usize = lanes_of::<x86_arch::__m512>();
 
-            /// Load a block of any alignment.
-            #[inline]
-            #[target_feature(enable = $target_feature)]
-            pub(super) fn load(block: &[f32; LANES]) -> x86_arch::$vector {
-                // SAFETY: `block` is valid for reads of exactly one register.
-                unsafe { x86_arch::$loadu(block.as_ptr()) }
-            }
+    /// Load a block of any alignment.
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    #[expect(
+        unsafe_code,
+        reason = "the intrinsic reads one register through a raw pointer taken from the block"
+    )]
+    pub(super) fn load(block: &[f32; LANES]) -> x86_arch::__m512 {
+        // SAFETY: `block` is valid for reads of exactly one register, and
+        // this load places no requirement on alignment.
+        unsafe { x86_arch::_mm512_loadu_ps(block.as_ptr()) }
+    }
 
-            /// Load a register-aligned block of packed coordinates.
-            #[inline]
-            #[target_feature(enable = $target_feature)]
-            pub(super) fn load_aligned(block: AlignedLanes<'_, LANES>) -> x86_arch::$vector {
-                // SAFETY: the block is valid for reads of exactly one
-                // register and `AlignedLanes` guarantees register alignment.
-                unsafe { x86_arch::$load(block.as_array().as_ptr()) }
-            }
+    /// Load a register-aligned block of packed coordinates.
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    #[expect(
+        unsafe_code,
+        reason = "the intrinsic reads one register through a raw pointer taken from the block"
+    )]
+    pub(super) fn load_aligned(block: AlignedLanes<'_, LANES>) -> x86_arch::__m512 {
+        // SAFETY: the block is valid for reads of exactly one register and
+        // `AlignedLanes` guarantees register alignment.
+        unsafe { x86_arch::_mm512_load_ps(block.as_array().as_ptr()) }
+    }
 
-            /// Copy a register into a lane array.
-            #[inline]
-            #[target_feature(enable = $target_feature)]
-            pub(super) fn store(vector: x86_arch::$vector) -> [f32; LANES] {
-                let mut lanes = [0.0_f32; LANES];
-                // SAFETY: `lanes` is valid for writes of exactly one register.
-                unsafe { x86_arch::$storeu(lanes.as_mut_ptr(), vector) };
-                lanes
-            }
-        }
-    };
+    /// Copy a register into a lane array.
+    #[inline]
+    #[target_feature(enable = "avx512f")]
+    #[expect(
+        unsafe_code,
+        reason = "the intrinsic writes one register through a raw pointer to a local lane array"
+    )]
+    pub(super) fn store(vector: x86_arch::__m512) -> [f32; LANES] {
+        let mut lanes = [0.0_f32; LANES];
+        // SAFETY: `lanes` is valid for writes of exactly one register, and
+        // this store places no requirement on alignment.
+        unsafe { x86_arch::_mm512_storeu_ps(lanes.as_mut_ptr(), vector) };
+        lanes
+    }
+}
+
+#[cfg(all(
+    feature = "simd_avx2",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+mod avx2_io {
+    //! Moves complete lane arrays in and out of AVX2 registers.
+    //!
+    //! Each function takes or returns an array sized by the register type, so
+    //! its intrinsic cannot touch memory outside the array. Aligned loads
+    //! accept only [`AlignedLanes`], which guarantees register alignment.
+
+    use super::{AlignedLanes, lanes_of, x86_arch};
+
+    /// Lanes in one register of this width.
+    pub(super) const LANES: usize = lanes_of::<x86_arch::__m256>();
+
+    /// Load a block of any alignment.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    #[expect(
+        unsafe_code,
+        reason = "the intrinsic reads one register through a raw pointer taken from the block"
+    )]
+    pub(super) fn load(block: &[f32; LANES]) -> x86_arch::__m256 {
+        // SAFETY: `block` is valid for reads of exactly one register, and
+        // this load places no requirement on alignment.
+        unsafe { x86_arch::_mm256_loadu_ps(block.as_ptr()) }
+    }
+
+    /// Load a register-aligned block of packed coordinates.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    #[expect(
+        unsafe_code,
+        reason = "the intrinsic reads one register through a raw pointer taken from the block"
+    )]
+    pub(super) fn load_aligned(block: AlignedLanes<'_, LANES>) -> x86_arch::__m256 {
+        // SAFETY: the block is valid for reads of exactly one register and
+        // `AlignedLanes` guarantees register alignment.
+        unsafe { x86_arch::_mm256_load_ps(block.as_array().as_ptr()) }
+    }
+
+    /// Copy a register into a lane array.
+    #[inline]
+    #[target_feature(enable = "avx2")]
+    #[expect(
+        unsafe_code,
+        reason = "the intrinsic writes one register through a raw pointer to a local lane array"
+    )]
+    pub(super) fn store(vector: x86_arch::__m256) -> [f32; LANES] {
+        let mut lanes = [0.0_f32; LANES];
+        // SAFETY: `lanes` is valid for writes of exactly one register, and
+        // this store places no requirement on alignment.
+        unsafe { x86_arch::_mm256_storeu_ps(lanes.as_mut_ptr(), vector) };
+        lanes
+    }
 }
 
 /// Implement an x86 SIMD squared-L2 accumulation kernel.
@@ -150,26 +209,6 @@ macro_rules! impl_euclidean_distance_query_points_x86_simd {
         }
     };
 }
-
-impl_x86_lane_io!(
-    avx512_io,
-    cargo_feature = "simd_avx512",
-    target_feature = "avx512f",
-    vector = __m512,
-    load = _mm512_load_ps,
-    loadu = _mm512_loadu_ps,
-    storeu = _mm512_storeu_ps,
-);
-
-impl_x86_lane_io!(
-    avx2_io,
-    cargo_feature = "simd_avx2",
-    target_feature = "avx2",
-    vector = __m256,
-    load = _mm256_load_ps,
-    loadu = _mm256_loadu_ps,
-    storeu = _mm256_storeu_ps,
-);
 
 /// Compute pairwise Euclidean distance with AVX-512 instructions.
 #[cfg(all(

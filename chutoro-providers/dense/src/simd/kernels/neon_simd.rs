@@ -26,6 +26,10 @@ const LANES: usize = lanes_of::<arm_arch::float32x4_t>();
 /// Load one lane block; `vld1q_f32` needs no more than `f32` alignment.
 #[inline]
 #[target_feature(enable = "neon")]
+#[expect(
+    unsafe_code,
+    reason = "the intrinsic reads one register through a raw pointer taken from the block"
+)]
 fn load(block: &[f32; LANES]) -> arm_arch::float32x4_t {
     // SAFETY: `block` is valid for reads of exactly one register.
     unsafe { arm_arch::vld1q_f32(block.as_ptr()) }
@@ -34,6 +38,10 @@ fn load(block: &[f32; LANES]) -> arm_arch::float32x4_t {
 /// Copy a register into a lane array.
 #[inline]
 #[target_feature(enable = "neon")]
+#[expect(
+    unsafe_code,
+    reason = "the intrinsic writes one register through a raw pointer to a local lane array"
+)]
 fn store(vector: arm_arch::float32x4_t) -> [f32; LANES] {
     let mut lanes = [0.0_f32; LANES];
     // SAFETY: `lanes` is valid for writes of exactly one register.
