@@ -2,6 +2,7 @@
 
 use rstest::rstest;
 
+use super::super::kernels::invalidate_outputs;
 use super::super::lanes::{lane_blocks, lanes_of};
 use super::super::{DensePointView, Dimension, MatrixValues, RowCount, RowIndex, RowMajorMatrix};
 
@@ -52,4 +53,11 @@ fn aligned_lane_block_stays_inside_one_coordinate(
 #[rstest]
 fn lanes_of_counts_scalars_in_a_register_sized_type() {
     assert_eq!(lanes_of::<[u8; 32]>(), 8);
+}
+
+#[rstest]
+fn invalidated_outputs_never_read_as_distances() {
+    let mut out = [0.0_f32, 1.0, 2.0];
+    invalidate_outputs(&mut out);
+    assert!(out.iter().all(|value| value.is_nan()));
 }

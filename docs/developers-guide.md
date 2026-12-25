@@ -3590,9 +3590,10 @@ re-use rules are:
   divides `MAX_SIMD_LANES`.
 
 The wrappers add no panic path to the query inner loop. `aligned_lane_block`
-returns `Option`, and a kernel returns early on `None` after a debug-only
-assertion. The harness proves that the visited block indices never yield
-`None`. Pairwise kernels iterate complete blocks, which needs no per-load check.
+returns `Option`, and on `None` a kernel makes a debug-only assertion, sets
+every output to `NaN`, and returns. The harness proves that the visited block
+indices never yield `None`. Pairwise kernels iterate complete blocks, which
+needs no per-load check.
 
 When changing dense SIMD tail padding, lane batching, or runtime backend
 selection:

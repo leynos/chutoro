@@ -327,6 +327,27 @@ pub(super) fn write_lane_outputs<const LANES: usize>(
     }
 }
 
+/// Mark every output invalid when a kernel cannot complete its blocks.
+///
+/// Callers start from zeroed outputs, and zero reads as "identical points", so
+/// an incomplete kernel writes the crate's invalid-distance value instead. Two
+/// stale outputs `[0.0, 1.0]`, for example, both become `NaN`.
+#[cfg(any(
+    all(
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512"),
+    ),
+    all(
+        feature = "simd_neon",
+        any(target_arch = "arm", target_arch = "aarch64"),
+    ),
+    test,
+))]
+#[cold]
+pub(super) fn invalidate_outputs(out: &mut [f32]) {
+    out.fill(f32::NAN);
+}
+
 /// Sum squared coordinate differences from the scalar tail offset.
 #[expect(
     clippy::float_arithmetic,

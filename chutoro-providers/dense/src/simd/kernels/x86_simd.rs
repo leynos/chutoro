@@ -139,8 +139,10 @@ macro_rules! impl_euclidean_distance_query_points_x86_simd {
                     let Some(block) = points.aligned_lane_block(dimension_index, block_index)
                     else {
                         // Unreachable: every coordinate holds the whole stride.
-                        // Returning keeps a panic path out of the inner loop.
+                        // Invalidating keeps a panic path out of the inner loop
+                        // and never leaves a zero that reads as a real distance.
                         debug_assert!(false, "packed coordinate is shorter than the stride");
+                        super::invalidate_outputs(out);
                         return;
                     };
                     let delta = x86_arch::$sub(query_lane, $io::load_aligned(block));

@@ -104,8 +104,10 @@ unsafe fn euclidean_distance_query_points_neon(
             let query_lane = arm_arch::vdupq_n_f32(query_value);
             let Some(block) = points.aligned_lane_block(dimension_index, block_index) else {
                 // Unreachable: every coordinate holds the whole stride.
-                // Returning keeps a panic path out of the inner loop.
+                // Invalidating keeps a panic path out of the inner loop
+                // and never leaves a zero that reads as a real distance.
                 debug_assert!(false, "packed coordinate is shorter than the stride");
+                super::invalidate_outputs(out);
                 return;
             };
             let delta = arm_arch::vsubq_f32(query_lane, load(block.as_array()));
