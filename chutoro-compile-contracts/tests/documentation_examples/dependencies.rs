@@ -173,13 +173,13 @@ mod tests {
         #[case] declaration: &str,
         #[case] reason: &str,
     ) -> Result<()> {
-        let declaration = at_workspace_version(declaration);
-        let Err(error) = check(&declaration) else {
-            bail!("`{declaration}` should be refused");
+        let pinned = at_workspace_version(declaration);
+        let Err(error) = check(&pinned) else {
+            bail!("`{pinned}` should be refused");
         };
         ensure!(
             error.to_string().contains(&at_workspace_version(reason)),
-            "`{declaration}` was refused for another reason: {error}"
+            "`{pinned}` was refused for another reason: {error}"
         );
         Ok(())
     }
