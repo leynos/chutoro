@@ -1522,6 +1522,59 @@ each release workflow installs uv through the pinned setup action before
 invoking either. A host without that interpreter cannot run the release driver,
 so provision it with `uv` rather than a distribution package.
 
+### Checking the Rust floor after publication
+
+The consumer smoke test also checks the published crates on the minimum Rust
+version, which is the value declared in `[workspace.package] rust-version`.
+`scripts/release/consumer-smoke.sh` runs these checks after the release
+compiler checks, in this order:
+
+- The floor is read first, through the `floor` command of
+  `scripts/release/release_consumer.py`. That command prints the result of
+  `declared_floor()`, which lives in `release_consumer_crate.py` and is
+  re-exported by `release_consumer.py`. A missing or malformed value stops the
+  script before anything is built.
+- The floor toolchain is installed with the `minimal` profile.
+- The consumer is materialized twice, with `materialize --floor-resolver 3` and
+  `materialize --floor-resolver 2`. Each run writes `rust-version` and the
+  matching `resolver` into the consumer manifest, through the `ConsumerFloor`
+  value passed to `consumer_manifest()`.
+- Each example check runs the same invocation in the materialized consumer,
+  with `$floor` set to the declared version:
+
+  ```sh
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo "+$floor" check --bins
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow cargo "+$floor" check --bins
+  ```
+
+  The first line is resolver 3, which prefers dependency versions that declare
+  support for the floor. The second is resolver 2, which takes the newest
+  compatible versions whatever they declare, so it shows what resolver 3 would
+  hide.
+
+- `chutoro-cli` is installed at the floor with `--locked`, from the crates.io
+  registry, at the exact release version.
+
+The three floor checks, two examples and the CLI install, each run through
+`report_floor`. It records `passed` or `FAILED` and moves on, so one failure
+does not hide another. The script then prints the number of failed checks and
+exits non-zero. The steps before the floor stage run under `set -e`, so a
+failure there stops the script before any floor check runs.
+
+A floor failure can be found only after upload. The consumer resolves its
+dependencies from crates.io without this repository's lockfile, so the result
+depends on the newest compatible releases in the registry at the time. The
+consumer also pins the chutoro crates from the registry, so it cannot be built
+until they exist. The `verify-crates-io` job in `.github/workflows/release.yml`
+runs the script after `publish-crates-io`, and `github-release` waits for that
+job's success. A floor failure therefore withholds the announcement but not the
+upload. The [release guide](releasing-crates.md) gives the operator procedure.
+
+The weekly `.github/workflows/fresh-consumer.yml` run, which is not a required
+check, re-runs the newest published release's `consumer-smoke.sh` from its tag.
+It resolves dependencies again, so a dependency release made after that
+release, and needing a newer compiler than the floor, shows up there.
+
 ## User-facing documentation examples
 
 Every fenced example in `README.md`, `docs/users-guide.md`, and
