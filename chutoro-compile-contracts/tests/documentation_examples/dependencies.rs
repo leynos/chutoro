@@ -139,7 +139,13 @@ mod tests {
     use rstest::rstest;
 
     use super::check_dependency_snippet;
+    use crate::WORKSPACE_VERSION;
     use crate::documentation_examples::{DocumentedExample, read_repository_file};
+
+    /// Stand the workspace version in for each `{version}` placeholder.
+    fn at_workspace_version(text: &str) -> String {
+        text.replace("{version}", WORKSPACE_VERSION)
+    }
 
     /// Check a snippet that declares only `declaration`.
     fn check(declaration: &str) -> Result<()> {
@@ -155,18 +161,34 @@ mod tests {
     #[rstest]
     #[case::another_requirement(r#"rayon = "0.0.0""#, "should require `rayon` at")]
     #[case::unlisted_crate(r#"num_cpus = "1.0.0""#, "names unpublished `num_cpus`")]
+    #[case::undeclared_feature(
+        r#"chutoro-core = { version = "{version}", features = ["undeclared"] }"#,
+        "enables `undeclared`, which `chutoro-core` does not declare"
+    )]
+    #[case::another_published_version(
+        r#"chutoro-core = "0.0.0""#,
+        r#"should require `chutoro-core` at "{version}""#
+    )]
     fn an_unusable_dependency_is_refused(
         #[case] declaration: &str,
         #[case] reason: &str,
     ) -> Result<()> {
-        let Err(error) = check(declaration) else {
+        let declaration = at_workspace_version(declaration);
+        let Err(error) = check(&declaration) else {
             bail!("`{declaration}` should be refused");
         };
         ensure!(
-            error.to_string().contains(reason),
+            error.to_string().contains(&at_workspace_version(reason)),
             "`{declaration}` was refused for another reason: {error}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_feature_the_published_crate_declares_is_accepted() -> Result<()> {
+        check(&at_workspace_version(
+            r#"chutoro-core = { version = "{version}", features = ["metrics"] }"#,
+        ))
     }
 
     #[test]
