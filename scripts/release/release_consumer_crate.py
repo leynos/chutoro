@@ -32,6 +32,7 @@ LIBRARY_CRATES: typ.Final[tuple[str, ...]] = (
     "chutoro-core",
     "chutoro-providers-dense",
     "chutoro-providers-text",
+    "chutoro",
 )
 
 #: Every crate a release publishes; the CLI is installed, not linked.

@@ -59,14 +59,14 @@ commit into every archive.
 
 On every run, rehearsal or not, `release-package.yml` also runs
 `consumer-smoke.sh <version> <candidate-directory>`. The script materializes
-the consumer as it does for a published release, unpacks the core and provider
-archives that the candidate retains, and points Cargo at them with `--config`
-patches, refusing an archive that does not unpack to its own crate and version
-directory. It then builds and runs every complete README and users'-guide Rust
-example. The consumer manifest itself still holds no path or patch entry.
-Materialization refuses an example that names a crate the manifest does not
-declare, and `make test-release-scripts` checks the same rule on every pull
-request without building anything.
+the consumer as it does for a published release, unpacks the core, provider,
+and facade archives that the candidate retains, and points Cargo at them with
+`--config` patches, refusing an archive that does not unpack to its own crate
+and version directory. It then builds and runs every complete README and
+users'-guide Rust example. The consumer manifest itself still holds no path or
+patch entry. Materialization refuses an example that names a crate the manifest
+does not declare, and `make test-release-scripts` checks the same rule on every
+pull request without building anything.
 
 This check needs nothing published, so an example that cannot build fails
 before the upload. It does not install the CLI, replay the text runs, or check
@@ -322,10 +322,10 @@ The release is announced only after all of these succeed:
 
 - `release_workspace_cli.py verify` reports a matching digest for every
   archive;
-- `consumer-smoke.sh` reports every documented Rust example ran, both providers
-  and core resolved exactly once from crates.io, the CLI installed at the exact
-  version, every documented text run matched its published output, and every
-  check on the minimum Rust version passed;
+- `consumer-smoke.sh` reports every documented Rust example ran, both providers,
+  core, and the facade each resolved exactly once from crates.io, the CLI
+  installed at the exact version, every documented text run matched its
+  published output, and every check on the minimum Rust version passed;
 - the `consumer-evidence` artefact is attached to the workflow run;
 - the GitHub release lists the five `.crate` files and `SHA256SUMS`, marked as
   a prerelease.

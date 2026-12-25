@@ -86,6 +86,7 @@ METADATA = {
             "chutoro-core",
             "chutoro-providers-dense",
             "chutoro-providers-text",
+            "chutoro",
             "chutoro-cli",
         )
     ]
