@@ -827,18 +827,31 @@ workflow.
 
 The weekly HNSW mutation run divides its 25,000 cases into 25 batches of 1,000.
 The first uses the original fixed seed and subsequent batches increment it.
-Each starts with a seed and elapsed-time record in the mutation log, which the
-weekly job uploads whether it passes or fails. Replay the last started batch
-with the logged `PROPTEST_RNG_SEED` and the environment and exact nextest
-selector in `scripts/run-hnsw-mutation-batches.sh`. A batch allows ten seconds
-per case and thirty seconds of shrinking. The batch script stops after 1,800
-seconds plus fifteen seconds for termination; the other HNSW properties then
-run in the same step under their own limits. A timeout fails the lane. The
-logged seed replays a batch's generated inputs. It does not identify an exact
-case within a stalled batch, and it does not fix the graph built from those
-inputs, because insertion staging visits its updates in hash-map order. What
-made the original mutation run stall is not known. The separate manifold
-regression runs without the weekly draw.
+Each starts with a seed and elapsed-time line in the mutation log and ends with
+a summary line, which is marked `incomplete` if the batch fails or is stopped.
+The weekly job uploads the log and the batches' case records whether it passes
+or fails. Replay a whole batch with the logged `PROPTEST_RNG_SEED` and the
+environment and exact nextest selector in
+`scripts/run-hnsw-mutation-batches.sh`.
+
+A case record identifies the exact case within a batch. Before each case, the
+property stores the input in `last-case.json`, with every float as its bit
+pattern. It then logs each phase of the case, and on completion the outcome,
+duration and peak memory. An ignored test replays the stored input; the
+script's header gives the command. Neither replay fixes the graph built from
+the input, because insertion staging visits its updates in hash-map order
+(issue #570). The replay test therefore repeats the case 20 times, and a pass
+does not clear the case.
+
+A batch allows ten seconds per case. `PROPTEST_MAX_SHRINK_TIME` stops the
+search for a smaller failing case after thirty seconds, but it does not
+interrupt a case that is already running; the ten-second limit does. The batch
+script stops after 1,800 seconds plus fifteen seconds for termination. On
+termination it prints the partial summary first, then waits for the test
+runner, so that a runner that ignores the signal is still killed. The other
+HNSW properties then run in the same step under their own limits. A timeout
+fails the lane. What made the original mutation run stall is not known. The
+separate manifold regression runs without the weekly draw.
 
 The weekly job also runs `sequential_insertions_preserve_base_layer_invariants`
 at 25,000 forked cases. It had no allowance of its own, so the 60-second

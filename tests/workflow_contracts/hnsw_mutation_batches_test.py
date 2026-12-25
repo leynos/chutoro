@@ -1,5 +1,8 @@
-"""Check progress, replay seeds and early termination in the weekly mutation lane."""
+"""Check progress, case records and early termination in the weekly mutation lane."""
 
+import json
+import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -7,50 +10,157 @@ import pytest
 import yaml
 
 TEST_NAME = "hnsw::tests::property::tests::hnsw_mutations_preserve_invariants_proptest"
+SCRIPT = "scripts/run-hnsw-mutation-batches.sh"
+WORKFLOW = Path(".github/workflows/property-tests.yml")
+
+# Stands in for one batch: two recorded cases and the input of a third.
+RECORD_BATCH = """
+cargo() {
+    [[ "$PROPTEST_CASES" == 1000 && "$PROPTEST_TIMEOUT" == 10000 ]] || return 2
+    echo "cargo $*"
+    local dir=$CHUTORO_HNSW_CASE_RECORD_DIR
+    for outcome in passed rejected; do
+        printf '{"outcome":"%s","elapsed_us":2500,"after_failure":false,' "$outcome"
+        printf '"peak_rss_kib":4096}\\n'
+    done >>"$dir/cases.jsonl"
+    printf '{"outcome":' >>"$dir/cases.jsonl"
+    echo '{}' >"$dir/last-case.json"
+    printf 'started\\noperation 3\\n' >"$dir/phases.log"
+    [[ "$batch" != "$stop_at" ]] || return 124
+}
+"""
 
 
-@pytest.mark.parametrize("failure", [0, 3])
-def test_mutation_batches_stop_on_failure(failure: int) -> None:
-    """Every started batch has a unique seed and a failure stops later draws."""
-    script = Path("scripts/run-hnsw-mutation-batches.sh")
+def record_environment(root: Path) -> dict[str, str]:
+    """Return an environment that keeps the case record under `root`."""
+    return {**os.environ, "CHUTORO_HNSW_CASE_RECORD_DIR": str(root)}
+
+
+def check_summaries(summaries: list[str], statuses: list[str]) -> None:
+    """Require one summary per status that counts the stub's recorded cases."""
+    assert [line.split("status=")[1].split()[0] for line in summaries] == statuses
+    for line in summaries:
+        assert "passed=1 rejected=1 failed=0 shrinking=0 slowest_ms=2.5" in line
+        assert "peak_rss_kib=4096 unreadable=1 last_phase=operation_3" in line
+        assert " case_s=" in line and " wall_s=" in line
+
+
+@pytest.mark.parametrize("failure", [0, 1, 3, 25])
+def test_mutation_batches_stop_on_failure(failure: int, tmp_path: Path) -> None:
+    """Every batch is summarized and a failure stops later draws."""
+    stale = tmp_path / "batch-1" / "cases.jsonl"
+    stale.parent.mkdir()
+    stale.write_text("stale\n", encoding="utf-8")
     result = subprocess.run(
         [
             "bash",
             "-c",
-            """
-            stop_at=$1
-            cargo() {
-                [[ "$PROPTEST_CASES" == 1000 && "$PROPTEST_TIMEOUT" == 10000 ]] || exit 2
-                echo "cargo $*"
-                [[ "$batch" != "$stop_at" ]] || return 124
-            }
-            source "$2"
-            """,
+            f'stop_at=$1\n{RECORD_BATCH}\nsource "$2"',
             "test",
             str(failure),
-            str(script),
+            SCRIPT,
         ],
         capture_output=True,
         text=True,
         check=False,
+        env=record_environment(tmp_path),
     )
-    started = [line for line in result.stdout.splitlines() if line.startswith("starting")]
-    commands = {line for line in result.stdout.splitlines() if line.startswith("cargo")}
-    assert result.returncode == (124 if failure else 0)
-    assert commands == {f"cargo nextest run --profile ci -p chutoro-core -E test(={TEST_NAME})"}
+    lines = result.stdout.splitlines()
+    started = [line for line in lines if line.startswith("starting")]
+    commands = {line for line in lines if line.startswith("cargo")}
+    summaries = [line for line in lines if line.startswith("summary")]
+    assert result.returncode == (124 if failure else 0), result.stderr
+    assert commands == {
+        f"cargo nextest run --profile ci -p chutoro-core -E test(={TEST_NAME})"
+    }
     assert len(started) == (failure or 25)
     assert len({line.split("seed=")[1].split()[0] for line in started}) == len(started)
     assert result.stdout.count("completed batch=") == (failure - 1 if failure else 25)
+    statuses = ["completed"] * len(started)
+    if failure:
+        statuses[-1] = "incomplete"
+    check_summaries(summaries, statuses)
+    assert (tmp_path / f"batch-{len(started)}" / "last-case.json").is_file()
 
 
-def test_batch_log_survives_a_passing_run() -> None:
-    """The weekly job uploads the batch record unless the run is cancelled."""
-    workflow = yaml.safe_load(Path(".github/workflows/property-tests.yml").read_text())
+@pytest.mark.parametrize("ignores_term", [False, True])
+def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) -> None:
+    """A run stopped by `timeout` leaves the last case and a partial summary.
+
+    The stub that ignores TERM stands for a hung child. The summary must be
+    printed first, and `timeout` must then kill the child. If it outlived the
+    script, it would hold the log pipe open and stall the job.
+    """
+    cargo = tmp_path / "bin" / "cargo"
+    cargo.parent.mkdir()
+    guard = "trap '' TERM\n" if ignores_term else ""
+    cargo.write_text(
+        f"#!/usr/bin/env bash\n{guard}"
+        'echo "{}" >"$CHUTORO_HNSW_CASE_RECORD_DIR/last-case.json"\n'
+        "exec sleep 60\n",
+        encoding="utf-8",
+    )
+    cargo.chmod(0o755)
+    environment = record_environment(tmp_path / "record")
+    environment["PATH"] = f"{cargo.parent}{os.pathsep}{environment['PATH']}"
+    result = subprocess.run(
+        ["timeout", "--kill-after=3s", "2s", "bash", SCRIPT],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=environment,
+        timeout=30,
+    )
+    # `timeout` is in the group that it kills, so it reports the signal itself.
+    expected = -signal.SIGKILL if ignores_term else 124
+    assert result.returncode == expected, result.stderr
+    assert result.stdout.count("summary batch=1 status=incomplete") == 1
+    assert (tmp_path / "record" / "batch-1" / "last-case.json").is_file()
+
+
+@pytest.mark.parametrize("fork", [True, False])
+def test_hnsw_step_runs_the_mutation_property_once(fork: bool) -> None:
+    """Forked runs use the bounded batches; unforked runs keep the selector."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     steps = workflow["jobs"]["property-tests-weekly"]["steps"]
-    uploads = [
+    (run,) = [step["run"] for step in steps if step.get("name") == "Run property suite"]
+    stubs = """
+    cargo() { echo "cargo $*"; }
+    timeout() { echo "timeout $*"; }
+    tee() { cat; }
+    """
+    result = subprocess.run(
+        ["bash", "-c", stubs + run.replace("${{ matrix.suite }}", "hnsw")],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={
+            **os.environ,
+            "NEXTEST_PROFILE": "ci",
+            "CHUTORO_PBT_FORK": json.dumps(fork),
+        },
+    )
+    assert result.returncode == 0, result.stderr
+    lines = result.stdout.splitlines()
+    bounded = [line for line in lines if line.startswith("timeout")]
+    (direct,) = [line for line in lines if line.startswith("cargo")]
+    assert bounded == (
+        [f"timeout --kill-after=15s 1800s bash {SCRIPT}"] if fork else []
+    )
+    assert (TEST_NAME in direct.split()) is not fork
+
+
+def test_batch_record_survives_a_passing_run() -> None:
+    """The weekly job uploads the log and case record unless it is cancelled."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    steps = workflow["jobs"]["property-tests-weekly"]["steps"]
+    (upload,) = [
         step
         for step in steps
-        if step.get("with", {}).get("path") == "/tmp/property-hnsw-mutation.log"
+        if step.get("with", {}).get("name") == "hnsw-mutation-batches"
     ]
-    assert len(uploads) == 1
-    assert uploads[0]["if"] == "${{ !cancelled() && matrix.suite == 'hnsw' }}"
+    assert upload["if"] == "${{ !cancelled() && matrix.suite == 'hnsw' }}"
+    assert upload["with"]["path"].split() == [
+        "/tmp/property-hnsw-mutation.log",
+        "/tmp/property-hnsw-cases",
+    ]

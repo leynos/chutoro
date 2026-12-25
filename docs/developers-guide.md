@@ -3548,6 +3548,17 @@ tracked in shared-actions#592. The per-case cost in the table includes fork
 overhead; a separate fork cost and in-test progress are not exposed by proptest
 1.12.0 in forked mode.
 
+The weekly HNSW leg runs its mutation property through
+`scripts/run-hnsw-mutation-batches.sh`, not through one nextest call. When
+`CHUTORO_HNSW_CASE_RECORD_DIR` is set, that property writes a case record to
+the directory: the last input, the phase reached, and one line per completed
+case. Without the variable, it writes nothing. To investigate a stopped or
+failed batch, download the `hnsw-mutation-batches` artefact, read the last
+`summary` line for the batch and phase, and replay that batch's
+`last-case.json` with the command in the script's header. The record's format
+may change without notice. The
+[property testing design](property-testing-design.md) explains the limits.
+
 A timeout is unresolved work. It says an allowance was too small or a runner
 too slow; it does not prove the suite passed, and it is not a numerical failure
 in a kernel. Timeouts are excluded from the table above and recorded as
