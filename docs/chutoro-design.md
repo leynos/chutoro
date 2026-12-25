@@ -1367,7 +1367,7 @@ not raw `std::arch` intrinsics.
 Concrete `rstest` unit tests keep the proof connected to production storage:
 `DensePointView<'a>` still pads logical point counts around `0`, `1`, `15`,
 `16`, and `17`, and zero-fills unused lanes for tail sizes `15` and `17`.
-Unrepresentable layouts return `PackedLayoutOverflow`.
+Unrepresentable layouts return `BatchTooLarge`.
 
 _Implementation update (2026-06-25)._ Roadmap item `2.3.1` is resolved as an
 evidence-backed verification and boundary decision rather than a speculative

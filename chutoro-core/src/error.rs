@@ -121,9 +121,9 @@ pub enum DataSourceError {
     /// Data source rows must have positive dimension.
     #[error("data source vectors must have positive dimension")]
     ZeroDimension,
-    /// Padded storage would exceed the addressable allocation size.
-    #[error("packed point layout is too large")]
-    PackedLayoutOverflow,
+    /// The batch needs more memory than the platform can address.
+    #[error("batch is too large to process")]
+    BatchTooLarge,
 }
 
 define_error_codes! {
@@ -139,8 +139,8 @@ define_error_codes! {
         EmptyData => EmptyData => "DATA_SOURCE_EMPTY",
         /// Data source rows must have positive dimension.
         ZeroDimension => ZeroDimension => "DATA_SOURCE_ZERO_DIMENSION",
-        /// Packed storage exceeds the addressable allocation size.
-        PackedLayoutOverflow => PackedLayoutOverflow => "DATA_SOURCE_PACKED_LAYOUT_OVERFLOW",
+        /// The batch needs more memory than the platform can address.
+        BatchTooLarge => BatchTooLarge => "DATA_SOURCE_BATCH_TOO_LARGE",
     }
 }
 

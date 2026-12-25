@@ -92,8 +92,8 @@ impl<'a> DensePointView<'a> {
     ) -> Result<Self, DataSourceError> {
         let point_count = point_indices.len();
         let dimension = matrix.dimension();
-        let (padded_point_count, total_values) = packed_layout(point_count, dimension.get())
-            .ok_or(DataSourceError::PackedLayoutOverflow)?;
+        let (padded_point_count, total_values) =
+            packed_layout(point_count, dimension.get()).ok_or(DataSourceError::BatchTooLarge)?;
         let mut storage = PackedSoaStorage::zeroed(total_values);
         let packed = storage.as_mut_slice();
 

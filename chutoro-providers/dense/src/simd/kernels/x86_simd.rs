@@ -37,6 +37,13 @@ macro_rules! impl_x86_lane_io {
     ) => {
         #[cfg(all(feature = $cargo_feature, any(target_arch = "x86", target_arch = "x86_64")))]
         mod $module {
+            //! Moves complete lane arrays in and out of one register width.
+            //!
+            //! Each function takes or returns an array sized by the register
+            //! type, so its intrinsic cannot touch memory outside the array.
+            //! Aligned loads accept only [`AlignedLanes`], which guarantees
+            //! register alignment.
+
             use super::{AlignedLanes, lanes_of, x86_arch};
 
             /// Lanes in one register of this width.

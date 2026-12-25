@@ -649,9 +649,9 @@ fn main() -> Result<(), ChutoroError> {
 `DataSourceError` codes are `DATA_SOURCE_OUT_OF_BOUNDS`,
 `DATA_SOURCE_OUTPUT_LENGTH_MISMATCH`, `DATA_SOURCE_DIMENSION_MISMATCH`,
 `DATA_SOURCE_EMPTY`, `DATA_SOURCE_ZERO_DIMENSION`, and
-`DATA_SOURCE_PACKED_LAYOUT_OVERFLOW` for unrepresentable padded batches. A
-`DataSource` implementation should return these errors unchanged rather than
-wrapping them, so callers keep the stable codes.
+`DATA_SOURCE_BATCH_TOO_LARGE` for a batch that needs more memory than the
+platform can address. A `DataSource` implementation should return these errors
+unchanged rather than wrapping them, so callers keep the stable codes.
 
 `ChutoroError`, `DataSourceError`, and their code enums are always available.
 The subsystem errors described next require the default `cpu` feature.

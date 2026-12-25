@@ -3589,11 +3589,12 @@ re-use rules are:
   is 64-byte aligned, the stride is a multiple of `MAX_SIMD_LANES`, and `N`
   divides `MAX_SIMD_LANES`.
 
-The wrappers add no panic path to the query inner loop. `aligned_lane_block`
-returns `Option`, and on `None` a kernel makes a debug-only assertion, sets
-every output to `NaN`, and returns. The harness proves that the visited block
-indices never yield `None`. Pairwise kernels iterate complete blocks, which
-needs no per-load check.
+`aligned_lane_block` returns `Option`. On `None`, a build with debug assertions
+panics at the kernel's `debug_assert!`. Without them, the kernel sets every
+output to `NaN` and returns, so the wrappers add no panic path to the query
+inner loop in release builds. The harness proves that the visited block indices
+never yield `None`. Pairwise kernels iterate complete blocks, which needs no
+per-load check.
 
 When changing dense SIMD tail padding, lane batching, or runtime backend
 selection:

@@ -75,7 +75,7 @@ fn dense_point_view_rejects_an_unrepresentable_layout(#[case] dimension: usize) 
 
     let error = DensePointView::from_row_indices(matrix, &[RowIndex::new(0)]).err();
 
-    assert_eq!(error, Some(DataSourceError::PackedLayoutOverflow));
+    assert_eq!(error, Some(DataSourceError::BatchTooLarge));
 }
 
 #[rstest]
