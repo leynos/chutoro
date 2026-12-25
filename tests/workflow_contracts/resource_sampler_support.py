@@ -28,6 +28,11 @@ SAMPLED_JOBS = (
 )
 BENCHMARK_WORKFLOW = "benchmark-regressions.yml"
 CHECKOUT = "actions/checkout@"
+# Upper bounds on how long a wait may last, not on how fast the sampler must be.
+# Each wait returns as soon as its condition holds, so a generous bound costs
+# nothing on a quiet machine and keeps a busy one from failing a correct run.
+ACTION_TIMEOUT_SECONDS = 90
+EXIT_TIMEOUT_SECONDS = 30
 
 
 def write_meminfo(path: Path, *, total_kib: int, available_kib: int) -> None:
@@ -83,7 +88,9 @@ def sampler_environment(tmp_path: Path) -> dict[str, str]:
             "SAMPLER_MEMINFO": str(tmp_path / "meminfo"),
             "SAMPLER_DF": str(tmp_path / "df"),
             "SAMPLER_INTERVAL_SECONDS": "3600",
-            "SAMPLER_STOP_TIMEOUT_SECONDS": "3",
+            # The script's own default. A case that expects the stop to time out
+            # sets a shorter wait itself.
+            "SAMPLER_STOP_TIMEOUT_SECONDS": "15",
             "GITHUB_JOB": "contract-job",
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
             "GITHUB_WORKSPACE": str(tmp_path),
@@ -108,7 +115,7 @@ def prepare(
 
 
 def run_action(
-    action: str, environment: dict[str, str], *, timeout: float = 30
+    action: str, environment: dict[str, str], *, timeout: float = ACTION_TIMEOUT_SECONDS
 ) -> subprocess.CompletedProcess[str]:
     """Run one sampler action and return its completed process."""
     return subprocess.run(
@@ -130,7 +137,7 @@ def is_alive(pid: int) -> bool:
     return True
 
 
-def wait_until_gone(pid: int, *, timeout: float = 5) -> bool:
+def wait_until_gone(pid: int, *, timeout: float = EXIT_TIMEOUT_SECONDS) -> bool:
     """Wait for a process to disappear, reporting whether it did."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
