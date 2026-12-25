@@ -5,7 +5,8 @@
 //! commit can make to it: reverse links, removals, deferred scrubs and healing.
 //! The slot model follows the graph through attachment and any adjacency edit,
 //! and reports a missing node or level as `None`, where production returns an
-//! invariant error.
+//! invariant error. The last lemma joins the two: the final writes leave the new
+//! node with a mutual link at every planned level.
 //!
 //! The model is not compiled into `chutoro-core`, and the proof is not a
 //! refinement of the Rust code. It assumes a single writer, distinct owners and
@@ -341,6 +342,93 @@ pub proof fn commit_write_backs_succeed(
     let attached = attach(slots, inserted, height);
     assert(attached.dom() =~= slots.dom().insert(inserted));
     writes_keep_shape(attached, writes);
+}
+
+/// Whether `node` lists `target` at `level`.
+pub open spec fn links_to(slots: Slots, node: nat, level: nat, target: nat) -> bool {
+    has_level(slots, node, level) && slots[node][level as int].contains(target)
+}
+
+/// `compute_reciprocated_edges` and `heal_connectivity_gaps`: each of the new
+/// node's lists names exactly the other nodes that link to it at that level.
+pub open spec fn mirrors(slots: Slots, inserted: nat, lists: Seq<Seq<nat>>) -> bool {
+    forall|level: nat, node: nat| level < lists.len() ==>
+        (#[trigger] lists[level as int].contains(node)
+            <==> node != inserted && links_to(slots, node, level, inserted))
+}
+
+/// `apply_new_node_neighbours`: write the new node's lists from `from` upwards.
+pub open spec fn new_node_writes(inserted: nat, lists: Seq<Seq<nat>>, from: nat) -> Seq<Write> {
+    Seq::new((lists.len() - from) as nat, |i: int| Write {
+        node: inserted, level: (from + i) as nat, list: lists[from + i], required: true,
+    })
+}
+
+/// The final writes replace the new node's lists and touch no other node.
+proof fn new_node_lists_written(slots: Slots, inserted: nat, lists: Seq<Seq<nat>>, from: nat)
+    requires
+        slots.contains_key(inserted),
+        slots[inserted].len() == lists.len(),
+        from <= lists.len(),
+        forall|level: int| 0 <= level < from ==> slots[inserted][level] == #[trigger] lists[level],
+    ensures
+        write_all(slots, new_node_writes(inserted, lists, from))
+            == Some(slots.insert(inserted, lists)),
+    decreases lists.len() - from,
+{
+    let writes = new_node_writes(inserted, lists, from);
+    if from == lists.len() {
+        assert(slots[inserted] =~= lists);
+        assert(slots.insert(inserted, lists) =~= slots);
+    } else {
+        let updated = slots[inserted].update(from as int, lists[from as int]);
+        let next = slots.insert(inserted, updated);
+        assert(writes.first() == writes[0]);
+        assert(writes.drop_first() =~= new_node_writes(inserted, lists, from + 1));
+        new_node_lists_written(next, inserted, lists, from + 1);
+        assert(next.insert(inserted, lists) =~= slots.insert(inserted, lists));
+    }
+}
+
+/// After the final writes, the new node has a link at every planned level, and
+/// every link it has is mutual.
+///
+/// `owners` names one node per level that still lists the new node. The two
+/// fallback lemmas above supply it: `fallback_retained` for a list that healing
+/// does not edit, and `entry_fallback_linked` for the entry node's list.
+pub proof fn new_node_links_are_mutual(
+    slots: Slots, inserted: nat, lists: Seq<Seq<nat>>, owners: Seq<nat>,
+)
+    requires
+        slots.contains_key(inserted),
+        slots[inserted].len() == lists.len(),
+        mirrors(slots, inserted, lists),
+        owners.len() == lists.len(),
+        forall|level: nat| level < owners.len() ==>
+            #[trigger] owners[level as int] != inserted
+                && links_to(slots, owners[level as int], level, inserted),
+    ensures
+        write_all(slots, new_node_writes(inserted, lists, 0)) is Some,
+        ({
+            let written = write_all(slots, new_node_writes(inserted, lists, 0))->0;
+            &&& forall|level: nat| level < lists.len() ==>
+                links_to(written, inserted, level, #[trigger] owners[level as int])
+            &&& forall|level: nat, node: nat| level < lists.len() && node != inserted ==>
+                (#[trigger] links_to(written, inserted, level, node)
+                    <==> links_to(written, node, level, inserted))
+        }),
+{
+    new_node_lists_written(slots, inserted, lists, 0);
+    let written = slots.insert(inserted, lists);
+    assert forall|level: nat| level < lists.len() implies
+        links_to(written, inserted, level, #[trigger] owners[level as int]) by {
+        assert(lists[level as int].contains(owners[level as int]));
+    }
+    assert forall|level: nat, node: nat| level < lists.len() && node != inserted implies
+        (#[trigger] links_to(written, inserted, level, node)
+            <==> links_to(written, node, level, inserted)) by {
+        assert(lists[level as int].contains(node) <==> links_to(slots, node, level, inserted));
+    }
 }
 
 }

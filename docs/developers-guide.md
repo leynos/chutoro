@@ -5017,6 +5017,10 @@ divides as follows.
     a staged owner or to the new node therefore finds its list, and the graph
     gains exactly one node. The model returns `None` where production returns a
     missing-node or missing-level error.
+  - `new_node_links_are_mutual`: the commit writes each of the new node's lists
+    as the nodes that link to it at that level. If one node per planned level
+    still links to it, which the fallback lemmas establish, no final list is
+    empty and every link in them is mutual.
 - Tested, in production code:
   - `staging_establishes_fallback_retention_preconditions` generates graphs and
     one-plan-per-level insertion plans. It checks one update per owner and level,
@@ -5042,9 +5046,13 @@ divides as follows.
   planner inherits from the graph's layer consistency and staging does not
   check.
 
-The model covers the write-back of existing and new lists. It does not show that
-`BaseConnectivityRepair` cannot return its invariant errors; that pass has its
-own contract and tests.
+The model covers the write-back of existing and new lists, up to the point where
+`BaseConnectivityRepair` runs. It shows neither that the repair keeps those
+links nor that it cannot return its invariant errors; that pass has its own
+contract and tests. That the new node's lists name exactly the nodes linking to
+it is matched by inspection of `compute_reciprocated_edges` and
+`heal_connectivity_gaps`. The generated commits check the resulting mutual
+links in production code.
 
 The healer's local pass runs before the final adjacency writes. Once commit has
 written those lists and promoted the new entry point, `BaseConnectivityRepair`
@@ -5245,18 +5253,18 @@ distances, so it depends on nothing else) and OBL-2 merge multiset preservation
 (the combined sequence's length and each buffer's elements at their
 concatenation offsets). Its header states the model-to-production trust
 boundary: the proof covers an integer abstraction of finite `f32`, not a
-refinement of the Rust functions. The insertion file models one level's bounded
-neighbour list under staged reverse-link appends, and the slot map across node
-attachment; it does not model connectivity healing or repair. Run proofs via
-`make verus`, which delegates to the pinned `rust-prover-tools` package.
-Installation is idempotent: it probes for the installed executable first and
-otherwise downloads the pinned release archive recorded in
-`tools/verus/VERSION` and verifies it against `tools/verus/SHA256SUMS`. Verus
-accepts one input filename per invocation, so the target passes each proof file
-in turn, in order, stopping at the first failure. Add a proof by naming it in
-`VERUS_PROOF_FILES` or by extending the default list in the `verus` target.
-Continuous integration verifies a new proof only if it is in that default list
-or is a module of a selected root.
+refinement of the Rust functions. The insertion file models one fallback
+owner's list under reverse links, removals and connectivity healing, and the
+slot map from node attachment to the final writes. It does not model
+`BaseConnectivityRepair`. Run proofs via `make verus`, which delegates to the
+pinned `rust-prover-tools` package. Installation is idempotent: it probes for
+the installed executable first and otherwise downloads the pinned release
+archive recorded in `tools/verus/VERSION` and verifies it against
+`tools/verus/SHA256SUMS`. Verus accepts one input filename per invocation, so
+the target passes each proof file in turn, in order, stopping at the first
+failure. Add a proof by naming it in `VERUS_PROOF_FILES` or by extending the
+default list in the `verus` target. Continuous integration verifies a new proof
+only if it is in that default list or is a module of a selected root.
 
 ### Choosing a verification tool
 
