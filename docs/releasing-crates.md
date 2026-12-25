@@ -58,8 +58,8 @@ commit into every archive.
 ### The consumer against the packaged candidate
 
 On every run, rehearsal or not, `release-package.yml` also runs
-`consumer-smoke.sh <version> <candidate-directory>`. The script materializes the
-consumer as it does for a published release, unpacks the core and provider
+`consumer-smoke.sh <version> <candidate-directory>`. The script materializes
+the consumer as it does for a published release, unpacks the core and provider
 archives that the candidate retains, and points Cargo at them with `--config`
 patches, refusing an archive that does not unpack to its own crate and version
 directory. It then builds and runs every complete README and users'-guide Rust
