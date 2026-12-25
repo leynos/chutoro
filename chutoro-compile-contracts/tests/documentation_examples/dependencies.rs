@@ -149,11 +149,16 @@ mod tests {
 
     /// Check a snippet that declares only `declaration`.
     fn check(declaration: &str) -> Result<()> {
+        check_body(format!("[dependencies]\n{declaration}\n"))
+    }
+
+    /// Check a snippet whose whole fence is `body`.
+    fn check_body(body: String) -> Result<()> {
         let snippet = DocumentedExample {
             id: "guide-memory-limit-dependency".to_owned(),
             source: "docs/users-guide.md",
             language: "toml".to_owned(),
-            body: format!("[dependencies]\n{declaration}\n"),
+            body,
         };
         check_dependency_snippet(&snippet, &toml::from_str(&snippet.body)?)
     }
@@ -191,8 +196,8 @@ mod tests {
         ))
     }
 
-    #[test]
-    fn the_requirement_of_the_published_crate_is_accepted() -> Result<()> {
+    /// Declare `rayon` as the published crate requires it.
+    fn usable_rayon() -> Result<String> {
         let manifest: toml::Table =
             toml::from_str(&read_repository_file("chutoro-core/Cargo.toml")?)?;
         let requirement = manifest
@@ -200,6 +205,35 @@ mod tests {
             .and_then(|table| table.get("rayon"))
             .and_then(|entry| entry.get("version"))
             .context("chutoro-core should require `rayon`")?;
-        check(&format!("rayon = {requirement}"))
+        Ok(format!("rayon = {requirement}"))
+    }
+
+    #[test]
+    fn the_requirement_of_the_published_crate_is_accepted() -> Result<()> {
+        check(&usable_rayon()?)
+    }
+
+    #[rstest]
+    #[case::another_section("[dependencies]\n{rayon}\n[package]\nname = \"reader\"\n")]
+    #[case::nothing_declared("")]
+    fn a_snippet_without_only_dependency_sections_is_refused(#[case] template: &str) -> Result<()> {
+        let body = template.replace("{rayon}", &usable_rayon()?);
+        let Err(error) = check_body(body.clone()) else {
+            bail!("`{body}` should be refused");
+        };
+        ensure!(
+            error
+                .to_string()
+                .contains("should declare only dependency sections"),
+            "`{body}` was refused for another reason: {error}"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_development_dependency_section_alone_is_accepted() -> Result<()> {
+        check_body(at_workspace_version(
+            "[dev-dependencies]\nchutoro-core = \"{version}\"\n",
+        ))
     }
 }
