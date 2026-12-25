@@ -303,7 +303,8 @@ def _test_sources(root: pathlib.Path) -> typ.Iterator[pathlib.Path]:
 
     Only the path relative to `root` is consulted, because a checkout that
     itself sits under a directory named `tests` or `target` would otherwise
-    gain or lose every file.
+    gain or lose every file. Every `.rs` entry is yielded, readable or not, so
+    that one which cannot be read fails the sweep instead of dropping out of it.
     """
     pending = [root]
     while pending:
@@ -313,7 +314,6 @@ def _test_sources(root: pathlib.Path) -> typ.Iterator[pathlib.Path]:
             entry
             for entry in entries
             if entry.suffix == ".rs"
-            and entry.is_file()
             and "tests" in entry.relative_to(root).parts[:-1]
         )
 
