@@ -3,13 +3,19 @@
 //! Each test records into its own scratch directory and injects the setting, so
 //! none of them changes the process environment.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    io::Write as _,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
-use cap_std::fs_utf8::camino::Utf8Path;
+use cap_std::{ambient_authority, fs_utf8::Dir, fs_utf8::camino::Utf8Path};
 use mockable::{DefaultEnv, MockEnv};
 use rstest::rstest;
 
-use super::super::case_input::{REPLAY_ATTEMPTS, REPLAY_LIMIT, ReplayReport, load, replay};
+use super::super::case_input::{
+    LAST_CASE_FILE, REPLAY_ATTEMPTS, REPLAY_LIMIT, ReplayReport, load, replay, replayed_file,
+};
+use super::super::case_store::{OUTCOME_FILE, PHASE_FILE};
 use super::super::run_mutation_property;
 use super::*;
 use crate::hnsw::tests::property::types::{
@@ -36,14 +42,15 @@ impl Scratch {
     pub(in super::super) fn recorder(&self) -> CaseRecorder {
         CaseRecorder {
             directory: Some(self.0.clone()),
+            probes: Probes::SYSTEM,
         }
     }
 
-    fn open(&self) -> io::Result<Dir> {
+    pub(in super::super) fn open(&self) -> io::Result<Dir> {
         Dir::open_ambient_dir(&self.0, ambient_authority())
     }
 
-    fn read(&self, name: &str) -> io::Result<String> {
+    pub(in super::super) fn read(&self, name: &str) -> io::Result<String> {
         self.open()?.read_to_string(name)
     }
 
@@ -301,6 +308,7 @@ fn write_failure_fails_the_case(#[case] file: &str, #[case] subdirectory: &str) 
     }
     let recorder = CaseRecorder {
         directory: Some(path),
+        probes: Probes::SYSTEM,
     };
     let (fixture, plan) = case();
     let result = recorder.evaluate(&fixture, &plan, || Ok(()));
@@ -330,9 +338,10 @@ fn replay_last_recorded_case() {
     let directory = recorder
         .directory
         .expect("set CHUTORO_HNSW_CASE_RECORD_DIR to the directory holding last-case.json");
+    let file = replayed_file(&directory).expect("read the record directory");
     writeln!(
         io::stderr(),
-        "replaying {directory} {REPLAY_ATTEMPTS} times. The graph may differ from the recorded \
+        "replaying {directory}/{file} {REPLAY_ATTEMPTS} times. The graph may differ from the recorded \
          run (#570), so a pass does not clear the case."
     )
     .expect("stderr");

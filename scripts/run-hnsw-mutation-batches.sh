@@ -11,7 +11,8 @@
 # start-up (and, in the first batch, any build). The record root is
 # `CHUTORO_HNSW_CASE_RECORD_DIR`, by default `/tmp/property-hnsw-cases`.
 #
-# Replay the last case a batch started, giving an absolute batch directory:
+# Replay the first case that failed or was interrupted, or else the last case
+# started, giving an absolute batch directory:
 #
 #   CHUTORO_HNSW_CASE_RECORD_DIR=/path/to/batch-N cargo test -p chutoro-core \
 #     --lib -- --ignored --exact --nocapture \
@@ -65,7 +66,8 @@ for batch in {1..25}; do
     export PROPTEST_RNG_SEED=$((0x600D5EEDC0470207 + batch - 1))
     export CHUTORO_HNSW_CASE_RECORD_DIR="$record_root/batch-$batch"
     mkdir -p -- "$CHUTORO_HNSW_CASE_RECORD_DIR"
-    rm -f -- "$CHUTORO_HNSW_CASE_RECORD_DIR"/{last-case.json,phases.log,cases.jsonl,failure-seen}
+    rm -f -- "$CHUTORO_HNSW_CASE_RECORD_DIR"/{last-case.json,phases.log,cases.jsonl}
+    rm -f -- "$CHUTORO_HNSW_CASE_RECORD_DIR"/{failure-seen,first-failure.json,first-failure-phases.log}
     batch_dir=$CHUTORO_HNSW_CASE_RECORD_DIR batch_started=$EPOCHREALTIME
     echo "starting batch=$batch cases=$PROPTEST_CASES seed=$PROPTEST_RNG_SEED elapsed=$SECONDS"
     # Waiting on a background job lets the TERM trap run at once; a foreground

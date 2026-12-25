@@ -12,23 +12,34 @@ import typing as typ
 from pathlib import Path
 
 
-def read_lines(path: Path) -> list[str]:
-    """Return the lines of `path`, or none if the batch never wrote it."""
+def read_text(path: Path) -> str | None:
+    """Return the text of `path`, or `None` if the batch never wrote it."""
     try:
-        return path.read_text(encoding="utf-8").splitlines()
+        return path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return []
+        return None
 
 
-def parse_cases(lines: list[str]) -> list[dict]:
-    """Parse outcome lines, dropping one cut short by a kill."""
+def split_lines(text: str | None) -> tuple[list[str], int]:
+    """Return the complete lines of `text`, and how many were cut short.
+
+    A kill can cut the last line anywhere, even where the rest still looks
+    valid, so a line counts only once its newline is written.
+    """
+    *complete, rest = (text or "").split("\n")
+    return complete, int(bool(rest))
+
+
+def parse_cases(text: str | None) -> tuple[list[dict], int]:
+    """Return the outcomes in `cases.jsonl`, and how many are unreadable."""
+    lines, unreadable = split_lines(text)
     cases = []
     for line in lines:
         try:
             cases.append(json.loads(line))
         except json.JSONDecodeError:
-            continue
-    return cases
+            unreadable += 1
+    return cases, unreadable
 
 
 class Progress(typ.NamedTuple):
@@ -39,20 +50,18 @@ class Progress(typ.NamedTuple):
     peaks: list[int]
 
 
-def read_progress(directory: Path, now: float) -> Progress:
-    """Read the last case's progress log, up to the time `now`.
+def parse_progress(text: str | None, now: float) -> Progress:
+    """Read `phases.log`, the last case's progress, up to the time `now`.
 
-    Each line is `MILLISECONDS PEAK_KIB PHASE`; one cut short by a kill is
-    dropped. A case that never logged `done` was still running, so it has been
-    active since its first line. After `done`, the batch was generating input,
-    choosing a smaller failing case, or forking, which the log cannot tell apart.
+    Each line is `MILLISECONDS PEAK_KIB PHASE`. A case that never logged `done`
+    was still running, so it has been active since its first line. After `done`,
+    the batch was generating input, choosing a smaller failing case, or forking,
+    which the log cannot tell apart.
     """
-    path = directory / "phases.log"
-    lines = [line.split(" ", 2) for line in read_lines(path)]
-    lines = [line for line in lines if len(line) == 3 and line[0].isdigit()]
+    lines = [line.split(" ", 2) for line in split_lines(text)[0]]
     if not lines:
         # The recorder empties the log before it writes the first line.
-        return Progress("saving_input" if path.exists() else "none", 0.0, [])
+        return Progress("none" if text is None else "saving_input", 0.0, [])
     peaks = [int(peak) for _, peak, _ in lines if peak.isdigit()]
     phase = lines[-1][2]
     if phase == "done":
@@ -61,19 +70,33 @@ def read_progress(directory: Path, now: float) -> Progress:
     return Progress(phase.replace(" ", "_"), active, peaks)
 
 
+def first_failure_phase(text: str | None) -> str:
+    """Name the last phase in `first-failure-phases.log`, before any `done`.
+
+    The recorder sets that case aside once a later one starts. Until then it is
+    the last case, and `last_phase` describes it.
+    """
+    phases = [line.split(" ", 2)[2] for line in split_lines(text)[0]]
+    entered = [phase for phase in phases if phase != "done"]
+    return entered[-1].replace(" ", "_") if entered else "none"
+
+
 def summarize(directory: Path, started: float, now: float) -> str:
     """Describe the cases recorded in `directory` as `key=value` fields.
 
     `overhead_s` excludes `active_s`, the time spent in an unfinished case.
     `rejected` counts cases that the property rejected, not inputs discarded
-    while generating one.
+    while generating one. `interrupted` counts cases that a later case found
+    unfinished, such as one that exceeded its time limit. `seen_process_peak_kib`
+    is the highest process peak read as a phase began or a case ended, so it
+    misses memory that a stalled phase took later.
     """
-    lines = read_lines(directory / "cases.jsonl")
-    cases = parse_cases(lines)
+    cases, unreadable = parse_cases(read_text(directory / "cases.jsonl"))
     outcomes = [case["outcome"] for case in cases]
     elapsed = [case["elapsed_us"] for case in cases]
-    progress = read_progress(directory, now)
-    peaks = [case["peak_rss_kib"] for case in cases if case["peak_rss_kib"]]
+    progress = parse_progress(read_text(directory / "phases.log"), now)
+    first_failure = read_text(directory / "first-failure-phases.log")
+    peaks = [case["process_peak_kib"] for case in cases if case["process_peak_kib"]]
     peaks += progress.peaks
     case_seconds = sum(elapsed) / 1e6
     wall_seconds = now - started
@@ -82,14 +105,16 @@ def summarize(directory: Path, started: float, now: float) -> str:
         "passed": outcomes.count("passed"),
         "rejected": outcomes.count("rejected"),
         "failed": outcomes.count("failed"),
+        "interrupted": outcomes.count("interrupted"),
         "shrinking": sum(case["after_failure"] for case in cases),
         "slowest_ms": f"{max(elapsed, default=0) / 1e3:.1f}",
         "case_s": f"{case_seconds:.1f}",
         "active_s": f"{progress.active_seconds:.1f}",
         "wall_s": f"{wall_seconds:.1f}",
         "overhead_s": f"{overhead_seconds:.1f}",
-        "peak_rss_kib": max(peaks, default="unknown"),
-        "unreadable": len(lines) - len(cases),
+        "seen_process_peak_kib": max(peaks, default="unknown"),
+        "unreadable": unreadable,
+        "first_failure_phase": first_failure_phase(first_failure),
         "last_phase": progress.phase,
     }
     return " ".join(f"{key}={value}" for key, value in fields.items())

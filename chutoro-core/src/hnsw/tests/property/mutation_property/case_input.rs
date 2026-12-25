@@ -15,13 +15,17 @@ use cap_std::{ambient_authority, fs_utf8::Dir, fs_utf8::camino::Utf8Path};
 use proptest::test_runner::{TestCaseError, TestCaseResult};
 use serde::{Deserialize, Serialize};
 
-use super::{case_record::CaseRecorder, run_mutation_property};
+use super::{phase::Unobserved, run_mutation_property};
 use crate::hnsw::tests::property::types::{
     DistributionMetadata, HnswFixture, HnswParamsSeed, MutationPlan, VectorDistribution,
 };
 
 /// File holding the input of the last case started.
 pub(super) const LAST_CASE_FILE: &str = "last-case.json";
+
+/// File holding the input of the first case that failed or was interrupted,
+/// once a later case has started.
+pub(super) const FIRST_FAILURE_FILE: &str = "first-failure.json";
 
 /// How often a replay repeats its case. Insertion staging iterates a hash map
 /// (#570), so each attempt may build a different graph from the same input.
@@ -53,13 +57,27 @@ pub(super) fn encode(fixture: &HnswFixture, plan: &MutationPlan) -> serde_json::
     })
 }
 
-/// Reads the recorded case from `directory`, without writing anything there.
+/// Names the case to replay from `directory`: the first failure if one was set
+/// aside, since proptest then ran smaller candidates, or else the last case.
+pub(super) fn replayed_file(directory: &Utf8Path) -> Result<&'static str, String> {
+    let has_first_failure = Dir::open_ambient_dir(directory, ambient_authority())
+        .and_then(|dir| dir.try_exists(FIRST_FAILURE_FILE))
+        .map_err(|err| format!("cannot read {directory}: {err}"))?;
+    Ok(if has_first_failure {
+        FIRST_FAILURE_FILE
+    } else {
+        LAST_CASE_FILE
+    })
+}
+
+/// Reads the case to replay from `directory`, without writing anything there.
 pub(super) fn load(directory: &Utf8Path) -> Result<(HnswFixture, MutationPlan), String> {
+    let file = replayed_file(directory)?;
     let text = Dir::open_ambient_dir(directory, ambient_authority())
-        .and_then(|dir| dir.read_to_string(LAST_CASE_FILE))
-        .map_err(|err| format!("cannot read {directory}/{LAST_CASE_FILE}: {err}"))?;
+        .and_then(|dir| dir.read_to_string(file))
+        .map_err(|err| format!("cannot read {directory}/{file}: {err}"))?;
     let case: RecordedCase = serde_json::from_str(&text)
-        .map_err(|err| format!("malformed {directory}/{LAST_CASE_FILE}: {err}"))?;
+        .map_err(|err| format!("malformed {directory}/{file}: {err}"))?;
     let fixture = HnswFixture {
         // Placeholders: the evaluator reads neither field.
         distribution: VectorDistribution::Uniform,
@@ -84,12 +102,11 @@ pub(super) struct ReplayReport {
 /// Runs the recorded case [`REPLAY_ATTEMPTS`] times, within `limit` overall.
 ///
 /// Returns an error at the first failure or panic, when the limit expires, or
-/// when every attempt was rejected and so checked nothing. Recording stays
-/// disabled, so the evidence being read is never overwritten.
+/// when every attempt was rejected and so checked nothing. Nothing is recorded,
+/// so the evidence being read is never overwritten.
 pub(super) fn replay(directory: &Utf8Path, limit: Duration) -> Result<ReplayReport, String> {
-    let recorder = CaseRecorder::disabled();
-    replay_with(directory, limit, move |fixture, plan| {
-        run_mutation_property(fixture, plan, &recorder)
+    replay_with(directory, limit, |fixture, plan| {
+        run_mutation_property(fixture, plan, &Unobserved)
     })
 }
 

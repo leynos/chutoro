@@ -21,19 +21,22 @@ use tracing::debug;
 
 mod case_input;
 pub(super) mod case_record;
+mod case_store;
 mod checks;
 mod mutation_pools;
 #[cfg(test)]
 mod mutation_property_invariant;
+mod phase;
 
 use super::{
     support::DenseVectorSource,
     types::{HnswFixture, HnswParamsSeed, MutationOperationSeed, MutationPlan},
 };
 use crate::{CpuHnsw, DataSource, HnswError, HnswParams};
-use case_record::{CaseRecorder, Phase};
+use case_record::CaseRecorder;
 use checks::{assert_base_layer_result, record_base_layer_result, step_invariants};
 use mutation_pools::MutationPools;
+use phase::{Phase, PhaseObserver};
 
 const MIN_MUTATION_FIXTURE_LEN: usize = 2;
 const MAX_MUTATION_FIXTURE_LEN: usize = 48;
@@ -52,14 +55,14 @@ pub(super) fn run_recorded_mutation_property(
 fn run_mutation_property(
     fixture: &HnswFixture,
     plan: &MutationPlan,
-    recorder: &CaseRecorder,
+    observer: &dyn PhaseObserver,
 ) -> TestCaseResult {
-    recorder.enter(Phase::Build)?;
+    observer.enter(Phase::Build)?;
     let (mut active_params, source, len) = setup_mutation_index(fixture)?;
     let mut index = CpuHnsw::with_capacity(active_params.clone(), len)
         .map_err(|err| TestCaseError::fail(format!("with_capacity(len={len}) failed: {err}")))?;
     let mut pools = MutationPools::new(len);
-    let mut ctx = MutationContext::new(&mut index, &mut pools, &source, recorder);
+    let mut ctx = MutationContext::new(&mut index, &mut pools, &source, observer);
 
     bootstrap_and_validate(&mut ctx, plan.initial_population_hint, len)?;
 
@@ -73,7 +76,7 @@ struct MutationContext<'a> {
     index: &'a mut CpuHnsw,
     pools: &'a mut MutationPools,
     source: &'a DenseVectorSource,
-    recorder: &'a CaseRecorder,
+    observer: &'a dyn PhaseObserver,
 }
 
 impl<'a> MutationContext<'a> {
@@ -81,13 +84,13 @@ impl<'a> MutationContext<'a> {
         index: &'a mut CpuHnsw,
         pools: &'a mut MutationPools,
         source: &'a DenseVectorSource,
-        recorder: &'a CaseRecorder,
+        observer: &'a dyn PhaseObserver,
     ) -> Self {
         Self {
             index,
             pools,
             source,
-            recorder,
+            observer,
         }
     }
 }
@@ -122,7 +125,7 @@ fn bootstrap_and_validate(
         })?;
     }
 
-    ctx.recorder.enter(Phase::BootstrapInvariants)?;
+    ctx.observer.enter(Phase::BootstrapInvariants)?;
     assert_base_layer_result(ctx.index, "bootstrap before healing")?;
     record_base_layer_result(ctx.index, "bootstrap before healing")?;
 
@@ -148,7 +151,7 @@ fn apply_mutation_steps(
     let mut applied = 0_usize;
     let mut has_deleted = false;
     for (step, operation) in plan.operations.iter().enumerate() {
-        ctx.recorder.enter(Phase::Operation(step))?;
+        ctx.observer.enter(Phase::Operation(step))?;
         let outcome = {
             let mut runner = MutationRunner {
                 index: ctx.index,
@@ -168,7 +171,7 @@ fn apply_mutation_steps(
             summary = %outcome.summary,
             "hnsw mutation step"
         );
-        ctx.recorder.enter(Phase::Invariants(step))?;
+        ctx.observer.enter(Phase::Invariants(step))?;
         record_base_layer_result(
             ctx.index,
             &format!("step {step} ({operation:?}) before healing"),

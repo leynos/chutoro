@@ -22,7 +22,7 @@ cargo() {
     local dir=$CHUTORO_HNSW_CASE_RECORD_DIR
     for outcome in passed rejected; do
         printf '{"outcome":"%s","elapsed_us":2500,"after_failure":false,' "$outcome"
-        printf '"peak_rss_kib":4096}\\n'
+        printf '"process_peak_kib":4096}\\n'
     done >>"$dir/cases.jsonl"
     printf '{"outcome":' >>"$dir/cases.jsonl"
     echo '{}' >"$dir/last-case.json"
@@ -41,8 +41,10 @@ def check_summaries(summaries: list[str], statuses: list[str]) -> None:
     """Require one summary per status that counts the stub's recorded cases."""
     assert [line.split("status=")[1].split()[0] for line in summaries] == statuses
     for line in summaries:
-        assert "passed=1 rejected=1 failed=0 shrinking=0 slowest_ms=2.5" in line
-        assert "peak_rss_kib=8192 unreadable=1 last_phase=operation_3" in line
+        assert "passed=1 rejected=1 failed=0 interrupted=0 shrinking=0 " in line
+        assert " slowest_ms=2.5 " in line
+        assert " seen_process_peak_kib=8192 unreadable=1 " in line
+        assert line.endswith(" first_failure_phase=none last_phase=operation_3")
         assert " case_s=" in line and " wall_s=" in line
 
 
@@ -104,28 +106,38 @@ def summary_line(directory: Path, started: float = 0) -> str:
 
 def test_summary_counts_failures_and_shrinking(tmp_path: Path) -> None:
     """Failed and shrinking cases are counted, and a missing peak is ignored."""
-    cases = [("passed", False, 2048), ("failed", False, None), ("failed", True, 4096)]
+    cases = [
+        ("passed", False, 2048),
+        ("interrupted", False, None),
+        ("failed", True, 4096),
+        ("failed", True, None),
+    ]
     record = [
-        json.dumps({
-            "outcome": outcome,
-            "elapsed_us": 2500,
-            "after_failure": after_failure,
-            "peak_rss_kib": peak,
-        })
+        json.dumps(
+            {
+                "outcome": outcome,
+                "elapsed_us": 2500,
+                "after_failure": after_failure,
+                "process_peak_kib": peak,
+            }
+        )
         for outcome, after_failure, peak in cases
     ]
-    (tmp_path / "cases.jsonl").write_text("\n".join(record), encoding="utf-8")
+    (tmp_path / "cases.jsonl").write_text("\n".join([*record, ""]), encoding="utf-8")
+    kept = "1000 1 started\n1200 1 operation 7\n1300 1 done\n"
+    (tmp_path / "first-failure-phases.log").write_text(kept, encoding="utf-8")
     summary = summary_line(tmp_path)
-    assert "passed=1 rejected=0 failed=2 shrinking=1 " in summary
-    assert " peak_rss_kib=4096 unreadable=0 " in summary
+    assert "passed=1 rejected=0 failed=2 interrupted=1 shrinking=2 " in summary
+    assert " first_failure_phase=operation_7 " in summary
+    assert " seen_process_peak_kib=4096 unreadable=0 " in summary
 
 
 def test_stalled_case_is_not_counted_as_overhead(tmp_path: Path) -> None:
     """The time and memory of an unfinished case are reported as its own."""
     now = time.time()
     case = {"outcome": "passed", "elapsed_us": 1_000_000, "after_failure": False}
-    line = json.dumps({**case, "peak_rss_kib": 2048})
-    (tmp_path / "cases.jsonl").write_text(line, encoding="utf-8")
+    line = json.dumps({**case, "process_peak_kib": 2048})
+    (tmp_path / "cases.jsonl").write_text(f"{line}\n", encoding="utf-8")
     began = int((now - 60) * 1e3)
     log = f"{began} 4096 started\n{began + 5} 8192 operation 0\n"
     (tmp_path / "phases.log").write_text(log, encoding="utf-8")
@@ -134,15 +146,15 @@ def test_stalled_case_is_not_counted_as_overhead(tmp_path: Path) -> None:
     assert 60 <= float(fields["active_s"]) < 90
     assert float(fields["case_s"]) == 1
     assert float(fields["overhead_s"]) == pytest.approx(2, abs=0.2)
-    assert fields["peak_rss_kib"] == "8192"
+    assert fields["seen_process_peak_kib"] == "8192"
 
 
 def test_summary_without_any_peak_reports_it_unknown(tmp_path: Path) -> None:
     """A platform that reports no memory peak must not break the summary."""
     case = {"outcome": "passed", "elapsed_us": 1, "after_failure": False}
-    line = json.dumps({**case, "peak_rss_kib": None})
-    (tmp_path / "cases.jsonl").write_text(line, encoding="utf-8")
-    assert " peak_rss_kib=unknown " in summary_line(tmp_path)
+    line = json.dumps({**case, "process_peak_kib": None})
+    (tmp_path / "cases.jsonl").write_text(f"{line}\n", encoding="utf-8")
+    assert " seen_process_peak_kib=unknown " in summary_line(tmp_path)
 
 
 @pytest.mark.parametrize("ignores_term", [False, True])

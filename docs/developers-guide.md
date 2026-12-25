@@ -3484,10 +3484,20 @@ smaller failing case, but does not interrupt a case that is already running.
 
 The job uploads the `hnsw-mutation-batches` artefact when it passes or fails,
 but not when it is cancelled. The artefact holds the log and one record
-directory per batch. Each `summary` line in the log counts the passed, rejected
-and failed cases, and gives the slowest finished case, the peak memory and the
-last phase reached. Rejected cases are those the property rejected; inputs
-discarded during generation are not counted.
+directory per batch. Each `summary` line in the log counts the passed,
+rejected, failed and interrupted cases, and gives the slowest case and the last
+phase reached. Rejected cases are those the property rejected; inputs discarded
+during generation are not counted. An interrupted case is one that a later case
+found unfinished, usually because it exceeded its ten seconds.
+
+After a failure or an interruption, proptest tries smaller inputs. The record
+sets the first such case aside in `first-failure.json` and
+`first-failure-phases.log`, so those candidates do not replace it.
+`first_failure_phase` names the last phase it entered.
+
+`seen_process_peak_kib` is the highest memory peak that the process had reached
+whenever a phase began or a case ended. It is not the peak of one case, and it
+misses memory that a stalled phase took after it began.
 
 A stopped batch also reports `active_s`, the time already spent in the case
 that had not finished, so a stalled case does not look like overhead.
@@ -3496,8 +3506,9 @@ that had not finished, so a stalled case does not look like overhead.
 smaller failing case or forking. When it is `saving_input`, the next case had
 not begun, and the saved input may still be that of the case before it.
 
-To investigate a stopped or failed batch, replay its last case from the record
-directory, given as an absolute path:
+To investigate a stopped or failed batch, replay it from the record directory,
+given as an absolute path. This runs the first failed or interrupted case if
+one was set aside, and otherwise the last case:
 
 ```bash
 CHUTORO_HNSW_CASE_RECORD_DIR=/path/to/batch-N cargo test -p chutoro-core \
