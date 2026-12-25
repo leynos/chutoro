@@ -91,6 +91,15 @@ def declared_floor(repository_root: pathlib.Path) -> str:
     return floor
 
 
+def _requirement(name: str, version: str) -> str:
+    """Pin one library crate, with the features the examples need of it."""
+    # The users' guide imports `chutoro::dense`, which the facade offers only
+    # with its `dense` feature.
+    if name == "chutoro":
+        return f'{name} = {{ version = "={version}", features = ["dense"] }}'
+    return f'{name} = "={version}"'
+
+
 def consumer_manifest(version: str, floor: ConsumerFloor | None = None) -> str:
     """Render the consumer manifest with exact registry requirements.
 
@@ -108,7 +117,7 @@ def consumer_manifest(version: str, floor: ConsumerFloor | None = None) -> str:
         A standalone consumer manifest with no path or patch entries.
     """
     requirements = "\n".join(
-        f'{name} = "={version}"' for name in LIBRARY_CRATES
+        _requirement(name, version) for name in LIBRARY_CRATES
     )
     rust_version = f'rust-version = "{floor.rust_version}"\n' if floor else ""
     resolver = f'resolver = "{floor.resolver}"\n' if floor else ""

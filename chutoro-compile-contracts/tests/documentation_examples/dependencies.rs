@@ -69,11 +69,17 @@ fn check_dependency(dependency: &Declared<'_>) -> Result<()> {
 const DEPENDENCY_SECTIONS: &[&str] = &["dependencies", "dev-dependencies"];
 
 /// Third-party crates an example asks a reader to add, each with the manifest
-/// of the published crate whose requirement the snippet repeats.
-const THIRD_PARTY_DEPENDENCIES: &[(&str, &str)] = &[("rayon", "chutoro-core/Cargo.toml")];
+/// declaring the requirement the snippet repeats: a published crate's, or the
+/// root manifest for a requirement the published crates inherit.
+const THIRD_PARTY_DEPENDENCIES: &[(&str, &str)] = &[
+    ("arrow-array", "Cargo.toml"),
+    ("arrow-schema", "Cargo.toml"),
+    ("rayon", "chutoro-core/Cargo.toml"),
+];
 
-/// Require a third-party snippet to repeat the requirement the published
-/// manifest at `manifest_path` declares.
+/// Require a third-party snippet to repeat the requirement the manifest at
+/// `manifest_path` declares, under `[dependencies]` or, for the root manifest,
+/// `[workspace.dependencies]`.
 fn check_third_party(dependency: &Declared<'_>, manifest_path: &str) -> Result<()> {
     let Declared {
         snippet: id,
@@ -82,6 +88,9 @@ fn check_third_party(dependency: &Declared<'_>, manifest_path: &str) -> Result<(
     } = *dependency;
     let manifest: toml::Table = toml::from_str(&read_repository_file(manifest_path)?)?;
     let declared = manifest
+        .get("workspace")
+        .and_then(toml::Value::as_table)
+        .unwrap_or(&manifest)
         .get("dependencies")
         .and_then(|table| table.get(name))
         .and_then(|entry| entry.get("version").unwrap_or(entry).as_str())

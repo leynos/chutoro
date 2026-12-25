@@ -21,6 +21,7 @@ DOCUMENTS: typ.Final[tuple[str, ...]] = ("README.md", "docs/users-guide.md")
 RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
     "readme-library-usage",
     "guide-first-run",
+    "guide-facade-dense",
     "guide-min-cluster-size",
     "guide-allow-single-cluster",
     "guide-text-provider",

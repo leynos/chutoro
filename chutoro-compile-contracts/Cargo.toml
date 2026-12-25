@@ -41,6 +41,7 @@ features = ["testing"]
 [dev-dependencies.chutoro]
 version = "0.1.0-alpha1"
 path = "../chutoro"
+features = ["dense"]
 
 [dev-dependencies.chutoro-core]
 version = "0.1.0-alpha1"

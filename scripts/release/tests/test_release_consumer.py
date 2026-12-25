@@ -116,8 +116,13 @@ def test_materialize_pins_the_libraries_exactly_and_detaches_the_workspace(
     assert "path =" not in manifest
     assert "[patch" not in manifest
     assert "[workspace]" in manifest
+    dependencies = tomllib.loads(manifest)["dependencies"]
     for name in LIBRARY_CRATES:
-        assert f'{name} = "={VERSION}"' in manifest
+        requirement = dependencies[name]
+        if isinstance(requirement, dict):
+            requirement = requirement["version"]
+        assert requirement == f"={VERSION}"
+    assert dependencies["chutoro"]["features"] == ["dense"]
     assert "chutoro-cli" not in manifest, "the CLI is installed, not linked"
 
 
