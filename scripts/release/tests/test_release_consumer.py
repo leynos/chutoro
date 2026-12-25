@@ -23,7 +23,7 @@ from release_consumer import (
 )
 
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[3]
-VERSION = "0.1.0-beta1"
+VERSION = "0.1.0-alpha1"
 SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
 
