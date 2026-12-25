@@ -16,6 +16,9 @@ ISOLATED = (
     'mod isolated {\n    fn check() { Command::new("cargo"); }\n}\nfn check() {}\n'
 )
 
+#: A free helper that spawns a build.
+BUILDER = 'fn build() { std::process::Command::new("cargo"); }\n'
+
 
 @pytest.mark.parametrize(
     ("source", "expected"),
@@ -68,6 +71,40 @@ ISOLATED = (
             "}\n",
             [],
             id="a-quoted-brace-does-not-move-a-module-boundary",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() {\n"
+            "    fn unused() {\n        build();\n    }\n}",
+            [],
+            id="a-nested-function-that-is-never-called",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { fn unused() { build(); } }",
+            [],
+            id="a-nested-function-on-its-callers-line",
+        ),
+        pytest.param(
+            '#[test]\nfn ordinary() {\n    fn unused() {\n'
+            '        Command::new("cargo");\n    }\n}',
+            [],
+            id="a-spawn-inside-an-uncalled-nested-function",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() {\n"
+            "    fn inner() {\n        build();\n    }\n    inner();\n}",
+            ["ordinary"],
+            id="a-nested-function-that-is-called",
+        ),
+        pytest.param(
+            BUILDER + "fn other() { fn inner() { build(); } }\n"
+            "fn inner() {}\n#[test]\nfn ordinary() { inner(); }",
+            [],
+            id="a-nested-function-is-local-to-its-parent",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { extern \"C\" { fn build(); } }",
+            [],
+            id="a-nested-bodyless-declaration-is-not-a-call",
         ),
     ],
 )

@@ -22,6 +22,7 @@ from rust_call_graph import (
     _scope_at,
 )
 from rust_scanning import (
+    _Region,
     _blank,
     _brace_depths,
     _literal_spans,
@@ -30,6 +31,7 @@ from rust_scanning import (
 )
 from rust_source_reading import (
     COST_MARKERS,
+    _ANY_FUNCTION,
     _ATTRIBUTE_PATH,
     _TEST_ATTRIBUTES,
     _body_span,
@@ -131,6 +133,9 @@ def _declared_functions(text: str) -> list[_Function]:
     Markers are sought with literals kept, because one of them contains a
     string. Calls are sought in ``code``, with literals blanked too, so that a
     helper's name quoted in a message is not read as a call.
+
+    A function declared inside another is read as its own declaration and
+    blanked from the enclosing one, whose body does not run it.
     """
     regions = _regions(text)
     # Comments blanked and literals kept, so every index below is the source's
@@ -140,17 +145,31 @@ def _declared_functions(text: str) -> list[_Function]:
     code = _blank(text, regions)
     literals = _literal_spans(regions)
     members = _member_offsets(code)
-    modules = _module_spans(code)
+    declarations = [
+        (match, _body_span(source, literals, match.end()))
+        for match in _declarations(source, literals, _ANY_FUNCTION)
+    ]
+    # A bodyless declaration, as in an `extern` block, extends to its match.
+    extents = [
+        _Region(match.start(), span[1] if span else match.end(), is_comment=False)
+        for match, span in declarations
+    ]
+    # Modules and function bodies both limit where a declaration is visible.
+    scopes = sorted(_module_spans(code) + [span for _, span in declarations if span])
     functions: list[_Function] = []
-    for match in _declarations(source, literals):
-        read = _read_function(match, (source, code), literals)
-        if read is not None:
-            offset = match.start("name")
-            functions.append(
-                read._replace(
-                    is_member=offset in members, scope=_scope_at(offset, modules)
-                )
+    for match, span in declarations:
+        if span is None:
+            continue
+        nested = [e for e in extents if span[0] <= e.start < span[1]]
+        function = _read_function(
+            match, (_blank(source, nested), _blank(code, nested)), span
+        )
+        offset = match.start("name")
+        functions.append(
+            function._replace(
+                is_member=offset in members, scope=_scope_at(offset, scopes)
             )
+        )
     return functions
 
 
@@ -174,19 +193,14 @@ def _member_offsets(code: str) -> set[int]:
 
 
 def _read_function(
-    match: re.Match[str],
-    texts: tuple[str, str],
-    literals: list[tuple[int, int]],
-) -> _Function | None:
-    """Read one declared function, or ``None`` for a declaration with no body.
+    match: re.Match[str], texts: tuple[str, str], span: tuple[int, int]
+) -> _Function:
+    """Read one declared function whose body lies at ``span``.
 
     ``texts`` holds the source with literals kept and the source with literals
     blanked, both index-aligned with the original.
     """
     source, code = texts
-    span = _body_span(source, literals, match.end())
-    if span is None:
-        return None
     body = _normalised(source[span[0] : span[1]])
     return _Function(
         match["name"],
@@ -195,6 +209,7 @@ def _read_function(
         _normalised(code[span[0] : span[1]]),
         is_member=False,
         scope=(),
+        body=span[0],
     )
 
 

@@ -2778,12 +2778,14 @@ tree instead. Three details of its shape are deliberate:
 - It follows local helpers. A test that calls a function which pays the cost
   pays it too, however many calls deep. Only bare calls to free functions
   declared in the same file are followed: a method, a path such as
-  `other::check()` and a helper in another file are not. A call resolves to a
-  declaration in the caller's own `mod` block, falling back through the
-  enclosing ones; `use` and `super::` paths are not followed, so a helper
-  imported from a child or sibling module is missed. A test whose nested build
-  sits behind one of those goes undiscovered and needs its allowance added by
-  hand. `tests/workflow_contracts/rust_call_graph.py` owns this resolution.
+  `other::check()` and a helper in another file are not. A function declared
+  inside another costs its parent nothing unless it is called. A call resolves
+  to a declaration in the caller's own body, falling back through the enclosing
+  functions and `mod` blocks; `use` and `super::` paths are not followed, so a
+  helper imported from a child or sibling module is missed. A test whose nested
+  build sits behind one of those goes undiscovered and needs its allowance
+  added by hand. `tests/workflow_contracts/rust_call_graph.py` owns this
+  resolution.
 - It requires coverage in every profile rather than in any of them. `ci`
   declares no base allowance and so inherits `default`'s, which terminates, and
   pooling the filters would let a name written under one profile satisfy the
