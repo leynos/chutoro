@@ -232,6 +232,30 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-method-a-path-and-a-literal-are-not-the-helper",
         ),
         pytest.param(
+            "struct Runner;\n"
+            "impl Runner {\n"
+            '    fn check(&self) { Command::new("cargo"); }\n'
+            "}\n"
+            "#[test]\nfn check() { assert!(true); }",
+            [],
+            id="a-costly-method-does-not-taint-a-test-of-its-name",
+        ),
+        pytest.param(
+            "trait Build {\n"
+            '    fn check() { Command::new("cargo"); }\n'
+            "}\n"
+            "#[test]\nfn calls_bare() { check(); }",
+            [],
+            id="a-bare-call-cannot-reach-a-trait-function",
+        ),
+        pytest.param(
+            "impl<T> Runner<T> {\n    fn other(&self) {}\n}\n"
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn after_a_block(x: impl Debug) { check(); }",
+            ["after_a_block"],
+            id="a-free-helper-after-a-block-still-counts",
+        ),
+        pytest.param(
             SPLIT_ATTRIBUTE,
             ["builds_under_a_split_attribute"],
             id="an-attribute-spanning-lines",

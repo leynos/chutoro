@@ -16,7 +16,13 @@ import pathlib
 import re
 import typing as typ
 
-from rust_scanning import _blank, _literal_spans, _regions
+from rust_scanning import (
+    _blank,
+    _brace_depths,
+    _literal_spans,
+    _matching_brace,
+    _regions,
+)
 from rust_source_reading import (
     COST_MARKERS,
     _ATTRIBUTE_PATH,
@@ -26,6 +32,15 @@ from rust_source_reading import (
     _normalised,
 )
 from workflow_support import ROOT as REPO_ROOT
+
+
+#: The opening of an ``impl`` or ``trait`` block, whose functions a bare call
+#: cannot name. Anchored at the line's start, so ``impl Trait`` in a signature
+#: is not read as a block.
+_MEMBER_BLOCK = re.compile(
+    r"^[ \t]*(?:pub(?:\s*\([^)]*\))?[ \t]+)?(?:unsafe[ \t]+)?(?:impl|trait)\b[^{]*\{",
+    re.MULTILINE,
+)
 
 
 def _is_attribute(stripped: str) -> bool:
@@ -112,6 +127,7 @@ class _Function(typ.NamedTuple):
     is_test: bool
     spawns: bool
     code: str
+    is_member: bool
 
 
 def _declared_functions(text: str) -> list[_Function]:
@@ -128,11 +144,32 @@ def _declared_functions(text: str) -> list[_Function]:
     source = _blank(text, (region for region in regions if region.is_comment))
     code = _blank(text, regions)
     literals = _literal_spans(regions)
-    read = (
-        _read_function(match, (source, code), literals)
-        for match in _FUNCTION.finditer(source)
-    )
-    return [function for function in read if function is not None]
+    members = _member_offsets(code)
+    functions: list[_Function] = []
+    for match in _FUNCTION.finditer(source):
+        read = _read_function(match, (source, code), literals)
+        if read is not None:
+            functions.append(read._replace(is_member=match.start("name") in members))
+    return functions
+
+
+def _member_offsets(code: str) -> set[int]:
+    """Return the offsets lying directly inside an ``impl`` or ``trait`` block.
+
+    A function nested in a method's body sits one level deeper, so it stays a
+    free function.
+    """
+    depths = _brace_depths(code)
+    offsets: set[int] = set()
+    for header in _MEMBER_BLOCK.finditer(code):
+        opening = header.end() - 1
+        closing = _matching_brace(code, depths, opening)
+        offsets.update(
+            offset
+            for offset in range(opening + 1, closing or len(code))
+            if depths[offset] == depths[opening] + 1
+        )
+    return offsets
 
 
 def _read_function(
@@ -155,6 +192,7 @@ def _read_function(
         _is_test(source, match.start()),
         any(marker in body for marker in COST_MARKERS),
         _normalised(code[span[0] : span[1]]),
+        is_member=False,
     )
 
 
@@ -170,14 +208,24 @@ def _calls_any(code: str, names: set[str]) -> bool:
     )
 
 
-def _costly_names(functions: list[_Function]) -> set[str]:
-    """Return the functions that spawn a build, directly or through another."""
-    costly = {function.name for function in functions if function.spawns}
+def _costly_declarations(functions: list[_Function]) -> set[int]:
+    """Return the indices of the declarations that spawn a build, however deep.
+
+    Cost belongs to a declaration, not to a name. A bare call can only reach a
+    free function, so a costly method never makes a same-named function, or
+    its caller, costly.
+    """
+    costly = {index for index, function in enumerate(functions) if function.spawns}
     while True:
+        callable_names = {
+            functions[index].name
+            for index in costly
+            if not functions[index].is_member
+        }
         callers = {
-            function.name
-            for function in functions
-            if function.name not in costly and _calls_any(function.code, costly)
+            index
+            for index, function in enumerate(functions)
+            if index not in costly and _calls_any(function.code, callable_names)
         }
         if not callers:
             return costly
@@ -191,8 +239,9 @@ def compile_contract_tests(text: str) -> list[str]:
     compiles a scratch crate against this workspace's dependency graph, or by
     spawning a nested `cargo`, which builds a fixture workspace. Both cost what
     a cold build costs and both overrun the base allowance. A test also pays it
-    by calling a function declared in the same file that pays it, however many
-    calls deep. A helper declared in another file is not followed.
+    by calling a free function declared in the same file that pays it, however
+    many calls deep. Methods, paths and helpers declared in another file are
+    not followed.
 
     The reading is per test function rather than per file, because the defect
     this contract exists to catch is a sibling: one test of a pair named in an
@@ -230,14 +279,14 @@ def compile_contract_tests(text: str) -> list[str]:
         nested cargo, itself or through a local helper, in declaration order.
     """
     functions = _declared_functions(text)
-    # The closure already holds every function that spawns a build itself or
+    # The closure already holds every declaration that spawns a build itself or
     # reaches one through local calls, so a test pays the cost exactly when it
     # is in it.
-    costly = _costly_names(functions)
+    costly = _costly_declarations(functions)
     return [
         function.name
-        for function in functions
-        if function.is_test and function.name in costly
+        for index, function in enumerate(functions)
+        if function.is_test and index in costly
     ]
 
 
