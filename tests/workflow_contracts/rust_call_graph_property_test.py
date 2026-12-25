@@ -57,25 +57,27 @@ def _paths(path: Path) -> typ.Iterator[Path]:
         yield from _paths((*path, child))
 
 
+def _nearest(path: Path, name: str) -> Path | None:
+    """Return the path to the nearest enclosing module declaring ``name``."""
+    lengths = range(len(path), 0, -1)
+    return next((path[:n] for n in lengths if name in path[n - 1].helpers), None)
+
+
 def _reaches_spawn(
     path: Path, calls: frozenset[str], seen: set[tuple[int, str]]
 ) -> bool:
     """Report whether bare calls made at ``path`` lead to a spawn.
 
-    Each name means the declaration in the nearest enclosing module. ``seen``
-    ends recursion between helpers.
+    ``seen`` ends recursion between helpers.
     """
     for name in calls:
-        for length in range(len(path), 0, -1):
-            helper = path[length - 1].helpers.get(name)
-            if helper is None:
-                continue
-            key = (id(path[length - 1]), name)
-            if key not in seen:
-                seen.add(key)
-                if helper.spawns or _reaches_spawn(path[:length], helper.calls, seen):
-                    return True
-            break
+        home = _nearest(path, name)
+        if home is None or (id(home[-1]), name) in seen:
+            continue
+        seen.add((id(home[-1]), name))
+        helper = home[-1].helpers[name]
+        if helper.spawns or _reaches_spawn(home, helper.calls, seen):
+            return True
     return False
 
 
