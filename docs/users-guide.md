@@ -808,11 +808,25 @@ kernels or the scalar path.
 | ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
 | `simd_avx2`             | Yes     | Compiles the x86 and x86_64 AVX2 kernel, which runs only on hosts that report AVX2 support.                |
 | `simd_avx512`           | Yes     | Compiles the x86 and x86_64 AVX-512 kernel, which runs only on hosts that report AVX-512F support.         |
-| `simd_neon`             | Yes     | Compiles the Arm NEON kernel for arm and aarch64 targets.                                                  |
+| `simd_neon`             | Yes     | Compiles the Arm NEON kernel for aarch64. It does not build for 32-bit Arm on current compilers.           |
 | `nightly_portable_simd` | No      | Compiles the portable-SIMD kernel. Requires a nightly Rust compiler, and the feature is ignored otherwise. |
 | `testing`               | No      | Exposes fixture builders for tests. See [Use the bundled data sources](#use-the-bundled-data-sources).     |
 
 _Table 9: `chutoro-providers-dense` feature flags._
+
+The three native SIMD features hold the only unsafe Rust in Chutoro's own code.
+With `simd_avx2`, `simd_avx512` and `simd_neon` all disabled, the compiler
+forbids unsafe Rust in the whole provider and Chutoro uses its safe kernels.
+Distances then take longer to compute, and can differ from the native kernels'
+results in their last bits. Library users depend on the provider with
+`default-features = false`. `chutoro-cli` forwards the same three features, all
+on by default, so
+`cargo install chutoro-cli@0.1.0-alpha1 --no-default-features` builds the tool
+without them.
+
+This covers Chutoro's code, not its dependencies. Cargo combines features
+across a build, so any other package in the build that enables one of these
+features enables it for the provider too.
 
 ### Tune the HNSW index
 
