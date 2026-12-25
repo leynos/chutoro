@@ -6,8 +6,9 @@
 #
 # Each batch logs its seed, records its cases in `<record root>/batch-N` and
 # prints a summary line, which is partial if the batch fails or is terminated.
-# `overhead_s` is wall time less summed case time: input generation, forking and
-# process start-up (and, in the first batch, any build). The record root is
+# `active_s` is the time spent in a case that had not finished. `overhead_s` is
+# the wall time left after all case time: input generation, forking and process
+# start-up (and, in the first batch, any build). The record root is
 # `CHUTORO_HNSW_CASE_RECORD_DIR`, by default `/tmp/property-hnsw-cases`.
 #
 # Replay the last case a batch started, giving an absolute batch directory:

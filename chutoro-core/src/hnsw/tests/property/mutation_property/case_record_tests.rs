@@ -9,7 +9,7 @@ use cap_std::fs_utf8::camino::Utf8Path;
 use mockable::{DefaultEnv, MockEnv};
 use rstest::rstest;
 
-use super::super::case_input::{REPLAY_ATTEMPTS, load, replay};
+use super::super::case_input::{REPLAY_ATTEMPTS, REPLAY_LIMIT, ReplayReport, load, replay};
 use super::super::run_mutation_property;
 use super::*;
 use crate::hnsw::tests::property::types::{
@@ -17,10 +17,10 @@ use crate::hnsw::tests::property::types::{
 };
 
 /// A directory removed on drop.
-struct Scratch(Utf8PathBuf);
+pub(in super::super) struct Scratch(pub(in super::super) Utf8PathBuf);
 
 impl Scratch {
-    fn new() -> io::Result<Self> {
+    pub(in super::super) fn new() -> io::Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let name = format!(
             "chutoro-case-record-{}-{}",
@@ -33,7 +33,7 @@ impl Scratch {
         Ok(Self(path))
     }
 
-    fn recorder(&self) -> CaseRecorder {
+    pub(in super::super) fn recorder(&self) -> CaseRecorder {
         CaseRecorder {
             directory: Some(self.0.clone()),
         }
@@ -46,17 +46,40 @@ impl Scratch {
     fn read(&self, name: &str) -> io::Result<String> {
         self.open()?.read_to_string(name)
     }
+
+    /// Phases logged for the last case, without their time and memory columns.
+    fn phases(&self) -> Vec<String> {
+        self.read(PHASE_FILE)
+            .expect("phases")
+            .lines()
+            .map(|line| {
+                let mut columns = line.splitn(3, ' ');
+                let millis = columns.next().map(str::parse::<u128>);
+                assert!(matches!(millis, Some(Ok(1..))), "{line}");
+                let peak = columns.next().expect("peak column");
+                assert!(peak == "unknown" || peak.parse::<u64>().is_ok(), "{line}");
+                columns.next().expect("phase column").to_owned()
+            })
+            .collect()
+    }
 }
 
 impl Drop for Scratch {
     fn drop(&mut self) {
-        if let Err(err) = self.open().and_then(Dir::remove_open_dir_all) {
+        // `Dir::remove_open_dir_all` would check every entry of the parent to find
+        // this directory's name, which is slow in a crowded temporary directory.
+        let (Some(parent), Some(name)) = (self.0.parent(), self.0.file_name()) else {
+            return;
+        };
+        let removed = Dir::open_ambient_dir(parent, ambient_authority())
+            .and_then(|dir| dir.remove_dir_all(name));
+        if let Err(err) = removed {
             tracing::warn!(%err, path = %self.0, "scratch directory was not removed");
         }
     }
 }
 
-fn case() -> (HnswFixture, MutationPlan) {
+pub(in super::super) fn case() -> (HnswFixture, MutationPlan) {
     let params = HnswParamsSeed {
         max_connections: 4,
         ef_construction: 8,
@@ -85,7 +108,7 @@ fn case() -> (HnswFixture, MutationPlan) {
     (fixture, plan)
 }
 
-fn bits(vectors: &[Vec<f32>]) -> Vec<Vec<u32>> {
+pub(in super::super) fn bits(vectors: &[Vec<f32>]) -> Vec<Vec<u32>> {
     vectors
         .iter()
         .map(|row| row.iter().map(|value| value.to_bits()).collect())
@@ -104,6 +127,29 @@ fn recorded_input_reloads_bit_for_bit() {
 }
 
 #[test]
+fn case_after_a_failure_is_recorded_as_shrinking() {
+    let scratch = Scratch::new().expect("scratch");
+    let (fixture, plan) = case();
+    let recorder = scratch.recorder();
+    let failed = recorder.evaluate(&fixture, &plan, || Err(TestCaseError::fail("broken")));
+    assert!(failed.is_err());
+    recorder
+        .evaluate(&fixture, &plan, || Ok(()))
+        .expect("later case passes");
+    let flags: Vec<_> = scratch
+        .read(OUTCOME_FILE)
+        .expect("outcomes")
+        .lines()
+        .map(|line| {
+            let case: serde_json::Value = serde_json::from_str(line).expect("one case");
+            case.get("after_failure")
+                .and_then(serde_json::Value::as_bool)
+        })
+        .collect();
+    assert_eq!(flags, [Some(false), Some(true)]);
+}
+
+#[test]
 fn interrupted_case_replays_and_marks_later_cases() {
     let scratch = Scratch::new().expect("scratch");
     let (mut fixture, plan) = case();
@@ -111,15 +157,16 @@ fn interrupted_case_replays_and_marks_later_cases() {
     let recorder = scratch.recorder();
     recorder.begin(&fixture, &plan).expect("record");
     recorder.enter(Phase::Operation(2)).expect("phase");
-    assert!(
-        scratch
-            .read(PHASE_FILE)
-            .expect("phases")
-            .ends_with("operation 2\n")
-    );
+    assert_eq!(scratch.phases(), ["saving input", "started", "operation 2"]);
     let evidence = scratch.read(LAST_CASE_FILE).expect("input");
 
-    replay(&scratch.0).expect("the interrupted input replays");
+    assert_eq!(
+        replay(&scratch.0, REPLAY_LIMIT),
+        Ok(ReplayReport {
+            passed: REPLAY_ATTEMPTS,
+            rejected: 0
+        })
+    );
     assert_eq!(scratch.read(LAST_CASE_FILE).expect("input"), evidence);
     assert!(
         scratch.read(OUTCOME_FILE).is_err(),
@@ -127,6 +174,30 @@ fn interrupted_case_replays_and_marks_later_cases() {
     );
 
     assert!(recorder.begin(&fixture, &plan).expect("next case"));
+}
+
+/// The input cannot be replaced, which stops the recorder where a kill would.
+#[test]
+fn case_stopped_while_saving_its_input_does_not_keep_the_old_phase() {
+    let scratch = Scratch::new().expect("scratch");
+    let (fixture, plan) = case();
+    let recorder = scratch.recorder();
+    recorder
+        .evaluate(&fixture, &plan, || Ok(()))
+        .expect("first case passes");
+    assert_eq!(scratch.phases().last().map(String::as_str), Some("done"));
+    let dir = scratch.open().expect("open");
+    dir.remove_file(LAST_CASE_FILE).expect("remove");
+    dir.create_dir(LAST_CASE_FILE).expect("block the input");
+
+    recorder.begin(&fixture, &plan).expect_err("blocked");
+    assert_eq!(scratch.phases(), ["saving input"]);
+
+    dir.remove_dir(LAST_CASE_FILE).expect("unblock");
+    assert!(
+        recorder.begin(&fixture, &plan).expect("next case"),
+        "the stopped case counts as interrupted"
+    );
 }
 
 #[test]
@@ -141,12 +212,20 @@ fn evaluator_records_each_phase_and_its_completion() {
         })
         .expect("case passes");
     assert_eq!(
-        scratch.read(PHASE_FILE).expect("phases"),
-        concat!(
-            "started\nbuild\ninvariants bootstrap\n",
-            "operation 0\ninvariants 0\noperation 1\ninvariants 1\n",
-            "operation 2\ninvariants 2\ndone\n",
-        )
+        scratch.phases(),
+        [
+            "saving input",
+            "started",
+            "build",
+            "invariants bootstrap",
+            "operation 0",
+            "invariants 0",
+            "operation 1",
+            "invariants 1",
+            "operation 2",
+            "invariants 2",
+            "done",
+        ]
     );
 }
 
@@ -240,7 +319,7 @@ fn unreadable_record_fails_the_replay(#[case] content: Option<&str>, #[case] exp
             .and_then(|dir| dir.write(LAST_CASE_FILE, text))
             .expect("write");
     }
-    let message = replay(&scratch.0).expect_err("replay must fail");
+    let message = replay(&scratch.0, REPLAY_LIMIT).expect_err("replay must fail");
     assert!(message.contains(expected), "{message}");
 }
 
@@ -257,12 +336,12 @@ fn replay_last_recorded_case() {
          run (#570), so a pass does not clear the case."
     )
     .expect("stderr");
-    // The stack the property itself runs on.
-    std::thread::Builder::new()
-        .stack_size(96 * 1024 * 1024)
-        .spawn(move || replay(&directory))
-        .expect("spawn replay")
-        .join()
-        .expect("replay panicked")
-        .expect("replayed case failed");
+    let report = replay(&directory, REPLAY_LIMIT).expect("replayed case failed");
+    writeln!(
+        io::stderr(),
+        "{} attempts passed, {} rejected",
+        report.passed,
+        report.rejected
+    )
+    .expect("stderr");
 }

@@ -836,12 +836,15 @@ environment and exact nextest selector in
 
 A case record identifies the exact case within a batch. Before each case, the
 property stores the input in `last-case.json`, with every float as its bit
-pattern. It then logs each phase of the case, and on completion the outcome,
-duration and peak memory. An ignored test replays the stored input; the
-script's header gives the command. Neither replay fixes the graph built from
-the input, because insertion staging visits its updates in hash-map order
-(issue #570). The replay test therefore repeats the case 20 times, and a pass
-does not clear the case.
+pattern. It then logs the time and peak memory at each phase of the case, and
+on completion the outcome and duration. The summary can therefore separate a
+stalled case from time spent outside the cases. An ignored test replays the
+stored input; the script's header gives the command. Neither replay fixes the
+graph built from the input, because insertion staging visits its updates in
+hash-map order (issue #570). The replay test therefore repeats the case 20
+times, and a pass does not clear the case. The replay stops after 200 seconds,
+the weekly limit of ten seconds for each attempt, and fails if every attempt is
+rejected.
 
 A batch allows ten seconds per case. `PROPTEST_MAX_SHRINK_TIME` stops the
 search for a smaller failing case after thirty seconds, but it does not

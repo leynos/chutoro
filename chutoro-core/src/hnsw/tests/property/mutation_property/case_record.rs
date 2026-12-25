@@ -6,7 +6,9 @@
 //! recorder does nothing. The files in the directory are:
 //!
 //! - `last-case.json`: input of the last case started (see `case_input`).
-//! - `phases.log`: phases of that case, ending in `done` once it completes.
+//! - `phases.log`: progress of that case, ending in `done` once it completes.
+//!   Each line holds the time in milliseconds since the epoch, the peak memory
+//!   in KiB (or `unknown`) and the phase, so a stopped case can be measured.
 //! - `cases.jsonl`: one line for each completed case.
 //! - `failure-seen`: present once a case failed or was interrupted, so later
 //!   cases are marked as shrinking.
@@ -18,7 +20,7 @@ use std::{
     fmt,
     io::{self, Write as _},
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use cap_std::{
@@ -37,7 +39,8 @@ pub(in crate::hnsw::tests::property) const CASE_RECORD_DIR_ENV_KEY: &str =
 const PHASE_FILE: &str = "phases.log";
 const OUTCOME_FILE: &str = "cases.jsonl";
 const FAILURE_FILE: &str = "failure-seen";
-const COMPLETE: &str = "done\n";
+const SAVING_INPUT: &str = "saving input";
+const COMPLETE: &str = "done";
 
 /// A step of one case, recorded as it is entered.
 #[derive(Clone, Copy)]
@@ -117,23 +120,30 @@ impl CaseRecorder {
         }
     }
 
-    /// Replaces the last-case input and restarts the phase log. Returns whether
+    /// Restarts the phase log and replaces the last-case input. Returns whether
     /// an earlier case failed or was interrupted.
+    ///
+    /// The log restarts first. A run killed before the input is replaced then
+    /// reports `saving input`, never the previous case's phase beside a new input.
     pub(super) fn begin(
         &self,
         fixture: &HnswFixture,
         plan: &MutationPlan,
     ) -> Result<bool, TestCaseError> {
         self.write("start a case", |dir| {
-            let was_interrupted =
-                dir.try_exists(PHASE_FILE)? && !dir.read_to_string(PHASE_FILE)?.ends_with(COMPLETE);
+            let was_interrupted = dir.try_exists(PHASE_FILE)?
+                && !dir
+                    .read_to_string(PHASE_FILE)?
+                    .trim_end()
+                    .ends_with(COMPLETE);
             if was_interrupted {
                 dir.write(FAILURE_FILE, "")?;
             }
+            dir.write(PHASE_FILE, progress_line(&SAVING_INPUT))?;
             let temporary = format!("{LAST_CASE_FILE}.tmp");
             dir.write(&temporary, encode(fixture, plan)?)?;
             dir.rename(&temporary, dir, LAST_CASE_FILE)?;
-            dir.write(PHASE_FILE, "started\n")?;
+            append(dir, PHASE_FILE, &progress_line(&"started"))?;
             dir.try_exists(FAILURE_FILE)
         })
         .map(Option::unwrap_or_default)
@@ -142,7 +152,7 @@ impl CaseRecorder {
     /// Appends the phase a case is entering.
     pub(super) fn enter(&self, phase: Phase) -> Result<(), TestCaseError> {
         self.write("record a phase", |dir| {
-            append(dir, PHASE_FILE, &format!("{phase}\n"))
+            append(dir, PHASE_FILE, &progress_line(&phase))
         })
         .map(drop)
     }
@@ -164,7 +174,7 @@ impl CaseRecorder {
                 dir.write(FAILURE_FILE, "")?;
             }
             append(dir, OUTCOME_FILE, &format!("{line}\n"))?;
-            append(dir, PHASE_FILE, COMPLETE)
+            append(dir, PHASE_FILE, &progress_line(&COMPLETE))
         })
         .map(drop)
     }
@@ -186,6 +196,16 @@ impl CaseRecorder {
                 TestCaseError::fail(format!("case record: cannot {purpose} in {path}: {err}"))
             })
     }
+}
+
+/// One progress line. A clock before the epoch reads as zero.
+fn progress_line(phase: &dyn fmt::Display) -> String {
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis();
+    let peak = peak_rss_kib().map_or_else(|| "unknown".to_owned(), |peak| peak.to_string());
+    format!("{millis} {peak} {phase}\n")
 }
 
 fn append(dir: &Dir, name: &str, text: &str) -> io::Result<()> {
@@ -210,4 +230,4 @@ fn peak_rss_kib() -> Option<u64> {
 
 #[cfg(test)]
 #[path = "case_record_tests.rs"]
-mod tests;
+pub(super) mod tests;

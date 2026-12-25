@@ -4,6 +4,7 @@ import json
 import os
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -25,7 +26,7 @@ cargo() {
     done >>"$dir/cases.jsonl"
     printf '{"outcome":' >>"$dir/cases.jsonl"
     echo '{}' >"$dir/last-case.json"
-    printf 'started\\noperation 3\\n' >"$dir/phases.log"
+    printf '%s\\n' '1000 8192 started' '1200 8192 operation 3' >"$dir/phases.log"
     [[ "$batch" != "$stop_at" ]] || return 124
 }
 """
@@ -41,7 +42,7 @@ def check_summaries(summaries: list[str], statuses: list[str]) -> None:
     assert [line.split("status=")[1].split()[0] for line in summaries] == statuses
     for line in summaries:
         assert "passed=1 rejected=1 failed=0 shrinking=0 slowest_ms=2.5" in line
-        assert "peak_rss_kib=4096 unreadable=1 last_phase=operation_3" in line
+        assert "peak_rss_kib=8192 unreadable=1 last_phase=operation_3" in line
         assert " case_s=" in line and " wall_s=" in line
 
 
@@ -83,6 +84,67 @@ def test_mutation_batches_stop_on_failure(failure: int, tmp_path: Path) -> None:
     assert (tmp_path / f"batch-{len(started)}" / "last-case.json").is_file()
 
 
+def summary_line(directory: Path, started: float = 0) -> str:
+    """Return the line the batch script prints for the record in `directory`."""
+    result = subprocess.run(
+        [
+            "python3",
+            "scripts/hnsw_batch_summary.py",
+            "incomplete",
+            "1",
+            str(directory),
+            str(started),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return result.stdout
+
+
+def test_summary_counts_failures_and_shrinking(tmp_path: Path) -> None:
+    """Failed and shrinking cases are counted, and a missing peak is ignored."""
+    cases = [("passed", False, 2048), ("failed", False, None), ("failed", True, 4096)]
+    record = [
+        json.dumps({
+            "outcome": outcome,
+            "elapsed_us": 2500,
+            "after_failure": after_failure,
+            "peak_rss_kib": peak,
+        })
+        for outcome, after_failure, peak in cases
+    ]
+    (tmp_path / "cases.jsonl").write_text("\n".join(record), encoding="utf-8")
+    summary = summary_line(tmp_path)
+    assert "passed=1 rejected=0 failed=2 shrinking=1 " in summary
+    assert " peak_rss_kib=4096 unreadable=0 " in summary
+
+
+def test_stalled_case_is_not_counted_as_overhead(tmp_path: Path) -> None:
+    """The time and memory of an unfinished case are reported as its own."""
+    now = time.time()
+    case = {"outcome": "passed", "elapsed_us": 1_000_000, "after_failure": False}
+    line = json.dumps({**case, "peak_rss_kib": 2048})
+    (tmp_path / "cases.jsonl").write_text(line, encoding="utf-8")
+    began = int((now - 60) * 1e3)
+    log = f"{began} 4096 started\n{began + 5} 8192 operation 0\n"
+    (tmp_path / "phases.log").write_text(log, encoding="utf-8")
+    summary = summary_line(tmp_path, started=now - 63)
+    fields = dict(field.split("=") for field in summary.split()[1:])
+    assert 60 <= float(fields["active_s"]) < 90
+    assert float(fields["case_s"]) == 1
+    assert float(fields["overhead_s"]) == pytest.approx(2, abs=0.2)
+    assert fields["peak_rss_kib"] == "8192"
+
+
+def test_summary_without_any_peak_reports_it_unknown(tmp_path: Path) -> None:
+    """A platform that reports no memory peak must not break the summary."""
+    case = {"outcome": "passed", "elapsed_us": 1, "after_failure": False}
+    line = json.dumps({**case, "peak_rss_kib": None})
+    (tmp_path / "cases.jsonl").write_text(line, encoding="utf-8")
+    assert " peak_rss_kib=unknown " in summary_line(tmp_path)
+
+
 @pytest.mark.parametrize("ignores_term", [False, True])
 def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) -> None:
     """A run stopped by `timeout` leaves the last case and a partial summary.
@@ -96,7 +158,9 @@ def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) ->
     guard = "trap '' TERM\n" if ignores_term else ""
     cargo.write_text(
         f"#!/usr/bin/env bash\n{guard}"
-        'echo "{}" >"$CHUTORO_HNSW_CASE_RECORD_DIR/last-case.json"\n'
+        'cd "$CHUTORO_HNSW_CASE_RECORD_DIR"\n'
+        'echo "{}" >last-case.json\n'
+        'echo "$(date +%s%3N) 4096 operation 1" >phases.log\n'
         "exec sleep 60\n",
         encoding="utf-8",
     )
@@ -114,7 +178,10 @@ def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) ->
     # `timeout` is in the group that it kills, so it reports the signal itself.
     expected = -signal.SIGKILL if ignores_term else 124
     assert result.returncode == expected, result.stderr
-    assert result.stdout.count("summary batch=1 status=incomplete") == 1
+    (summary,) = [x for x in result.stdout.splitlines() if x.startswith("summary")]
+    assert summary.startswith("summary batch=1 status=incomplete ")
+    assert " active_s=0.0 " not in summary
+    assert summary.endswith(" last_phase=operation_1")
     assert (tmp_path / "record" / "batch-1" / "last-case.json").is_file()
 
 
@@ -122,33 +189,20 @@ def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) ->
     ("files", "expected"),
     [
         ({}, "none"),
-        ({"last-case.json": "{}", "phases.log": ""}, "starting"),
-        (
-            {"last-case.json": "{}", "phases.log": "started\noperation 3\n"},
-            "operation_3",
-        ),
+        ({"last-case.json": "{}", "phases.log": ""}, "saving_input"),
+        ({"phases.log": "1000 1 saving input\n"}, "saving_input"),
+        ({"phases.log": "1000 1 started\n1200 1 operation 3\n"}, "operation_3"),
+        ({"phases.log": "1000 1 operation 3\n12"}, "operation_3"),
+        ({"phases.log": "1000 1 started\n1200 1 done\n"}, "between_cases"),
     ],
 )
 def test_summary_names_the_phase_reached(
     files: dict[str, str], expected: str, tmp_path: Path
 ) -> None:
-    """A case killed before its first phase is not reported as absent."""
+    """A stopped case names its phase, and a finished one is not blamed."""
     for name, text in files.items():
         (tmp_path / name).write_text(text, encoding="utf-8")
-    result = subprocess.run(
-        [
-            "python3",
-            "scripts/hnsw_batch_summary.py",
-            "incomplete",
-            "1",
-            str(tmp_path),
-            "0",
-        ],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert result.stdout.split()[-1] == f"last_phase={expected}"
+    assert summary_line(tmp_path).split()[-1] == f"last_phase={expected}"
 
 
 @pytest.mark.parametrize("fork", [True, False])

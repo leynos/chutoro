@@ -3485,8 +3485,16 @@ smaller failing case, but does not interrupt a case that is already running.
 The job uploads the `hnsw-mutation-batches` artefact when it passes or fails,
 but not when it is cancelled. The artefact holds the log and one record
 directory per batch. Each `summary` line in the log counts the passed, rejected
-and failed cases, and gives the slowest case, the time outside the cases, the
-peak memory and the last phase reached.
+and failed cases, and gives the slowest finished case, the peak memory and the
+last phase reached. Rejected cases are those the property rejected; inputs
+discarded during generation are not counted.
+
+A stopped batch also reports `active_s`, the time already spent in the case
+that had not finished, so a stalled case does not look like overhead.
+`overhead_s` covers everything outside the cases. When `last_phase` is
+`between_cases`, no case was running: proptest was generating input, choosing a
+smaller failing case or forking. When it is `saving_input`, the next case had
+not begun, and the saved input may still be that of the case before it.
 
 To investigate a stopped or failed batch, replay its last case from the record
 directory, given as an absolute path:
@@ -3509,7 +3517,8 @@ CHUTORO_PBT_FORK=true PROPTEST_FORK=true PROPTEST_CASES=1000 \
 
 Both repeat the generated input, but not necessarily the same graph, as issue
 570 explains. The first command therefore runs the case 20 times, and a pass
-does not clear the case.
+does not clear the case. It fails if an attempt fails or panics, if every
+attempt is rejected, or if the attempts take longer than 200 seconds in total.
 
 The property writes a record only when `CHUTORO_HNSW_CASE_RECORD_DIR` is set.
 The record's format may change without notice.
