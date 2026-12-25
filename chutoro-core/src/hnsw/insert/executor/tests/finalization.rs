@@ -1,4 +1,10 @@
 //! Check ownership transfer across the insertion finalization boundary.
+//!
+//! `InsertionExecutor::prepare_final_updates` turns staged updates and trim
+//! results into the lists a commit writes back. It must move each selected
+//! buffer instead of copying it, so these tests compare allocation addresses as
+//! well as contents. They cover staged candidates kept as they are, a trimmed
+//! list that replaces its candidates, and an empty batch.
 
 use super::*;
 use crate::hnsw::graph::EdgeContext;
