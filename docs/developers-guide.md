@@ -3897,8 +3897,9 @@ reads the source behind them. The reader itself is split by responsibility:
 `kani_cfg_reading.py` evaluates a guard against the gate's configuration,
 `kani_module_paths.py` resolves rustc's child-file rules, `kani_module_walk.py`
 owns the traversal, and `kani_source_sweep.py` finds sources no declaration
-reaches; `rust_scanning.py` and `rust_test_discovery.py` hold the shared Rust
-lexing and the compile-contract test sweep.
+reaches; `rust_scanning.py` holds the shared Rust lexing, and
+`rust_test_discovery.py` the compile-contract test sweep, with its helper-call
+resolution in `rust_call_graph.py`.
 `tests/workflow_contracts/kani_fast_tier_test.py` compares the exact fast
 selectors and package-scoped full sweeps in `tools/kani/kani.mk` with the
 manifest.
