@@ -7,6 +7,7 @@
 //! highest level may be the entry point.
 
 use super::*;
+use crate::hnsw::invariants::LayerConsistencyDetail;
 use HnswInvariantViolation as Violation;
 
 #[rstest]
@@ -69,4 +70,37 @@ fn accepts_an_entry_tied_at_the_maximum_level() {
         })
         .expect("fixture");
     assert_eq!(index.invariants().check_all(), Ok(()));
+}
+
+/// An entry naming an absent node is stale even when the graph is empty.
+#[test]
+fn rejects_a_stale_entry_in_an_empty_graph() {
+    let params = HnswParams::new(2, 4).expect("valid bounds");
+    let index = CpuHnsw::with_capacity(params, 2).expect("capacity");
+    index
+        .write_graph(|graph| {
+            graph.promote_entry(0, 1);
+            Ok(())
+        })
+        .expect("fixture");
+    assert_eq!(
+        index.invariants().check(HnswInvariant::MaximalEntry),
+        Err(Violation::LayerConsistency {
+            origin: 0,
+            target: 0,
+            layer: 1,
+            detail: LayerConsistencyDetail::MissingNode,
+        })
+    );
+}
+
+/// An empty graph that records no entry has nothing to validate.
+#[test]
+fn accepts_an_empty_graph_without_an_entry() {
+    let params = HnswParams::new(2, 4).expect("valid bounds");
+    let index = CpuHnsw::with_capacity(params, 2).expect("capacity");
+    assert_eq!(
+        index.invariants().check(HnswInvariant::MaximalEntry),
+        Ok(())
+    );
 }

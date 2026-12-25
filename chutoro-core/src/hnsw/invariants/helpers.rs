@@ -131,6 +131,15 @@ pub(crate) fn repeats_earlier_entry(list: &[usize], offset: usize) -> bool {
     })
 }
 
+/// Reports whether an occupied level is above the entry point's level.
+///
+/// Shared by the runtime checker and the Kani entry model. It stays separate
+/// from `Graph::should_promote_entry`, so the model checks the production
+/// promotion rule against the invariant and not against itself.
+pub(crate) const fn is_above_entry(entry_level: usize, level: usize) -> bool {
+    level > entry_level
+}
+
 /// Checks that no node has itself as a neighbour (no self-loops).
 ///
 /// Returns `true` if the invariant holds (no node `u` has `u` in its neighbour

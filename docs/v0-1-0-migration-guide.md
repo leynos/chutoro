@@ -277,6 +277,20 @@ assert_ne!(negative, positive);
 assert!(negative.distance() == positive.distance());
 ```
 
+## Expect stricter HNSW invariant checks
+
+`HnswInvariantChecker::check_all` and `collect_all` now also report self-loops,
+repeated neighbours within a layer, an entry point below the highest level, and
+nodes that level-0 links alone cannot reach. A graph that passed earlier
+snapshots can therefore fail. `HnswInvariant` gains the matching
+`NeighbourIntegrity`, `MaximalEntry` and `BaseReachability` variants, so
+`HnswInvariant::all` returns seven entries instead of four. To keep the earlier
+scope, pass the invariants you need to `check_many`.
+
+`HnswInvariant` and `HnswInvariantViolation` are also `#[non_exhaustive]` now,
+so a `match` on either outside `chutoro-core` needs a wildcard arm. See
+[Work with the HNSW index directly](users-guide.md#work-with-the-hnsw-index-directly).
+
 ## Note the quieter command-line defaults
 
 `chutoro-cli` no longer prints a spurious "structured logging already

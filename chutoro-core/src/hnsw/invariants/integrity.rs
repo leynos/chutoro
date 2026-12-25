@@ -12,7 +12,7 @@
 
 use super::{
     EvaluationMode, GraphContext, HnswInvariantViolation as Violation,
-    helpers::{LayerValidator, is_self_loop, repeats_earlier_entry},
+    helpers::{LayerValidator, is_above_entry, is_self_loop, repeats_earlier_entry},
 };
 
 /// A target may recur across layers, but never within one list.
@@ -50,26 +50,27 @@ fn check_list(
     Ok(())
 }
 
-/// A tie at the maximum level does not constrain the choice of entry.
+/// Require a recorded entry to exist, and to occupy the highest level.
+///
+/// A recorded entry is validated even when no node is populated, so a stale
+/// entry in an empty graph is reported. A tie at the maximum level does not
+/// constrain the choice of entry.
 pub(super) fn check_entry(
     ctx: GraphContext<'_>,
     mode: &mut EvaluationMode<'_>,
 ) -> Result<(), Violation> {
-    let Some(maximum) = ctx
+    let highest = ctx
         .graph
         .nodes_iter()
         .map(|(_, n)| n.level_count().saturating_sub(1))
-        .max()
-    else {
-        return Ok(());
-    };
+        .max();
     let Some(entry) = ctx.graph.entry() else {
-        return mode.record(Violation::MissingEntryPoint);
+        return highest.map_or(Ok(()), |_| mode.record(Violation::MissingEntryPoint));
     };
     if let Err(err) = LayerValidator::new(ctx.graph).ensure(entry.node, entry.node, entry.level) {
         return mode.record(err);
     }
-    if entry.level < maximum {
+    if let Some(maximum) = highest.filter(|&level| is_above_entry(entry.level, level)) {
         mode.record(Violation::NonMaximalEntry {
             level: entry.level,
             maximum,

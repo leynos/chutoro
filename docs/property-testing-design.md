@@ -296,7 +296,8 @@ manifold counterexample.
 
 The stateful mutation harness asserts the oracle after bootstrap before its
 cross-layer test healing, and runs the complete suite after bootstrap. After
-each mutation step it runs every invariant except `BaseReachability`. Test-only
+each mutation step it runs the complete suite until a deletion has been
+applied, and from then on every invariant except `BaseReachability`. Test-only
 deletion reconnects former neighbours only where degree limits allow, and the
 healing helper follows every layer, so a deletion can leave a base-layer split
 bridged by an upper layer that nothing repairs. A later insertion inherits that

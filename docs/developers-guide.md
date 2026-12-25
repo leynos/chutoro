@@ -5006,6 +5006,12 @@ queue alongside nodes and the entry point when a mutation is rolled back. Tests
 should verify that a successful healing pass drains the queue and that a failed
 mutation leaves its prior contents unchanged.
 
+Test-only deletion can leave a base-layer split, because it reconnects former
+neighbours only where degree limits allow and healing follows every layer. The
+mutation property therefore omits `BaseReachability` from the first applied
+deletion to the end of the plan, and runs every other invariant throughout.
+`delete_then_healing_can_leave_a_bridged_base_split` pins such a split.
+
 For an empty insertion layer, `ReciprocityWorkspace` chooses fallback candidate
 A from the original list and puts the new node at the tail of A's final list
 before commit. The plan stages at most L existing update owners at that level,
@@ -5230,13 +5236,40 @@ identifier order. It reports `BaseLayerOracleError` when a populated graph has
 no entry point, when the entry is outside the graph's slots or names an
 unpopulated slot, or when a followed level-0 edge targets an invalid node.
 
+`HnswInvariant::BaseReachability`, which `check_all` runs, applies the same
+requirement in the public checker. `HnswInvariant::Reachability` and
+`HnswInvariantChecker::reachability` keep their wider scope: they follow links
+at every layer, so an upper-layer edge can bridge two base-layer components and
+let a split pass.
+
 Tests that check the normative base-layer requirement must use this oracle, not
-`HnswInvariantChecker::reachability`. The public checker traverses every layer,
-so an upper-layer edge can bridge two base-layer components and let a split
-pass. The oracle is test-only. The
-[checker and oracle gap](https://github.com/leynos/chutoro/issues/393) is
-tracked separately from
-[production enforcement](https://github.com/leynos/chutoro/issues/495).
+the checker, so that a defect in the checker cannot hide a split. The oracle is
+test-only.
+
+### HNSW invariant suite
+
+`chutoro-core/src/hnsw/invariants/` holds the public checker.
+`HnswInvariant::all` lists the invariants in the order that `check_all` runs
+them:
+
+| Invariant            | Rejects                                                         |
+| -------------------- | --------------------------------------------------------------- |
+| `LayerConsistency`   | a link to a node that is missing or absent from that layer      |
+| `DegreeBounds`       | a neighbour list longer than its layer allows                   |
+| `Reachability`       | a node that links at any layer cannot reach                     |
+| `BidirectionalLinks` | a link without its reverse                                      |
+| `NeighbourIntegrity` | `SelfLoop` and `DuplicateNeighbour`, within one layer           |
+| `MaximalEntry`       | `NonMaximalEntry`: an entry point below the highest level       |
+| `BaseReachability`   | `BaseUnreachable`: a node that level-0 links alone cannot reach |
+
+`HnswInvariant` and `HnswInvariantViolation` are `#[non_exhaustive]`, so adding
+a check does not break callers.
+
+The `is_self_loop`, `repeats_earlier_entry` and `is_above_entry` predicates in
+`invariants/helpers.rs` define those defects for both the checker and the Kani
+harnesses in `hnsw::kani_proofs::invariants`. Do not use them in negative
+tests: the fixtures in `invariants/tests/integrity.rs` write each defect by
+hand, so an error in a predicate cannot hide itself.
 
 ### Single-linkage hierarchy oracle
 
