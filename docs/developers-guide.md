@@ -3948,7 +3948,9 @@ reads the source behind them. The reader itself is split by responsibility:
 owns the traversal, and `kani_source_sweep.py` finds sources no declaration
 reaches; `rust_scanning.py` holds the shared Rust lexing, and
 `rust_test_discovery.py` the compile-contract test sweep, with its helper-call
-resolution in `rust_call_graph.py`.
+resolution in `rust_call_graph.py`. Every sweep that walks the tree takes its
+ignored directories, and a listing that tolerates a directory removed by a
+concurrent test worker, from `tree_walking.py`.
 `tests/workflow_contracts/kani_fast_tier_test.py` compares the exact fast
 selectors and package-scoped full sweeps in `tools/kani/kani.mk` with the
 manifest.

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import pathlib
 import re
+import typing as typ
 
 from rust_call_graph import (
     _Function,
@@ -38,6 +39,7 @@ from rust_source_reading import (
     _declarations,
     _normalised,
 )
+from tree_walking import IGNORED_DIRECTORIES, listed
 from workflow_support import ROOT as REPO_ROOT
 
 
@@ -284,9 +286,36 @@ def compile_contract_tests(text: str) -> list[str]:
     ]
 
 
-#: Directories the sweep never enters: build output and the repository-local uv
-#: cache and tool directories, which hold other repositories' checkouts.
-IGNORED_DIRECTORIES = frozenset({"target", ".uv-cache", ".uv-tools"})
+def _is_sweepable(path: pathlib.Path) -> bool:
+    """Return whether `path` is a directory the sweep may enter.
+
+    Directory symlinks are not followed, so no tree is read twice.
+    """
+    return (
+        path.is_dir()
+        and not path.is_symlink()
+        and path.name not in IGNORED_DIRECTORIES
+    )
+
+
+def _test_sources(root: pathlib.Path) -> typ.Iterator[pathlib.Path]:
+    """Yield each Rust file below a `tests` directory under `root`.
+
+    Only the path relative to `root` is consulted, because a checkout that
+    itself sits under a directory named `tests` or `target` would otherwise
+    gain or lose every file.
+    """
+    pending = [root]
+    while pending:
+        entries = listed(pending.pop())
+        pending.extend(entry for entry in entries if _is_sweepable(entry))
+        yield from (
+            entry
+            for entry in entries
+            if entry.suffix == ".rs"
+            and entry.is_file()
+            and "tests" in entry.relative_to(root).parts[:-1]
+        )
 
 
 def discovered_tests(root: pathlib.Path = REPO_ROOT) -> dict[str, str]:
@@ -315,11 +344,6 @@ def discovered_tests(root: pathlib.Path = REPO_ROOT) -> dict[str, str]:
     """
     return {
         name: path.relative_to(root).as_posix()
-        for path in sorted(root.rglob("tests/**/*.rs"))
-        # Relative to `root`, because a checkout that itself sits under a
-        # directory named `target` would otherwise lose every file. The uv
-        # directories hold checkouts of other repositories (the CV-005
-        # contracts run from one), whose tests are not this workspace's.
-        if not IGNORED_DIRECTORIES.intersection(path.relative_to(root).parts)
+        for path in sorted(_test_sources(root))
         for name in compile_contract_tests(path.read_text(encoding="utf-8"))
     }
