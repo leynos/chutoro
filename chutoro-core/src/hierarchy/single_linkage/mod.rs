@@ -30,6 +30,7 @@ mod oracle;
 mod property;
 #[cfg(test)]
 mod root_selection;
+#[cfg(test)]
 mod stability;
 
 use core::ops::AddAssign;

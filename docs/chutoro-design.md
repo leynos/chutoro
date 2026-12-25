@@ -986,12 +986,12 @@ children's selected stabilities, otherwise keep the children). An exact tie
 therefore keeps the children: integer-valued metrics such as Levenshtein
 distance produce such ties routinely, and resolving them towards the parent
 would merge well-separated groups. The rule applies at every component root
-that meets the minimum size, so a root can itself be selected. Flat labels are
-produced by propagating the nearest selected ancestor label to each point.
-Points that never observe a selected ancestor are classified as noise and are
-assigned a dedicated label appended after the selected clusters so labels
-remain contiguous starting at zero. When no clusters are selected, all points
-are classified as noise and receive label `0`.
+that meets the minimum size, unless the root policy below excludes it. Flat
+labels are produced by propagating the nearest selected ancestor label to each
+point. Points that never observe a selected ancestor are classified as noise
+and are assigned a dedicated label appended after the selected clusters so
+labels remain contiguous starting at zero. When no clusters are selected, all
+points are classified as noise and receive label `0`.
 
 A root that covers the whole dataset is not a candidate unless
 `allow_single_cluster` is set, because its lifetime starts at zero and the
@@ -1045,10 +1045,14 @@ so the lemma is a premise there, and the proof does not depend on how `f32`
 rounds. The proof is about a model of the recurrence, not the Rust function.
 The oracle and property tests connect the two on bounded forests.
 
-Each component root is handled separately, so the claim holds for every root.
-The same induction shows that each selection is a non-empty antichain. The
-fallback that selects all roots is therefore reached only when there are no
-roots, where it selects nothing.
+`select_stable_clusters` applies the recurrence to each candidate separately.
+The candidates are the component roots or, by default, the children of a root
+that covers the whole dataset. Applying the lemma at each addition again, the
+selections together attain the greatest score of any antichain built from the
+candidates' subtrees. With an excluded root, that is the greatest score of any
+antichain without the root. The same induction shows that each candidate's
+selection is not empty, so nothing is selected only when there are no
+candidates.
 
 The claim is about the score as production computes it:
 

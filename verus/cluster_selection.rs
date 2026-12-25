@@ -3,7 +3,8 @@
 //! This file models the recurrence in `select_stable_clusters_inner`, in
 //! `chutoro-core/src/hierarchy/single_linkage/mod.rs`. For a condensed tree of
 //! any shape, it proves that the selected clusters form an antichain and that
-//! no other antichain scores more.
+//! no other antichain scores more. It proves the same for any list of sibling
+//! candidates, which is where `select_stable_clusters` starts.
 //!
 //! The model is not compiled into `chutoro-core`, and the proof is not a
 //! refinement of the Rust selector. It leaves addition abstract and assumes
@@ -245,6 +246,28 @@ pub proof fn lemma_selection_is_maximal(chosen: Antichain, cluster: Cluster, add
 {
     lemma_value_bounds_every_antichain(chosen, cluster, add);
     lemma_selection_attains_value(cluster, add);
+}
+
+/// Proves the same claim when selection starts at several siblings.
+///
+/// `select_stable_clusters` starts at the component roots, or at the children
+/// of a whole-dataset root that may not compete. The candidates are then
+/// `clusters`, and no combination of their antichains scores more.
+pub proof fn lemma_candidate_selections_are_maximal(
+    chosen: Antichains,
+    clusters: Clusters,
+    add: Add,
+)
+    requires
+        is_monotone(add),
+        all_fit(chosen, clusters),
+    ensures
+        all_fit(selections(clusters, add), clusters),
+        total_score(chosen, clusters, add)
+            <= total_score(selections(clusters, add), clusters, add),
+{
+    lemma_total_bounds_every_part(chosen, clusters, add);
+    lemma_selections_attain_total(clusters, add);
 }
 
 }
