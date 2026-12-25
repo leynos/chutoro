@@ -1,24 +1,24 @@
 # Migrating to v0.1.0
 
 This guide covers the changes in the v0.1.0 release series, up to and including
-v0.1.0-beta1, the first release published to crates.io.
+v0.1.0-alpha1, the first release published to crates.io.
 
 New users can skip it and start with the [users' guide](users-guide.md)
 instead. The guide applies to applications that depended on Chutoro through a
-Git or path dependency before v0.1.0-beta1. Most applications need only the
+Git or path dependency before v0.1.0-alpha1. Most applications need only the
 dependency change below; the remaining sections apply only when the API or
 behaviour they name is used.
 
 ## Depend on the published prerelease
 
 Replace the Git or path dependency with the published crate. A plain `"0.1.0"`
-requirement does not match a prerelease, so name the beta explicitly:
+requirement does not match a prerelease, so name the alpha explicitly:
 
 <!-- tested-example: migration-dependency -->
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-beta1"
+chutoro-core = "0.1.0-alpha1"
 ```
 
 The data-source crates and the command-line tool follow the same version:
@@ -238,6 +238,30 @@ report more clusters than before: the eight words in the
 cluster and now form two. Regenerate any stored cluster counts or labels for
 integer-valued metrics; continuous metrics rarely tie.
 
+## Expect edge equality to follow distance bits
+
+`CandidateEdge`, `Neighbour`, and `MstEdge` now compare distances with
+`f32::total_cmp` in `==`, as their ordering already did. Earlier snapshots
+compared the `f32` values. Two results change:
+
+- edges that differ only in the sign of a zero distance are unequal;
+- edges with the same NaN bit pattern are equal, where they can be constructed.
+
+Equality for every other distance is unchanged. Code that treats `-0.0` and
+`0.0` as the same distance should compare the `f32` values themselves:
+
+<!-- tested-example: migration-edge-equality -->
+
+```rust
+use chutoro_core::CandidateEdge;
+
+let negative = CandidateEdge::new(0, 1, -0.0, 0);
+let positive = CandidateEdge::new(0, 1, 0.0, 0);
+
+assert_ne!(negative, positive);
+assert!(negative.distance() == positive.distance());
+```
+
 ## Note the quieter command-line defaults
 
 `chutoro-cli` no longer prints a spurious "structured logging already
@@ -305,9 +329,9 @@ These changes are additive and need no migration:
   `Arc<Vec<usize>>`. Existing session code needs no change.
 - `ClusteringSession::snapshot_reader` returns a cloneable `SnapshotReader`
   that reads the latest publication without borrowing the session, and
-  `ClusteringSession::snapshot` returns the current `ClusteringSnapshot`.
-  `labels` keeps its signature. `snapshot_version` is no longer a `const fn`;
-  nothing in the repository called it in a constant context. See
+  `ClusteringSession::snapshot` returns an `Arc<ClusteringSnapshot>`. `labels`
+  keeps its signature. `snapshot_version` is no longer a `const fn`; nothing in
+  the repository called it in a constant context. See
   [Read snapshots from other threads](users-guide.md#read-snapshots-from-other-threads).
 - `core_distance_from_neighbours` exposes the rule that `run` and sessions use
   to pick a core distance from a sorted neighbour list.
@@ -340,9 +364,10 @@ These changes are additive and need no migration:
   `chutoro.hnsw.base_connectivity.links_total`, and
   `chutoro.hnsw.base_connectivity.evictions_total`; none adds an unbounded
   label.
-- The `hnsw.constructor` INFO spans and the `chutoro::poison_recovery` WARN
-  events are new diagnostics, opt-in through `RUST_LOG` where they use tracing;
-  see [Observe a run](users-guide.md#observe-a-run).
+- The `hnsw.constructor` INFO span is a new diagnostic and is opt-in through
+  `RUST_LOG=info`. The `chutoro::poison_recovery` WARN events are also new, and
+  the CLI's default `warn` filter shows them; see
+  [Observe a run](users-guide.md#observe-a-run).
 - `init_logging` writes a poison-recovery diagnostic to standard error when it
   recovers a poisoned initialization guard; see
   [Observe a run](users-guide.md#observe-a-run).

@@ -25,7 +25,7 @@ pub use self::error::{MstError, MstErrorCode};
 use self::union_find::ConcurrentUnionFind;
 
 /// A single MST edge in canonical undirected form (`source <= target`).
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct MstEdge {
     /// Smaller endpoint identifier in canonical order.
     source: usize,
@@ -57,6 +57,12 @@ impl MstEdge {
     #[must_use]
     #[rustfmt::skip]
     pub const fn sequence(&self) -> u64 { self.sequence }
+}
+
+impl PartialEq for MstEdge {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
 }
 
 impl Eq for MstEdge {}
@@ -377,3 +383,6 @@ pub(crate) mod property;
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod ordering_contract;

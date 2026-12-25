@@ -21,15 +21,15 @@ tracing-log = "0.2.0"
 tracing-subscriber = { version = "0.3.20", features = ["env-filter", "fmt", "json"] }
 
 [dependencies.chutoro-core]
-version = "0.1.0-beta1"
+version = "0.1.0-alpha1"
 path = "../chutoro-core"
 
 [dependencies.chutoro-providers-dense]
-version = "0.1.0-beta1"
+version = "0.1.0-alpha1"
 path = "../chutoro-providers/dense"
 
 [dependencies.chutoro-providers-text]
-version = "0.1.0-beta1"
+version = "0.1.0-alpha1"
 path = "../chutoro-providers/text"
 
 [dev-dependencies]
