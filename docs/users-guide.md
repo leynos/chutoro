@@ -355,7 +355,7 @@ in the command-line example come back as two clusters rather than one.
 
 By default, Chutoro does not return the whole dataset as one cluster. The
 stability score favours it, so a single outlier could otherwise merge separate
-groups. If your data may really be one group, allow that answer:
+groups. If the data may really be one group, allow that answer:
 
 <!-- tested-example: guide-allow-single-cluster -->
 

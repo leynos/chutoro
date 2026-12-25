@@ -2738,6 +2738,10 @@ Both variants share common options:
 
 - `--min-cluster-size <usize>` maps to `ChutoroBuilder::with_min_cluster_size`
   and defaults to `5`, matching the library baseline.
+- `--allow-single-cluster[=<bool>]` maps to
+  `ChutoroBuilder::with_allow_single_cluster` and defaults to `false`. It lets
+  the whole dataset be one cluster, as
+  [ADR-0019](adrs/adr-0019-root-selection.md) describes.
 - `--name <string>` overrides the data-source name reported in diagnostics and
   output. When omitted the CLI derives the name from the file name using a
   lossy UTF-8 conversion to preserve visibility for non-Unicode paths.
@@ -2796,6 +2800,7 @@ Three subcommand namespaces mirror the command tree:
 ```toml
 [cmds.run]
 min_cluster_size = 8
+allow_single_cluster = true
 max_bytes = "2G"
 
 [cmds.parquet]
@@ -2805,12 +2810,13 @@ name = "feature-vectors"
 name = "words"
 ```
 
-`min_cluster_size` and `max_bytes` are shared run settings. `name` is the
-existing optional data-source override and is configured per source. The
-positional path, `--column`, and `--metric` remain command-line only: the first
-two identify the data rather than tune the pipeline, and the single-valued
-metric cannot differ from its default. `max_bytes` accepts the same
-human-readable suffixes in files and environment variables as the flag.
+`min_cluster_size`, `allow_single_cluster`, and `max_bytes` are shared run
+settings. `name` is the existing optional data-source override and is
+configured per source. The positional path, `--column`, and `--metric` remain
+command-line only: the first two identify the data rather than tune the
+pipeline, and the single-valued metric cannot differ from its default.
+`max_bytes` accepts the same human-readable suffixes in files and environment
+variables as the flag.
 
 Discovery merges every existing TOML candidate in this order:
 `$HOME/.chutoro.toml`, the first existing XDG `chutoro/config.toml`, and
@@ -2830,9 +2836,11 @@ Precedence is built-in defaults, then configuration files, then environment
 variables, then explicit command-line arguments. `min_cluster_size` uses
 `cli_default_as_absent`: omitting the flag lets a file or environment value
 win, while an explicit `--min-cluster-size 5` still overrides a configured
-value. The CLI offers no named profiles, no `--config-path` flag, no
-localization, and no Cargo external-subcommand wrapper; those choices are
-recorded in [ADR-0015](adrs/adr-0015-cli-configuration-layering.md).
+value. `allow_single_cluster` follows the same rule. Its flag takes an optional
+value, so `--allow-single-cluster=false` overrides a configured `true`. The CLI
+offers no named profiles, no `--config-path` flag, no localization, and no
+Cargo external-subcommand wrapper; those choices are recorded in
+[ADR-0015](adrs/adr-0015-cli-configuration-layering.md).
 
 #### 10.6. Error taxonomy and propagation
 
