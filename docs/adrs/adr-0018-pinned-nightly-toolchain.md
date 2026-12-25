@@ -38,7 +38,7 @@ also selects `mold`. The Makefile's standard flags and every CI step that
 assigns `RUSTFLAGS` restate the same flags. Coverage and release builds keep
 neither flag, as before.
 
-A separate `msrv.yml` workflow runs `make test-msrv`, which checks the four
+A separate `msrv.yml` workflow runs `make test-msrv`, which checks the
 published crates with `cargo check --locked --lib --bins` on the exact stable
 version `rust-version` declares (1.89.0). It clears `RUSTFLAGS` and
 `CARGO_ENCODED_RUSTFLAGS`, so the nightly-only frontend flag never reaches the

@@ -98,6 +98,12 @@ retained as an artefact before the release is announced.
 
 ## Amendments
 
+- 2026-12-25: A fifth crate, the `chutoro` facade, joins the publication at
+  0.1.0-alpha2. It only re-exports `chutoro-core` and, behind features, the two
+  providers, so it follows the providers in `publish.order`. It is a new crate
+  name, so its first version needs the token-based bootstrap described above,
+  run after the crates before it in that order exist at that version.
+  References above to four crates describe the first release.
 - 2026-12-25: The minimum Rust version checks, which the consumer smoke test
   runs on the floor declared in `[workspace.package]`, are made after the
   crates are published, not before. The decision above is unchanged, and the

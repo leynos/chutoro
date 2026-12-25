@@ -1,11 +1,11 @@
 # Releasing the Chutoro crates
 
-One version covers the four crates in [lading.toml](../lading.toml). Publish
-core before the dense and text providers, then publish the CLI. The test
-support crate, benchmarks, dataset tools, and compile-contract tests stay in
-the repository. [ADR 0014](adrs/adr-0014-trusted-workspace-publishing.md)
-records why packaging, publication, verification, and the announcement are
-separate jobs.
+One version covers the five crates in [lading.toml](../lading.toml). Publish
+core before the dense and text providers, then the `chutoro` facade, which
+re-exports them, then the CLI. The test support crate, benchmarks, dataset
+tools, and compile-contract tests stay in the repository.
+[ADR 0014](adrs/adr-0014-trusted-workspace-publishing.md) records why
+packaging, publication, verification, and the announcement are separate jobs.
 
 ## The candidate contract
 
@@ -25,10 +25,10 @@ path, or an archive whose licence, description, declared README, or build input
 is missing. `chutoro-core` must ship `docs/session-refresh-example.md`, which
 its build script reads.
 
-`make package-crates` builds all four archives together, so Cargo can resolve
+`make package-crates` builds all five archives together, so Cargo can resolve
 their workspace dependencies locally. `make publish-check` rehearses them with
 the pinned lading tool. The recording step writes a version- and SHA-bound
-`candidate.json` beside copies of the four archives, and `digests` renders the
+`candidate.json` beside copies of the five archives, and `digests` renders the
 same record for lading's `--expect-digests`. The rehearsal writes its report
 and digest file into that directory too, so the `release-candidate` artefact
 carries the archives, the inventory, the digests, and lading's outcome. Every
@@ -76,7 +76,7 @@ lockfile.
 
 ## The two packaging checks
 
-`make package-crates` and `make publish-check` package the same four crates,
+`make package-crates` and `make publish-check` package the same five crates,
 but they answer different questions:
 
 | Target                | Sibling crates come from   | Needs an unpublished version |
@@ -84,7 +84,7 @@ but they answer different questions:
 | `make package-crates` | The packages just built    | No                           |
 | `make publish-check`  | crates.io, as in a release | Yes                          |
 
-`make package-crates` runs `cargo package --locked` for all four crates
+`make package-crates` runs `cargo package --locked` for all five crates
 together and verifies each from its own package. It catches a file left out of
 a package and code that only builds inside the repository, and is meaningful on
 any commit.
@@ -92,10 +92,10 @@ any commit.
 `make publish-check` runs `lading publish` as a dry run. While the workspace
 version is still a published one, Cargo resolves a sibling to that older
 release, so the rehearsal belongs after the version bump. Then the siblings are
-not on crates.io yet, and lading may report the providers and the CLI as
-`unverified`, meaning it downgraded Cargo's failure to a warning and built no
-archive for them. `check-rehearsal` accepts that only for a crate after the
-first: `chutoro-core` must verify, or match an existing release. Only
+not on crates.io yet, and lading may report the providers, the facade, and the
+CLI as `unverified`, meaning it downgraded Cargo's failure to a warning and
+built no archive for them. `check-rehearsal` accepts that only for a crate
+after the first: `chutoro-core` must verify, or match an existing release. Only
 `make package-crates` shows that the dependent crates build before core is
 published.
 
@@ -140,7 +140,7 @@ still open when this was written, records that failure there.
 
 ## Configure publishing once
 
-Verify, for **each** of the four crate names:
+Verify, for **each** of the five crate names:
 
 - the name is registered to the expected owner, and no other account owns it;
 - the maintainer can publish it;
@@ -173,6 +173,11 @@ rather than silently using a secret.
 
 ## Bootstrap the first publication
 
+A new crate name is bootstrapped from the release commit that introduces it.
+`chutoro` is first published at 0.1.0-alpha2: publish the crates that precede
+it in `publish.order` at that version first, then bootstrap `chutoro` with the
+command below, and register its Trusted Publisher.
+
 Build the candidate from the exact commit that will be tagged, from a clean
 standalone clone with a `.git` directory:
 
@@ -201,7 +206,7 @@ uploader the tag workflow uses, and downloads the published archive to compare
 its digest.
 
 ```sh
-for crate in chutoro-core chutoro-providers-dense chutoro-providers-text chutoro-cli; do
+for crate in chutoro-core chutoro-providers-dense chutoro-providers-text chutoro chutoro-cli; do
   CARGO_REGISTRY_TOKEN="$SCOPED_TOKEN" \
     uv run --no-project --python 3.14 scripts/release/release_workspace_cli.py bootstrap \
     --candidate "$candidate_dir/candidate.json" \
@@ -216,11 +221,11 @@ for crate in chutoro-core chutoro-providers-dense chutoro-providers-text chutoro
 done
 ```
 
-Use a crates.io token scoped to the four crate names with only `publish-new`
+Use a crates.io token scoped to the five crate names with only `publish-new`
 for this first bootstrap, set to expire. Do not pass it on a command line,
 write it to a file, or add it to GitHub. It reaches only `make publish-crates`
 through `CARGO_REGISTRY_TOKEN`; lading redacts credential values from its
-diagnostics. Revoke the token when the four crates exist, then register the
+diagnostics. Revoke the token when the five crates exist, then register the
 Trusted Publishers above.
 
 If a bootstrap run stops partway, rerun the loop. An earlier crate reported as
@@ -270,14 +275,14 @@ git merge-base --is-ancestor "$release_commit" origin/main &&
    short-lived token, and publishes in the configured order. A resumed release
    therefore accepts an existing version only when the archive itself hashes to
    the candidate, not merely when the index says so.
-5. `verify-crates-io` downloads all four published archives and compares
+5. `verify-crates-io` downloads all five published archives and compares
    their SHA-256 digests, builds every complete README and users'-guide Rust
    example against the registry crates, installs the exact CLI version, replays
    the documented text-cluster commands, and repeats the build and the install
    on the
    [declared minimum Rust version](#the-consumer-on-the-minimum-rust-version).
    It retains `consumer-evidence.txt` and holds no credential.
-6. `github-release` creates the release last, attaches the four archives and
+6. `github-release` creates the release last, attaches the five archives and
    `SHA256SUMS`, and marks a hyphenated version as a prerelease.
 
 A packaging pass does not replace the required checks. The publish job skips
@@ -322,7 +327,7 @@ The release is announced only after all of these succeed:
   version, every documented text run matched its published output, and every
   check on the minimum Rust version passed;
 - the `consumer-evidence` artefact is attached to the workflow run;
-- the GitHub release lists the four `.crate` files and `SHA256SUMS`, marked as
+- the GitHub release lists the five `.crate` files and `SHA256SUMS`, marked as
   a prerelease.
 
 Keep the publication run, the rehearsal run on the release commit, and the
