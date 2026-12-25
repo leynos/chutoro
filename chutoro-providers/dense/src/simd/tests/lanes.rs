@@ -10,6 +10,7 @@ use rstest::rstest;
 
 use super::super::kernels::invalidate_outputs;
 use super::super::lanes::{lane_blocks, lanes_of};
+use super::super::point_view::AlignedBlock;
 use super::super::{DensePointView, Dimension, MatrixValues, RowCount, RowIndex, RowMajorMatrix};
 
 #[rstest]
@@ -43,8 +44,9 @@ fn aligned_lane_block_stays_inside_one_coordinate(
     let block = view.aligned_lane_block::<8>(1, block_index);
 
     let expected = first_point.map(|start| {
-        view.coordinate_block(1)
+        view.coordinate_blocks(1)
             .iter()
+            .flat_map(AlignedBlock::values)
             .skip(start)
             .take(8)
             .map(|value| value.to_bits())

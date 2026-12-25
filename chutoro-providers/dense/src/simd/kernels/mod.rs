@@ -27,7 +27,7 @@ use std::sync::OnceLock;
     kani,
 ))]
 use super::lane_output_count;
-use super::{DensePointView, dispatch};
+use super::{DensePointView, MAX_SIMD_LANES, dispatch};
 
 #[cfg(all(
     any(target_arch = "x86", target_arch = "x86_64"),
@@ -258,12 +258,14 @@ pub(super) fn euclidean_distance_query_points_scalar(
     debug_assert_eq!(out.len(), points.point_count());
     out.fill(0.0);
     for (dimension_index, query_value) in query.iter().copied().enumerate() {
-        for (distance, point_value) in out
-            .iter_mut()
-            .zip(points.coordinate_block(dimension_index).iter().copied())
+        for (distances, block) in out
+            .chunks_mut(MAX_SIMD_LANES)
+            .zip(points.coordinate_blocks(dimension_index))
         {
-            let delta = query_value - point_value;
-            *distance += delta * delta;
+            for (distance, point_value) in distances.iter_mut().zip(block.values()) {
+                let delta = query_value - point_value;
+                *distance += delta * delta;
+            }
         }
     }
     for value in out.iter_mut() {
