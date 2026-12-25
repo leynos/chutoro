@@ -23,15 +23,6 @@ impl AlignedBlock {
     }
 }
 
-/// Where one point's value sits within every coordinate's blocks.
-#[derive(Clone, Copy, Debug)]
-struct PointSlot {
-    /// Block holding the point.
-    block: usize,
-    /// Lane within that block.
-    lane: usize,
-}
-
 /// Owns lane-aligned blocks for a packed Structure-of-Arrays view.
 #[derive(Debug)]
 struct PackedSoaStorage {
@@ -45,19 +36,6 @@ impl PackedSoaStorage {
         let blocks = len.div_ceil(MAX_SIMD_LANES);
         Self {
             blocks: vec![AlignedBlock([0.0; MAX_SIMD_LANES]); blocks],
-        }
-    }
-
-    /// Write one point's value into its slot of every coordinate.
-    #[inline]
-    #[expect(
-        clippy::indexing_slicing,
-        reason = "callers derive the slot from a point offset within the packed stride"
-    )]
-    fn write_point(&mut self, blocks_per_coordinate: usize, slot: PointSlot, values: &[f32]) {
-        let coordinates = self.blocks.chunks_exact_mut(blocks_per_coordinate);
-        for (coordinate, value) in coordinates.zip(values) {
-            coordinate[slot.block].0[slot.lane] = *value;
         }
     }
 
@@ -90,6 +68,53 @@ impl PackedSoaStorage {
     }
 }
 
+/// Copy the selected rows into coordinates that each span `N` blocks.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "each coordinate holds one block for every group of rows, and a group fits a block"
+)]
+fn pack_rows<const N: usize>(
+    coordinates: &mut [[AlignedBlock; N]],
+    matrix: RowMajorMatrix<'_>,
+    point_indices: &[RowIndex],
+) -> Result<(), DataSourceError> {
+    for (block, group) in point_indices.chunks(MAX_SIMD_LANES).enumerate() {
+        for (lane, index) in group.iter().copied().enumerate() {
+            let row = matrix.row(index)?;
+            for (coordinate, value) in coordinates.iter_mut().zip(row.as_slice()) {
+                coordinate[block].0[lane] = *value;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Copy the selected rows when a coordinate spans any number of blocks.
+///
+/// This does the same work as [`pack_rows`]. It steps from one coordinate to
+/// the next by `blocks_per_coordinate`, which is slower for short coordinates.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "storage holds `blocks_per_coordinate` blocks for every value of a validated row"
+)]
+fn pack_rows_by_stride(
+    blocks: &mut [AlignedBlock],
+    blocks_per_coordinate: usize,
+    matrix: RowMajorMatrix<'_>,
+    point_indices: &[RowIndex],
+) -> Result<(), DataSourceError> {
+    for (first_block, group) in point_indices.chunks(MAX_SIMD_LANES).enumerate() {
+        for (lane, index) in group.iter().copied().enumerate() {
+            let mut block = first_block;
+            for value in matrix.row(index)?.as_slice() {
+                blocks[block].0[lane] = *value;
+                block += blocks_per_coordinate;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Aligned Structure of Arrays packing for a selected dense point batch.
 #[derive(Debug)]
 pub(crate) struct DensePointView<'a> {
@@ -118,15 +143,15 @@ impl<'a> DensePointView<'a> {
         let mut storage = PackedSoaStorage::zeroed(total_values);
         let blocks_per_coordinate = padded_point_count.div_euclid(MAX_SIMD_LANES);
 
-        // Filling one block of points at a time keeps the block index fixed in
-        // the inner loops, which the compiler handles faster than a new index
-        // for every value.
-        for (block, group) in point_indices.chunks(MAX_SIMD_LANES).enumerate() {
-            for (lane, index) in group.iter().copied().enumerate() {
-                let row = matrix.row(index)?;
-                let slot = PointSlot { block, lane };
-                storage.write_point(blocks_per_coordinate, slot, row.as_slice());
-            }
+        // Batches of up to 64 points dominate. A block count known at compile
+        // time makes their per-row loop faster.
+        let blocks = &mut storage.blocks;
+        match blocks_per_coordinate {
+            1 => pack_rows(blocks.as_chunks_mut::<1>().0, matrix, point_indices)?,
+            2 => pack_rows(blocks.as_chunks_mut::<2>().0, matrix, point_indices)?,
+            3 => pack_rows(blocks.as_chunks_mut::<3>().0, matrix, point_indices)?,
+            4 => pack_rows(blocks.as_chunks_mut::<4>().0, matrix, point_indices)?,
+            count => pack_rows_by_stride(blocks, count, matrix, point_indices)?,
         }
 
         Ok(Self {
