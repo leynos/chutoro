@@ -553,8 +553,10 @@ jobs:
         run: cargo fetch --locked
       - name: Miri scalar dense SIMD tests
         # No native kernel is compiled, so only the safe code can run.
+        # Miri links nothing, but every step that sets RUSTFLAGS carries the
+        # standard's linker flag.
         env:
-          RUSTFLAGS: -D warnings
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
           MIRIFLAGS: -Zmiri-disable-isolation
           PROPTEST_CASES: '4'
           CHUTORO_EXPECTED_SIMD_BACKEND: scalar
@@ -567,7 +569,7 @@ jobs:
       - name: Miri AVX2 dense SIMD tests
         # Enabling the target feature makes run-time detection report it.
         env:
-          RUSTFLAGS: -D warnings -Ctarget-feature=+avx2
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold -Ctarget-feature=+avx2
           MIRIFLAGS: -Zmiri-disable-isolation
           PROPTEST_CASES: '4'
           CHUTORO_EXPECTED_SIMD_BACKEND: avx2
@@ -581,7 +583,7 @@ jobs:
         # The named backend is asserted, so a lost flag fails the step instead
         # of passing on the scalar kernels.
         env:
-          RUSTFLAGS: -D warnings -Ctarget-feature=+avx512f
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold -Ctarget-feature=+avx512f
           MIRIFLAGS: -Zmiri-disable-isolation
           PROPTEST_CASES: '4'
           CHUTORO_EXPECTED_SIMD_BACKEND: avx512
@@ -594,7 +596,7 @@ jobs:
       - name: Miri AArch64 NEON dense SIMD tests
         # NEON is baseline on AArch64, so no target-feature flag is needed.
         env:
-          RUSTFLAGS: -D warnings
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
           MIRIFLAGS: -Zmiri-disable-isolation
           PROPTEST_CASES: '4'
           CHUTORO_EXPECTED_SIMD_BACKEND: neon
@@ -609,7 +611,7 @@ jobs:
         # `simd_neon` is on by default and must have no effect here, where the
         # intrinsics are unstable. Compiling them, or selecting NEON, fails.
         env:
-          RUSTFLAGS: -D warnings
+          RUSTFLAGS: -D warnings -Clink-arg=-fuse-ld=mold
           MIRIFLAGS: -Zmiri-disable-isolation
           PROPTEST_CASES: '4'
           CHUTORO_EXPECTED_SIMD_BACKEND: scalar
