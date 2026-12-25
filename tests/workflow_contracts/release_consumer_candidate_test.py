@@ -156,7 +156,9 @@ def test_a_misnamed_archive_fails_before_cargo_runs(tmp_path: Path) -> None:
     result = _run_smoke(tmp_path, RELEASE_VERSION, str(candidate))
 
     assert result.status == 1, result.output
-    assert f"{misnamed}-{RELEASE_VERSION}.crate does not unpack" in result.output
+    assert f"{misnamed}-{RELEASE_VERSION}.crate does not unpack" in result.output, (
+        result.output
+    )
     assert not any(call.startswith("cargo ") for call in result.calls), (
         f"Cargo ran for a misnamed archive: {result.calls}"
     )
