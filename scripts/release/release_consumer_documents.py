@@ -54,11 +54,13 @@ _NOT_CODE: typ.Final[re.Pattern[str]] = re.compile(
 )
 #: The tokens that change how deeply block comments are nested.
 _BLOCK_DELIMITER: typ.Final[re.Pattern[str]] = re.compile(r"/\*|\*/")
-#: One ``use`` declaration: its first segment, then everything it imports.
-_USE: typ.Final[re.Pattern[str]] = re.compile(r"\buse\s+(?:::)?\s*(\w+)([^;]*);")
-#: The first segment of a path, excluding turbofish such as ``size_of::<T>``.
+#: One ``use`` declaration: any leading ``::``, its first segment, then
+#: everything it imports.
+_USE: typ.Final[re.Pattern[str]] = re.compile(r"\buse\s+(::)?\s*(\w+)([^;]*);")
+#: Any leading ``::`` and the first segment of a path, excluding turbofish such
+#: as ``size_of::<T>``.
 _PATH_ROOT: typ.Final[re.Pattern[str]] = re.compile(
-    r"(?<![\w:>$])(?:::)?\b([a-z_]\w*)\s*::(?!\s*<)"
+    r"(?<![\w:>$])(::)?\b([a-z_]\w*)\s*::(?!\s*<)"
 )
 _MODULE: typ.Final[re.Pattern[str]] = re.compile(r"\bmod\s+(\w+)")
 #: Path roots that need no dependency: the language's own crates and keywords,
@@ -293,15 +295,18 @@ def _code_only(body: str) -> str:
     return " ".join(code)
 
 
-def _use_roots(imports: list[tuple[str, str]]) -> set[str]:
-    """Return each ``use`` root that no differently rooted import names."""
+def _use_roots(imports: list[tuple[str, str, str]]) -> set[str]:
+    """Return each ``use`` root that is absolute or not named by another root."""
     return {
         root
-        for root, _ in imports
+        for colons, root, _ in imports
         if root[0].islower()
-        and not any(
-            other != root and root in re.findall(r"\w+", imported)
-            for other, imported in imports
+        and (
+            colons
+            or not any(
+                other != root and root in re.findall(r"\w+", imported)
+                for _, other, imported in imports
+            )
         )
     }
 
@@ -315,7 +320,8 @@ def external_crate_roots(body: str) -> frozenset[str]:
     alias it declares, also hides a ``::`` path root of that name. It hides the
     root of a ``use`` declaration too when the import naming it starts from a
     different root, as ``use std::sync;`` does for ``use sync::Arc;``. A
-    grouped root, as in ``use {a::b, c::d};``, is not recognized.
+    leading ``::`` names an external crate outright, so no import hides such a
+    root. A grouped root, as in ``use {a::b, c::d};``, is not recognized.
 
     Parameters
     ----------
@@ -335,8 +341,12 @@ def external_crate_roots(body: str) -> frozenset[str]:
     code = _code_only(body)
     imports = _USE.findall(code)
     bindings = {
-        word for _, imported in imports for word in re.findall(r"\w+", imported)
+        word for *_, imported in imports for word in re.findall(r"\w+", imported)
     }
-    path_roots = set(_PATH_ROOT.findall(_USE.sub(" ", code))) - bindings
+    path_roots = {
+        root
+        for colons, root in _PATH_ROOT.findall(_USE.sub(" ", code))
+        if colons or root not in bindings
+    }
     modules = set(_MODULE.findall(code))
     return frozenset((_use_roots(imports) | path_roots) - modules - _BUILT_IN_ROOTS)

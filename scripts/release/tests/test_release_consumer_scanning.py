@@ -46,6 +46,16 @@ from release_consumer import external_crate_roots
             id="alias-hides-path",
         ),
         pytest.param(
+            "use std::fmt as serde; use ::serde::Serialize;",
+            {"serde"},
+            id="absolute-use-ignores-alias",
+        ),
+        pytest.param(
+            "use std::fmt as serde; ::serde::from_str();",
+            {"serde"},
+            id="absolute-path-ignores-alias",
+        ),
+        pytest.param(
             "use rayon::{self as pool}; pool::join(); rayon::scope();",
             {"rayon"},
             id="alias-keeps-use-root",
