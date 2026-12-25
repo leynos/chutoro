@@ -64,13 +64,13 @@ pub enum DistanceError {
         /// Identifies the vector whose magnitude collapsed to zero.
         which: VectorKind,
     },
-    /// The Euclidean result overflows the public scalar representation.
+    /// The computed Euclidean distance rounds to infinity as an `f32`.
     #[error("Euclidean distance exceeds the finite f32 range")]
     DistanceOverflow,
     /// A norm is not usable for cosine distance. This is raised when a
     /// caller-supplied norm is NaN, infinite or negative (see
     /// [`Norm::new`] and [`CosineNorms::new`]), or when a norm computed from
-    /// a vector overflows the squared-sum check (see [`Norm::from_vector`] and
+    /// a vector rounds to infinity as an `f32` (see [`Norm::from_vector`] and
     /// [`CosineNorms::from_vectors`]), in which case `value` is infinity.
     #[error("{which} norm must be finite and non-negative (got {value})")]
     InvalidNorm {
@@ -169,8 +169,9 @@ impl Norm {
     ///
     /// # Errors
     ///
-    /// Propagates [`DistanceError::ZeroMagnitude`] when the vector has zero
-    /// length in terms of magnitude.
+    /// Returns [`DistanceError::ZeroMagnitude`] when the vector has zero
+    /// magnitude and [`DistanceError::InvalidNorm`] when its norm rounds to
+    /// infinity as an `f32`.
     pub fn from_vector(vector: &Vector<'_>, which: VectorKind) -> Result<Self> {
         let mut sum = 0.0f64;
         for value in vector.iter() {

@@ -26,8 +26,10 @@ use crate::distance::types::{Distance, Result, Vector, VectorKind, narrow_to_f32
 ///   when input lengths differ.
 /// - [`crate::distance::DistanceError::NonFinite`] when a value is NaN or
 ///   infinite.
-/// - [`crate::distance::DistanceError::DistanceOverflow`] when narrowing
-///   the computed distance to `f32` would produce infinity.
+/// - [`crate::distance::DistanceError::DistanceOverflow`] when rounding the
+///   computed `f64` distance to the nearest `f32` gives infinity. A computed
+///   distance less than half a rounding step above [`f32::MAX`] rounds to
+///   `f32::MAX` and succeeds.
 pub fn euclidean_distance(left_values: &[f32], right_values: &[f32]) -> Result<Distance> {
     let left_vector = Vector::new(left_values, VectorKind::Left)?;
     let right_vector = Vector::new(right_values, VectorKind::Right)?;
