@@ -1,14 +1,15 @@
 """Read whether a nextest filterset selects one named test of one package.
 
-This is deliberately not a filterset evaluator: it answers yes only for a
-positive naming that no other conjunct narrows away, and fails closed on
-anything it would have to evaluate.
+This is deliberately not a filterset evaluator: it evaluates each `test(...)`
+matcher against one name, answers yes only where no other conjunct narrows the
+selection away, and fails closed on all other syntax.
 
 Re-use policy: import from :mod:`trybuild_override_test` only.
 """
 
 from __future__ import annotations
 
+import fnmatch
 import pathlib
 import re
 
@@ -27,6 +28,24 @@ _JOINER = re.compile(r"[&|+]|(?:and|or)\b")
 
 #: The joiners that start a new branch of a union; the rest bind tighter.
 _UNION_JOINERS = frozenset({"|", "+", "or"})
+
+#: A matcher that is not a regex: `=` is equality, `#` a glob, and `~` or no
+#: prefix containment. Escapes, braces and classes are left unread.
+_PLAIN = re.compile(r"(?P<operator>[=~#]?)(?P<text>[0-9A-Za-z_:*?-]+)")
+
+#: Regex syntax that Rust's `regex` and Python's `re` read alike. An allow-list,
+#: because the two read some spellings differently (`a*+`, `[[:alpha:]]`), and
+#: Python accepts lookaround and backreferences, which Rust rejects.
+_SHARED_REGEX = re.compile(
+    r"""(?: [0-9A-Za-z_:-]
+          | \\[dDwWsSbB/.-]
+          | \[ \^? (?: [0-9A-Za-z]-[0-9A-Za-z] | [0-9A-Za-z_:] )+ \]
+          | \( (?:\?:)? (?![?*+{])
+          | [).^$|]
+          | (?: [*+?] | \{\d+(?:,\d*)?\} ) \?? (?![*+?{])
+        )*""",
+    re.VERBOSE,
+)
 
 
 def _branches(filter_text: str) -> list[list[tuple[str, str]]] | None:
@@ -57,6 +76,50 @@ def _branches(filter_text: str) -> list[list[tuple[str, str]]] | None:
     return None
 
 
+def _regex_selects(source: str, name: str) -> bool:
+    """Return whether a `/regex/` matcher's body is readable and finds ``name``.
+
+    Examples
+    --------
+    >>> _regex_selects("^a_b", "a_b_c")
+    True
+    >>> _regex_selects("a(?!x)", "a_b_c")
+    False
+    """
+    if _SHARED_REGEX.fullmatch(source) is None:
+        return False
+    try:
+        return re.search(source, name) is not None
+    except re.error:
+        return False
+
+
+def _matcher_selects(matcher: str, name: str) -> bool:
+    """Return whether nextest's `test(matcher)` would select ``name``.
+
+    Examples
+    --------
+    >>> _matcher_selects("a_b", "a_b_c")
+    True
+    >>> _matcher_selects("=a_b", "a_b_c")
+    False
+    >>> _matcher_selects("#a_*", "a_b_c")
+    True
+    >>> _matcher_selects("/a_b_c-other/", "a_b_c")
+    False
+    """
+    if matcher.startswith("/"):
+        return _regex_selects(matcher[1:-1], name)
+    found = _PLAIN.fullmatch(matcher)
+    if found is None:
+        return False
+    if found["operator"] == "=":
+        return found["text"] == name
+    if found["operator"] == "#":
+        return fnmatch.fnmatchcase(name, found["text"])
+    return found["text"] in name
+
+
 def _admits(predicate: tuple[str, str], name: str, package: str) -> bool:
     """Return whether one conjunct is known to keep the named test selected.
 
@@ -72,8 +135,7 @@ def _admits(predicate: tuple[str, str], name: str, package: str) -> bool:
     kind, matcher = predicate
     if kind == "package":
         return matcher.removeprefix("=") == package
-    boundary = rf"(?<![0-9A-Za-z_]){re.escape(name)}(?![0-9A-Za-z_])"
-    return kind == "test" and re.search(boundary, matcher) is not None
+    return kind == "test" and _matcher_selects(matcher, name)
 
 
 def _selects_by_name(branch: list[tuple[str, str]], name: str, package: str) -> bool:
@@ -101,16 +163,14 @@ def _package_name(source: pathlib.Path) -> str:
 
 
 def _names_test(filter_text: str, name: str, package: str) -> bool:
-    """Return whether a filter names this test rather than one containing it.
+    """Return whether a filter is known to select this test.
 
     One branch of the filter's union must be an intersection in which every
     conjunct is either a `package(...)` naming the owning package or a
-    `test(...)` carrying the name, with at least one of the latter.
+    `test(...)` whose matcher selects the name, with at least one of the latter.
 
-    A substring test is not enough. `dataset_recipe` is a substring of
-    `dataset_recipe_phase_order`, so a filter naming the longer test would
-    report the shorter one as covered and leave it on the base allowance.
-    Identifier boundaries are required on both sides.
+    ``name`` is the bare function name, which is the whole name nextest matches
+    only for a test outside every module.
 
     Anything else names nothing here. Evaluating a filterset is nextest's work,
     and a reader that guessed at set arithmetic would be the same defect one
@@ -121,7 +181,7 @@ def _names_test(filter_text: str, name: str, package: str) -> bool:
     --------
     >>> _names_test("test(/a_b_c|d_e/)", "a_b_c", "p")
     True
-    >>> _names_test("test(/a_b_c/)", "a_b", "p")
+    >>> _names_test("test(/a_b_c-other/)", "a_b_c", "p")
     False
     >>> _names_test("test(/a_b_c/) & test(/^other$/)", "a_b_c", "p")
     False
