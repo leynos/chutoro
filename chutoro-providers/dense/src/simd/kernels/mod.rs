@@ -44,6 +44,11 @@ mod neon_simd;
 #[cfg(all(feature = "nightly_portable_simd", nightly))]
 mod portable_simd;
 
+#[cfg(test)]
+mod test_entries;
+#[cfg(test)]
+pub(super) use test_entries::{pairwise_entry, query_points_entry};
+
 /// Function-pointer shape for pairwise Euclidean kernels.
 type EuclideanKernel = fn(&[f32], &[f32]) -> f32;
 /// Function-pointer shape for query-to-packed-points Euclidean kernels.
@@ -97,68 +102,6 @@ pub(super) fn select_euclidean_kernel() -> EuclideanKernel {
     )
 }
 
-/// Holds both kernel function pointers for a single backend.
-///
-/// Used by parity tests to resolve a specific backend's pairwise and
-/// query-to-points kernels in a single dispatch, avoiding the need to
-/// repeat the backend match in every test helper.
-#[cfg(test)]
-pub(super) struct BackendKernels {
-    pub(super) pairwise: EuclideanKernel,
-    pub(super) query_points: EuclideanQueryPointsKernel,
-}
-
-/// Returns both kernel entry-points for `backend`, or `None` when the
-/// corresponding compile-time feature gate is not active.
-///
-/// This is the single source of truth for the backend-to-function-pointer
-/// mapping used by [`pairwise_entry`] and [`query_points_entry`].
-#[cfg(test)]
-pub(super) fn backend_kernels(backend: dispatch::EuclideanBackend) -> Option<BackendKernels> {
-    match backend {
-        dispatch::EuclideanBackend::Scalar => Some(BackendKernels {
-            pairwise: euclidean_distance_scalar,
-            query_points: euclidean_distance_query_points_scalar,
-        }),
-        #[cfg(all(
-            feature = "simd_avx2",
-            any(target_arch = "x86", target_arch = "x86_64")
-        ))]
-        dispatch::EuclideanBackend::Avx2 => Some(BackendKernels {
-            pairwise: euclidean_distance_avx2_entry,
-            query_points: x86_simd::euclidean_distance_query_points_avx2_entry,
-        }),
-        #[cfg(all(
-            feature = "simd_avx512",
-            any(target_arch = "x86", target_arch = "x86_64")
-        ))]
-        dispatch::EuclideanBackend::Avx512 => Some(BackendKernels {
-            pairwise: euclidean_distance_avx512_entry,
-            query_points: x86_simd::euclidean_distance_query_points_avx512_entry,
-        }),
-        #[cfg(all(
-            feature = "simd_neon",
-            any(target_arch = "arm", target_arch = "aarch64")
-        ))]
-        dispatch::EuclideanBackend::Neon => Some(BackendKernels {
-            pairwise: euclidean_distance_neon_entry,
-            query_points: neon_simd::euclidean_distance_query_points_neon_entry,
-        }),
-        #[cfg(all(feature = "nightly_portable_simd", nightly))]
-        dispatch::EuclideanBackend::PortableSimd => Some(BackendKernels {
-            pairwise: euclidean_distance_portable_simd_entry,
-            query_points: euclidean_distance_query_points_portable_simd_entry,
-        }),
-        _ => None,
-    }
-}
-
-/// Returns the pairwise entrypoint for a test-selected backend.
-#[cfg(test)]
-pub(super) fn pairwise_entry(backend: dispatch::EuclideanBackend) -> Option<EuclideanKernel> {
-    backend_kernels(backend).map(|k| k.pairwise)
-}
-
 /// Compute a pairwise Euclidean distance with the scalar fallback kernel.
 pub(super) fn euclidean_distance_scalar(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(
@@ -180,7 +123,8 @@ pub(super) fn euclidean_distance_avx2_entry(left: &[f32], right: &[f32]) -> f32 
         right.len(),
         "distance rows must have matching dimensions",
     );
-    // Safety: this entrypoint is selected only after runtime AVX2 detection.
+    // SAFETY: only backend selection and tests reach this entry point, and
+    // both first establish AVX2 on the running processor.
     unsafe { x86_simd::euclidean_distance_avx2(left, right) }
 }
 
@@ -195,7 +139,8 @@ pub(super) fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f3
         right.len(),
         "distance rows must have matching dimensions",
     );
-    // Safety: this entrypoint is selected only after runtime AVX-512F detection.
+    // SAFETY: only backend selection and tests reach this entry point, and
+    // both first establish AVX-512F on the running processor.
     unsafe { x86_simd::euclidean_distance_avx512(left, right) }
 }
 
@@ -212,8 +157,8 @@ pub(super) fn euclidean_distance_neon_entry(left: &[f32], right: &[f32]) -> f32 
         right.len(),
         "distance rows must have matching dimensions",
     );
-    // Safety: this entrypoint is selected only after runtime NEON detection on
-    // `arm` or baseline availability on `aarch64`.
+    // SAFETY: only backend selection and tests reach this entry point, and
+    // NEON is detected at run time on `arm` and baseline on `aarch64`.
     unsafe { neon_simd::euclidean_distance_neon(left, right) }
 }
 
@@ -236,12 +181,55 @@ pub(super) fn euclidean_distance_query_points(
     kernel(query, points, out);
 }
 
-/// Returns the query-to-points entrypoint for a test-selected backend.
-#[cfg(test)]
-pub(super) fn query_points_entry(
-    backend: dispatch::EuclideanBackend,
-) -> Option<EuclideanQueryPointsKernel> {
-    backend_kernels(backend).map(|k| k.query_points)
+/// Invoke the AVX2 query-to-points kernel after its runtime capability check.
+#[cfg(all(
+    feature = "simd_avx2",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+pub(super) fn euclidean_distance_query_points_avx2_entry(
+    query: &[f32],
+    points: &DensePointView<'_>,
+    out: &mut [f32],
+) {
+    debug_assert_eq!(query.len(), points.dimension().get());
+    debug_assert_eq!(out.len(), points.point_count());
+    // SAFETY: only backend selection and tests reach this entry point, and
+    // both first establish AVX2 on the running processor.
+    unsafe { x86_simd::euclidean_distance_query_points_avx2(query, points, out) }
+}
+
+/// Invoke the AVX-512 query-to-points kernel after its runtime capability check.
+#[cfg(all(
+    feature = "simd_avx512",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+pub(super) fn euclidean_distance_query_points_avx512_entry(
+    query: &[f32],
+    points: &DensePointView<'_>,
+    out: &mut [f32],
+) {
+    debug_assert_eq!(query.len(), points.dimension().get());
+    debug_assert_eq!(out.len(), points.point_count());
+    // SAFETY: only backend selection and tests reach this entry point, and
+    // both first establish AVX-512F on the running processor.
+    unsafe { x86_simd::euclidean_distance_query_points_avx512(query, points, out) }
+}
+
+/// Invoke the NEON query-to-points kernel after its runtime capability check.
+#[cfg(all(
+    feature = "simd_neon",
+    any(target_arch = "arm", target_arch = "aarch64")
+))]
+pub(super) fn euclidean_distance_query_points_neon_entry(
+    query: &[f32],
+    points: &DensePointView<'_>,
+    out: &mut [f32],
+) {
+    debug_assert_eq!(query.len(), points.dimension().get());
+    debug_assert_eq!(out.len(), points.point_count());
+    // SAFETY: only backend selection and tests reach this entry point, and
+    // NEON is detected at run time on `arm` and baseline on `aarch64`.
+    unsafe { neon_simd::euclidean_distance_query_points_neon(query, points, out) }
 }
 
 /// Compute query-to-points Euclidean distances with the scalar fallback.
@@ -287,9 +275,9 @@ pub(super) fn euclidean_distance_query_points_portable_simd_entry(
 /// Select the query-to-points kernel for the active backend.
 fn select_euclidean_query_points_kernel() -> EuclideanQueryPointsKernel {
     select_backend_fn!(
-        avx512 = x86_simd::euclidean_distance_query_points_avx512_entry,
-        avx2 = x86_simd::euclidean_distance_query_points_avx2_entry,
-        neon = neon_simd::euclidean_distance_query_points_neon_entry,
+        avx512 = euclidean_distance_query_points_avx512_entry,
+        avx2 = euclidean_distance_query_points_avx2_entry,
+        neon = euclidean_distance_query_points_neon_entry,
         portable_simd = euclidean_distance_query_points_portable_simd_entry,
         scalar = euclidean_distance_query_points_scalar,
     )
