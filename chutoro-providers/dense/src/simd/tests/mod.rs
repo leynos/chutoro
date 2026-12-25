@@ -27,6 +27,7 @@ mod backend_expectations;
 mod config_tests;
 mod entrypoints;
 mod lanes;
+mod named_backend;
 mod parity;
 mod point_view;
 mod support_masks;
