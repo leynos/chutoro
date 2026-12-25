@@ -294,9 +294,11 @@ def external_crate_roots(body: str) -> frozenset[str]:
     """Return the external crates a Rust example refers to by name.
 
     This is a lexical reading, not a parse. A root is the lower-case first
-    segment of a ``use`` declaration or of a ``::`` path. Built-in roots, modules
-    the example declares, and names it has already imported are left out. A
-    grouped root, as in ``use {a::b, c::d};``, is not recognized.
+    segment of a ``use`` declaration or of a ``::`` path. Built-in roots and
+    modules the example declares are left out. A name the example imports, or an
+    alias it declares, also hides a ``::`` path root of that name, though never
+    the root of a ``use`` declaration. A grouped root, as in
+    ``use {a::b, c::d};``, is not recognized.
 
     Parameters
     ----------
@@ -315,9 +317,10 @@ def external_crate_roots(body: str) -> frozenset[str]:
     """
     code = _code_only(body)
     imports = _USE.findall(code)
-    local = set(_MODULE.findall(code))
-    for _, imported in imports:
-        local.update(re.findall(r"\w+", imported))
-    named = {root for root, _ in imports if root[0].islower()}
-    named.update(_PATH_ROOT.findall(_USE.sub(" ", code)))
-    return frozenset(named - local - _BUILT_IN_ROOTS)
+    bindings = {
+        word for _, imported in imports for word in re.findall(r"\w+", imported)
+    }
+    use_roots = {root for root, _ in imports if root[0].islower()}
+    path_roots = set(_PATH_ROOT.findall(_USE.sub(" ", code))) - bindings
+    modules = set(_MODULE.findall(code))
+    return frozenset((use_roots | path_roots) - modules - _BUILT_IN_ROOTS)
