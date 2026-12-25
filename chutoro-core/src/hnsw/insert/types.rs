@@ -68,18 +68,24 @@ pub(crate) struct StagedUpdate {
     pub(crate) candidates: Vec<usize>,
 }
 
-/// Stores the final trimmed neighbour list for a node and level.
+/// Stores the final neighbour list for a node and level.
+///
+/// The list is either the output of trimming, or the staged candidates moved
+/// through unchanged when no trim was needed. Consumers treat both cases alike.
 #[derive(Clone, Debug)]
 pub(crate) struct TrimResult {
-    /// Node whose neighbours were trimmed.
+    /// Node whose final neighbour list is recorded.
     pub(crate) node: usize,
-    /// Layer and degree bound used during trimming.
+    /// Layer and degree bound that applied to this list.
     pub(crate) ctx: EdgeContext,
-    /// Final neighbour identifiers after trimming.
+    /// Final neighbour identifiers for this node and layer.
     pub(crate) neighbours: Vec<usize>,
 }
 
-/// Finalization uses the same layout whether scoring was needed or not.
+/// Per-node final neighbour list passed from finalization to commit.
+///
+/// Trimmed results and unchanged staged candidates share this layout, so
+/// lists that were never trimmed need no separate type.
 pub(crate) type FinalizedUpdate = TrimResult;
 
 /// Outcome of staging the insertion layers prior to trimming.
