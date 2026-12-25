@@ -1492,7 +1492,7 @@ for its OrthoConfig dependency, as
 `chutoro-core` ships the repository `README.md` as its crates.io page.
 
 The workspace carries a single version. During a prerelease series it is a
-prerelease such as `0.1.0-beta1`. A plain `0.1.0` requirement does not match a
+prerelease such as `0.1.0-alpha1`. A plain `0.1.0` requirement does not match a
 prerelease, so every internal path dependency between published crates states
 the exact workspace version alongside its `path`. Path dev-dependencies on
 `chutoro-test-support` carry no version: Cargo strips version-less path
