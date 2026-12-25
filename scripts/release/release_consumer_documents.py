@@ -293,15 +293,29 @@ def _code_only(body: str) -> str:
     return " ".join(code)
 
 
+def _use_roots(imports: list[tuple[str, str]]) -> set[str]:
+    """Return each ``use`` root that no differently rooted import names."""
+    return {
+        root
+        for root, _ in imports
+        if root[0].islower()
+        and not any(
+            other != root and root in re.findall(r"\w+", imported)
+            for other, imported in imports
+        )
+    }
+
+
 def external_crate_roots(body: str) -> frozenset[str]:
     """Return the external crates a Rust example refers to by name.
 
     This is a lexical reading, not a parse. A root is the lower-case first
     segment of a ``use`` declaration or of a ``::`` path. Built-in roots and
     modules the example declares are left out. A name the example imports, or an
-    alias it declares, also hides a ``::`` path root of that name, though never
-    the root of a ``use`` declaration. A grouped root, as in
-    ``use {a::b, c::d};``, is not recognized.
+    alias it declares, also hides a ``::`` path root of that name. It hides the
+    root of a ``use`` declaration too when the import naming it starts from a
+    different root, as ``use std::sync;`` does for ``use sync::Arc;``. A
+    grouped root, as in ``use {a::b, c::d};``, is not recognized.
 
     Parameters
     ----------
@@ -323,7 +337,6 @@ def external_crate_roots(body: str) -> frozenset[str]:
     bindings = {
         word for _, imported in imports for word in re.findall(r"\w+", imported)
     }
-    use_roots = {root for root, _ in imports if root[0].islower()}
     path_roots = set(_PATH_ROOT.findall(_USE.sub(" ", code))) - bindings
     modules = set(_MODULE.findall(code))
-    return frozenset((use_roots | path_roots) - modules - _BUILT_IN_ROOTS)
+    return frozenset((_use_roots(imports) | path_roots) - modules - _BUILT_IN_ROOTS)

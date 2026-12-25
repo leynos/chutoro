@@ -26,6 +26,21 @@ from release_consumer import external_crate_roots
             "use anyhow::{anyhow, Result};", {"anyhow"}, id="import-named-like-its-crate"
         ),
         pytest.param(
+            "use anyhow::Context; use anyhow::Result;",
+            {"anyhow"},
+            id="repeated-crate-imports",
+        ),
+        pytest.param(
+            "use std::sync; use sync::Arc; fn main() { let _ = Arc::new(1); }",
+            set(),
+            id="chained-import",
+        ),
+        pytest.param(
+            "use std::sync; use sync::Arc; use rayon::prelude::*;",
+            {"rayon"},
+            id="chained-import-beside-crate",
+        ),
+        pytest.param(
             "use serde::de as rayon; rayon::from_str();",
             {"serde"},
             id="alias-hides-path",
