@@ -21,15 +21,14 @@ from rust_scanning import (
     _brace_depths,
     _literal_spans,
     _matching_brace,
-    _outside,
     _regions,
 )
 from rust_source_reading import (
     COST_MARKERS,
     _ATTRIBUTE_PATH,
-    _FUNCTION,
     _TEST_ATTRIBUTES,
     _body_span,
+    _declarations,
     _normalised,
 )
 from workflow_support import ROOT as REPO_ROOT
@@ -147,11 +146,7 @@ def _declared_functions(text: str) -> list[_Function]:
     literals = _literal_spans(regions)
     members = _member_offsets(code)
     functions: list[_Function] = []
-    for match in _FUNCTION.finditer(source):
-        # A declaration quoted in a literal declares nothing, and reading it
-        # would lend it the body of the next real function.
-        if not _outside(match.start("name"), literals):
-            continue
+    for match in _declarations(source, literals):
         read = _read_function(match, (source, code), literals)
         if read is not None:
             functions.append(read._replace(is_member=match.start("name") in members))
