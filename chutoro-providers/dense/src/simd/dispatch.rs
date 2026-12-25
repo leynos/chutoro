@@ -220,7 +220,10 @@ const fn runtime_avx512_support() -> bool {
 }
 
 /// Detect runtime NEON support on 32-bit ARM targets.
-#[cfg(target_arch = "arm")]
+///
+/// Gated on the feature because the detection macro is unstable there, and a
+/// build without the NEON kernels has no use for the answer.
+#[cfg(all(target_arch = "arm", feature = "simd_neon"))]
 fn runtime_neon_support() -> bool {
     std::arch::is_arm_feature_detected!("neon")
 }
@@ -232,8 +235,11 @@ const fn runtime_neon_support() -> bool {
     true
 }
 
-/// Report that NEON is unavailable on non-ARM targets.
-#[cfg(not(any(target_arch = "arm", target_arch = "aarch64")))]
+/// Report that no NEON kernel can run on this build.
+#[cfg(not(any(
+    all(target_arch = "arm", feature = "simd_neon"),
+    target_arch = "aarch64"
+)))]
 const fn runtime_neon_support() -> bool {
     false
 }
