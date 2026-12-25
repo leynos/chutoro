@@ -988,9 +988,12 @@ appended after the selected clusters so labels remain contiguous starting at
 zero. When no clusters are selected, all points are classified as noise and
 receive label `0`.
 
-Every qualifying component root participates in the same selection rule.
-[ADR 0019](adrs/adr-0019-root-selection.md) explains the consequences for a
-single stable group and for components below the minimum size.
+A root that covers the whole dataset is not a candidate unless
+`allow_single_cluster` is set, because its lifetime starts at zero and the
+score favours it. When it is selected, points that leave it before its last
+event are noise. Several qualifying component roots compete like any other
+cluster. [ADR 0019](adrs/adr-0019-root-selection.md) records this policy and
+its consequences.
 
 #### 6.3. SIMD utilization
 

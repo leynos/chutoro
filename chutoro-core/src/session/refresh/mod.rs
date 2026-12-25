@@ -13,7 +13,7 @@
 //! every refresh re-derives the weight from the raw distance and the current
 //! core distances.
 
-use std::{collections::BTreeMap, collections::BTreeSet, num::NonZeroUsize};
+use std::{collections::BTreeMap, collections::BTreeSet};
 
 use crate::{
     CandidateEdge, HierarchyConfig, MstEdge, Result,
@@ -45,8 +45,8 @@ pub(super) struct RefreshInputs<'a> {
     pub(super) pending_edges: &'a [CandidateEdge],
     /// Current core distance for every point, indexed by point id.
     pub(super) core_distances: &'a [f32],
-    /// Smallest population retained as a cluster.
-    pub(super) min_cluster_size: NonZeroUsize,
+    /// Label-extraction settings, including the minimum cluster size.
+    pub(super) hierarchy: HierarchyConfig,
 }
 
 /// The published part of a successful refresh rebuild.
@@ -88,7 +88,7 @@ pub(super) struct RefreshOutcome {
 ///     historical_edges: &[],
 ///     pending_edges: &edges,
 ///     core_distances: &[0.5; 4],
-///     min_cluster_size: NonZeroUsize::MIN,
+///     hierarchy: HierarchyConfig::new(NonZeroUsize::MIN),
 /// })?;
 /// assert_eq!(outcome.labels.len(), 4);
 /// ```
@@ -104,7 +104,7 @@ pub(super) fn rebuild_mst_labels(
         });
     }
     let combined = combine_raw_edges(inputs);
-    if inputs.node_count < inputs.min_cluster_size.get() {
+    if inputs.node_count < inputs.hierarchy.min_cluster_size().get() {
         // No spanning tree exists yet, so the labels are all noise. The
         // candidate edges harvested during warm-up must still survive: HNSW
         // harvests each edge only when the later endpoint is inserted, so
@@ -120,12 +120,9 @@ pub(super) fn rebuild_mst_labels(
     let reweighted = mutual_reachability_edges(source_name, &combined, inputs.core_distances)?;
     let forest = parallel_kruskal_from_edges(inputs.node_count, &reweighted)
         .map_err(|error| map_cpu_mst_error(&error))?;
-    let labels = crate::extract_labels_from_mst(
-        inputs.node_count,
-        forest.edges(),
-        HierarchyConfig::new(inputs.min_cluster_size),
-    )
-    .map_err(|error| map_cpu_hierarchy_error(&error))?;
+    let labels =
+        crate::extract_labels_from_mst(inputs.node_count, forest.edges(), inputs.hierarchy)
+            .map_err(|error| map_cpu_hierarchy_error(&error))?;
     let mst_backbone = recover_raw_backbone(&combined, &reweighted, forest.edges());
 
     Ok(RefreshOutcome {

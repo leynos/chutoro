@@ -91,6 +91,9 @@ Adopt Option A with the following contract.
   `5`. The field uses `cli_default_as_absent`, so an omitted flag lets a file
   or environment value win, while an explicit `--min-cluster-size 5` still
   outranks a configured value.
+- `[cmds.run] allow_single_cluster` is configurable and defaults to `false`. It
+  also uses `cli_default_as_absent`. The flag accepts an optional value, so
+  `--allow-single-cluster=false` can override a configured `true`.
 - `[cmds.run] max_bytes` is configurable. File and environment values accept
   the same human-readable suffixes as the flag (`K`, `M`, `G`, `T`, and their
   `B`/`iB` forms) and plain byte counts.

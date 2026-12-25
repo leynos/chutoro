@@ -10,6 +10,7 @@
 //!   small).
 //! - Scoring clusters by stability ("excess of mass") and selecting the most
 //!   persistent clusters.
+//!   A root covering the whole dataset competes only on request.
 //! - Labelling points by the selected cluster they are contained within,
 //!   falling back to a dedicated noise label when no selected cluster applies.
 //!
@@ -33,13 +34,45 @@ use self::single_linkage::{CondensedForest, extract_flat_labels};
 pub struct HierarchyConfig {
     /// Smallest population retained as a cluster during condensation.
     min_cluster_size: NonZeroUsize,
+    /// Whether the whole dataset may be returned as one cluster.
+    allow_single_cluster: bool,
 }
 
 impl HierarchyConfig {
     /// Creates a configuration using the provided `min_cluster_size`.
+    ///
+    /// The whole dataset is not a candidate cluster unless
+    /// [`Self::with_allow_single_cluster`] permits it.
     #[must_use]
     pub const fn new(min_cluster_size: NonZeroUsize) -> Self {
-        Self { min_cluster_size }
+        Self {
+            min_cluster_size,
+            allow_single_cluster: false,
+        }
+    }
+
+    /// Sets whether the whole dataset may be returned as one cluster.
+    ///
+    /// # Examples
+    /// ```
+    /// use std::num::NonZeroUsize;
+    ///
+    /// use chutoro_core::HierarchyConfig;
+    ///
+    /// let config = HierarchyConfig::new(NonZeroUsize::MIN);
+    /// assert!(!config.allow_single_cluster());
+    /// assert!(config.with_allow_single_cluster(true).allow_single_cluster());
+    /// ```
+    #[must_use]
+    pub const fn with_allow_single_cluster(mut self, allow: bool) -> Self {
+        self.allow_single_cluster = allow;
+        self
+    }
+
+    /// Returns whether the whole dataset may be returned as one cluster.
+    #[must_use]
+    pub const fn allow_single_cluster(&self) -> bool {
+        self.allow_single_cluster
     }
 
     /// Returns the minimum cluster size.
@@ -60,6 +93,10 @@ impl HierarchyConfig {
 /// classified as noise, no cluster labels are emitted and the noise label is
 /// `0`.
 ///
+/// When every point belongs to one connected hierarchy, its root is a candidate
+/// only if [`HierarchyConfig::with_allow_single_cluster`] permits it. If that
+/// root is selected, points that leave it before its last split are noise.
+///
 /// # Errors
 /// Returns [`HierarchyError`] when `node_count == 0`, when `min_cluster_size`
 /// is larger than `node_count`, or when the edge weights are invalid (negative
@@ -70,7 +107,7 @@ pub fn extract_labels_from_mst(
     config: HierarchyConfig,
 ) -> Result<Vec<usize>, HierarchyError> {
     let condensed = CondensedForest::from_mst(node_count, edges, config.min_cluster_size())?;
-    extract_flat_labels(node_count, &condensed)
+    extract_flat_labels(node_count, &condensed, config.allow_single_cluster())
 }
 
 #[cfg(test)]

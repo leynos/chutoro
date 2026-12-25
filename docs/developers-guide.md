@@ -1718,9 +1718,10 @@ output do not change.
 `min_cluster_size` uses `cli_default_as_absent`: the matches-aware loader
 includes it only when clap reports `ValueSource::CommandLine`. Keep
 `RunSettings::default()` in step with the clap default, because the loader
-seeds its lowest layer from `Default`. `max_bytes` uses the `ByteSize` newtype
-so the CLI parser, TOML values, and environment strings share one
-human-readable grammar.
+seeds its lowest layer from `Default`. `allow_single_cluster` follows the same
+rule, and its flag takes an optional value so that an explicit `false` can
+override a file. `max_bytes` uses the `ByteSize` newtype so the CLI parser,
+TOML values, and environment strings share one human-readable grammar.
 
 File discovery is OrthoConfig's subcommand stack: `$HOME/.chutoro.toml`, the
 first existing XDG `chutoro/config.toml`, and `./.chutoro.toml`, merged in that

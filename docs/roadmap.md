@@ -1272,7 +1272,8 @@ ______________________________________________________________________
   delegating to `recluster_subset`. Requires 13.1.1.
 - [ ] 13.1.3. Add tests verifying that local reclustering of a known
   bimodal cluster produces two sub-clusters, and that local reclustering of a
-  tight unimodal cluster returns a single cluster. Requires 13.1.1.
+  tight unimodal cluster returns a single cluster when `allow_single_cluster`
+  is set. Requires 13.1.1.
 
 ### 13.2. Graph and MST slice export
 

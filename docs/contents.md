@@ -118,7 +118,7 @@ open each document.
   seven conditions.
 
 - [ADR 0019: root selection](adrs/adr-0019-root-selection.md) records the
-  proposed policy for a whole component winning selection.
+  accepted policy that the whole dataset is one cluster only on request.
 
 ## Requests for comments
 

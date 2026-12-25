@@ -7,7 +7,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{MIN_CLUSTER_SIZE_FIVE, RefreshInputs, inputs, mst_failure_code, rebuild_mst_labels};
-use crate::CandidateEdge;
+use crate::{CandidateEdge, HierarchyConfig};
 
 /// Warm-up publishes all-noise labels *and* keeps its candidate pool.
 ///
@@ -54,7 +54,7 @@ fn warm_up_retains_an_overlapping_candidate_once() {
         historical_edges: &shared,
         pending_edges: &shared,
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_FIVE,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_FIVE),
     };
     let actual = rebuild_mst_labels("refresh-test", &overlapping)
         .expect("the overlapping warm-up must publish");
@@ -96,7 +96,7 @@ fn crossing_min_cluster_size_keeps_the_warm_up_candidates() {
         historical_edges: &[],
         pending_edges: &[CandidateEdge::new(2, 3, 1.0, 2)],
         core_distances: &crossed_cores,
-        min_cluster_size: MIN_CLUSTER_SIZE_FIVE,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_FIVE),
     };
     let rebuilt =
         rebuild_mst_labels("refresh-test", &crossed).expect("the first real rebuild must succeed");
@@ -140,7 +140,7 @@ fn warm_up_pool_order_is_independent_of_buffer_overlap() {
         historical_edges: &[],
         pending_edges: &pending,
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_FIVE,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_FIVE),
     };
     let actual =
         rebuild_mst_labels("refresh-test", &reordered).expect("the reordered warm-up must publish");
@@ -185,7 +185,7 @@ fn warm_up_pool_is_independent_of_endpoint_orientation() {
         historical_edges: &[],
         pending_edges: &reversed_first,
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_FIVE,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_FIVE),
     };
     let actual = rebuild_mst_labels("refresh-test", &duplicated)
         .expect("the orientation fixture must publish");
@@ -212,7 +212,7 @@ fn warm_up_rejects_non_contiguous_point_ids() {
         historical_edges: &[],
         pending_edges: &[],
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_FIVE,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_FIVE),
     };
 
     let error = rebuild_mst_labels("refresh-test", &refresh_inputs)

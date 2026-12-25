@@ -10,15 +10,20 @@
 //! only way to catch a tie resolved towards the parent for inputs no fixed
 //! example covers: a tie selects the parent instead of the children, so the
 //! two sets differ exactly when the comparison is not strict.
+//!
+//! A second property checks which points a selected whole-dataset root keeps.
 
 use core::num::NonZeroUsize;
+use std::collections::HashSet;
 
 use proptest::prelude::*;
 
 use crate::test_utils::suite_proptest_config;
 use crate::{CandidateEdge, EdgeHarvest, parallel_kruskal};
 
-use super::{CondensedCluster, CondensedForest, select_stable_clusters};
+use super::{
+    CondensedCluster, CondensedEvent, CondensedForest, extract_flat_labels, select_stable_clusters,
+};
 
 /// Number of generated graphs.
 ///
@@ -119,10 +124,14 @@ fn selects_within_subtree(condensed: &CondensedForest, cluster_id: usize) -> boo
 ///
 /// A selected ancestor replaces the descendant selections, so descendants of a
 /// selected cluster never survive in the final set.
-fn has_selected_ancestor(condensed: &CondensedForest, cluster_id: usize) -> bool {
+fn has_selected_ancestor(
+    condensed: &CondensedForest,
+    cluster_id: usize,
+    allow_single_cluster: bool,
+) -> bool {
     let mut current = cluster_at(condensed, cluster_id).parent;
     while let Some(ancestor) = current {
-        if selects_within_subtree(condensed, ancestor) {
+        if is_selected(condensed, ancestor, allow_single_cluster) {
             return true;
         }
         current = cluster_at(condensed, ancestor).parent;
@@ -130,41 +139,90 @@ fn has_selected_ancestor(condensed: &CondensedForest, cluster_id: usize) -> bool
     false
 }
 
+/// Whether the rule selects `cluster_id` when the root may or may not compete.
+///
+/// A generated graph is connected, so its one root covers the whole dataset
+/// and is the only cluster without a parent.
+fn is_selected(condensed: &CondensedForest, cluster_id: usize, allow_single_cluster: bool) -> bool {
+    let is_root = cluster_at(condensed, cluster_id).parent.is_none();
+    (allow_single_cluster || !is_root) && selects_within_subtree(condensed, cluster_id)
+}
+
 /// The selection set the rule implies for a whole condensed forest.
-fn expected_selection(condensed: &CondensedForest) -> Vec<usize> {
-    let mut selection: Vec<usize> = (0..condensed.clusters.len())
+fn expected_selection(condensed: &CondensedForest, allow_single_cluster: bool) -> Vec<usize> {
+    (0..condensed.clusters.len())
         .filter(|&cluster_id| {
-            selects_within_subtree(condensed, cluster_id)
-                && !has_selected_ancestor(condensed, cluster_id)
+            is_selected(condensed, cluster_id, allow_single_cluster)
+                && !has_selected_ancestor(condensed, cluster_id, allow_single_cluster)
         })
-        .collect();
-    selection.sort_unstable();
-    selection
+        .collect()
+}
+
+/// Condense the spanning tree of one generated graph.
+fn condense(node_count: usize, weights: &[u8]) -> CondensedForest {
+    let forest = parallel_kruskal(node_count, &harvest_for(node_count, weights))
+        .expect("a complete graph is connected and its weights are finite");
+    assert!(
+        forest.is_tree(),
+        "a complete graph must yield one spanning tree"
+    );
+    let min_cluster_size = NonZeroUsize::new(MIN_CLUSTER_SIZE).expect("constant is non-zero");
+    CondensedForest::from_mst(node_count, forest.edges(), min_cluster_size)
+        .expect("a validated spanning tree must condense")
+}
+
+/// Points that leave the root before its last event.
+fn early_leavers(condensed: &CondensedForest) -> HashSet<usize> {
+    let events = &cluster_at(condensed, 0).events;
+    let last = events
+        .iter()
+        .map(|event| match *event {
+            CondensedEvent::Point { lambda, .. } | CondensedEvent::ChildCluster { lambda, .. } => {
+                lambda
+            }
+        })
+        .max_by(f32::total_cmp)
+        .expect("a root has at least one event");
+    events
+        .iter()
+        .filter_map(|event| match *event {
+            CondensedEvent::Point { index, lambda } if lambda < last => Some(index),
+            _ => None,
+        })
+        .collect()
 }
 
 proptest! {
     #![proptest_config(suite_proptest_config(CASES))]
 
     /// An exact tie keeps the children, so the selection set always matches the
-    /// strict excess-of-mass rule.
+    /// strict excess-of-mass rule, whether or not the root may compete.
     #[test]
-    fn eom_selection_keeps_exact_ties_as_children((node_count, weights) in complete_graph_strategy()) {
-        let harvest = harvest_for(node_count, &weights);
-        let forest = parallel_kruskal(node_count, &harvest)
-            .expect("a complete graph is connected and its weights are finite");
-        prop_assert!(forest.is_tree(), "a complete graph must yield one spanning tree");
-
-        let min_cluster_size = NonZeroUsize::new(MIN_CLUSTER_SIZE).expect("constant is non-zero");
-        let condensed = CondensedForest::from_mst(node_count, forest.edges(), min_cluster_size)
-            .expect("a validated spanning tree must condense");
-        let mut actual = select_stable_clusters(&condensed)
-            .expect("a condensed forest must select clusters");
+    fn eom_selection_keeps_exact_ties_as_children(
+        (node_count, weights) in complete_graph_strategy(),
+        allow_single_cluster in any::<bool>(),
+    ) {
+        let condensed = condense(node_count, &weights);
+        let mut actual = select_stable_clusters(&condensed, allow_single_cluster)
+            .expect("a condensed forest must be selectable");
         actual.sort_unstable();
-        prop_assert!(
-            !actual.is_empty(),
-            "a condensed forest always selects at least one cluster"
-        );
 
-        prop_assert_eq!(actual, expected_selection(&condensed));
+        prop_assert_eq!(actual, expected_selection(&condensed, allow_single_cluster));
+    }
+
+    /// A selected root keeps exactly the points that stay until its last event.
+    #[test]
+    fn selected_root_leaves_early_points_as_noise((node_count, weights) in complete_graph_strategy()) {
+        let condensed = condense(node_count, &weights);
+        let selected = select_stable_clusters(&condensed, true).expect("selection");
+        prop_assume!(selected == [0]);
+
+        let labels = extract_flat_labels(node_count, &condensed, true).expect("labels");
+        let noise = labels
+            .iter()
+            .enumerate()
+            .filter_map(|(point, &label)| (label != 0).then_some(point))
+            .collect::<HashSet<_>>();
+        prop_assert_eq!(noise, early_leavers(&condensed));
     }
 }

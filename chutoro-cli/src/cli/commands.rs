@@ -8,12 +8,13 @@ use std::sync::Arc;
 use chutoro_core::{Chutoro, ChutoroBuilder, ChutoroError, DataSource};
 use chutoro_providers_dense::{DenseMatrixProvider, DenseMatrixProviderError};
 use chutoro_providers_text::{TextProvider, TextProviderError};
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Args, Parser, Subcommand, ValueEnum};
 use ortho_config::OrthoError;
 use thiserror::Error;
 use tracing::{info, instrument};
 
 use super::config::ResolvedRunSettings;
+use super::source_label::{derive_data_source_name, path_label};
 use super::summary::ExecutionSummary;
 
 pub(super) use super::config::parse_byte_size;
@@ -56,6 +57,19 @@ pub struct RunCommand {
         value_parser = clap::value_parser!(usize),
     )]
     pub min_cluster_size: usize,
+
+    /// Allow the whole dataset to be returned as one cluster.
+    ///
+    /// `--allow-single-cluster=false` overrides a configured `true`.
+    #[arg(
+        long = "allow-single-cluster",
+        default_value_t = false,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+    )]
+    pub allow_single_cluster: bool,
 
     /// Maximum estimated memory (in bytes) allowed for the pipeline.
     ///
@@ -184,6 +198,7 @@ pub enum CliError {
 /// let cli = Cli {
 ///     command: Command::Run(RunCommand {
 ///         min_cluster_size: 1,
+///         allow_single_cluster: false,
 ///         max_bytes: None,
 ///         source: RunSource::Text(TextArgs {
 ///             path: file.path().to_path_buf(),
@@ -227,6 +242,7 @@ pub fn run_cli(cli: Cli) -> Result<ExecutionSummary, CliError> {
 /// let cli = Cli {
 ///     command: Command::Run(RunCommand {
 ///         min_cluster_size: 1,
+///         allow_single_cluster: false,
 ///         max_bytes: None,
 ///         source: RunSource::Text(TextArgs {
 ///             path: file.path().to_path_buf(),
@@ -237,6 +253,7 @@ pub fn run_cli(cli: Cli) -> Result<ExecutionSummary, CliError> {
 /// };
 /// let settings = ResolvedRunSettings {
 ///     min_cluster_size: 1,
+///     allow_single_cluster: false,
 ///     max_bytes: None,
 ///     source_name: Some("words".into()),
 /// };
@@ -274,6 +291,7 @@ pub(super) fn run_command(command: RunCommand) -> Result<ExecutionSummary, CliEr
     skip(command, settings),
     fields(
         min_cluster_size = settings.min_cluster_size,
+        allow_single_cluster = settings.allow_single_cluster,
         max_bytes = ?settings.max_bytes,
         source = %command.source.kind()
     ),
@@ -282,7 +300,9 @@ pub(super) fn run_command_with_settings(
     command: RunCommand,
     settings: ResolvedRunSettings,
 ) -> Result<ExecutionSummary, CliError> {
-    let mut builder = ChutoroBuilder::new().with_min_cluster_size(settings.min_cluster_size);
+    let mut builder = ChutoroBuilder::new()
+        .with_min_cluster_size(settings.min_cluster_size)
+        .with_allow_single_cluster(settings.allow_single_cluster);
     if let Some(bytes) = settings.max_bytes {
         builder = builder.with_max_bytes(bytes);
     }
@@ -361,25 +381,6 @@ pub(super) fn open_text_reader(path: &Path) -> Result<BufReader<File>, CliError>
         source,
     })?;
     Ok(BufReader::new(file))
-}
-
-/// Derive a stable data-source name from an optional override or file path.
-pub(super) fn derive_data_source_name(path: &Path, override_name: Option<&str>) -> String {
-    if let Some(name) = override_name {
-        return name.to_owned();
-    }
-
-    path.file_stem()
-        .and_then(|value| value.to_str())
-        .map_or_else(|| "data_source".to_owned(), ToOwned::to_owned)
-}
-
-/// Produce a redacted label for a path that avoids leaking absolute directories.
-fn path_label(path: &Path) -> String {
-    path.file_name().map_or_else(
-        || "<unknown>".to_owned(),
-        |name| name.to_string_lossy().into_owned(),
-    )
 }
 
 /// Run the clustering pipeline for a data-source provider.
