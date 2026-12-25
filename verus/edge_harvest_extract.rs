@@ -1,172 +1,47 @@
-//! Extraction invariants for edge harvest primitives.
+//! Extraction contract for edge harvest primitives.
+//!
+//! The inductive lemmas establish the ordered payload sequence and the shared
+//! source and sequence. The edge count and the absence of self-edges then
+//! follow from the expected payloads alone, without a second induction over
+//! the extractor.
 
 use vstd::prelude::*;
-use vstd::seq::group_seq_axioms;
 
 verus! {
 
 use super::*;
 
 proof fn lemma_payload_concat(a: Seq<CandidateEdgeSpec>, b: Seq<CandidateEdgeSpec>)
-    ensures payloads(a + b) == payloads(a) + payloads(b),
+    ensures
+        payloads(a + b) == payloads(a) + payloads(b),
 {
     assert(payloads(a + b) =~= payloads(a) + payloads(b));
 }
 
-proof fn lemma_prepend_first_edge_preserves_common_invariants(
-    first_edge: CandidateEdgeSpec,
-    rest_edges: Seq<CandidateEdgeSpec>,
-    rest_expected: nat,
-    source_node: NodeId,
-    source_sequence: Sequence,
-)
-    requires
-        edges_common_invariants(rest_edges, rest_expected, source_node, source_sequence),
-        first_edge.source == source_node,
-        first_edge.target != source_node,
-        first_edge.sequence == source_sequence,
-    ensures
-        edges_common_invariants(
-            Seq::<CandidateEdgeSpec>::empty().push(first_edge).add(rest_edges),
-            1 + rest_expected,
-            source_node,
-            source_sequence,
-        ),
-{
-    broadcast use group_seq_axioms;
-
-    let prefix = Seq::<CandidateEdgeSpec>::empty().push(first_edge);
-    let edges = prefix.add(rest_edges);
-    assert(prefix.len() == 1);
-    assert(edges.len() == 1 + rest_expected);
-
-    assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].source == source_node by {
-        if i == 0 {
-            assert(edges[i] == prefix[i]);
-            assert(prefix[i] == first_edge);
-        } else {
-            let j = i - 1;
-            assert(0 <= j < rest_edges.len());
-            assert(edges[i] == rest_edges[j]);
-        }
-    }
-
-    assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].target != source_node by {
-        if i == 0 {
-            assert(edges[i] == prefix[i]);
-            assert(prefix[i] == first_edge);
-        } else {
-            let j = i - 1;
-            assert(0 <= j < rest_edges.len());
-            assert(edges[i] == rest_edges[j]);
-        }
-    }
-
-    assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].sequence == source_sequence by {
-        if i == 0 {
-            assert(edges[i] == prefix[i]);
-            assert(prefix[i] == first_edge);
-        } else {
-            let j = i - 1;
-            assert(0 <= j < rest_edges.len());
-            assert(edges[i] == rest_edges[j]);
-        }
-    }
-}
-
-proof fn lemma_concat_preserves_common_invariants(
-    head_edges: Seq<CandidateEdgeSpec>,
-    rest_edges: Seq<CandidateEdgeSpec>,
-    head_expected: nat,
-    rest_expected: nat,
-    source_node: NodeId,
-    source_sequence: Sequence,
-)
-    requires
-        edges_common_invariants(head_edges, head_expected, source_node, source_sequence),
-        edges_common_invariants(rest_edges, rest_expected, source_node, source_sequence),
-    ensures
-        edges_common_invariants(
-            head_edges.add(rest_edges),
-            head_expected + rest_expected,
-            source_node,
-            source_sequence,
-        ),
-{
-    broadcast use group_seq_axioms;
-
-    let edges = head_edges.add(rest_edges);
-    assert(head_edges.len() == head_expected);
-    assert(rest_edges.len() == rest_expected);
-    assert(edges.len() == head_expected + rest_expected);
-
-    assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].source == source_node by {
-        if i < head_edges.len() {
-            assert(edges[i] == head_edges[i]);
-        } else {
-            let j = i - head_edges.len();
-            assert(0 <= j < rest_edges.len());
-            assert(edges[i] == rest_edges[j]);
-        }
-    }
-
-    assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].target != source_node by {
-        if i < head_edges.len() {
-            assert(edges[i] == head_edges[i]);
-        } else {
-            let j = i - head_edges.len();
-            assert(0 <= j < rest_edges.len());
-            assert(edges[i] == rest_edges[j]);
-        }
-    }
-
-    assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].sequence == source_sequence by {
-        if i < head_edges.len() {
-            assert(edges[i] == head_edges[i]);
-        } else {
-            let j = i - head_edges.len();
-            assert(0 <= j < rest_edges.len());
-            assert(edges[i] == rest_edges[j]);
-        }
-    }
-}
-
-proof fn lemma_extract_from_layer_invariants(
+proof fn lemma_extract_from_layer(
     neighbours: Seq<NeighbourSpec>,
     source_node: NodeId,
     source_sequence: Sequence,
 )
     ensures
-        extract_layer_invariants(neighbours, source_node, source_sequence),
+        payloads(extract_from_layer(source_node, source_sequence, neighbours))
+            == expected_layer(neighbours, source_node),
+        edges_share_origin(
+            extract_from_layer(source_node, source_sequence, neighbours),
+            source_node,
+            source_sequence,
+        ),
     decreases neighbours.len(),
 {
+    let edges = extract_from_layer(source_node, source_sequence, neighbours);
     if neighbours.len() == 0 {
-        let edges = extract_from_layer(source_node, source_sequence, neighbours);
-        assert(edges.len() == 0);
         assert(payloads(edges) =~= Seq::<(NodeId, Distance)>::empty());
     } else {
         let head = neighbours.first();
         let rest = neighbours.drop_first();
-        lemma_extract_from_layer_invariants(rest, source_node, source_sequence);
-
-        let edges = extract_from_layer(source_node, source_sequence, neighbours);
-        let rest_edges = extract_from_layer(source_node, source_sequence, rest);
-
-        if head.id == source_node {
-            assert(edges =~= rest_edges);
-            assert(edges.len() == rest_edges.len());
-            assert(count_non_self(neighbours, source_node) == count_non_self(rest, source_node));
-
-            assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].source == source_node by {
-                assert(edges[i] == rest_edges[i]);
-            }
-            assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].target != source_node by {
-                assert(edges[i] == rest_edges[i]);
-            }
-            assert forall|i: int| #![auto] 0 <= i < edges.len() implies edges[i].sequence == source_sequence by {
-                assert(edges[i] == rest_edges[i]);
-            }
-        } else {
+        lemma_extract_from_layer(rest, source_node, source_sequence);
+        if head.id != source_node {
+            let rest_edges = extract_from_layer(source_node, source_sequence, rest);
             let first_edge = CandidateEdgeSpec {
                 source: source_node,
                 target: head.id,
@@ -174,78 +49,71 @@ proof fn lemma_extract_from_layer_invariants(
                 sequence: source_sequence,
             };
             let prefix = Seq::<CandidateEdgeSpec>::empty().push(first_edge);
+            assert(edges == prefix + rest_edges);
             lemma_payload_concat(prefix, rest_edges);
             assert(payloads(prefix) =~= seq![(head.id, head.distance)]);
-            let rest_expected = count_non_self(rest, source_node);
-            assert(prefix.len() == 1);
-            assert(edges == prefix.add(rest_edges));
-            assert(count_non_self(neighbours, source_node) == 1 + rest_expected);
-
-            lemma_prepend_first_edge_preserves_common_invariants(
-                first_edge,
-                rest_edges,
-                rest_expected,
-                source_node,
-                source_sequence,
-            );
-            assert(edges_common_invariants(
-                edges,
-                1 + rest_expected,
-                source_node,
-                source_sequence,
-            ));
         }
     }
 }
 
-proof fn lemma_extract_from_layers_invariants(
+proof fn lemma_extract_from_layers(
     layers: Seq<LayerPlanSpec>,
     source_node: NodeId,
     source_sequence: Sequence,
 )
     ensures
-        extract_layers_invariants(layers, source_node, source_sequence),
+        payloads(extract_from_layers(source_node, source_sequence, layers))
+            == expected_plan(layers, source_node),
+        edges_share_origin(
+            extract_from_layers(source_node, source_sequence, layers),
+            source_node,
+            source_sequence,
+        ),
     decreases layers.len(),
 {
+    let edges = extract_from_layers(source_node, source_sequence, layers);
     if layers.len() == 0 {
-        let edges = extract_from_layers(source_node, source_sequence, layers);
-        assert(edges.len() == 0);
         assert(payloads(edges) =~= Seq::<(NodeId, Distance)>::empty());
     } else {
-        let head = layers.first();
+        let head = layers.first().neighbours;
         let rest = layers.drop_first();
-        let head_edges = extract_from_layer(source_node, source_sequence, head.neighbours);
-        let rest_edges = extract_from_layers(source_node, source_sequence, rest);
-
-        lemma_extract_from_layer_invariants(head.neighbours, source_node, source_sequence);
-        lemma_extract_from_layers_invariants(rest, source_node, source_sequence);
-        let head_expected = count_non_self(head.neighbours, source_node);
-        let rest_expected = count_layers(rest, source_node);
-        assert(head_edges.len() == head_expected);
-        assert(rest_edges.len() == rest_expected);
-
-        let edges = extract_from_layers(source_node, source_sequence, layers);
-        assert(count_layers(layers, source_node) == head_expected + rest_expected);
-        assert(edges == head_edges.add(rest_edges));
-        lemma_payload_concat(head_edges, rest_edges);
-        lemma_concat_preserves_common_invariants(
-            head_edges,
-            rest_edges,
-            head_expected,
-            rest_expected,
-            source_node,
-            source_sequence,
+        lemma_extract_from_layer(head, source_node, source_sequence);
+        lemma_extract_from_layers(rest, source_node, source_sequence);
+        lemma_payload_concat(
+            extract_from_layer(source_node, source_sequence, head),
+            extract_from_layers(source_node, source_sequence, rest),
         );
-        assert(edges_common_invariants(
-            edges,
-            head_expected + rest_expected,
-            source_node,
-            source_sequence,
-        ));
     }
 }
 
-/// Proves invariants for extracting candidate edges from an insertion plan.
+/// Count and filter facts about the expected payloads of one layer.
+proof fn lemma_expected_layer_shape(neighbours: Seq<NeighbourSpec>, source_node: NodeId)
+    ensures
+        expected_layer(neighbours, source_node).len() == count_non_self(neighbours, source_node),
+        forall|i: int| 0 <= i < expected_layer(neighbours, source_node).len() ==>
+            (#[trigger] expected_layer(neighbours, source_node)[i]).0 != source_node,
+    decreases neighbours.len(),
+{
+    if neighbours.len() > 0 {
+        lemma_expected_layer_shape(neighbours.drop_first(), source_node);
+    }
+}
+
+/// Count and filter facts about the expected payloads of a plan.
+proof fn lemma_expected_plan_shape(layers: Seq<LayerPlanSpec>, source_node: NodeId)
+    ensures
+        expected_plan(layers, source_node).len() == count_layers(layers, source_node),
+        forall|i: int| 0 <= i < expected_plan(layers, source_node).len() ==>
+            (#[trigger] expected_plan(layers, source_node)[i]).0 != source_node,
+    decreases layers.len(),
+{
+    if layers.len() > 0 {
+        lemma_expected_layer_shape(layers.first().neighbours, source_node);
+        lemma_expected_plan_shape(layers.drop_first(), source_node);
+    }
+}
+
+/// Proves the contract for extracting candidate edges from an insertion plan.
 ///
 /// ## Example
 /// ```text
@@ -259,7 +127,17 @@ pub(super) proof fn lemma_extract_candidate_edges_invariants(
     ensures
         extract_plan_invariants(plan, source_node, source_sequence),
 {
-    lemma_extract_from_layers_invariants(plan.layers, source_node, source_sequence);
+    let edges = extract_candidate_edges(source_node, source_sequence, plan);
+    let expected = expected_plan(plan.layers, source_node);
+    lemma_extract_from_layers(plan.layers, source_node, source_sequence);
+
+    // Everything below follows from `payloads(edges) == expected`.
+    lemma_expected_plan_shape(plan.layers, source_node);
+    assert(edges.len() == payloads(edges).len());
+    assert forall|i: int| 0 <= i < edges.len() implies
+        (#[trigger] edges[i]).target != source_node by {
+        assert(payloads(edges)[i] == expected[i]);
+    }
 }
 
 } // verus!
