@@ -121,8 +121,12 @@ def test_a_manifest_without_rust_version_fails_before_any_tool_runs(
 ) -> None:
     """With no declared floor there is nothing to check, so the script stops."""
     outcome = _run(tmp_path, "[workspace]\n")
-    assert outcome.process.returncode != 0
-    assert "declares no rust-version" in outcome.process.stderr
+    assert outcome.process.returncode != 0, (
+        f"a manifest without rust-version must fail the script\n{_output(outcome)}"
+    )
+    assert "declares no rust-version" in outcome.process.stderr, (
+        f"the failure must name the missing rust-version\n{_output(outcome)}"
+    )
     assert outcome.calls == {}, "no tool may run without a declared version"
 
 
