@@ -11,6 +11,8 @@ use std::process::{Command, Output};
 const RESOLVES: &[&str] = &[
     "",
     "facade-defaults,import-cpu",
+    "facade-defaults,facade-dense,import-cpu,import-dense",
+    "facade-defaults,facade-text,import-cpu,import-text",
     "facade-dense,import-dense",
     "facade-text,import-text",
     "facade-dense,facade-text,import-dense,import-text",
