@@ -3105,10 +3105,10 @@ diagnostic. This avoids trybuild's inherited feature set for that contract.
 
 ### AArch64 NEON lint and runtime lanes
 
-`neon_simd.rs` compiles only for `arm` or `aarch64` with `simd_neon`, so the
-host-target workspace lint never measured it. The `Dense AArch64 NEON lint`
-step in `ci.yml`'s `build-test` job closes that blind spot: it installs the
-pinned toolchain's `aarch64-unknown-linux-gnu` target, Ubuntu's
+`neon_simd.rs` compiles only for `aarch64` with `simd_neon`, so the host-target
+workspace lint never measured it. The `Dense AArch64 NEON lint` step in
+`ci.yml`'s `build-test` job closes that blind spot: it installs the pinned
+toolchain's `aarch64-unknown-linux-gnu` target, Ubuntu's
 `gcc-aarch64-linux-gnu` cross compiler, the arm64 libc headers and `qemu-user`.
 Ubuntu's compiler package only recommends the headers, and
 `--no-install-recommends` omits them; without `libc6-dev-arm64-cross` the

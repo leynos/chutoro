@@ -5,7 +5,7 @@
 Accepted - 2026-12-25: `chutoro-providers-dense` may keep a narrow, audited set
 of unsafe SIMD operations as an exception to the estate lint policy, subject to
 the seven conditions below. Every other workspace crate must forbid unsafe
-Rust. #508 implements the conditions; see [Implementation](#implementation).
+Rust. None of this is enforced yet; #508 tracks that work.
 
 ## Date
 
@@ -32,6 +32,10 @@ Retain the existing kernels. Forbid unsafe Rust in every workspace crate except
 the dense provider. In that crate deny unsafe Rust by default and permit only
 the following audited operations.
 
+- In `simd/point_view.rs`, construct shared and exclusive scalar slices from
+  aligned blocks. Check layout, allocation size, initialization, lifetime and
+  exclusivity at this boundary. Track layout verification in #400. These two
+  conversions are permitted only until condition 1 removes them.
 - In `simd/kernels/mod.rs`, enter target-feature functions after runtime
   eligibility checks. Keep the selected kernel bound to that check.
 - In `simd/kernels/x86_simd.rs` and `neon_simd.rs`, confine intrinsic calls
@@ -39,10 +43,9 @@ the following audited operations.
   the packed coordinate block or, in the pairwise kernels, the `left` or
   `right` input slice. Each store must fit its local lane array.
 
-`simd/point_view.rs` was also permitted two slice conversions until condition 1
-removed them. No module-wide exemption, new dependency or macro workaround is
-authorized. The helpers in condition 2 replace existing unsafe call sites. Any
-other unsafe operation needs an amendment to this record.
+No module-wide exemption, new dependency or macro workaround is authorized. The
+helpers in condition 2 replace existing unsafe call sites. Any other unsafe
+operation needs an amendment to this record.
 
 ### Conditions
 
@@ -88,7 +91,51 @@ The opt-out covers Chutoro's own code, not its dependencies. Cargo combines
 features across a build, so another dependency that enables a SIMD feature also
 enables it for this crate.
 
-## Implementation
+## Consequences
+
+Until the conditions are met, the current code stays as it is, with no lint
+that restricts unsafe Rust. This record does not verify the boundary, and #284
+stays open until the conditions are met.
+
+Users who need a build without Chutoro's own unsafe Rust get one that the
+compiler enforces, at the cost of the SIMD kernels' speed.
+
+A replacement for the kernels remains possible. For one other than the port
+already rejected by ADR 0007, first run one kernel pair on Rust 1.89. Compare
+backend parity, padding proofs, dispatch on each supported target and
+representative build and query benchmarks against the current implementation.
+Keep the scalar fallback and existing detection behaviour until that evidence
+supports a change.
+
+## Outstanding decisions
+
+- #508 must choose the check that implements condition 5.
+
+## Addendum — 2026-12-25
+
+Issue #508 implements the seven conditions. The `Status`, `Decision`,
+`Consequences` and `Outstanding decisions` sections above describe the state
+before that work. The compiler and CI now hold the boundary. A new unsafe
+operation needs a further addendum to this record and an entry in the
+inventory. Condition 1 is met, so the permission for the two slice conversions
+in `simd/point_view.rs` has ended. The inventory check below settles the
+outstanding decision.
+
+### 32-bit Arm uses the safe kernels
+
+`Context and problem statement` lists ARM32 among the supported NEON targets.
+That was wrong: the provider never built for 32-bit Arm with `simd_neon`, which
+is on by default. The NEON intrinsics, the `neon` target feature and the
+run-time detection macro are all unstable for that target
+([rust-lang/rust#111800](https://github.com/rust-lang/rust/issues/111800) and
+[rust-lang/rust#111190](https://github.com/rust-lang/rust/issues/111190)).
+
+NEON is now compiled only for AArch64. On 32-bit Arm, `simd_neon` has no effect
+and the provider uses its safe kernels, so the crate builds there without a
+feature change. A nightly-only NEON path was rejected, because nothing would
+test it. This also supersedes the references to 32-bit Arm NEON in
+[ADR 0007](adr-0007-fearless-simd-kernel-boundary.md). It can be reconsidered
+once those features are stable.
 
 ### Lint levels
 
@@ -119,11 +166,9 @@ sources with `syn` and compares them with
 holding unsafe Rust, its `cfg` predicates, its exception and the token text of
 each unsafe block, plus the two `forbid` attributes. Because the check reads
 source rather than compiler output, one run covers every target and feature
-combination, including code the host cannot compile. Reading source says
-nothing about whether that code compiles: the 32-bit Arm branches it records do
-not. It rejects what it cannot attribute to a function, including unsafe Rust
-inside a macro, `unsafe fn`, `extern` blocks and `include!`. It also checks the
-lint tables of every member.
+combination, including code the host cannot compile. It rejects what it cannot
+attribute to a function, including unsafe Rust inside a macro, `unsafe fn`,
+`extern` blocks and `include!`. It also checks the lint tables of every member.
 
 Its limit is that it reads this crate's source: unsafe Rust generated by a
 macro from a dependency is not visible to it.
@@ -135,30 +180,12 @@ every target and another third-party tool.
 ### Miri coverage
 
 The `dense-miri` CI job interprets `simd::tests` for the scalar, AVX2, AVX-512F
-and AArch64 NEON backends. Each run names its backend at compile time, and a
-test asserts that the name matches the selected one. These are not run under
-Miri:
+and AArch64 NEON backends, and for the scalar backend on 32-bit Arm. Each run
+names its backend at compile time, and a test asserts that the name matches the
+selected one. These are not run under Miri:
 
-- 32-bit Arm NEON. The kernel does not build for that target on current
-  compilers, because its intrinsics, target feature and run-time detection are
-  unstable there.
 - The nightly portable-SIMD kernel, which contains no unsafe Rust.
 - `the_parity_config_scales_its_reject_budget`, which needs its normal case
   count and reaches no unsafe Rust.
 
 The property tests run four cases each under Miri, against hundreds natively.
-
-## Consequences
-
-The compiler and CI now hold the boundary, so a new unsafe operation needs an
-amendment to this record and to the inventory.
-
-Users who need a build without Chutoro's own unsafe Rust get one that the
-compiler enforces, at the cost of the SIMD kernels' speed.
-
-A replacement for the kernels remains possible. For one other than the port
-already rejected by ADR 0007, first run one kernel pair on Rust 1.89. Compare
-backend parity, padding proofs, dispatch on each supported target and
-representative build and query benchmarks against the current implementation.
-Keep the scalar fallback and existing detection behaviour until that evidence
-supports a change.

@@ -4,11 +4,6 @@
 # with the crate's sources, for every `cfg` branch at once. Each operation is
 # the token text of one unsafe block. Adding an operation or a function needs an
 # amendment to the ADR first.
-#
-# The `target_arch = "arm"` halves of the NEON predicates below are NOT built or
-# checked. 32-bit Arm NEON does not compile on current toolchains: its
-# intrinsics, target feature and detection macro are unstable. The entries quote
-# the source's `cfg` text, so `arm` appears only because the source names it.
 
 [[function]]
 file = 'src/simd/kernels/mod.rs'
@@ -41,14 +36,14 @@ operations = ['x86_simd :: euclidean_distance_query_points_avx512 (query , point
 [[function]]
 file = 'src/simd/kernels/mod.rs'
 name = 'euclidean_distance_neon_entry'
-cfg = ['all (feature = "simd_neon" , any (target_arch = "arm" , target_arch = "aarch64"))']
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
 exceptions = ["expect"]
 operations = ['neon_simd :: euclidean_distance_neon (left , right)']
 
 [[function]]
 file = 'src/simd/kernels/mod.rs'
 name = 'euclidean_distance_query_points_neon_entry'
-cfg = ['all (feature = "simd_neon" , any (target_arch = "arm" , target_arch = "aarch64"))']
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
 exceptions = ["expect"]
 operations = ['neon_simd :: euclidean_distance_query_points_neon (query , points , out)']
 
@@ -97,14 +92,14 @@ operations = ['x86_arch :: _mm512_storeu_ps (lanes . as_mut_ptr () , vector)']
 [[function]]
 file = 'src/simd/kernels/neon_simd.rs'
 name = 'load'
-cfg = ['all (feature = "simd_neon" , any (target_arch = "arm" , target_arch = "aarch64"))']
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
 exceptions = ["expect"]
 operations = ['arm_arch :: vld1q_f32 (block . as_ptr ())']
 
 [[function]]
 file = 'src/simd/kernels/neon_simd.rs'
 name = 'store'
-cfg = ['all (feature = "simd_neon" , any (target_arch = "arm" , target_arch = "aarch64"))']
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
 exceptions = ["expect"]
 operations = ['arm_arch :: vst1q_f32 (lanes . as_mut_ptr () , vector)']
 

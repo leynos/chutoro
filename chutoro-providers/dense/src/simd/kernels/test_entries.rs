@@ -54,10 +54,7 @@ fn backend_kernels(
             pairwise: euclidean_distance_avx512_entry,
             query_points: euclidean_distance_query_points_avx512_entry,
         }),
-        #[cfg(all(
-            feature = "simd_neon",
-            any(target_arch = "arm", target_arch = "aarch64")
-        ))]
+        #[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
         dispatch::EuclideanBackend::Neon => Some(BackendKernels {
             pairwise: euclidean_distance_neon_entry,
             query_points: euclidean_distance_query_points_neon_entry,

@@ -45,11 +45,9 @@ fn avx2_backend_expected() -> bool {
 /// [`dispatch::enabled_backends`] on the current host.
 ///
 /// True iff the `simd_neon` feature is compiled in, the target is
-/// arm/aarch64, and Neon is detected at runtime.
+/// aarch64, and Neon is detected at runtime.
 fn neon_backend_expected() -> bool {
-    cfg!(feature = "simd_neon")
-        && cfg!(any(target_arch = "arm", target_arch = "aarch64"))
-        && runtime_neon_expectation()
+    cfg!(feature = "simd_neon") && cfg!(target_arch = "aarch64") && runtime_neon_expectation()
 }
 
 #[test]
@@ -92,17 +90,12 @@ fn runtime_avx512_expectation() -> bool {
     false
 }
 
-#[cfg(target_arch = "arm")]
-fn runtime_neon_expectation() -> bool {
-    std::arch::is_arm_feature_detected!("neon")
-}
-
 #[cfg(target_arch = "aarch64")]
 fn runtime_neon_expectation() -> bool {
     true
 }
 
-#[cfg(not(any(target_arch = "arm", target_arch = "aarch64")))]
+#[cfg(not(target_arch = "aarch64"))]
 fn runtime_neon_expectation() -> bool {
     false
 }

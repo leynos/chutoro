@@ -181,7 +181,7 @@ jobs:
             --no-default-features \
             --features nightly_portable_simd
       - name: Install the AArch64 Rust target
-        # The NEON kernel module compiles only for `arm` or `aarch64` with
+        # The NEON kernel module compiles only for `aarch64` with
         # `simd_neon`, so the host-target workspace lint never sees it. This
         # mirrors the prerequisites of the gate in ci.yml, because the steps
         # below exist only to fill the compiler cache that gate reads.

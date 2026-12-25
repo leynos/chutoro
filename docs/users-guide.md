@@ -808,7 +808,7 @@ kernels or the scalar path.
 | ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
 | `simd_avx2`             | Yes     | Compiles the x86 and x86_64 AVX2 kernel, which runs only on hosts that report AVX2 support.                |
 | `simd_avx512`           | Yes     | Compiles the x86 and x86_64 AVX-512 kernel, which runs only on hosts that report AVX-512F support.         |
-| `simd_neon`             | Yes     | Compiles the Arm NEON kernel for aarch64. It does not build for 32-bit Arm on current compilers.           |
+| `simd_neon`             | Yes     | Compiles the Arm NEON kernel for aarch64. It has no effect on 32-bit Arm, which uses the scalar kernel.    |
 | `nightly_portable_simd` | No      | Compiles the portable-SIMD kernel. Requires a nightly Rust compiler, and the feature is ignored otherwise. |
 | `testing`               | No      | Exposes fixture builders for tests. See [Use the bundled data sources](#use-the-bundled-data-sources).     |
 

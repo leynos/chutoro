@@ -1,7 +1,7 @@
 """Contract-test the AArch64 NEON lint and emulated runtime lanes.
 
-``neon_simd.rs`` compiles only for ``arm`` or ``aarch64`` with the
-``simd_neon`` feature, so the host-target workspace lint never measures it.
+``neon_simd.rs`` compiles only for ``aarch64`` with the ``simd_neon``
+feature, so the host-target workspace lint never measures it.
 This contract pins the cross-target Clippy command and the qemu-backed
 runtime command on the pull-request lane, and on the compiler-cache writer
 that mirrors both, together with the toolchain provisioning they need. The

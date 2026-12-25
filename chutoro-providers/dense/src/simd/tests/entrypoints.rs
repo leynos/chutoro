@@ -16,10 +16,7 @@
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512")
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64")
-    )
+    all(feature = "simd_neon", target_arch = "aarch64")
 ))]
 use super::dispatch;
 #[cfg(any(
@@ -27,10 +24,7 @@ use super::dispatch;
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512")
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64")
-    ),
+    all(feature = "simd_neon", target_arch = "aarch64"),
     all(feature = "nightly_portable_simd", nightly)
 ))]
 use super::kernels;
@@ -249,10 +243,7 @@ fn portable_simd_canonicalizes_non_finite_to_nan() {
     assert!(kernels::euclidean_distance_portable_simd_entry(&left, &right).is_nan());
 }
 
-#[cfg(all(
-    feature = "simd_neon",
-    any(target_arch = "arm", target_arch = "aarch64")
-))]
+#[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
 #[test]
 fn neon_entrypoint_canonicalizes_non_finite_to_nan() {
     let Some(entry) = kernels::pairwise_entry(dispatch::EuclideanBackend::Neon) else {
@@ -267,12 +258,6 @@ fn neon_entrypoint_canonicalizes_non_finite_to_nan() {
     let right = [0.0_f32, 0.0_f32];
 
     assert!(entry(&left, &right).is_nan());
-}
-
-/// Probe NEON independently of the resolver under test.
-#[cfg(all(feature = "simd_neon", target_arch = "arm"))]
-fn neon_detected() -> bool {
-    std::arch::is_arm_feature_detected!("neon")
 }
 
 /// Advanced SIMD is part of the `AArch64` base architecture.

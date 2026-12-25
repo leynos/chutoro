@@ -19,10 +19,7 @@ use std::sync::OnceLock;
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512"),
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64"),
-    ),
+    all(feature = "simd_neon", target_arch = "aarch64",),
     test,
     kani,
 ))]
@@ -35,10 +32,7 @@ use super::{DensePointView, MAX_SIMD_LANES, dispatch};
 ))]
 mod x86_simd;
 
-#[cfg(all(
-    feature = "simd_neon",
-    any(target_arch = "arm", target_arch = "aarch64")
-))]
+#[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
 mod neon_simd;
 
 #[cfg(all(feature = "nightly_portable_simd", nightly))]
@@ -79,10 +73,7 @@ macro_rules! select_backend_fn {
                 any(target_arch = "x86", target_arch = "x86_64")
             ))]
             dispatch::EuclideanBackend::Avx2 => $avx2,
-            #[cfg(all(
-                feature = "simd_neon",
-                any(target_arch = "arm", target_arch = "aarch64")
-            ))]
+            #[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
             dispatch::EuclideanBackend::Neon => $neon,
             #[cfg(all(feature = "nightly_portable_simd", nightly))]
             dispatch::EuclideanBackend::PortableSimd => $portable_simd,
@@ -157,10 +148,7 @@ fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f32 {
 /// Invoke the NEON pairwise kernel after validating equal row lengths.
 ///
 /// Identical rows, for example, return a zero distance.
-#[cfg(all(
-    feature = "simd_neon",
-    any(target_arch = "arm", target_arch = "aarch64")
-))]
+#[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
 #[expect(
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
@@ -241,10 +229,7 @@ fn euclidean_distance_query_points_avx512_entry(
 }
 
 /// Invoke the NEON query-to-points kernel after its runtime capability check.
-#[cfg(all(
-    feature = "simd_neon",
-    any(target_arch = "arm", target_arch = "aarch64")
-))]
+#[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
 #[expect(
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
@@ -328,10 +313,7 @@ const fn finalize_distance(value: f32) -> f32 {
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512"),
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64"),
-    ),
+    all(feature = "simd_neon", target_arch = "aarch64",),
     test,
     kani,
 ))]
@@ -356,10 +338,7 @@ pub(super) fn write_lane_outputs<const LANES: usize>(
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512"),
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64"),
-    ),
+    all(feature = "simd_neon", target_arch = "aarch64",),
     test,
 ))]
 #[cold]

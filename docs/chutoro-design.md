@@ -1231,8 +1231,9 @@ Runtime backend selection remains a one-time patch:
 
 - x86/x86_64 builds use `is_x86_feature_detected!` to choose `Avx512` first,
   then `Avx2`, then `Scalar`;
-- `arm` builds use `is_arm_feature_detected!("neon")` to enable the Neon
-  backend when both the CPU and `simd_neon` feature allow it;
+- 32-bit `arm` builds ignore `simd_neon` and use a safe kernel, because the
+  Neon intrinsics are unstable there (see
+  [ADR 0021](adrs/adr-0021-dense-unsafe-boundary.md));
 - `aarch64` builds treat Neon as baseline and select it whenever
   `simd_neon` is compiled in;
 - hot loops still call through function pointers cached in `OnceLock`, so the
@@ -1579,11 +1580,10 @@ permissions before obtaining a matching safe Fearless token. Fearless's x86
 capability bundles are broader than the existing individual feature checks, and
 its native NEON backend supports AArch64. Keep the established query
 implementation where the exact token is unavailable or lacks native execution
-evidence, including supported 32-bit ARM paths. Cache a private invocation
-value containing the token or legacy function pointer, then match once per
-batch. Keep the pairwise cache unchanged. Automatic library dispatch must not
-override public feature choices, and a library baseline token must not replace
-chutoro's explicit scalar route.
+evidence. Cache a private invocation value containing the token or legacy
+function pointer, then match once per batch. Keep the pairwise cache unchanged.
+Automatic library dispatch must not override public feature choices, and a
+library baseline token must not replace chutoro's explicit scalar route.
 
 The kernel stays synchronous on the calling thread, preserving
 [ADR-0006](adrs/adr-0006-sequential-trim-scoring.md)'s callback contract under
