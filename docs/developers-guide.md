@@ -5306,19 +5306,22 @@ pipeline is described in
 ## Verus proofs
 
 Verus is used for formal verification of edge harvest primitives, session
-core-distance logic, the incremental refresh model, and insertion fallback
-retention, in `verus/edge_harvest_proofs.rs`, `verus/session_core_distance.rs`,
-`verus/session_refresh.rs`, and `verus/insertion_commit.rs`. The refresh file
-discharges two obligations from the 11.2.1 plan: OBL-1 reweight faithfulness
-(the weight is the pointwise maximum of the raw distance and both current core
-distances, so it depends on nothing else) and OBL-2 merge multiset preservation
-(the combined sequence's length and each buffer's elements at their
-concatenation offsets). Its header states the model-to-production trust
-boundary: the proof covers an integer abstraction of finite `f32`, not a
-refinement of the Rust functions. The insertion file models one fallback
-owner's list under reverse links, removals and connectivity healing, and the
-slot map from node attachment to the final writes. It does not model
-`BaseConnectivityRepair`. Its two modules, `insertion_fallback_list` and
+core-distance logic, the incremental refresh model, insertion fallback
+retention, and cluster selection, in `verus/edge_harvest_proofs.rs`,
+`verus/session_core_distance.rs`, `verus/session_refresh.rs`,
+`verus/insertion_commit.rs`, and `verus/cluster_selection.rs`. The selection
+file proves the maximality claim in the
+[design document](chutoro-design.md#62-algorithmic-implementation-sketch) for
+any monotone addition. The refresh file discharges two obligations from the
+11.2.1 plan: OBL-1 reweight faithfulness (the weight is the pointwise maximum
+of the raw distance and both current core distances, so it depends on nothing
+else) and OBL-2 merge multiset preservation (the combined sequence's length and
+each buffer's elements at their concatenation offsets). Its header states the
+model-to-production trust boundary: the proof covers an integer abstraction of
+finite `f32`, not a refinement of the Rust functions. The insertion file models
+one fallback owner's list under reverse links, removals and connectivity
+healing, and the slot map from node attachment to the final writes. It does not
+model `BaseConnectivityRepair`. Its two modules, `insertion_fallback_list` and
 `insertion_slots`, hold the parts that `commit_links_new_node` joins. Run
 proofs via `make verus`, which delegates to the pinned `rust-prover-tools`
 package. Installation is idempotent: it probes for the installed executable

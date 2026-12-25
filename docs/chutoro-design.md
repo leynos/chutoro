@@ -1039,6 +1039,12 @@ returns `stability(c)` and selects `c` when that strictly exceeds `t`;
 otherwise it returns `t` and keeps the children's selections. In both cases,
 the result is the maximum and is attained. ∎
 
+`verus/cluster_selection.rs` machine-checks this induction for a condensed tree
+of any shape, and `make verus` runs it. Its addition is abstract and monotone,
+so the lemma is a premise there, and the proof does not depend on how `f32`
+rounds. The proof is about a model of the recurrence, not the Rust function.
+The oracle and property tests connect the two on bounded forests.
+
 Each component root is handled separately, so the claim holds for every root.
 The same induction shows that each selection is a non-empty antichain. The
 fallback that selects all roots is therefore reached only when there are no
