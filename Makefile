@@ -145,7 +145,7 @@ VERUS_INSTALL_FLAGS ?=
 # first failure.
 VERUS_PROOF_FILES ?= $(if $(VERUS_PROOF_FILE),$(VERUS_PROOF_FILE),\
 	verus/edge_harvest_proofs.rs verus/session_core_distance.rs \
-	verus/session_refresh.rs)
+	verus/session_refresh.rs verus/insertion_commit.rs)
 VERUS_PROOF_ARGS = $(foreach proof,$(VERUS_PROOF_FILES),--proof-file "$(proof)")
 
 # All Kani wiring (the harness manifest, the run checker and both tiers) lives
