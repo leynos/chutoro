@@ -63,8 +63,7 @@ _SPACED_SYNTAX = re.compile(r"\s*(::)\s*|\s+(\()")
 #: tests the tree holds today, so the missing override passed.
 #:
 #: The trailing `\(` stays: the body scan starts from the match's end.
-_FUNCTION = re.compile(
-    r"^[ \t]*"
+_SIGNATURE: typ.Final[str] = (
     r"(?:pub(?:\s*\([^)]*\))?[ \t]+)?"
     # `const fn` is a declaration shape in its own right. The maintenance
     # counter counts const helpers such as `finalize_distance`, and a reader
@@ -77,9 +76,14 @@ _FUNCTION = re.compile(
     # An `#[rstest]` function may be generic or carry a lifetime, and the list
     # nests (`<T: Into<String>>`), so it is consumed up to the last `>` before
     # the parameter list rather than by a bracket-counting pattern.
-    r"(?:\s*<[^{;]*?>)?\s*\(",
-    re.MULTILINE,
+    r"(?:\s*<[^{;]*?>)?\s*\("
 )
+
+_FUNCTION = re.compile(r"^[ \t]*" + _SIGNATURE, re.MULTILINE)
+
+#: The same declaration wherever it sits, for a reading that must also find a
+#: function declared part way along a line, inside another function's body.
+_ANY_FUNCTION = re.compile(r"(?<![\w.])" + _SIGNATURE)
 
 
 def _normalised(text: str) -> str:
@@ -168,7 +172,9 @@ def _body_span(
 
 
 def _declarations(
-    source: str, literals: list[tuple[int, int]]
+    source: str,
+    literals: list[tuple[int, int]],
+    pattern: re.Pattern[str] = _FUNCTION,
 ) -> cabc.Iterator[re.Match[str]]:
     """Yield each function declaration that is not quoted in a literal.
 
@@ -176,7 +182,7 @@ def _declarations(
     a literal declares nothing, and reading it would lend it the body of the
     next real function.
     """
-    for match in _FUNCTION.finditer(source):
+    for match in pattern.finditer(source):
         if _outside(match.start("name"), literals):
             yield match
 

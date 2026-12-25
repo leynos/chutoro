@@ -2,9 +2,10 @@
 
 :mod:`rust_test_discovery` reads each declaration's own cost; this module
 decides which declarations a bare call can reach, and so which callers pay
-that cost too. A call resolves within the caller's own ``mod`` block, falling
-back outwards through the enclosing ones, so a helper in one module does not
-lend its cost to a namesake elsewhere in the file.
+that cost too. A call resolves among the functions declared in the caller's own
+body, falling back outwards through the enclosing functions and ``mod`` blocks,
+so a helper in one scope does not lend its cost to a namesake elsewhere in the
+file.
 
 ``use`` and ``super::`` paths are not followed. The outward fallback covers
 the usual ``use super::*`` in a test module, but a helper imported from a
@@ -32,8 +33,11 @@ class _Function(typ.NamedTuple):
     spawns: bool
     code: str
     is_member: bool
-    #: The opening offsets of the enclosing ``mod`` blocks, outermost first.
+    #: The opening offsets of the enclosing ``mod`` blocks and function
+    #: bodies, outermost first.
     scope: tuple[int, ...]
+    #: The offset at which this function's own body opens.
+    body: int
 
 
 def _module_spans(code: str) -> list[tuple[int, int]]:
@@ -56,7 +60,7 @@ def _module_spans(code: str) -> list[tuple[int, int]]:
 
 
 def _scope_at(offset: int, spans: list[tuple[int, int]]) -> tuple[int, ...]:
-    """Return the modules enclosing ``offset``, outermost first."""
+    """Return the openings of the scopes enclosing ``offset``, outermost first."""
     return tuple(opening for opening, closing in spans if opening < offset < closing)
 
 
@@ -142,11 +146,12 @@ def _reaches_costly(
     """Report whether a bare call in ``caller`` reaches a costly declaration.
 
     ``names`` holds the names worth looking for; each call is then resolved in
-    the caller's scope, since another declaration may share the name.
+    the caller's body, since another declaration may share the name.
     """
+    scope = (*caller.scope, caller.body)
     return any(
         _calls(caller.code, name)
-        and not costly.isdisjoint(_resolved(name, caller.scope, free))
+        and not costly.isdisjoint(_resolved(name, scope, free))
         for name in names
     )
 
