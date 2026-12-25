@@ -31,17 +31,6 @@ from kani_cfg_reading import gated_by_test
 from rust_scanning import _blank, _brace_depths, _matching_brace, _regions
 from rust_source_reading import _FUNCTION
 
-#: Directories the sweep never enters. They hold build output, caches, or
-#: another repository's checkout rather than this workspace's sources.
-IGNORED_DIRECTORIES = frozenset({
-    ".git",
-    ".uv-cache",
-    ".uv-tools",
-    ".verus",
-    "node_modules",
-    "target",
-})
-
 #: A module declaration. ``mod name;`` names a file; ``mod name {`` opens an
 #: inline module. A visibility qualifier and indentation are both ordinary, and
 #: ``pub(crate)`` is matched without treating its parenthesis as indentation.
