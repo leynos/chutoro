@@ -6,7 +6,11 @@
 //! base-layer repair. Batches are staged by hand because the planner would
 //! rarely choose lists that isolate a node.
 
-use std::collections::HashSet;
+use std::{
+    any::Any,
+    collections::HashSet,
+    panic::{AssertUnwindSafe, catch_unwind},
+};
 
 use super::*;
 use crate::hnsw::{
@@ -185,6 +189,39 @@ fn topology(graph: &Graph) -> String {
         .concat()
 }
 
+/// Reads the message of a caught panic.
+fn panic_message(payload: &(dyn Any + Send)) -> &str {
+    payload
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| payload.downcast_ref::<&str>().copied())
+        .unwrap_or("no panic message")
+}
+
+/// Runs a commit and reports the topology it left.
+///
+/// The commit audits itself and panics on a violation, which would otherwise
+/// skip the report. Turning the panic into a failed case keeps both the report
+/// and shrinking.
+fn commit_with_report(
+    graph: &mut Graph,
+    context: &str,
+    commit: impl FnOnce(&mut Graph) -> Result<(), HnswError>,
+) -> Result<String, TestCaseError> {
+    let outcome = catch_unwind(AssertUnwindSafe(|| commit(&mut *graph)));
+    let report = format!("{context}\ntopology after commit:{}", topology(graph));
+    match outcome {
+        Ok(Ok(())) => Ok(report),
+        Ok(Err(err)) => Err(TestCaseError::fail(format!(
+            "commit failed: {err}\n{report}"
+        ))),
+        Err(payload) => Err(TestCaseError::fail(format!(
+            "commit panicked: {}\n{report}",
+            panic_message(payload.as_ref())
+        ))),
+    }
+}
+
 /// Commits one generated insertion and checks the finished graph.
 fn check_batch(case: BatchCase) -> Result<(), TestCaseError> {
     let [owner, full, victim, spare] = case.order;
@@ -207,10 +244,9 @@ fn check_batch(case: BatchCase) -> Result<(), TestCaseError> {
                 .collect::<Vec<_>>(),
             topology(&graph),
         );
-        InsertionExecutor::new(&mut graph)
-            .commit(insertion, Vec::new())
-            .map_err(|err| TestCaseError::fail(format!("commit failed: {err}\n{context}")))?;
-        let report = format!("{context}\ncommitted topology:{}", topology(&graph));
+        let report = commit_with_report(&mut graph, &context, |target| {
+            InsertionExecutor::new(target).commit(insertion, Vec::new())
+        })?;
 
         // `check_all()` accepts a path through any level, so an upper-layer link
         // can hide a base-layer split.
@@ -297,4 +333,36 @@ fn entry_rewrites_strand_base_nodes_without_repair(
         unreachable_base_layer_nodes(&graph).expect("the oracle must read the graph"),
         stranded
     );
+}
+
+/// How a commit can stop before the property reaches its own checks.
+#[derive(Clone, Copy, Debug)]
+enum CommitFailure {
+    /// The commit returns an error.
+    Error,
+    /// The commit's own audit panics.
+    Panic,
+}
+
+#[rstest]
+#[case::error(CommitFailure::Error, "commit failed")]
+#[case::panic(CommitFailure::Panic, "commit panicked: audit failed")]
+fn stopped_commits_report_updates_and_topology(
+    #[case] failure: CommitFailure,
+    #[case] reason: &str,
+) {
+    let params = params_one_connection().expect("test parameters must be valid");
+    let mut graph = Graph::with_capacity(params, NODE_COUNT);
+    let error = commit_with_report(&mut graph, "ordered updates", |target| {
+        insert_node(target, ENTRY, 0, 0)?;
+        match failure {
+            CommitFailure::Error => insert_node(target, NODE_COUNT, 0, 1),
+            CommitFailure::Panic => panic!("audit failed"),
+        }
+    })
+    .expect_err("the commit stops early")
+    .to_string();
+    for part in [reason, "ordered updates", "topology after commit: 0:[[]]"] {
+        assert!(error.contains(part), "missing {part:?} in {error}");
+    }
 }
