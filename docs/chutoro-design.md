@@ -1206,6 +1206,13 @@ This keeps the new alignment and SoA preconditions local to dense-provider
 internals while preserving existing `DataSourceError` semantics and
 all-or-nothing output writes.
 
+_Implementation update (2026-12-25)._ The packed view hands out each coordinate
+as a slice of 64-byte-aligned blocks, so it needs no unsafe Rust. The native
+kernels are safe `#[target_feature]` functions. Unsafe Rust remains in their
+fixed-array load and store helpers and in the entry points that call them, held
+there by the lint levels, the inventory check and the Miri lane of
+[ADR 0021](adrs/adr-0021-dense-unsafe-boundary.md).
+
 _Implementation update (2026-03-11)._ Roadmap item `2.2.3` is implemented via
 Cargo feature gating in `chutoro-providers/dense/Cargo.toml` plus a dedicated
 dispatch helper in `chutoro-providers/dense/src/simd/dispatch.rs`.

@@ -846,17 +846,17 @@ entry a real merge produced.
 
 One owner has a consequence that is easy to miss and expensive to leave alone:
 a shape the writer never builds is a shape no pull request can ever hit.
-`build-test` compiles five of them, the dense-SIMD gate with its own feature
-set, the AArch64 NEON lint and runtime lanes, `make lint`'s rustdoc and Clippy
-pass, and the instrumented coverage run. When `coverage-upload` built only the
-coverage run, the warm hit rate stalled at 47.94 % with byte-identical counters
-across two dispatches, 1375 hits and 1493 misses each time. Identical numbers
-across runs are the tell. A flaky cache varies; a structurally incomplete
-archive does not.
+`build-test` compiles six of them, the dense-SIMD gate with its own feature
+set, the dense safe-kernel gate, the AArch64 NEON lint and runtime lanes,
+`make lint`'s rustdoc and Clippy pass, and the instrumented coverage run. When
+`coverage-upload` built only the coverage run, the warm hit rate stalled at
+47.94 % with byte-identical counters across two dispatches, 1375 hits and 1493
+misses each time. Identical numbers across runs are the tell. A flaky cache
+varies; a structurally incomplete archive does not.
 
 The fix is not a second writer, because one key may have only one owner. It is
 for that owner to build what its reader builds, so `coverage-upload` now runs
-the dense-SIMD gate, the AArch64 NEON lint and runtime lanes, and `make lint`
+both dense gates, the AArch64 NEON lint and runtime lanes, and `make lint`
 before its coverage step, purely to fill the cache. The two jobs live in
 different files, so YAML anchors cannot hold them together;
 `tests/workflow_contracts/sccache_cache_entry_test.py` asserts that the
@@ -3582,6 +3582,48 @@ anything, and returns `DataSourceError::BatchTooLarge` when the layout cannot
 be represented. `DensePointView::padded_point_count` only reports the stride
 that was computed then, so do not recompute a stride or a capacity elsewhere.
 
+### Dense unsafe boundary
+
+[ADR 0021](adrs/adr-0021-dense-unsafe-boundary.md) permits unsafe Rust only in
+the dense provider, for the lane loads and stores in `x86_simd.rs` and
+`neon_simd.rs` and the entry into target-feature kernels in `kernels/mod.rs`.
+The rules for changing that code are:
+
+- Write kernels as safe `#[target_feature]` functions. They need no unsafe block
+  to call value intrinsics or same-feature helpers.
+- Give each function that needs unsafe Rust its own
+  `#[expect(unsafe_code, reason = "...")]`, and give each block a `// SAFETY:`
+  comment. Do not put unsafe Rust in a macro.
+- A new operation needs an ADR amendment, then an entry in
+  `chutoro-providers/dense/unsafe-inventory.toml`. When the check fails, it
+  prints the inventory the sources currently hold.
+- A new workspace member declares `[lints] workspace = true`, which forbids
+  unsafe Rust. A change to `[workspace.lints]` must be repeated in the dense
+  manifest.
+
+Run the inventory check with:
+
+```sh
+cargo nextest run -p chutoro-compile-contracts --test unsafe_inventory
+```
+
+`build-test` also lints and tests the provider with its native SIMD features
+off, with and without `nightly_portable_simd`. The `dense-miri` job interprets
+`simd::tests` once per backend. To reproduce its AVX-512 run, with the `miri`
+and `rust-src` components installed:
+
+```sh
+RUSTFLAGS="-D warnings -Ctarget-feature=+avx512f" \
+MIRIFLAGS="-Zmiri-disable-isolation" PROPTEST_CASES=4 \
+CHUTORO_EXPECTED_SIMD_BACKEND=avx512 \
+cargo miri test -p chutoro-providers-dense --lib \
+  --no-default-features --features simd_avx512 -- simd::tests \
+  --skip simd::tests::config_tests::the_parity_config_scales_its_reject_budget
+```
+
+`CHUTORO_EXPECTED_SIMD_BACKEND` is read at compile time and is mandatory under
+Miri. `tests/workflow_contracts/dense_unsafe_lanes_test.py` pins both lanes.
+
 ### Lane access wrappers
 
 `chutoro-providers/dense/src/simd/lanes.rs` owns the blocks that native kernels
@@ -3591,7 +3633,7 @@ re-use rules are:
 
 - Only the AVX2, AVX-512 and NEON kernels, their Kani harnesses and unit tests
   call it. It is private to the `simd` module. The portable-SIMD and scalar
-  kernels use safe slices and do not need it.
+  kernels read whole aligned blocks from `coordinate_blocks` and do not need it.
 - Every native load takes its pointer from a `[f32; N]`, and every native store
   returns one. `N` is `lanes_of` the intrinsic's register type, so do not write
   a numeric lane width in a kernel. A block or intrinsic of another width does
