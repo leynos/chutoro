@@ -65,6 +65,7 @@ COMPILE_CONTRACT_TESTS: typ.Final[frozenset[str]] = frozenset({
     "dense_testing_module_is_available_with_the_feature",
     "dense_testing_module_is_unavailable_without_the_feature",
     "facade_builds_with_each_feature_combination",
+    "facade_forwards_features_to_the_core",
     "facade_hides_items_without_their_feature",
     "staging_lock_is_available_with_the_http_feature",
     "staging_lock_is_unavailable_without_the_http_feature",

@@ -18,6 +18,8 @@ import subprocess  # noqa: S404 - the contract runs the real script
 import typing as typ
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT: typ.Final[Path] = Path(__file__).resolve().parents[2]
 SCRIPT_PATH: typ.Final[Path] = REPO_ROOT / "scripts" / "check-msrv.sh"
 PUBLISHED: typ.Final[tuple[str, ...]] = (
@@ -152,9 +154,47 @@ def test_every_published_crate_is_checked(tmp_path: Path) -> None:
     )
 
 
-def test_a_failing_facade_combination_fails_the_script(tmp_path: Path) -> None:
-    """A later check's failure is not masked by the checks that passed."""
-    outcome = _run(tmp_path, MANIFEST, {"STUB_FAIL_ON": "--no-default-features"})
+def _invocation(args: str) -> frozenset[str]:
+    """Read one Cargo invocation as a set, joining each option to its value."""
+    words = iter(args.split())
+    return frozenset(
+        f"{word} {next(words)}" if word in {"-p", "--features"} else word
+        for word in words
+    )
+
+
+def test_the_checks_are_exactly_the_published_builds(tmp_path: Path) -> None:
+    """One combined check, then the facade alone under each feature selection."""
+    outcome = _run(tmp_path, MANIFEST)
+    combined = (
+        "+1.89.0 check --locked --lib --bins "
+        + " ".join(f"-p {crate}" for crate in PUBLISHED)
+        + " --features chutoro/dense,chutoro/text"
+    )
+    facade = "+1.89.0 check --locked --lib -p chutoro"
+    selections = (
+        "",
+        "--no-default-features",
+        "--features dense",
+        "--features text",
+        "--all-features",
+    )
+    expected = {_invocation(combined)} | {
+        _invocation(f"{facade} {selection}") for selection in selections
+    }
+    found = {_invocation(call["args"]) for call in outcome.calls["cargo"]}
+    assert found == expected, (
+        f"unexpected Cargo invocations: {found ^ expected}\n{_output(outcome)}"
+    )
+
+
+@pytest.mark.parametrize(
+    "failing",
+    ["chutoro/dense,chutoro/text", "--no-default-features", "--all-features"],
+)
+def test_a_failing_check_fails_the_script(tmp_path: Path, failing: str) -> None:
+    """No check's failure is masked by the checks around it."""
+    outcome = _run(tmp_path, MANIFEST, {"STUB_FAIL_ON": failing})
     assert outcome.process.returncode != 0, (
         f"a failing check must fail the script\n{_output(outcome)}"
     )
