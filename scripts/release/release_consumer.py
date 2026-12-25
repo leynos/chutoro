@@ -31,6 +31,7 @@ from release_consumer_documents import (
     ConsumerError,
     Example,
     documented_example,
+    external_crate_roots,
     load_examples,
     parse_document,
 )
@@ -49,6 +50,7 @@ __all__ = [
     "consumer_manifest",
     "declared_floor",
     "documented_example",
+    "external_crate_roots",
     "load_examples",
     "main",
     "materialize",
