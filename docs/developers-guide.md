@@ -13,9 +13,13 @@ the OrthoConfig v0.12.0 floor, as recorded in
 [the CLI configuration boundary](#cli-configuration-boundary), and the version
 the AVX-512 kernels need. The nightly would never notice code that adopts a
 newer feature, so the `MSRV` workflow (`.github/workflows/msrv.yml`, also
-`make test-msrv`) runs `cargo check` of those crates' libraries and binaries on
-exactly that stable release, with `RUSTFLAGS` blanked because a stable compiler
-rejects `-Zthreads`. Every other Cargo gate runs on the pinned nightly and reads
+`make test-msrv`) runs `cargo check` of those crates' libraries, and of the
+binaries of those that have them, on exactly that stable release. It then
+checks the `chutoro` facade, a library only, by itself with `--lib` under its
+default features, no default features, `dense`, `text` and all features,
+because the combined run unifies features and would hide a selection that fails
+alone. `RUSTFLAGS` is blanked throughout because a stable compiler rejects
+`-Zthreads`. Every other Cargo gate runs on the pinned nightly and reads
 `.cargo/config.toml`, which supplies the parallel frontend, the
 documentation-warning flags and, on Linux, the `mold` linker.
 [The build standard](#the-build-standard) describes those recipes and the
@@ -2769,6 +2773,12 @@ tree instead. Three details of its shape are deliberate:
 - It reads the cost, not the crate. A constructed `trybuild::TestCases`
   compiles a scratch crate; a spawned `cargo` builds a fixture workspace. The
   test that was lost constructs no `TestCases` at all.
+- It follows local helpers. A test that calls a function which pays the cost
+  pays it too, however many calls deep. Only bare calls to free functions
+  declared in the same file are followed: a method, a path such as
+  `other::check()` and a helper in another file are not. A test whose nested
+  build sits behind one of those goes undiscovered and needs its allowance
+  added by hand.
 - It requires coverage in every profile rather than in any of them. `ci`
   declares no base allowance and so inherits `default`'s, which terminates, and
   pooling the filters would let a name written under one profile satisfy the
