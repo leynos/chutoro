@@ -3488,7 +3488,8 @@ directory per batch. Each `summary` line in the log counts the passed,
 rejected, failed and interrupted cases, and gives the slowest case and the last
 phase reached. Rejected cases are those the property rejected; inputs discarded
 during generation are not counted. An interrupted case is one that a later case
-found unfinished, usually because it exceeded its ten seconds.
+found unfinished, usually because it exceeded its ten seconds. A case that
+passes after that limit counts as failed, as it does for proptest.
 
 After a failure or an interruption, proptest tries smaller inputs. The record
 sets the first such case aside in `first-failure.json` and

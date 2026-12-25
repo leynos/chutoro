@@ -109,10 +109,13 @@ fn interruption_is_read_from_complete_lines(
 fn restarting_the_phase_log_does_not_truncate_the_old_one() {
     let scratch = Scratch::new().expect("scratch");
     let store = CaseStore::open(&scratch.0, FIXED).expect("store");
+    reading(1, 10);
     store.start_case(b"first").expect("first case");
+    let written = scratch.read(PHASE_FILE).expect("first log");
     let mut old = store.dir.open(PHASE_FILE).expect("old log");
+    reading(2, 20);
     store.start_case(b"second").expect("second case");
     let mut text = String::new();
     io::Read::read_to_string(&mut old, &mut text).expect("read the old log");
-    assert_eq!(text.lines().count(), 2, "{text}");
+    assert_eq!(text, written);
 }
