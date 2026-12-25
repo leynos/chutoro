@@ -105,6 +105,14 @@ jobs:
             scripts/release/release_workspace_cli.py check-rehearsal \
             --candidate "$RUNNER_TEMP/release-candidate/candidate.json" \
             --report "$RUNNER_TEMP/release-candidate/lading-rehearsal.txt"
+      # Builds and runs the documented examples against the recorded archives,
+      # so a consumer defect fails before anything is uploaded.
+      - name: Exercise the candidate as a consumer
+        env:
+          RELEASE_VERSION: ${{ steps.survey.outputs.version }}
+        run: >-
+          scripts/release/consumer-smoke.sh "$RELEASE_VERSION"
+          "$RUNNER_TEMP/release-candidate"
       - name: Retain the candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

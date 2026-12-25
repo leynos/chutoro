@@ -1541,6 +1541,11 @@ third-party dependency of an example needs a requirement in
 `consumer_manifest()`, a `toml` snippet in the users' guide, and an entry in
 `THIRD_PARTY_DEPENDENCIES` in the documentation-example contracts.
 
+`release-package.yml` then runs `consumer-smoke.sh` with the candidate
+directory, which builds the examples against the packaged libraries. The
+[release guide](releasing-crates.md#the-consumer-against-the-packaged-candidate)
+describes what that run covers.
+
 ### Checking the Rust floor after publication
 
 The consumer smoke test also checks the published crates on the minimum Rust
@@ -1583,11 +1588,12 @@ failure there stops the script before any floor check runs.
 A floor failure can be found only after upload. The consumer resolves its
 dependencies from crates.io without this repository's lockfile, so the result
 depends on the newest compatible releases in the registry at the time. The
-consumer also pins the chutoro crates from the registry, so it cannot be built
-until they exist. The `verify-crates-io` job in `.github/workflows/release.yml`
-runs the script after `publish-crates-io`, and `github-release` waits for that
-job's success. A floor failure therefore withholds the announcement but not the
-upload. The [release guide](releasing-crates.md) gives the operator procedure.
+floor checks also take the chutoro crates from the registry, so they cannot run
+until those exist. The `verify-crates-io` job in
+`.github/workflows/release.yml` runs the script after `publish-crates-io`, and
+`github-release` waits for that job's success. A floor failure therefore
+withholds the announcement but not the upload. The [release
+guide](releasing-crates.md) gives the operator procedure.
 
 The weekly `.github/workflows/fresh-consumer.yml` run, which is not a required
 check, re-runs the newest published release's `consumer-smoke.sh` from its tag.

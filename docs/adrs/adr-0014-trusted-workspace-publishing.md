@@ -112,3 +112,12 @@ retained as an artefact before the release is announced.
   published release, so a later dependency release that needs a newer compiler
   than the floor surfaces there. The [release guide](../releasing-crates.md)
   owns the operator procedure.
+- 2026-12-25: The documented Rust examples are now also built and run before
+  publication, against the packaged candidate, by a `consumer-smoke.sh` step in
+  `release-package.yml`. It redirects the linked libraries to their unpacked
+  archives with Cargo's `--config` patches, and leaves the consumer manifest
+  unchanged. This replaces the previous amendment's statement that the consumer
+  cannot be built before the crates exist; the decision to make the minimum
+  Rust version checks after publication stands. The change follows the
+  `0.1.0-alpha1` release run, where an example naming an undeclared crate
+  failed only after the upload.

@@ -11,14 +11,19 @@
 # minimum Rust version the workspace declares. A consumer does not inherit this
 # repository's lockfile, so only a fresh resolution shows what a reader on that
 # compiler gets.
+#
+# Given a candidate directory of packaged `.crate` archives as well, only the
+# documented Rust examples are built and run, against the unpacked archives.
+# That needs nothing published, so it runs before the upload.
 
 set -euo pipefail
 
-if [[ $# -ne 1 ]]; then
-    echo "usage: consumer-smoke.sh <version>" >&2
+if [[ $# -lt 1 || $# -gt 2 ]]; then
+    echo "usage: consumer-smoke.sh <version> [candidate-directory]" >&2
     exit 2
 fi
 version=$1
+candidate=${2:-}
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
 helper="$repo_root/scripts/release/release_consumer.py"
 # The consumer lives outside the checkout, where rustup cannot see the
@@ -40,13 +45,32 @@ floor=$(run_helper floor --repository-root "$repo_root")
 run_helper materialize \
     --version "$version" --repository-root "$repo_root" --destination "$consumer"
 
+# A candidate is not on crates.io, so point Cargo at its unpacked archives from
+# the command line. The consumer manifest keeps no path or patch entry.
+origin=crates.io
+overrides=()
+if [[ -n $candidate ]]; then
+    origin="the packaged candidate"
+    mkdir "$work/candidate"
+    libraries=$(run_helper libraries)
+    for crate in $libraries; do
+        tar -xzf "$candidate/$crate-$version.crate" -C "$work/candidate"
+        overrides+=(--config "patch.crates-io.$crate.path=\"$work/candidate/$crate-$version\"")
+    done
+fi
+
 while IFS= read -r example; do
     (
         cd "$consumer"
-        cargo "+$toolchain" run --quiet --bin "$example"
+        cargo "+$toolchain" run --quiet "${overrides[@]}" --bin "$example"
     )
-    echo "consumer-smoke: ran $example against crates.io"
+    echo "consumer-smoke: ran $example against $origin"
 done <"$consumer/bins.txt"
+
+if [[ -n $candidate ]]; then
+    echo "consumer-smoke: chutoro $version examples built and ran from $origin"
+    exit 0
+fi
 
 (
     cd "$consumer"

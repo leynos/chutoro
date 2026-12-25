@@ -171,6 +171,7 @@ def _parser() -> argparse.ArgumentParser:
     materialize_parser.add_argument("--repository-root", required=True, type=pathlib.Path)
     materialize_parser.add_argument("--destination", required=True, type=pathlib.Path)
     materialize_parser.add_argument("--floor-resolver", choices=("2", "3"))
+    commands.add_parser("libraries")
     floor_parser = commands.add_parser("floor")
     floor_parser.add_argument("--repository-root", required=True, type=pathlib.Path)
     assert_parser = commands.add_parser("assert-registry")
@@ -191,6 +192,8 @@ def main(argv: list[str] | None = None) -> int:
                 arguments.destination,
                 floor_resolver=arguments.floor_resolver,
             )
+        elif arguments.command == "libraries":
+            print("\n".join(LIBRARY_CRATES))
         elif arguments.command == "floor":
             print(declared_floor(arguments.repository_root))
         else:
