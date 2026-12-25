@@ -173,10 +173,9 @@ rather than silently using a secret.
 
 ## Bootstrap the first publication
 
-A new crate name is bootstrapped from the release commit that introduces it.
-`chutoro` is first published at 0.1.0-alpha2: publish the crates that precede
-it in `publish.order` at that version first, then bootstrap `chutoro` with the
-command below, and register its Trusted Publisher.
+This section covers a workspace of which nothing is published yet. When a later
+release adds a crate name, follow
+[Introduce a new crate name](#introduce-a-new-crate-name) instead.
 
 Build the candidate from the exact commit that will be tagged, from a clean
 standalone clone with a `.git` directory:
@@ -238,6 +237,40 @@ bypass its `finally` block: the default SIGTERM handler terminates the
 interpreter without unwinding, so the restore does not run. Restore the
 committed file with `git checkout -- lading.toml` before rerunning the loop;
 the clean-tree check then passes and no crate is published twice.
+
+## Introduce a new crate name
+
+A release that adds a crate, as `0.1.0-alpha2` adds `chutoro`, needs one
+token-based upload of that name before its tag is pushed. The bootstrap command
+refuses to skip an absent earlier crate, so the upload includes every crate up
+to and including the new one in `publish.order`: core, the dense provider, the
+text provider, then `chutoro`. The new crate need not wait for the crates after
+it, such as `chutoro-cli`, on which it does not depend.
+
+1. From the merged release commit, build and record the candidate as in
+   [Bootstrap the first publication](#bootstrap-the-first-publication). First
+   set `export RUSTUP_TOOLCHAIN=1.100.1`, the compiler the release workflow
+   names, and keep it for the upload. The tag run accepts these uploads only if
+   it packages the same bytes.
+2. Create a short-lived crates.io token scoped to the crates to be uploaded,
+   with `publish-update` for those that exist and `publish-new` for the new one.
+3. Run the bootstrap loop over those crates only, replacing its first line:
+
+   ```sh
+   for crate in chutoro-core chutoro-providers-dense \
+     chutoro-providers-text chutoro; do
+   ```
+
+4. Revoke the token, and register the new crate's Trusted Publisher, as in
+   [Configure publishing once](#configure-publishing-once).
+5. [Push the tag](#publish-a-tagged-release). The workflow verifies that the
+   crates already published hold the candidate's bytes, leaves them as they
+   are, and publishes the rest through Trusted Publishing.
+
+A crate whose crates.io settings require Trusted Publishing refuses a token
+upload. Clear that setting on each existing crate for the bootstrap, and
+restore it afterwards. If the tag run reports a conflict for an uploaded crate,
+its bytes differ; the version cannot be reused, so release a new one.
 
 ## Publish a tagged release
 
