@@ -18,6 +18,7 @@ use std::num::NonZeroUsize;
 #[case::finite_levels([1.0, 1.0, 2.0], 2.0, 1.0)]
 #[case::equal_finite_levels([1.0; 3], 4.0, 0.0)]
 #[case::finite_birth_infinite_exit([0.0, 0.0, 1.0], 4.0, f32::INFINITY)]
+#[case::negative_zero([-0.0, -0.0, 1.0], 4.0, f32::INFINITY)]
 #[case::overflowing_reciprocal([f32::from_bits(1), f32::from_bits(1), 1.0], 4.0, f32::INFINITY)]
 #[case::equal_infinite_levels([0.0; 3], f32::INFINITY, 0.0)]
 fn stability_matches_lifetimes(#[case] weights: [f32; 3], #[case] root: f32, #[case] child: f32) {

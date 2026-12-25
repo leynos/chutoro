@@ -13,8 +13,8 @@
 //!
 //! A second property checks which points a selected whole-dataset root keeps.
 //!
-//! A third property draws weights from every valid `f32`, including zeros and
-//! subnormals whose reciprocals overflow. It checks the claim in the design's
+//! A third property draws weights from every valid `f32`, including both zeros
+//! and subnormals whose reciprocals overflow. It checks the claim in the design's
 //! selection proof: stabilities are never NaN or negative, and the selection
 //! attains the greatest score of any eligible set of non-nested clusters.
 
@@ -203,7 +203,7 @@ const MAX_SPARSE_NODES: usize = 8;
 /// Draw any finite, non-negative weight, favouring the numerical boundaries.
 fn valid_weight() -> impl Strategy<Value = f32> {
     prop_oneof![
-        1 => Just(0.0_f32),
+        1 => prop_oneof![Just(0.0_f32), Just(-0.0_f32)],
         2 => (1_u32..0x0080_0000).prop_map(f32::from_bits),
         2 => (MIN_WEIGHT..=MAX_WEIGHT).prop_map(f32::from),
         3 => (0_u32..0x7F80_0000).prop_map(f32::from_bits),
