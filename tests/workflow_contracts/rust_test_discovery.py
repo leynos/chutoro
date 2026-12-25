@@ -14,8 +14,13 @@ from __future__ import annotations
 
 import pathlib
 import re
-import typing as typ
 
+from rust_call_graph import (
+    _Function,
+    _costly_declarations,
+    _module_spans,
+    _scope_at,
+)
 from rust_scanning import (
     _blank,
     _brace_depths,
@@ -120,16 +125,6 @@ def _is_test(text: str, start: int) -> bool:
     return False
 
 
-class _Function(typ.NamedTuple):
-    """One declared function, read for its own cost and its calls."""
-
-    name: str
-    is_test: bool
-    spawns: bool
-    code: str
-    is_member: bool
-
-
 def _declared_functions(text: str) -> list[_Function]:
     """Return every function the source declares, in declaration order.
 
@@ -145,11 +140,17 @@ def _declared_functions(text: str) -> list[_Function]:
     code = _blank(text, regions)
     literals = _literal_spans(regions)
     members = _member_offsets(code)
+    modules = _module_spans(code)
     functions: list[_Function] = []
     for match in _declarations(source, literals):
         read = _read_function(match, (source, code), literals)
         if read is not None:
-            functions.append(read._replace(is_member=match.start("name") in members))
+            offset = match.start("name")
+            functions.append(
+                read._replace(
+                    is_member=offset in members, scope=_scope_at(offset, modules)
+                )
+            )
     return functions
 
 
@@ -193,91 +194,8 @@ def _read_function(
         any(marker in body for marker in COST_MARKERS),
         _normalised(code[span[0] : span[1]]),
         is_member=False,
+        scope=(),
     )
-
-
-#: What moves the depth of a generic argument list. `->` is matched first, so
-#: the `>` of a return type closes nothing.
-_ANGLE_TOKEN = re.compile(r"->|[<>]")
-_ANGLE_DELTA: typ.Final[dict[str, int]] = {"<": 1, ">": -1}
-
-
-def _after_generics(code: str, opening: int) -> int | None:
-    """Return the offset following the list whose `<` lies at ``opening``.
-
-    Examples
-    --------
-    >>> _after_generics("<Vec<()>>()", 0)
-    9
-    >>> _after_generics("<fn() -> u8", 0) is None
-    True
-    """
-    depth = 0
-    for token in _ANGLE_TOKEN.finditer(code, opening):
-        depth += _ANGLE_DELTA.get(token[0], 0)
-        if depth == 0:
-            return token.end()
-    return None
-
-
-#: Whitespace, line breaks included, after the dot of a member access. The
-#: second dot of a `..` range is not one.
-_SPACED_MEMBER_DOT = re.compile(r"(?<!\.)\.\s+")
-
-
-def _calls(code: str, name: str) -> bool:
-    """Report whether the code calls ``name`` bare, with or without turbofish.
-
-    Examples
-    --------
-    >>> _calls("check::<(u8,)>();", "check")
-    True
-    >>> _calls("value.check::<()>(); other::check();", "check")
-    False
-    >>> _calls("value. check();", "check")
-    False
-    """
-    code = _SPACED_MEMBER_DOT.sub(".", code)
-    for found in re.finditer(rf"(?<![\w.:]){re.escape(name)}(?!\w)", code):
-        end = found.end()
-        if code.startswith("::<", end):
-            end = _after_generics(code, end + 2)
-        if end is not None and code.startswith("(", end):
-            return True
-    return False
-
-
-def _calls_any(code: str, names: set[str]) -> bool:
-    """Report whether the code calls one of the names as a bare function.
-
-    A method or a path such as ``value.check()`` or ``other::check()`` is not
-    a call of the local ``check``.
-    """
-    return any(_calls(code, name) for name in names)
-
-
-def _costly_declarations(functions: list[_Function]) -> set[int]:
-    """Return the indices of the declarations that spawn a build, however deep.
-
-    Cost belongs to a declaration, not to a name. A bare call can only reach a
-    free function, so a costly method never makes a same-named function, or
-    its caller, costly.
-    """
-    costly = {index for index, function in enumerate(functions) if function.spawns}
-    while True:
-        callable_names = {
-            functions[index].name
-            for index in costly
-            if not functions[index].is_member
-        }
-        callers = {
-            index
-            for index, function in enumerate(functions)
-            if index not in costly and _calls_any(function.code, callable_names)
-        }
-        if not callers:
-            return costly
-        costly |= callers
 
 
 def compile_contract_tests(text: str) -> list[str]:
@@ -288,8 +206,9 @@ def compile_contract_tests(text: str) -> list[str]:
     spawning a nested `cargo`, which builds a fixture workspace. Both cost what
     a cold build costs and both overrun the base allowance. A test also pays it
     by calling a free function declared in the same file that pays it, however
-    many calls deep. Methods, paths and helpers declared in another file are
-    not followed.
+    many calls deep, resolved by module scope as :mod:`rust_call_graph`
+    describes. Methods, paths and helpers declared in another file are not
+    followed.
 
     The reading is per test function rather than per file, because the defect
     this contract exists to catch is a sibling: one test of a pair named in an
