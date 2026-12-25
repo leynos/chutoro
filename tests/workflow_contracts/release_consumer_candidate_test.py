@@ -39,9 +39,11 @@ def test_a_candidate_is_built_without_the_registry_release(tmp_path: Path) -> No
     assert len(cargo) == len(RUST_EXAMPLES), cargo
     for call in cargo:
         for library in LIBRARIES:
-            assert f"patch.crates-io.{library}.path=" in call
-        assert "chutoro-cli" not in call
-    assert "built and ran from the packaged candidate" in result.output
+            assert f"patch.crates-io.{library}.path=" in call, (
+                f"{library} is not patched to its archive in: {call}"
+            )
+        assert "chutoro-cli" not in call, f"the CLI must not be patched: {call}"
+    assert "built and ran from the packaged candidate" in result.output, result.output
 
 
 def test_an_incomplete_candidate_fails_before_cargo_runs(tmp_path: Path) -> None:
@@ -51,4 +53,6 @@ def test_an_incomplete_candidate_fails_before_cargo_runs(tmp_path: Path) -> None
     result = _run_smoke(tmp_path, RELEASE_VERSION, str(candidate))
 
     assert result.status != 0, result.output
-    assert not any(call.startswith("cargo ") for call in result.calls)
+    assert not any(call.startswith("cargo ") for call in result.calls), (
+        f"Cargo ran for an incomplete candidate: {result.calls}"
+    )
