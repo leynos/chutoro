@@ -2827,15 +2827,32 @@ filter may say.
 `tests/workflow_contracts/nextest_filter_reading.py` reads only a small subset
 of nextest filtersets: `name(matcher)` predicates joined by unions (`|`, `+` or
 `or`) and intersections (`&` or `and`), where a matcher is a `/regex/` or plain
-text without parentheses or slashes. It does not evaluate regular expressions; a
-`test(...)` predicate counts when its matcher's text holds the test's name
-between identifier boundaries, and a `package(...)` predicate when it names the
-package exactly, with or without a leading `=`. It fails closed: negation,
-difference, grouping or any other syntax makes the whole filter name nothing,
-and any other predicate rules out its own branch of the union. The package
-comes from `[package].name` in the `Cargo.toml` nearest above the test's source
-file. Only `trybuild_override_test.py` may import the module, apart from its
-own tests in `nextest_filter_reading_test.py`.
+text without parentheses or slashes. A `test(...)` predicate counts only when
+its matcher selects the test's bare function name:
+
+- plain text or `~text` must occur within the name;
+- `=text` must equal the name;
+- `#glob` must match the whole name, with `*` and `?` as its only wildcards;
+- `/regex/` must be found in the name by Python's `re.search`.
+
+Plain text may hold only ASCII letters, digits, `_`, `:`, `-`, `*` and `?`. A
+regex may hold only letters, digits, `_`, `:`, `-`, the escapes `\d`, `\w`,
+`\s` and `\b` (and their capitals), `\/`, `\.` and `\-`, `.`, `^`, `$`, `|`,
+plain and `(?:...)` groups, optionally negated classes of letters, digits,
+ranges, `_` and `:`, and single greedy or lazy quantifiers. Anything else,
+including lookaround, backreferences and a regex Python cannot compile, selects
+nothing here, because Rust's `regex` may read it differently. The bare function
+name is the whole name nextest matches only for a test outside every module;
+for a test inside one, the reader can wrongly count an `=`, `#`, `^` or `$`
+matcher.
+
+A `package(...)` predicate counts when it names the package exactly, with or
+without a leading `=`. The reader fails closed: negation, difference, grouping
+or any other syntax joining predicates makes the whole filter name nothing, and
+any other predicate rules out its own branch of the union. The package comes
+from `[package].name` in the `Cargo.toml` nearest above the test's source file.
+Only `trybuild_override_test.py` may import the module, apart from its own
+tests in `nextest_filter_reading_test.py`.
 
 The declaration matcher accepts every shape a test may take, for the same
 reason. `async fn` is the only way a `#[tokio::test]` or `#[async_std::test]`
