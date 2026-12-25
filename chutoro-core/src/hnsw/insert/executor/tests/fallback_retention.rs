@@ -198,14 +198,14 @@ fn healer_graph() -> Result<Graph, HnswError> {
     Ok(graph)
 }
 
-/// The Verus model omits connectivity healing. Healing an isolated node evicts
-/// the tail of the entry's full list, which is where the fallback sits; the
-/// eviction strands the new node, so the healer relinks it before commit
-/// computes the new node's neighbours.
+/// Healing an isolated node evicts the tail of the entry's full list, which is
+/// where the fallback sits. That strands the new node, so the healer relinks it.
+/// Node 2 loses its only link, to the entry, so it can only end linked if commit
+/// healed or repaired it.
 #[rstest]
 #[case(false)]
 #[case(true)]
-fn healer_insertions_into_the_fallback_owner_retain_the_new_node(#[case] reverse: bool) {
+fn healing_the_fallback_owner_retains_the_new_node(#[case] reverse: bool) {
     let params = HnswParams::new(1, 4).expect("valid fan-out");
     let mut graph = healer_graph().expect("healer graph");
     let node = NodeContext {
@@ -242,30 +242,15 @@ fn healer_insertions_into_the_fallback_owner_retain_the_new_node(#[case] reverse
             neighbours: if job.node == 0 { vec![1, 2] } else { vec![5] },
         })
         .collect();
-    let mut updates = InsertionExecutor::prepare_final_updates(prepared.updates, trims);
-    let original = prepared.new_node_neighbours;
-    ReciprocityWorkspace {
-        filtered: &mut original.clone(),
-        original: &original,
-        final_updates: &mut updates,
-        new_node: node.node,
-        max_connections: 1,
-    }
-    .apply();
-    graph.attach_node(node).expect("attach the new node");
+    let before = graph.nodes_iter().count();
 
-    let (reciprocated, _, _) = CommitApplicator::new(&mut graph)
-        .apply_neighbour_updates(
-            updates,
-            1,
-            NewNodeContext {
-                id: node.node,
-                level: 0,
-            },
-        )
-        .expect("apply neighbour updates");
+    InsertionExecutor::new(&mut graph)
+        .commit(prepared, trims)
+        .expect("valid commit");
 
-    assert_eq!(reciprocated, [vec![0]]);
-    let entry = graph.node(0).expect("entry");
-    assert_eq!(entry.neighbours(0), [1, 6]);
+    assert_eq!(graph.nodes_iter().count(), before + 1);
+    let links = |id| graph.node(id).expect("a populated node").neighbours(0);
+    assert_eq!(links(0), [1, 6], "the entry keeps the relinked new node");
+    assert_eq!(links(6), [0]);
+    assert!(!links(2).is_empty(), "node 2 must not stay isolated");
 }

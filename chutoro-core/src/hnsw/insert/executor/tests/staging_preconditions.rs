@@ -1,9 +1,10 @@
-//! Property evidence that production staging establishes the preconditions of
-//! the fallback-retention lemma in `verus/insertion_commit.rs`.
+//! Property evidence that production staging and commit match the model in
+//! `verus/insertion_commit.rs`.
 //!
 //! The generator supplies one layer plan per level, as the planner does, over a
 //! reciprocal graph within its degree bounds. Staging does not fix the order of
-//! the updates (it drains a `HashMap`), so no order is asserted.
+//! the updates (it drains a `HashMap`), so no staged order is asserted. Commit
+//! writes in the order it receives, so each case also generates that order.
 
 use std::{collections::HashSet, fmt::Display};
 
@@ -32,6 +33,8 @@ struct StagingCase {
     edges: Vec<(usize, usize, usize)>,
     /// Planned neighbour order and count for levels 0 and 1.
     plans: [(Vec<usize>, usize); 2],
+    /// Node slots in the order that commit writes their updates.
+    commit_order: Vec<usize>,
 }
 
 /// Generates a plan order over every possible node slot.
@@ -48,15 +51,23 @@ fn staging_case() -> impl Strategy<Value = StagingCase> {
         any::<prop::sample::Index>(),
         prop::collection::vec((slot.clone(), slot, 0_usize..=1), 0..64),
         [plan_order(), plan_order()],
+        plan_order(),
     )
         .prop_map(
-            |((max_connections, existing, new_level), new_node, edges, plans)| StagingCase {
+            |(
+                (max_connections, existing, new_level),
+                new_node,
+                edges,
+                plans,
+                (commit_order, _),
+            )| StagingCase {
                 max_connections,
                 existing,
                 new_node: new_node.index(existing + 1),
                 new_level,
                 edges,
                 plans,
+                commit_order,
             },
         )
 }
@@ -216,8 +227,15 @@ fn check_finalized(
     Ok(needs_fallback.len())
 }
 
-/// Stages, trims and finalizes one case through production code.
-fn check_staging(case: &StagingCase) -> Result<usize, TestCaseError> {
+/// One staged insertion with its graph and trim results.
+struct StagedCase {
+    graph: Graph,
+    prepared: PreparedInsertion,
+    trims: Vec<TrimResult>,
+}
+
+/// Stages and trims one case through production code.
+fn stage(case: &StagingCase) -> Result<StagedCase, TestCaseError> {
     let params = HnswParams::new(case.max_connections, 4).map_err(fail)?;
     let mut graph = case.graph(&params).map_err(fail)?;
     let index = CpuHnsw::with_capacity(params.clone(), case.existing + 1).map_err(fail)?;
@@ -238,7 +256,70 @@ fn check_staging(case: &StagingCase) -> Result<usize, TestCaseError> {
         .map_err(fail)?;
     check_staged(case, &prepared, &jobs)?;
     let trims = index.score_trim_jobs(jobs, &source).map_err(fail)?;
-    check_finalized(case, prepared, trims)
+    Ok(StagedCase {
+        graph,
+        prepared,
+        trims,
+    })
+}
+
+/// Stages, trims and finalizes one case through production code.
+fn check_staging(case: &StagingCase) -> Result<usize, TestCaseError> {
+    let staged = stage(case)?;
+    check_finalized(case, staged.prepared, staged.trims)
+}
+
+/// Commits one case and checks its slots and the new node's links.
+///
+/// Returns how many existing nodes lost every earlier level-0 link and ended
+/// linked to the entry node instead, which only healing or repair can do.
+fn check_commit(case: &StagingCase) -> Result<usize, TestCaseError> {
+    let StagedCase {
+        mut graph,
+        mut prepared,
+        trims,
+    } = stage(case)?;
+    let entry = graph.entry().map(|point| point.node);
+    let before = graph.clone();
+    prepared.updates.sort_by_key(|update| {
+        let position = case.commit_order.iter().position(|&id| id == update.node);
+        (update.ctx.level, position)
+    });
+    InsertionExecutor::new(&mut graph)
+        .commit(prepared, trims)
+        .map_err(fail)?;
+
+    prop_assert_eq!(graph.nodes_iter().count(), before.nodes_iter().count() + 1);
+    let mut relinked = 0;
+    for (id, old) in before.nodes_iter() {
+        let node = graph.node(id).ok_or_else(|| fail("an old node vanished"))?;
+        prop_assert_eq!(node.level_count(), old.level_count());
+        let links = node.neighbours(0);
+        let lost_all = !old.neighbours(0).is_empty()
+            && old.neighbours(0).iter().all(|link| !links.contains(link));
+        relinked += usize::from(lost_all && entry.is_some_and(|point| links.contains(&point)));
+    }
+    let added = graph
+        .node(case.new_node)
+        .ok_or_else(|| fail("the new node is missing"))?;
+    prop_assert_eq!(added.level_count(), case.new_level + 1);
+    for level in 0..=case.new_level {
+        let links = added.neighbours(level);
+        prop_assert!(!links.is_empty(), "no link at level {}", level);
+        prop_assert!(links.len() <= compute_connection_limit(level, case.max_connections));
+        for &link in links {
+            let is_mutual = graph
+                .node(link)
+                .is_some_and(|node| node.neighbours(level).contains(&case.new_node));
+            prop_assert!(
+                is_mutual,
+                "node {} has no link back at level {}",
+                link,
+                level
+            );
+        }
+    }
+    Ok(relinked)
 }
 
 proptest! {
@@ -246,21 +327,28 @@ proptest! {
     fn staging_establishes_fallback_retention_preconditions(case in staging_case()) {
         check_staging(&case)?;
     }
+
+    #[test]
+    fn generated_commits_keep_every_slot_and_link_the_new_node(case in staging_case()) {
+        check_commit(&case)?;
+    }
 }
 
-/// Guards against a vacuous tail assertion: some generated cases must need the
-/// workspace fallback.
-#[test]
-fn staging_strategy_reaches_the_workspace_fallback() {
+/// Guards against vacuous properties: some generated cases must need the
+/// workspace fallback, and some commits must relink an isolated node.
+#[rstest]
+#[case::workspace_fallback(check_staging)]
+#[case::relinked_node(check_commit)]
+fn strategy_reaches(#[case] check: fn(&StagingCase) -> Result<usize, TestCaseError>) {
     let mut runner = TestRunner::deterministic();
     let strategy = staging_case();
-    let fallback_levels = (0..256)
+    let reached = (0..256)
         .map(|_| {
             let tree = strategy
                 .new_tree(&mut runner)
                 .expect("the strategy has no rejection filters");
-            check_staging(&tree.current()).expect("preconditions hold")
+            check(&tree.current()).expect("the property holds")
         })
         .sum::<usize>();
-    assert!(fallback_levels > 0, "no generated case needed a fallback");
+    assert!(reached > 0, "no generated case reached this path");
 }

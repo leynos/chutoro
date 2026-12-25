@@ -210,23 +210,30 @@ fn add_reciprocal_base_edge(graph: &mut Graph, left: usize, right: usize) -> Res
     Ok(())
 }
 
-/// Records a level-0 edge evicted while healing an isolated node.
-#[test]
-fn healing_eviction_records_the_removed_level_zero_edge() {
-    let params = HnswParams::new(1, 2).expect("parameters");
-    let mut graph = Graph::with_capacity(params, 4);
-    for node in 0..4 {
+/// Builds `count` base-layer nodes with node 0 as entry and no edges.
+///
+/// One connection per level gives each base-layer list room for two entries.
+fn unlinked_base_graph(count: usize) -> Result<Graph, HnswError> {
+    let mut graph = Graph::with_capacity(HnswParams::new(1, 2)?, count);
+    for node in 0..count {
         let context = NodeContext {
             node,
             level: 0,
             sequence: node as u64,
         };
         if node == 0 {
-            graph.insert_first(context).expect("insert entry");
+            graph.insert_first(context)?;
         } else {
-            graph.attach_node(context).expect("attach node");
+            graph.attach_node(context)?;
         }
     }
+    Ok(graph)
+}
+
+/// Records a level-0 edge evicted while healing an isolated node.
+#[test]
+fn healing_eviction_records_the_removed_level_zero_edge() {
+    let mut graph = unlinked_base_graph(4).expect("the fixture graph must build");
     // The triangle leaves the evicted neighbour connected after cleanup, so
     // the healer records exactly the edge it displaces from the entry.
     add_reciprocal_base_edge(&mut graph, 0, 1).expect("the fixture edge must attach");
@@ -238,4 +245,29 @@ fn healing_eviction_records_the_removed_level_zero_edge() {
     let removals = healer.take_base_removals();
 
     assert_eq!(removals.iter().collect::<Vec<_>>(), vec![(0, 2)]);
+}
+
+/// Healing relinks a neighbour that it strands, at the healed node's expense.
+///
+/// Linking node 3 displaces node 2 from the full entry list. Node 2 has no
+/// other edge, so healing links it again, which displaces node 3 in turn. A
+/// node already in the entry's list therefore keeps its place there. The
+/// commit's level-0 repair reconnects node 3 later. `heal_from` in
+/// `verus/insertion_commit.rs` models this order.
+#[test]
+fn healing_relinks_the_neighbour_that_it_strands() {
+    let mut graph = unlinked_base_graph(4).expect("the fixture graph must build");
+    add_reciprocal_base_edge(&mut graph, 0, 1).expect("the fixture edge must attach");
+    add_reciprocal_base_edge(&mut graph, 0, 2).expect("the fixture edge must attach");
+
+    ConnectivityHealer::new(&mut graph).ensure_base_connectivity(3, 1);
+
+    let links = (0..4)
+        .map(|id| graph.node(id).map(|node| node.neighbours(0).to_vec()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        links,
+        [vec![1, 2], vec![0], vec![0], vec![]].map(Some),
+        "node 2 keeps its link to the entry"
+    );
 }

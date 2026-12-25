@@ -4955,15 +4955,44 @@ For an empty insertion layer, `ReciprocityWorkspace` chooses fallback candidate
 A from the original list and puts the new node at the tail of A's final list
 before commit. The plan stages at most L existing update owners at that level,
 where L is the connection limit. With A as one owner, at most L - 1 other
-updates can add distinct reverse links to A. Commit appends each reverse link
-and removes the front entry when full, so evicting the new node from the tail
-would need L insertions. Commit ordering therefore keeps A reciprocated, and
-`heal_connectivity_gaps` skips its candidate fallback. If the original
-candidate slice is empty, that helper falls back to the entry node instead. The
-new node's layer is empty on that first link. A non-isolated cleanup may queue
-the entry as a sentinel; the entry-node check skips it. If the base-layer queue
-retries the target, both directed edges are already present, so the duplicate
-insertions do not evict neighbours.
+updates can add distinct reverse links to A.
+
+Commit then edits A's list in four ways, and each preserves the link or leads
+to a step that restores it:
+
+- **Reverse links** append and remove the front entry when the list is full, so
+  evicting the new node from the tail would need L of them.
+- **Removed-edge reconciliation and eviction clean-up** delete another node from
+  the list. That shortens the list by as much as it advances the new node, so
+  the new node is no closer to eviction. They delete the origin of an update or
+  the entry node, and the new node is neither.
+- **Deferred scrubs** delete the evicting node from the evicted node's list. A
+  scrub could delete the new node from A only if the new node's own list had
+  evicted A. A is the only owner that links to the new node at this level, so
+  nothing else is appended to that list and it evicts nothing.
+- **Healing** runs at level 0 only. It adds links to the entry node's list and
+  to the list of the isolated node that it heals. A's list holds the new node,
+  so A is never isolated. If A is not the entry node, healing can only delete
+  from A's list.
+
+A therefore keeps the new node at every upper level, and at level 0 when A is
+not the entry node. `heal_connectivity_gaps` then has nothing to do for that
+level.
+
+If A is the entry node, healing replaces the tail of a full list, which may be
+the new node. That strands the new node, so the healer queues it and relinks
+it. Healing can also lengthen a list that is not full. Later reverse links can
+then evict the new node, and the scrub that follows tries to relink it. If the
+new node still has no link after the scrubs, `heal_connectivity_gaps` links it
+to A. That step can displace a node whose only link was to the entry node.
+Healing the displaced node evicts the new node again, and the queue relinks the
+new node last. The new node therefore ends linked, and the displaced node is
+left for `BaseConnectivityRepair`.
+
+If the original candidate slice is empty, `heal_connectivity_gaps` uses the
+entry node instead. A non-isolated cleanup may queue the entry as a sentinel;
+the entry-node check skips it. If the queue retries a target whose directed
+edges are both present, the duplicate insertions do not evict neighbours.
 
 `ConnectivityHealer` intentionally cleans only an origin-side eviction and
 ignores an eviction from the reciprocal insertion. This relies on the planner's
@@ -4971,44 +5000,51 @@ owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
 
-The Verus model in `verus/insertion_commit.rs` supports part of this argument.
-It is a specification model, not a refinement of the Rust functions, so the
-evidence divides as follows.
+The Verus model in `verus/insertion_commit.rs` supports this argument. It is a
+specification model, not a refinement of the Rust functions, so the evidence
+divides as follows.
 
-- Proved, in the model: given distinct owners, at most L of them, a non-empty
-  list of at most L entries, and the new node at its tail, `fallback_retained`
-  shows that reverse-link appends from the later owners, in any order, keep the
-  new node in a list of at most L entries. `attach_preserves_update_slots`
-  shows that filling a vacant slot keeps every other slot and its level, and
-  adds exactly one slot.
+- Proved, in the model:
+  - `fallback_retained`: given distinct owners, at most L of them, and the new
+    node at the tail of a list of at most L entries, any interleaving of reverse
+    links from the other owners and removals of other nodes keeps the new node.
+  - `healing_keeps_new_node`: healing another node keeps a new node that only
+    the entry links.
+  - `entry_fallback_linked`: the gap-filling step leaves the new node linked,
+    whatever the entry's list held before.
+  - `commit_write_backs_succeed`: after the new node fills a vacant slot, no
+    sequence of neighbour writes removes a node or a level. Every write-back to
+    a staged owner or to the new node therefore finds its list, and the graph
+    gains exactly one node. The model returns `None` where production returns a
+    missing-node or missing-level error.
 - Tested, in production code:
-  `staging_establishes_fallback_retention_preconditions` generates graphs and
-  one-plan-per-level insertion plans, then checks one update per owner and
-  level, at most L owners per level, deduplicated candidates with the new node
-  first, final lists within L after trim scoring, and a selected fallback at
-  the tail. The two-owner fixture commits in both update orders and checks the
-  node-count increment and the reciprocal fallback edge.
-- Argued, and exercised by one fixture: the model omits `ConnectivityHealer`,
-  which also edits level-0 lists during `apply_neighbour_updates`. Healing
-  inserts by replacing the tail of the entry's full list, so it moves the new
-  node only when the entry is the fallback owner and the new node is at that
-  tail. The eviction leaves the new node without a base-layer link, so the
-  healer queues it and relinks it at the tail.
-  `healer_insertions_into_the_fallback_owner_retain_the_new_node` covers this
-  case.
+  - `staging_establishes_fallback_retention_preconditions` generates graphs and
+    one-plan-per-level insertion plans. It checks one update per owner and level,
+    at most L owners per level, deduplicated candidates with the new node first,
+    final lists within L after trim scoring, and one owner of a selected
+    fallback, with the new node at its tail.
+  - `generated_commits_keep_every_slot_and_link_the_new_node` runs the same
+    cases through `InsertionExecutor::commit` in a generated update order. It
+    checks that the commit succeeds, that one node is added, that no level count
+    changes, and that the new node has a mutual link at every planned level.
+  - `healing_the_fallback_owner_retains_the_new_node` commits a case where
+    healing evicts the new node from the entry's list.
+  - `healing_relinks_the_neighbour_that_it_strands` runs the healer alone. A
+    commit cannot show the loss of this step, because gap filling would link the
+    new node anyway.
+- Matched by inspection: each model edit names the Rust function it stands for.
+  `Graph::attach_node` is the only function that fills a slot during a commit.
+  Every other edit goes through `Node::neighbours_mut`, which cannot add or
+  remove a level.
 - Assumed: a single writer and no deletion between staging and commit; one
   `LayerPlan` per level, as the planner emits; degree-bounded lists before
   insertion; and planned neighbours that hold the planned level, which the
   planner inherits from the graph's layer consistency and staging does not
   check.
 
-Draining the staging map gives one update per owner and level, and trimming
-replaces candidate lists without changing those keys. Reconciliation and
-healing edit adjacency only. Under the assumptions above, the missing-node and
-missing-level error branches in the write-back of existing and new lists are
-therefore unreachable. This is an argument over the slot lemma, not a proof
-about the Rust branches. Nothing here shows that `BaseConnectivityRepair`
-cannot return its invariant errors; its own tests cover that pass.
+The model covers the write-back of existing and new lists. It does not show that
+`BaseConnectivityRepair` cannot return its invariant errors; that pass has its
+own contract and tests.
 
 The healer's local pass runs before the final adjacency writes. Once commit has
 written those lists and promoted the new entry point, `BaseConnectivityRepair`
