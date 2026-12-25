@@ -1,0 +1,93 @@
+name: Fresh consumer
+
+# Checks the newest published release the way a reader meets it, long after the
+# release run: a dependency's release can break a consumer with no commit here.
+# The consumer is run from the release's own tag, so the examples and the
+# minimum Rust version are the ones that release documented. Until a version is
+# published the survey says so and the check is skipped. Nothing requires this
+# workflow; see docs/releasing-crates.md.
+
+'on':
+  schedule:
+    - cron: "43 5 * * 1" # Mondays, 05:43 UTC
+  workflow_dispatch:
+
+# Default the token to no scopes; each job opts in explicitly.
+permissions: {}
+
+jobs:
+  survey:
+    name: Find the published release
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      version: ${{ steps.survey.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - name: Survey crates.io
+        id: survey
+        run: >-
+          uv run --no-project --python 3.14
+          scripts/release/release_published_survey.py
+          --github-output "$GITHUB_OUTPUT"
+
+  fresh-consumer:
+    name: Check the published release as a consumer
+    needs: [survey]
+    if: needs.survey.outputs.version != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: refs/tags/v${{ needs.survey.outputs.version }}
+          persist-credentials: false
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          # The compiler the release was verified on.
+          toolchain: "1.100.1"
+          use-sccache: "false"
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: "3.14"
+          enable-cache: false
+      - name: Exercise the published release as a consumer
+        env:
+          RELEASE_VERSION: ${{ needs.survey.outputs.version }}
+        run: scripts/release/consumer-smoke.sh "$RELEASE_VERSION"
+
+  # Raise an issue when a scheduled run fails, and comment on that issue while
+  # it stays open. Only failed runs join the concurrency group: GitHub cancels
+  # an older waiting job, so a passing run could displace the only report.
+  report-failure:
+    needs: [survey, fresh-consumer]
+    if: >-
+      ${{ always() && github.event_name == 'schedule'
+      && (contains(needs.*.result, 'failure')
+      || contains(needs.*.result, 'cancelled')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    concurrency:
+      group: report-failure-fresh-consumer
+      cancel-in-progress: false
+    steps:
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@705e71b7d83d14971184cd0184cc3e3eccf904b6
+        with:
+          lane: fresh-consumer
+          needs: ${{ toJSON(needs) }}
+          include-cancelled: "true"

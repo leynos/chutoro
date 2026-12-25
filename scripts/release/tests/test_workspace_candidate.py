@@ -103,9 +103,28 @@ def test_a_tag_must_name_the_workspace_version(version: str) -> None:
     """Only the version's own tag, or no tag at all, is accepted."""
     require_expectation(Expectation(COMMIT, ""), version)
     require_expectation(Expectation(COMMIT, f"v{version}"), version)
-    for tag in (version, f"v{version}.0", "v"):
+    for tag in (version, f"v{version}.0", "v", f"v{version}+x"):
         with pytest.raises(CandidateError, match="does not name version"):
             require_expectation(Expectation(COMMIT, tag), version)
+
+
+@pytest.mark.parametrize(
+    ("version", "tag"),
+    [
+        pytest.param("1.0.0+x", "v1.0.0+x", id="release"),
+        pytest.param("1.0.0+x", "", id="rehearsal"),
+    ],
+)
+def test_build_metadata_records_nothing(
+    tmp_path: pathlib.Path, version: str, tag: str
+) -> None:
+    """A release may not carry ``+`` metadata, even when the tag matches."""
+    packages = write_release(tmp_path)
+    manifest = tmp_path / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace(VERSION, version))
+
+    with pytest.raises(CandidateError, match="build metadata"):
+        record_candidate(tmp_path, packages, Expectation(COMMIT, tag))
 
 
 def test_an_unchanged_candidate_passes_the_check(tmp_path: pathlib.Path) -> None:
