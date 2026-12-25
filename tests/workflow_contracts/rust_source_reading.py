@@ -100,6 +100,39 @@ def _normalised(text: str) -> str:
     return _SPACED_SYNTAX.sub(lambda found: found.group(1) or found.group(2), text)
 
 
+#: How a character of a signature moves its bracket depth.
+_BRACKET_DELTA: typ.Final[dict[str, int]] = {"(": 1, "[": 1, ")": -1, "]": -1}
+
+
+def _body_opening(
+    text: str, literals: list[tuple[int, int]], start: int
+) -> int | None:
+    """Return where a function's body opens, or None when it declares none.
+
+    ``start`` lies just inside the parameter list's parenthesis, where a match
+    of the declaration pattern ends. A `;` outside every bracket ends a
+    bodyless declaration, such as a trait method or an `extern` item; one
+    inside brackets belongs to an array type such as `[u8; 4]`.
+
+    Examples
+    --------
+    >>> _body_opening("fn a(x: [u8; 2]) {}", [], 5)
+    17
+    >>> _body_opening("fn b(); fn c() {}", [], 5) is None
+    True
+    """
+    depth = 1
+    for index in range(start, len(text)):
+        if not _outside(index, literals):
+            continue
+        if text[index] == "{":
+            return index
+        if text[index] == ";" and depth == 0:
+            return None
+        depth += _BRACKET_DELTA.get(text[index], 0)
+    return None
+
+
 def _body_span(
     text: str, literals: list[tuple[int, int]], start: int
 ) -> tuple[int, int] | None:
@@ -117,18 +150,11 @@ def _body_span(
     Returns
     -------
     tuple[int, int] or None
-        The half-open extent of the body, or None when no brace in code
-        follows the signature. Unbalanced braces yield the rest of the source,
+        The half-open extent of the body, or None when the declaration has no
+        body. Unbalanced braces yield the rest of the source,
         which reads as a larger body and so can only over-report.
     """
-    opening = next(
-        (
-            index
-            for index in range(start, len(text))
-            if text[index] == "{" and _outside(index, literals)
-        ),
-        None,
-    )
+    opening = _body_opening(text, literals, start)
     if opening is None:
         return None
     depth = 0
@@ -183,7 +209,7 @@ def function_body(text: str, name: str) -> str | None:
     Returns
     -------
     str or None
-        The body as code, or None when no function of that name is declared.
+        The body as code, or None when no function of that name has a body.
     """
     regions = _regions(text)
     # The declaration is found on the comment-blanked source, whose positions
@@ -197,8 +223,9 @@ def function_body(text: str, name: str) -> str | None:
         if match["name"] != name:
             continue
         span = _body_span(declarations, literals, match.end())
+        # A trait's bodyless declaration may precede the implementation.
         if span is None:
-            return None
+            continue
         return _normalised(code[span[0] : span[1]]).strip()
     return None
 
