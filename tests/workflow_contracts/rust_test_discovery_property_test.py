@@ -19,6 +19,8 @@ from rust_test_discovery import compile_contract_tests
 #: Mentions of a helper that are not a bare call of it.
 DECOYS: typ.Final[tuple[str, ...]] = (
     "value.{name}();",
+    "value. {name}();",
+    "value.\n{name}();",
     "value.{name}::<()>();",
     "other::{name}();",
     "other::{name}::<(u8,)>();",
