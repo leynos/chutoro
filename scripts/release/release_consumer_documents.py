@@ -296,32 +296,38 @@ def _code_only(body: str) -> str:
 
 
 def _use_roots(imports: list[tuple[str, str, str]]) -> set[str]:
-    """Return each ``use`` root that is absolute or not named by another root."""
+    """Return each ``use`` root that no differently rooted import names."""
     return {
         root
-        for colons, root, _ in imports
+        for _, root, _ in imports
         if root[0].islower()
-        and (
-            colons
-            or not any(
-                other != root and root in re.findall(r"\w+", imported)
-                for _, other, imported in imports
-            )
+        and not any(
+            other != root and root in re.findall(r"\w+", imported)
+            for _, other, imported in imports
         )
     }
+
+
+def _absolute_roots(
+    imports: list[tuple[str, str, str]], paths: list[tuple[str, str]]
+) -> set[str]:
+    """Return each lower-case root written with a leading ``::``."""
+    mentions = [(colons, root) for colons, root, _ in imports] + paths
+    return {root for colons, root in mentions if colons and root[0].islower()}
 
 
 def external_crate_roots(body: str) -> frozenset[str]:
     """Return the external crates a Rust example refers to by name.
 
     This is a lexical reading, not a parse. A root is the lower-case first
-    segment of a ``use`` declaration or of a ``::`` path. Built-in roots and
-    modules the example declares are left out. A name the example imports, or an
+    segment of a ``use`` declaration or of a ``::`` path. Built-in roots are left
+    out, as are modules the example declares. A name the example imports, or an
     alias it declares, also hides a ``::`` path root of that name. It hides the
     root of a ``use`` declaration too when the import naming it starts from a
     different root, as ``use std::sync;`` does for ``use sync::Arc;``. A
-    leading ``::`` names an external crate outright, so no import hides such a
-    root. A grouped root, as in ``use {a::b, c::d};``, is not recognized.
+    leading ``::`` names an external crate outright, so neither an import nor a
+    declared module hides such a root. A grouped root, as in
+    ``use {a::b, c::d};``, is not recognized.
 
     Parameters
     ----------
@@ -343,10 +349,8 @@ def external_crate_roots(body: str) -> frozenset[str]:
     bindings = {
         word for *_, imported in imports for word in re.findall(r"\w+", imported)
     }
-    path_roots = {
-        root
-        for colons, root in _PATH_ROOT.findall(_USE.sub(" ", code))
-        if colons or root not in bindings
-    }
+    paths = _PATH_ROOT.findall(_USE.sub(" ", code))
+    path_roots = {root for _, root in paths} - bindings
     modules = set(_MODULE.findall(code))
-    return frozenset((_use_roots(imports) | path_roots) - modules - _BUILT_IN_ROOTS)
+    relative = (_use_roots(imports) | path_roots) - modules
+    return frozenset((relative | _absolute_roots(imports, paths)) - _BUILT_IN_ROOTS)
