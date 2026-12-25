@@ -5436,8 +5436,8 @@ past the longest parallel job. The `.verus` cache reduces the installation cost
 but does not remove it: a cache miss downloads and verifies the pinned release
 again.
 
-Kani runs as often as Verus and is not yet enforced. `make kani` runs eleven
-curated harnesses through the `kani_suite` checker, and
+Kani runs as often as Verus and is not yet enforced. `make kani` runs the
+`fast` tier through the `kani_suite` checker, and
 `.github/workflows/kani-pr.yml` declares no path filter, so the `kani` job
 reports on every pull request to `main`. A proof reaches that check when
 `tools/kani/harnesses.toml` classifies it `fast` and the `make kani` target

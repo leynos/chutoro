@@ -56,6 +56,23 @@ fn dense_point_view_pads_point_count_to_lane_boundary(
     assert_eq!(view.padded_point_count(), expected_padded_count);
 }
 
+/// The matrix holds no values, so reaching row access would return
+/// `OutOfBounds` and a missing layout check could not pass this test.
+#[rstest]
+#[case::scalar_count(usize::MAX)]
+#[case::allocation_size(usize::MAX.div_euclid(MAX_SIMD_LANES))]
+fn dense_point_view_rejects_an_unrepresentable_layout(#[case] dimension: usize) {
+    let matrix = RowMajorMatrix::new(
+        MatrixValues::new(&[]),
+        RowCount::new(0),
+        Dimension::new(dimension),
+    );
+
+    let error = DensePointView::from_row_indices(matrix, &[RowIndex::new(0)]).err();
+
+    assert_eq!(error, Some(DataSourceError::PackedLayoutOverflow));
+}
+
 #[rstest]
 #[case(0, 4, 4, 0)]
 #[case(1, 0, 4, 1)]

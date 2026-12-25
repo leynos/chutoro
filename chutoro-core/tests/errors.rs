@@ -36,6 +36,10 @@ macro_rules! assert_code_contract {
 )]
 #[case(DataSourceError::EmptyData, DataSourceErrorCode::EmptyData)]
 #[case(DataSourceError::ZeroDimension, DataSourceErrorCode::ZeroDimension)]
+#[case(
+    DataSourceError::PackedLayoutOverflow,
+    DataSourceErrorCode::PackedLayoutOverflow
+)]
 fn returns_expected_data_source_code(
     #[case] error: DataSourceError,
     #[case] expected: DataSourceErrorCode,
