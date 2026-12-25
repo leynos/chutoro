@@ -1,4 +1,8 @@
-"""Exercise the pinned Rust channel contract over generated inputs."""
+"""Exercise the pinned Rust channel contract over generated inputs.
+
+Each example creates a directory and reads a file, so its duration depends on
+host load. The tests therefore set ``deadline=None``.
+"""
 
 from __future__ import annotations
 
@@ -6,7 +10,7 @@ from datetime import date
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 
 from dependabot_config_test import RepositoryConfigReadError, read_rust_toolchain_manifest
@@ -35,6 +39,7 @@ def _pinned_channels(draw: st.DrawFn) -> str:
     return f"{kind}-{release_date.isoformat()}"
 
 
+@settings(deadline=None)
 @given(channel=_pinned_channels())
 def test_generated_pinned_channels_are_accepted(channel: str) -> None:
     """Accept exact versions and every valid generated nightly or beta date."""
@@ -98,6 +103,7 @@ def _invalid_channels() -> st.SearchStrategy[str]:
     )
 
 
+@settings(deadline=None)
 @given(channel=_invalid_channels())
 def test_generated_unpinned_and_malformed_channels_are_rejected(channel: str) -> None:
     """Reject generated floating, malformed and near-miss toolchain channels."""

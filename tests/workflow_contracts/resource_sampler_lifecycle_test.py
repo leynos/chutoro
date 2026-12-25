@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 from resource_sampler_support import (
+    ACTION_TIMEOUT_SECONDS,
     SCRIPT,
     expect_in,
     is_alive,
@@ -52,7 +53,7 @@ def test_reporting_does_not_mask_a_failed_job(
         env=environment,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=ACTION_TIMEOUT_SECONDS,
         check=False,
     )
 
@@ -235,7 +236,7 @@ def test_a_slow_loop_keeps_the_guard_after_a_pid_write_failure(
     # Let the report finish the handshake and take a final reading with the
     # fast stand-in.
     environment["SAMPLER_DF"] = str(tmp_path / "df")
-    reported = run_action("report", environment, timeout=60)
+    reported = run_action("report", environment)
 
     assert reported.returncode == 0, reported.stdout + reported.stderr
     assert (state / "sampler.stopped").exists(), "the handshake must complete"
@@ -280,7 +281,6 @@ def test_an_unreadable_pid_file_still_stops_the_loop(tmp_path: Path) -> None:
     environment = prepare(
         tmp_path, total_kib=1_000_000, used_kib=300_000, free_kib=120_000
     )
-    environment["SAMPLER_STOP_TIMEOUT_SECONDS"] = "2"
     state = seed_state(tmp_path)
     (state / "sampler.pid").write_text("", encoding="utf-8")
     stop_pipe = state / "sampler.stop"
