@@ -2,19 +2,19 @@
 
 ## Status
 
-Proposed for #462 before roadmap task 12.1.1. Depends on
-[ADR 0019](adr-0019-root-selection.md).
+Accepted on 2026-12-25 for issue #462. Roadmap task 12.1.1 implements it. It
+builds on [ADR 0019](adr-0019-root-selection.md).
 
 ## Date
 
-2026-12-24
+2026-12-25
 
 ## Context and problem statement
 
-A batch with one selected root and a batch with no qualifying cluster can both
-return only the integer label zero. Counting distinct integers cannot recover
-the selection. A snapshot must preserve that information when it publishes
-assignments and cluster statistics together under
+A batch with one cluster that holds every point and a batch with no qualifying
+cluster both return only the integer label zero. Counting distinct integers
+cannot recover the selection. A snapshot must preserve that information when it
+publishes assignments and cluster statistics together under
 [ADR 0017](adr-0017-session-snapshot-publication.md).
 
 ## Decision outcome
@@ -23,9 +23,9 @@ At selection time, assign each live point either `ClusterLabel::Noise` or
 `ClusterLabel::Cluster(ClusterId)`. Allocate contiguous zero-based identifiers
 only to selected clusters. These identifiers belong to one snapshot; the
 persistent identity in design section 13.3 is a separate `StableClusterId`. No
-selected cluster means all live points are noise. A selected root covering all
-points means one cluster with identifier zero and no noise. Never infer either
-result from legacy labels alone.
+selected cluster means all live points are noise. A selected root that covers
+the dataset is one cluster with identifier zero. Any points that left it early,
+under ADR 0019, are noise. Never infer either result from legacy labels alone.
 
 `extract_labels_from_mst` returns `Vec<usize>`, which has already lost this
 information. Hierarchy extraction must therefore also offer an output of typed
@@ -70,8 +70,3 @@ accept all-noise input. Migrate the CLI and serialized schema together and
 update the users' guide section “Read noise labels” in that release. Legacy
 integer consumers need an explicit conversion using the selected cluster count
 retained by the producer.
-
-## Outstanding decisions
-
-- The maintainer must accept or reject this representation before roadmap task
-  12.1.1 starts. Acceptance also depends on ADR 0019.

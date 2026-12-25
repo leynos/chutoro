@@ -61,8 +61,8 @@ the total of its selected descendants.
   implementations compared behave in the same way.
 - This changes default labels. The migration guide records the change.
 - All-noise results become more common, and share the integer label zero with a
-  single cluster. Typed noise labels, tracked in
-  [issue #462](https://github.com/leynos/chutoro/issues/462), keep them apart.
+  single cluster. The typed noise labels of
+  [ADR 0020](adr-0020-snapshot-noise-labels.md) keep them apart.
 
 [^1]: [`FISHDBC.cluster`](https://github.com/matteodellamico/flexible-clustering/blob/master/flexible_clustering/fishdbc.py)
 

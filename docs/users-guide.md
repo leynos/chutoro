@@ -331,7 +331,7 @@ items than `min_cluster_size` is rejected by `run` with
 
 ### Read noise labels
 
-[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) proposes explicit noise
+[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) defines explicit noise
 labels for future snapshots. The following rules apply to the current API.
 
 Items that never settle into a cluster are noise. Chutoro gives every noise

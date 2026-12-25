@@ -120,8 +120,8 @@ open each document.
 - [ADR 0019: root selection](adrs/adr-0019-root-selection.md) records the
   accepted policy that the whole dataset is one cluster only on request.
 
-- [ADR 0020 on snapshot noise labels](adrs/adr-0020-snapshot-noise-labels.md)
-  proposes separate cluster and noise counts.
+- [ADR 0020: snapshot noise labels](adrs/adr-0020-snapshot-noise-labels.md)
+  keeps noise apart from clusters in snapshots.
 
 ## Requests for comments
 

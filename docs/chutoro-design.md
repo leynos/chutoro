@@ -4029,7 +4029,7 @@ literature.[^32]
 
 #### 13.1. `ClusteringSnapshot`
 
-[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) proposes
+[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) defines
 `enum ClusterLabel { Cluster(ClusterId), Noise }` for this extension.
 `ClusterId` wraps a contiguous zero-based index that is meaningful only within
 its snapshot; §13.3 maps it to a persistent `StableClusterId`. Preserve
