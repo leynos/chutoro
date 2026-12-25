@@ -12,6 +12,12 @@ supersedes it._
   total ordering: signed zeros are now distinct, and NaN distances are equal
   only when their bit patterns match (**breaking** for code relying on `==`)
   ([#544], [#390])
+- Leave the whole-dataset root out of cluster selection by default, so a small
+  input no longer collapses into one cluster; opt back in with
+  `with_allow_single_cluster(true)` or `--allow-single-cluster` (**breaking**:
+  default labels change; see the
+  [migration guide](docs/v0-1-0-migration-guide.md#opt-in-to-a-single-cluster))
+  ([#536], [#460])
 - Build and run the documented examples against the packaged release candidate
   before publication, and refuse an example that names a crate the consumer
   does not declare ([#573])
@@ -94,6 +100,7 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#430]: https://github.com/leynos/chutoro/issues/430
 [#431]: https://github.com/leynos/chutoro/pull/431
 [#434]: https://github.com/leynos/chutoro/pull/434
+[#460]: https://github.com/leynos/chutoro/issues/460
 [#473]: https://github.com/leynos/chutoro/pull/473
 [#482]: https://github.com/leynos/chutoro/pull/482
 [#489]: https://github.com/leynos/chutoro/pull/489
@@ -102,6 +109,7 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#507]: https://github.com/leynos/chutoro/pull/507
 [#509]: https://github.com/leynos/chutoro/pull/509
 [#518]: https://github.com/leynos/chutoro/pull/518
+[#536]: https://github.com/leynos/chutoro/pull/536
 [#544]: https://github.com/leynos/chutoro/pull/544
 [#571]: https://github.com/leynos/chutoro/issues/571
 [#572]: https://github.com/leynos/chutoro/pull/572
