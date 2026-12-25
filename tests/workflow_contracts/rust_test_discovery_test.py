@@ -232,6 +232,25 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-method-a-path-and-a-literal-are-not-the-helper",
         ),
         pytest.param(
+            'fn check<T>() { Command::new("cargo"); }\n'
+            "#[test]\nfn passes_a_unit() { check::<()>(); }",
+            ["passes_a_unit"],
+            id="a-turbofish-unit-argument",
+        ),
+        pytest.param(
+            'fn check<T>() { Command::new("cargo"); }\n'
+            "#[test]\nfn passes_a_tuple() { check :: <Vec<(u8,)>, fn() -> u8> (); }",
+            ["passes_a_tuple"],
+            id="a-turbofish-nested-tuple-argument",
+        ),
+        pytest.param(
+            'fn check<T>() { Command::new("cargo"); }\n'
+            "#[test]\nfn only_mentions() "
+            "{ value.check::<()>(); other::check::<(u8,)>(); }",
+            [],
+            id="a-turbofish-method-and-path-are-not-the-helper",
+        ),
+        pytest.param(
             "struct Runner;\n"
             "impl Runner {\n"
             '    fn check(&self) { Command::new("cargo"); }\n'

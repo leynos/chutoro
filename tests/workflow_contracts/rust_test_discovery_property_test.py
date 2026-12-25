@@ -19,9 +19,21 @@ from rust_test_discovery import compile_contract_tests
 #: Mentions of a helper that are not a bare call of it.
 DECOYS: typ.Final[tuple[str, ...]] = (
     "value.{name}();",
+    "value.{name}::<()>();",
     "other::{name}();",
+    "other::{name}::<(u8,)>();",
     "Self::{name}();",
     'let message = "{name}(";',
+)
+
+
+#: Generic arguments a bare call may carry, including none.
+TURBOFISH: typ.Final[tuple[str, ...]] = (
+    "",
+    "::<()>",
+    "::<(u8,)>",
+    "::<Vec<(u8, u8)>>",
+    "::<fn() -> u8>",
 )
 
 
@@ -30,10 +42,11 @@ class Link(typ.NamedTuple):
 
     is_called: bool
     decoys: list[str]
+    turbofish: str
 
     def body(self, name: str) -> str:
         """Render the statements that refer to the helper called ``name``."""
-        call = [f"{name}();"] if self.is_called else []
+        call = [f"{name}{self.turbofish}();"] if self.is_called else []
         return " ".join([decoy.format(name=name) for decoy in self.decoys] + call)
 
 
@@ -43,6 +56,7 @@ LINKS = st.lists(
         Link,
         is_called=st.sampled_from((True, True, True, False)),
         decoys=st.lists(st.sampled_from(DECOYS), max_size=3),
+        turbofish=st.sampled_from(TURBOFISH),
     ),
     min_size=1,
     max_size=6,
