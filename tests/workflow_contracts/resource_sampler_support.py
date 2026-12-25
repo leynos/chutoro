@@ -226,3 +226,32 @@ def expect_match(pattern: str, text: str) -> None:
     assert re.search(pattern, text), (
         f"expected a match for {pattern!r} in the observed output:\n{text}"
     )
+
+
+def start_stand_in_loop(state: Path) -> subprocess.Popen[bytes]:
+    """Start a process that answers the sampler's stop request, and only that.
+
+    It writes the stopped marker after a message arrives on the job's pipe. If
+    none does, its read times out and it exits with an error and no marker, so
+    a report that never asks the loop to stop cannot look like one that did.
+    The caller must kill and reap the process.
+
+    Parameters
+    ----------
+    state
+        The job's state directory, which receives the pipe and the marker.
+
+    Returns
+    -------
+    subprocess.Popen[bytes]
+        The running process. It exits with zero after a completed handshake.
+    """
+    stop_pipe = state / "sampler.stop"
+    os.mkfifo(stop_pipe)
+    stopped = state / "sampler.stopped"
+    command = (
+        f"exec 3<> {shlex.quote(str(stop_pipe))}; "
+        f"read -r -t {ACTION_TIMEOUT_SECONDS} _ <&3 && "
+        f": > {shlex.quote(str(stopped))}"
+    )
+    return subprocess.Popen(["bash", "-c", command])

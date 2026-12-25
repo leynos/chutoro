@@ -27,6 +27,7 @@ from resource_sampler_support import (
     run_action,
     sampler_environment,
     seed_state,
+    start_stand_in_loop,
     wait_for_value,
     write_disk_reading,
     write_meminfo,
@@ -282,14 +283,7 @@ def test_an_unconfirmed_start_without_a_transfer_is_a_lower_bound(
     state.chmod(0o700)
     state.parent.chmod(0o700)
     (state / "sampler.unconfirmed").write_text("1\n", encoding="utf-8")
-    stop_pipe = state / "sampler.stop"
-    os.mkfifo(stop_pipe)
-    stopped = state / "sampler.stopped"
-    command = (
-        f"exec 3<> {shlex.quote(str(stop_pipe))}; "
-        f"read -r -t 10 _ <&3; : > {shlex.quote(str(stopped))}"
-    )
-    victim = subprocess.Popen(["bash", "-c", command])
+    victim = start_stand_in_loop(state)
     try:
         reported = run_action("report", environment)
 
@@ -297,6 +291,7 @@ def test_an_unconfirmed_start_without_a_transfer_is_a_lower_bound(
         summary = (tmp_path / "summary.md").read_text(encoding="utf-8")
         expect_in("| Incomplete samples (lower bound) |", summary)
         expect_in("The periodic sampler did not run", summary)
+        assert victim.wait(timeout=10) == 0, "the handshake never completed"
     finally:
         victim.kill()
         victim.wait(timeout=10)
