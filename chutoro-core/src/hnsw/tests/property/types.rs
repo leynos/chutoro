@@ -128,8 +128,10 @@ impl HnswParamsSeed {
     }
 }
 
-/// Serde adapter storing an `f64` as its bit pattern.
 mod f64_bits {
+    //! Serde adapter storing an `f64` as its bit pattern, so a recorded
+    //! parameter replays exactly.
+
     use serde::{Deserialize, Deserializer, Serializer};
 
     #[expect(

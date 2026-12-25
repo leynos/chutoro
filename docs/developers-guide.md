@@ -3068,8 +3068,10 @@ property phases do not consume the full budget. The weekly job retains a
 Pull-request property runs use the `nextest` CI profile (`--profile ci`). The
 weekly and manual lane keeps `ci` for its HNSW, edge-harvest and MST legs and
 selects `property-heavy` for the dense SIMD leg only; see
-[Dense parity timeouts](#dense-parity-timeouts). Benchmark targets require
-`threads-required = 8`; see `.config/nextest.toml`.
+[Dense parity timeouts](#dense-parity-timeouts). The HNSW leg splits its
+mutation property into batches; see
+[Weekly HNSW mutation batches](#weekly-hnsw-mutation-batches). Benchmark
+targets require `threads-required = 8`; see `.config/nextest.toml`.
 
 Compile-contract tests belong in the `chutoro-compile-contracts` package. Its
 package-level `nextest` override shares the `nested-cargo` serial group with
@@ -3470,6 +3472,54 @@ If proptest records a regression, keep the generated file under the relevant
 `proptest-regressions/` directory. That file is the shrunk counterexample and
 should be treated as a regression guard, not as disposable local output.
 
+### Weekly HNSW mutation batches
+
+The weekly HNSW leg runs its mutation property through
+`scripts/run-hnsw-mutation-batches.sh` instead of one nextest call. The step
+wraps the script in `timeout --kill-after=15s 1800s`. The script runs 25
+batches of 1,000 forked cases and stops at the first failure. It gives each
+batch its own seed and sets `PROPTEST_TIMEOUT=10000` and
+`PROPTEST_MAX_SHRINK_TIME=30000`. The second value limits the search for a
+smaller failing case, but does not interrupt a case that is already running.
+
+The job uploads the `hnsw-mutation-batches` artefact when it passes or fails,
+but not when it is cancelled. The artefact holds the log and one record
+directory per batch. Each `summary` line in the log counts the passed, rejected
+and failed cases, and gives the slowest case, the time outside the cases, the
+peak memory and the last phase reached.
+
+To investigate a stopped or failed batch, replay its last case from the record
+directory, given as an absolute path:
+
+```bash
+CHUTORO_HNSW_CASE_RECORD_DIR=/path/to/batch-N cargo test -p chutoro-core \
+  --lib -- --ignored --exact --nocapture \
+  hnsw::tests::property::mutation_property::case_record::tests::replay_last_recorded_case
+```
+
+To repeat the whole batch, use its logged seed:
+
+```bash
+CHUTORO_PBT_FORK=true PROPTEST_FORK=true PROPTEST_CASES=1000 \
+  PROPTEST_TIMEOUT=10000 PROPTEST_MAX_SHRINK_TIME=30000 \
+  PROPTEST_RNG_SEED=<logged seed> \
+  cargo nextest run --profile ci -p chutoro-core \
+  -E 'test(=hnsw::tests::property::tests::hnsw_mutations_preserve_invariants_proptest)'
+```
+
+Both repeat the generated input, but not necessarily the same graph, as issue
+570 explains. The first command therefore runs the case 20 times, and a pass
+does not clear the case.
+
+The property writes a record only when `CHUTORO_HNSW_CASE_RECORD_DIR` is set.
+The record's format may change without notice.
+
+`sequential_insertions_preserve_base_layer_invariants` also runs in this leg.
+The 60-second default stopped its 25,000 cases, so the `ci` profile allows it
+600 seconds. `chutoro-core/tests/nextest_config/weekly_hnsw_overrides.rs` pins
+that limit. The [property testing design](property-testing-design.md) records
+the reasons for these limits.
+
 ### Dense parity timeouts
 
 The suite runs under two workloads: 250 cases in the pull-request property
@@ -3547,17 +3597,6 @@ remain unavailable, and structured inventory and progress reporting stays
 tracked in shared-actions#592. The per-case cost in the table includes fork
 overhead; a separate fork cost and in-test progress are not exposed by proptest
 1.12.0 in forked mode.
-
-The weekly HNSW leg runs its mutation property through
-`scripts/run-hnsw-mutation-batches.sh`, not through one nextest call. When
-`CHUTORO_HNSW_CASE_RECORD_DIR` is set, that property writes a case record to
-the directory: the last input, the phase reached, and one line per completed
-case. Without the variable, it writes nothing. To investigate a stopped or
-failed batch, download the `hnsw-mutation-batches` artefact, read the last
-`summary` line for the batch and phase, and replay that batch's
-`last-case.json` with the command in the script's header. The record's format
-may change without notice. The
-[property testing design](property-testing-design.md) explains the limits.
 
 A timeout is unresolved work. It says an allowance was too small or a runner
 too slow; it does not prove the suite passed, and it is not a numerical failure
