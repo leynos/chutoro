@@ -149,21 +149,15 @@ def _declared_functions(text: str) -> list[_Function]:
         (match, _body_span(source, literals, match.end()))
         for match in _declarations(source, literals, _ANY_FUNCTION)
     ]
-    # A bodyless declaration, as in an `extern` block, extends to its match.
-    extents = [
-        _Region(match.start(), span[1] if span else match.end(), is_comment=False)
-        for match, span in declarations
-    ]
+    extents = [_extent(match, span) for match, span in declarations]
     # Modules and function bodies both limit where a declaration is visible.
     scopes = sorted(_module_spans(code) + [span for _, span in declarations if span])
     functions: list[_Function] = []
     for match, span in declarations:
         if span is None:
             continue
-        nested = [e for e in extents if span[0] <= e.start < span[1]]
-        function = _read_function(
-            match, (_blank(source, nested), _blank(code, nested)), span
-        )
+        texts = _without_nested((source, code), span, extents)
+        function = _read_function(match, texts, span)
         offset = match.start("name")
         functions.append(
             function._replace(
@@ -171,6 +165,24 @@ def _declared_functions(text: str) -> list[_Function]:
             )
         )
     return functions
+
+
+def _extent(match: re.Match[str], span: tuple[int, int] | None) -> _Region:
+    """Return a declaration's whole extent, signature and any body.
+
+    A bodyless declaration, as in an `extern` block, extends to its match.
+    """
+    end = match.end() if span is None else span[1]
+    return _Region(match.start(), end, is_comment=False)
+
+
+def _without_nested(
+    texts: tuple[str, str], span: tuple[int, int], extents: list[_Region]
+) -> tuple[str, str]:
+    """Blank from both texts the declarations starting inside ``span``."""
+    nested = [e for e in extents if span[0] <= e.start < span[1]]
+    source, code = texts
+    return _blank(source, nested), _blank(code, nested)
 
 
 def _member_offsets(code: str) -> set[int]:
