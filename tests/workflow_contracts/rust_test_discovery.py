@@ -128,19 +128,34 @@ def _declared_functions(text: str) -> list[_Function]:
     source = _blank(text, (region for region in regions if region.is_comment))
     code = _blank(text, regions)
     literals = _literal_spans(regions)
-    found = []
-    for match in _FUNCTION.finditer(source):
-        span = _body_span(source, literals, match.end())
-        if span is None:
-            continue
-        body = _normalised(source[span[0] : span[1]])
-        found.append(_Function(
-            match["name"],
-            _is_test(source, match.start()),
-            any(marker in body for marker in COST_MARKERS),
-            _normalised(code[span[0] : span[1]]),
-        ))
-    return found
+    read = (
+        _read_function(match, (source, code), literals)
+        for match in _FUNCTION.finditer(source)
+    )
+    return [function for function in read if function is not None]
+
+
+def _read_function(
+    match: re.Match[str],
+    texts: tuple[str, str],
+    literals: list[tuple[int, int]],
+) -> _Function | None:
+    """Read one declared function, or ``None`` for a declaration with no body.
+
+    ``texts`` holds the source with literals kept and the source with literals
+    blanked, both index-aligned with the original.
+    """
+    source, code = texts
+    span = _body_span(source, literals, match.end())
+    if span is None:
+        return None
+    body = _normalised(source[span[0] : span[1]])
+    return _Function(
+        match["name"],
+        _is_test(source, match.start()),
+        any(marker in body for marker in COST_MARKERS),
+        _normalised(code[span[0] : span[1]]),
+    )
 
 
 def _calls_any(code: str, names: set[str]) -> bool:
@@ -215,12 +230,14 @@ def compile_contract_tests(text: str) -> list[str]:
         nested cargo, itself or through a local helper, in declaration order.
     """
     functions = _declared_functions(text)
+    # The closure already holds every function that spawns a build itself or
+    # reaches one through local calls, so a test pays the cost exactly when it
+    # is in it.
     costly = _costly_names(functions)
     return [
         function.name
         for function in functions
-        if function.is_test
-        and (function.spawns or _calls_any(function.code, costly))
+        if function.is_test and function.name in costly
     ]
 
 
