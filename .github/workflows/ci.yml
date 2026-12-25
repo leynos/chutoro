@@ -508,6 +508,103 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  dense-miri:
+    # ADR 0021 condition 7. Miri checks the dense provider's unsafe Rust on the
+    # inputs its SIMD tests supply. It models each instruction rather than
+    # running it, so this says nothing about hardware behaviour, speed or
+    # run-time processor detection. Free hosted minutes suit a single-threaded
+    # interpreter, and a separate job keeps it outside the coverage budget.
+    runs-on: ubuntu-latest
+    # Each backend rebuilds the dependency tree under its own flags and then
+    # interprets the tests for about two minutes.
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@46fdc6895e463f3b4eb6f015cdb983ba4b4e705f
+        with:
+          # The build standard installs the linker on every Linux `setup-rust`
+          # step, even where the job links nothing of its own.
+          install-mold: 'true'
+          use-sccache: 'false'
+      - name: Install Miri
+        # Adds to the toolchain that rust-toolchain.toml pins, so the weekly
+        # toolchain update moves Miri with every other gate.
+        run: rustup component add miri rust-src
+      - name: Install the AArch64 cross C toolchain
+        # Miri interprets the Rust for AArch64, but `zstd-sys` still builds C
+        # for the target.
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+      - name: Fetch locked dependencies
+        # Before any step that runs tests (the Concordat
+        # nested-cargo-offline-tests rule, NC-008).
+        env:
+          RUSTFLAGS: -D warnings -Zthreads=8 -Clink-arg=-fuse-ld=mold
+        run: cargo fetch --locked
+      - name: Miri scalar dense SIMD tests
+        # No native kernel is compiled, so only the safe code can run.
+        env:
+          RUSTFLAGS: -D warnings
+          MIRIFLAGS: -Zmiri-disable-isolation
+          PROPTEST_CASES: '4'
+          CHUTORO_EXPECTED_SIMD_BACKEND: scalar
+        run: |
+          cargo miri test --locked -p chutoro-providers-dense \
+            --lib \
+            --no-default-features \
+            -- simd::tests \
+            --skip simd::tests::config_tests::the_parity_config_scales_its_reject_budget
+      - name: Miri AVX2 dense SIMD tests
+        # Enabling the target feature makes run-time detection report it.
+        env:
+          RUSTFLAGS: -D warnings -Ctarget-feature=+avx2
+          MIRIFLAGS: -Zmiri-disable-isolation
+          PROPTEST_CASES: '4'
+          CHUTORO_EXPECTED_SIMD_BACKEND: avx2
+        run: |
+          cargo miri test --locked -p chutoro-providers-dense \
+            --lib \
+            --no-default-features --features simd_avx2 \
+            -- simd::tests \
+            --skip simd::tests::config_tests::the_parity_config_scales_its_reject_budget
+      - name: Miri AVX-512 dense SIMD tests
+        # The named backend is asserted, so a lost flag fails the step instead
+        # of passing on the scalar kernels.
+        env:
+          RUSTFLAGS: -D warnings -Ctarget-feature=+avx512f
+          MIRIFLAGS: -Zmiri-disable-isolation
+          PROPTEST_CASES: '4'
+          CHUTORO_EXPECTED_SIMD_BACKEND: avx512
+        run: |
+          cargo miri test --locked -p chutoro-providers-dense \
+            --lib \
+            --no-default-features --features simd_avx512 \
+            -- simd::tests \
+            --skip simd::tests::config_tests::the_parity_config_scales_its_reject_budget
+      - name: Miri AArch64 NEON dense SIMD tests
+        # NEON is baseline on AArch64, so no target-feature flag is needed.
+        env:
+          RUSTFLAGS: -D warnings
+          MIRIFLAGS: -Zmiri-disable-isolation
+          PROPTEST_CASES: '4'
+          CHUTORO_EXPECTED_SIMD_BACKEND: neon
+        run: |
+          cargo miri test --locked -p chutoro-providers-dense \
+            --lib \
+            --target aarch64-unknown-linux-gnu \
+            --no-default-features --features simd_neon \
+            -- simd::tests \
+            --skip simd::tests::config_tests::the_parity_config_scales_its_reject_budget
+
   cargo-deny:
     # A public repository's hosted minutes are free, and the check needs one
     # core and no coverage instrumentation, so it does not warrant a paid
