@@ -41,6 +41,8 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
     "guide-distance-batch",
     "guide-distance-helpers",
     "guide-error-codes",
+    "guide-facade-dense",
+    "guide-facade-dependency",
     "guide-first-run",
     "guide-memory-limit",
     "guide-memory-limit-dependency",

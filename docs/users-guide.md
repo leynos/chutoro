@@ -276,6 +276,48 @@ fn main() -> Result<(), ChutoroError> {
 `build` checks the configuration and `run` checks the data, so both return a
 `Result`. [Results and errors](#results-and-errors) covers what each can report.
 
+#### Use a bundled data source
+
+The `dense` feature adds `chutoro::dense`, which clusters fixed-length `f32`
+vectors by Euclidean distance. The example builds them with Arrow, so it also
+needs `arrow-array` and `arrow-schema`:
+
+<!-- tested-example: guide-facade-dependency -->
+
+```toml
+[dependencies]
+chutoro = { version = "0.1.0-alpha1", features = ["dense"] }
+arrow-array = "60.2.0"
+arrow-schema = "60.2.0"
+```
+
+<!-- tested-example: guide-facade-dense -->
+
+```rust
+use std::sync::Arc;
+
+use arrow_array::{FixedSizeListArray, Float32Array};
+use arrow_schema::{DataType, Field};
+use chutoro::{ChutoroBuilder, dense::DenseMatrixProvider};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let values = Float32Array::from(vec![
+        0.0, 0.0, 0.1, 0.1, 0.2, 0.0, 0.1, 0.2, // near the origin
+        5.0, 5.0, 5.1, 4.9, 5.0, 5.2, 5.2, 5.1, // near (5, 5)
+    ]);
+    let item = Arc::new(Field::new("item", DataType::Float32, false));
+    let rows = FixedSizeListArray::try_new(item, 2, Arc::new(values), None)?;
+    let points = DenseMatrixProvider::try_from_fixed_size_list("points", &rows)?;
+
+    let result = ChutoroBuilder::new().with_min_cluster_size(3).build()?.run(&points)?;
+    assert_eq!(result.cluster_count(), 2);
+    Ok(())
+}
+```
+
+[Use the bundled data sources](#use-the-bundled-data-sources) describes both
+providers.
+
 The examples in the rest of this guide import from `chutoro_core` and the
 provider crates. With the `chutoro` dependency, write `chutoro` in place of
 `chutoro_core`, `chutoro::dense` in place of `chutoro_providers_dense`, and
