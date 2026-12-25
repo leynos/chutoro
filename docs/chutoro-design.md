@@ -1457,8 +1457,9 @@ records the maintainer's dependency authorization and architecture. The
 proposal preserves the pairwise kernels, packed layout, public interfaces,
 scalar reference, and existing feature controls.
 
-[ADR 0021](adrs/adr-0021-dense-unsafe-boundary.md) proposes the lint policy for
-existing packed storage, dispatch and architecture-specific kernels.
+[ADR 0021](adrs/adr-0021-dense-unsafe-boundary.md) sets the conditions under
+which the dense provider may keep unsafe Rust in its packed storage, dispatch
+and architecture-specific kernels.
 
 | Component                          | Responsibility                                                                        |
 | ---------------------------------- | ------------------------------------------------------------------------------------- |
