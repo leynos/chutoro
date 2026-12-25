@@ -56,12 +56,15 @@ fn dense_point_view_packs_structure_of_arrays(
     }
 }
 
-/// Packing has a loop for each of one to four blocks per coordinate, and one
+/// Packing has a loop for each of one to eight blocks per coordinate, and one
 /// for any larger count. The cases reach them all, with full and partial last
 /// blocks. Every value is distinct, so a misplaced one changes the result.
 #[rstest]
 fn every_block_count_packs_the_selected_values(
-    #[values(1, 16, 17, 32, 33, 48, 49, 64, 65, 80, 97)] point_count: usize,
+    #[values(
+        1, 16, 17, 32, 33, 48, 49, 64, 65, 80, 81, 96, 97, 112, 113, 128, 129, 160
+    )]
+    point_count: usize,
     #[values(1, 3)] dimension: usize,
 ) {
     let values: Vec<f32> = (1_u16..)

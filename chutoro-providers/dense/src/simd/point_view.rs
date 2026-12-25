@@ -143,14 +143,18 @@ impl<'a> DensePointView<'a> {
         let mut storage = PackedSoaStorage::zeroed(total_values);
         let blocks_per_coordinate = padded_point_count.div_euclid(MAX_SIMD_LANES);
 
-        // Batches of up to 64 points dominate. A block count known at compile
-        // time makes their per-row loop faster.
+        // A block count known at compile time makes the per-row loop faster.
+        // These arms cover batches of up to 128 points.
         let blocks = &mut storage.blocks;
         match blocks_per_coordinate {
             1 => pack_rows(blocks.as_chunks_mut::<1>().0, matrix, point_indices)?,
             2 => pack_rows(blocks.as_chunks_mut::<2>().0, matrix, point_indices)?,
             3 => pack_rows(blocks.as_chunks_mut::<3>().0, matrix, point_indices)?,
             4 => pack_rows(blocks.as_chunks_mut::<4>().0, matrix, point_indices)?,
+            5 => pack_rows(blocks.as_chunks_mut::<5>().0, matrix, point_indices)?,
+            6 => pack_rows(blocks.as_chunks_mut::<6>().0, matrix, point_indices)?,
+            7 => pack_rows(blocks.as_chunks_mut::<7>().0, matrix, point_indices)?,
+            8 => pack_rows(blocks.as_chunks_mut::<8>().0, matrix, point_indices)?,
             count => pack_rows_by_stride(blocks, count, matrix, point_indices)?,
         }
 
