@@ -2324,6 +2324,16 @@ derivations are driven as properties over generated configurations, not only
 against the values this repository happens to hold. The `build-test` job runs
 the same target, so a contract that passes here passes there.
 
+Both Python suites, this one and `scripts/release/tests/`, load one Hypothesis
+settings profile with `deadline=None`. Hypothesis's default 200 ms deadline
+measures wall-clock time, so on a loaded shared host it failed properties whose
+logic was correct, with `DeadlineExceeded` or `FlakyFailure`. These properties
+check logic, not latency, so a new property test in either suite does not need
+to set `deadline=None` itself. A test that needs a deadline still sets
+`@settings(deadline=...)`, which overrides the profile. The profile leaves
+`max_examples` and derandomization alone. Each suite registers it in its own
+`conftest.py`, because the two suites share no import path.
+
 The target runs pytest with `-rs` as well as `--doctest-modules`. Skips are a
 normal outcome here because a contract whose prerequisite is absent declines
 rather than fails, so the reason report is what distinguishes a provisioned
