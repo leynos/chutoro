@@ -213,6 +213,25 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-costly-helper-below-a-test",
         ),
         pytest.param(
+            'fn check() { Command::new(env!("CARGO")); }\n'
+            "#[test]\nfn delegates() { check(); }",
+            ["delegates"],
+            id="a-spawn-through-a-local-helper",
+        ),
+        pytest.param(
+            "#[test]\nfn delegates_twice() { outer(); }\n"
+            "fn outer() { inner(); }\n"
+            'fn inner() { Command::new("cargo"); }',
+            ["delegates_twice"],
+            id="a-spawn-two-helpers-deep",
+        ),
+        pytest.param(
+            'fn check() { Command::new(env!("CARGO")); }\n'
+            '#[test]\nfn only_mentions() { value.check(); other::check(); "check()"; }',
+            [],
+            id="a-method-a-path-and-a-literal-are-not-the-helper",
+        ),
+        pytest.param(
             SPLIT_ATTRIBUTE,
             ["builds_under_a_split_attribute"],
             id="an-attribute-spanning-lines",
