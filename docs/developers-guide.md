@@ -144,6 +144,11 @@ duplicate the dry-run reading. The lexer itself stays in `rust_source_reading`:
 a second Rust scanner here would eventually disagree with the first about where
 a raw string or a nested block comment ends.
 
+Its `function_body` reads the named declaration that starts a line, indented
+ones nested in a module or another function included, but not one that follows
+other code on the same line; it skips function-shaped text inside literals, and
+passes over a bodyless declaration to a later one with a body.
+
 Those three development targets declare themselves `.PHONY` beside their
 recipes rather than in the file-wide list at the top of the `Makefile`. The
 file-wide list is a single long line that other work also edits, so appending
@@ -1556,6 +1561,11 @@ third-party dependency of an example needs a requirement in
 `consumer_manifest()`, a `toml` snippet in the users' guide, and an entry in
 `THIRD_PARTY_DEPENDENCIES` in the documentation-example contracts.
 
+`_requirement()` in `release_consumer_crate.py` adds the `dense` feature to the
+`chutoro` requirement and to no other, because the users' guide's facade
+example imports `chutoro::dense`, which the facade offers only with that
+feature.
+
 `release-package.yml` then runs `consumer-smoke.sh` with the candidate
 directory, which builds the examples against the packaged libraries. The
 [release guide](releasing-crates.md#the-consumer-against-the-packaged-candidate)
@@ -2809,6 +2819,23 @@ the base allowance, in an intersection whose every other conjunct is either
 another `test(...)` carrying the name or a `package(...)` naming the test's own
 package; `ci` inherits it. A newly discovered test goes into the pinned set,
 `COMPILE_CONTRACT_TESTS`, as well.
+[How the filter is read](#how-an-overrides-filter-is-read) limits what such a
+filter may say.
+
+#### How an override's filter is read
+
+`tests/workflow_contracts/nextest_filter_reading.py` reads only a small subset
+of nextest filtersets: `name(matcher)` predicates joined by unions (`|`, `+` or
+`or`) and intersections (`&` or `and`), where a matcher is a `/regex/` or plain
+text without parentheses or slashes. It does not evaluate regular expressions; a
+`test(...)` predicate counts when its matcher's text holds the test's name
+between identifier boundaries, and a `package(...)` predicate when it names the
+package exactly, with or without a leading `=`. It fails closed: negation,
+difference, grouping or any other syntax makes the whole filter name nothing,
+and any other predicate rules out its own branch of the union. The package
+comes from `[package].name` in the `Cargo.toml` nearest above the test's source
+file. Only `trybuild_override_test.py` may import the module, apart from its
+own tests in `nextest_filter_reading_test.py`.
 
 The declaration matcher accepts every shape a test may take, for the same
 reason. `async fn` is the only way a `#[tokio::test]` or `#[async_std::test]`
