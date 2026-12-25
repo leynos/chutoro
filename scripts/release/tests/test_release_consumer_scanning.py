@@ -21,6 +21,20 @@ from release_consumer import external_crate_roots
             id="imported-names",
         ),
         pytest.param("mod inner {} inner::run();", set(), id="local-module"),
+        pytest.param("mod inner {} use inner::run; run();", set(), id="use-local-module"),
+        pytest.param(
+            "use anyhow::{anyhow, Result};", {"anyhow"}, id="import-named-like-its-crate"
+        ),
+        pytest.param(
+            "use serde::de as rayon; rayon::from_str();",
+            {"serde"},
+            id="alias-hides-path",
+        ),
+        pytest.param(
+            "use rayon::{self as pool}; pool::join(); rayon::scope();",
+            {"rayon"},
+            id="alias-keeps-use-root",
+        ),
         pytest.param(
             "f32::MAX; u64::from(1_u8); Vec::<u8>::new(); crate::a(); self::b();",
             set(),
