@@ -45,7 +45,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/setup-rust@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
