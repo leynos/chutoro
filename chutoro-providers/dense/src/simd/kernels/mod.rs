@@ -117,6 +117,10 @@ pub(super) fn euclidean_distance_scalar(left: &[f32], right: &[f32]) -> f32 {
     feature = "simd_avx2",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
+#[expect(
+    unsafe_code,
+    reason = "calling a target-feature kernel is sound only once the processor has the feature"
+)]
 pub(super) fn euclidean_distance_avx2_entry(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(
         left.len(),
@@ -133,6 +137,10 @@ pub(super) fn euclidean_distance_avx2_entry(left: &[f32], right: &[f32]) -> f32 
     feature = "simd_avx512",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
+#[expect(
+    unsafe_code,
+    reason = "calling a target-feature kernel is sound only once the processor has the feature"
+)]
 pub(super) fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(
         left.len(),
@@ -151,6 +159,10 @@ pub(super) fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f3
     feature = "simd_neon",
     any(target_arch = "arm", target_arch = "aarch64")
 ))]
+#[expect(
+    unsafe_code,
+    reason = "calling a target-feature kernel is sound only once the processor has the feature"
+)]
 pub(super) fn euclidean_distance_neon_entry(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(
         left.len(),
@@ -186,6 +198,10 @@ pub(super) fn euclidean_distance_query_points(
     feature = "simd_avx2",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
+#[expect(
+    unsafe_code,
+    reason = "calling a target-feature kernel is sound only once the processor has the feature"
+)]
 pub(super) fn euclidean_distance_query_points_avx2_entry(
     query: &[f32],
     points: &DensePointView<'_>,
@@ -203,6 +219,10 @@ pub(super) fn euclidean_distance_query_points_avx2_entry(
     feature = "simd_avx512",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
+#[expect(
+    unsafe_code,
+    reason = "calling a target-feature kernel is sound only once the processor has the feature"
+)]
 pub(super) fn euclidean_distance_query_points_avx512_entry(
     query: &[f32],
     points: &DensePointView<'_>,
@@ -220,6 +240,10 @@ pub(super) fn euclidean_distance_query_points_avx512_entry(
     feature = "simd_neon",
     any(target_arch = "arm", target_arch = "aarch64")
 ))]
+#[expect(
+    unsafe_code,
+    reason = "calling a target-feature kernel is sound only once the processor has the feature"
+)]
 pub(super) fn euclidean_distance_query_points_neon_entry(
     query: &[f32],
     points: &DensePointView<'_>,
