@@ -4989,6 +4989,26 @@ Healing the displaced node evicts the new node again, and the queue relinks the
 new node last. The new node therefore ends linked, and the displaced node is
 left for `BaseConnectivityRepair`.
 
+When trimming leaves the new node in some owner's list, `ReciprocityWorkspace`
+selects no fallback. The tail argument does not apply there, because staging
+puts the new node at the front. A later owner's reverse link can then evict it.
+For example, let owner A at an upper level hold the new node and B, with a
+limit of two. A's trimming dropped Z, but Z's trimming kept A and dropped the
+new node. If Z's update runs second, its reverse link evicts the new node from
+A.
+
+The commit does not need those links to survive, because it checks them. After
+the last update and scrub, `compute_reciprocated_edges` finds the nodes that
+still link to the new node, and `heal_connectivity_gaps` acts on the result:
+
+- If it found a node, that node supplies the level's link.
+- If it found none, the step links the new node to a retained candidate, or to
+  the entry node. This happens at upper levels too.
+
+One of the two always applies, so every planned level ends with a link however
+the staged lists were ordered. Fallback retention shows more: the selected link
+itself survives, except in the entry-node case above.
+
 If the original candidate slice is empty, `heal_connectivity_gaps` uses the
 entry node instead. A non-isolated cleanup may queue the entry as a sentinel;
 the entry-node check skips it. If the queue retries a target whose directed
@@ -5046,10 +5066,11 @@ divides as follows.
   - `truncation_drops_nothing`: when at most L nodes can link to the new node at
     a level, cutting the scanned list to L leaves it unchanged.
   - `commit_links_new_node`: the composed theorem. It attaches the new node,
-    applies the staged writes, and derives each level's link from
-    `fallback_retained` or `entry_fallback_linked`. It then cuts and writes the
-    new node's lists. Every write succeeds, one node is added, no planned level
-    is empty, and the new node links to exactly the nodes that link to it.
+    applies the staged writes, and derives each level's link from one of three
+    cases: a node that the scan found, `fallback_retained` or
+    `entry_fallback_linked`. It then cuts and writes the new node's lists.
+    Every write succeeds, one node is added, no planned level is empty, and the
+    new node links to exactly the nodes that link to it.
 - Tested, in production code:
   - `staging_establishes_fallback_retention_preconditions` generates graphs and
     one-plan-per-level insertion plans. It checks one update per owner and level,
@@ -5063,6 +5084,8 @@ divides as follows.
     to exactly the nodes that link to it.
   - `healing_the_fallback_owner_retains_the_new_node` commits a case where
     healing evicts the new node from the entry's list.
+  - `a_level_whose_only_link_is_evicted_is_filled` commits the example above in
+    both update orders. One order evicts the new node, and the other keeps it.
   - `healing_relinks_the_neighbour_that_it_strands` runs the healer alone. A
     commit cannot show the loss of this step, because gap filling would link the
     new node anyway.
@@ -5080,8 +5103,8 @@ The model covers the write-back of existing and new lists, up to the point where
 `BaseConnectivityRepair` runs. It shows neither that the repair keeps those
 links nor that it cannot return its invariant errors; that pass has its own
 contract and tests. The theorem's premises are what the Rust code must supply:
-each fallback owner's list is the one that its modelled edits produce, the scan
-is complete, and at most L nodes link to the new node. The argument above gives
+each chosen owner's list is the one that its case describes, the scan is
+complete, and at most L nodes link to the new node. The argument above gives
 the reasons. The generated commits check the conclusions in production code,
 after base repair has run.
 

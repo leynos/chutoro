@@ -28,11 +28,13 @@ verus! {
 pub enum Retention {
     /// The fallback owner's list after its reverse links and removals.
     Edited { owners: Seq<nat>, edits: Seq<ListEdit>, list: Seq<nat> },
+    /// The list of any owner that the scan finds still naming the new node.
+    Found { list: Seq<nat> },
     /// The entry node's list after `heal_connectivity_gaps` fills an empty level.
     Filled { list: Seq<nat>, entry_only: Set<nat> },
 }
 
-/// The owner of one level's fallback link, its limit and its last edits.
+/// One owner that links to the new node at a level, its limit and its last edits.
 pub struct LevelLink {
     pub owner: nat,
     pub limit: nat,
@@ -43,11 +45,14 @@ pub struct LevelLink {
 pub open spec fn final_list(link: LevelLink, inserted: nat) -> Seq<nat> {
     match link.how {
         Retention::Edited { edits, list, .. } => edit_all(list, edits, link.limit),
+        Retention::Found { list } => list,
         Retention::Filled { list, entry_only } => fill_gap(list, inserted, link.limit, entry_only),
     }
 }
 
-/// The premises of `fallback_retained` or `entry_fallback_linked`.
+/// The premises of `fallback_retained` or `entry_fallback_linked`, or what the
+/// scan has found. The last two cases are the two branches of
+/// `heal_connectivity_gaps`, so together they cover every level.
 pub open spec fn is_retained(link: LevelLink, inserted: nat) -> bool {
     match link.how {
         Retention::Edited { owners, edits, list } => {
@@ -61,6 +66,7 @@ pub open spec fn is_retained(link: LevelLink, inserted: nat) -> bool {
                     ==> owners.contains(id) && id != link.owner
             &&& never_removes(edits, inserted)
         },
+        Retention::Found { list } => list.contains(inserted),
         Retention::Filled { list, .. } => 0 < link.limit && list.len() <= link.limit,
     }
 }
@@ -74,6 +80,7 @@ proof fn final_list_links_new_node(link: LevelLink, inserted: nat)
     match link.how {
         Retention::Edited { owners, edits, list } =>
             fallback_retained(list, owners, edits, link.limit, link.owner, inserted),
+        Retention::Found { .. } => {},
         Retention::Filled { list, entry_only } =>
             entry_fallback_linked(list, link.limit, entry_only, inserted),
     }
@@ -135,7 +142,7 @@ proof fn truncation_drops_nothing(
 /// node has a link, and it links to exactly the nodes that link to it.
 ///
 /// The premises are what the Rust code must supply. `updates` find their lists.
-/// Each level's fallback owner ends with the list that its edits produce, and
+/// Each level's chosen owner ends with the list that `Retention` describes, and
 /// `scanned` lists each node that links to the new node once.
 pub proof fn commit_links_new_node(
     slots: Slots, inserted: nat, updates: Seq<Write>, links: Seq<LevelLink>,
