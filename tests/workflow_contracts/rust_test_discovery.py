@@ -21,6 +21,7 @@ from rust_scanning import (
     _brace_depths,
     _literal_spans,
     _matching_brace,
+    _outside,
     _regions,
 )
 from rust_source_reading import (
@@ -147,6 +148,10 @@ def _declared_functions(text: str) -> list[_Function]:
     members = _member_offsets(code)
     functions: list[_Function] = []
     for match in _FUNCTION.finditer(source):
+        # A declaration quoted in a literal declares nothing, and reading it
+        # would lend it the body of the next real function.
+        if not _outside(match.start("name"), literals):
+            continue
         read = _read_function(match, (source, code), literals)
         if read is not None:
             functions.append(read._replace(is_member=match.start("name") in members))
