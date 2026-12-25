@@ -75,12 +75,14 @@ def test_external_crate_roots_reads_only_crate_names(
     body: str, roots: set[str]
 ) -> None:
     """Only the first segment of a path outside the example is a crate."""
-    assert external_crate_roots(body) == roots
+    assert external_crate_roots(body) == roots, f"wrong crate roots for {body!r}"
 
 
 @settings(deadline=None, derandomize=True)
 @given(name=st.from_regex(r"ext_[a-z0-9_]{0,12}", fullmatch=True))
 def test_any_named_crate_is_reported_by_use_and_by_path(name: str) -> None:
     """Both spellings of a dependency are found, whatever its name."""
-    assert external_crate_roots(f"use {name}::Item;") == {name}
-    assert external_crate_roots(f"fn main() {{ {name}::run(); }}") == {name}
+    used = external_crate_roots(f"use {name}::Item;")
+    assert used == {name}, f"a use declaration of {name} reported {sorted(used)}"
+    called = external_crate_roots(f"fn main() {{ {name}::run(); }}")
+    assert called == {name}, f"a path through {name} reported {sorted(called)}"

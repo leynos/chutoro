@@ -342,4 +342,4 @@ def test_materialize_refuses_an_undeclared_crate(tmp_path: pathlib.Path) -> None
     with pytest.raises(ConsumerError, match=r"guide-memory-limit .*: num_cpus"):
         materialize(VERSION, tmp_path, destination)
 
-    assert not destination.exists()
+    assert not destination.exists(), "a refused consumer must not be written"
