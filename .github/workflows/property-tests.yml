@@ -133,7 +133,6 @@ jobs:
           path: |
             **/proptest-regressions/**
             /tmp/property-${{ matrix.suite }}.log
-            /tmp/property-hnsw-mutation.log
 
   property-tests-weekly:
     if: ${{ github.event_name != 'pull_request' }}
@@ -185,6 +184,15 @@ jobs:
       - *install_nextest_step
       - *run_property_suite_step
       - *upload_proptest_regressions_step
+      # A passing run must keep its batch record too: the seeds and elapsed
+      # times show whether the lane is drifting towards its time bound.
+      - name: Upload HNSW mutation batch log
+        if: ${{ !cancelled() && matrix.suite == 'hnsw' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: hnsw-mutation-batches
+          path: /tmp/property-hnsw-mutation.log
+          if-no-files-found: ignore
 
   # Raise an issue when a scheduled run fails, and comment on that issue while
   # it stays open. Only failed runs join the concurrency group: GitHub cancels
