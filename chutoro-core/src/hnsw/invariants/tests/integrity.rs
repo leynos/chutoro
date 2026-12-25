@@ -45,6 +45,48 @@ fn diagnoses_corrupt_graph(
     assert_eq!(index.invariants().collect_all(), [expected]);
 }
 
+/// The checks cover every node, every layer and every earlier list entry.
+///
+/// Three nodes are fully linked on two layers. The extra entry follows two valid
+/// neighbours, so a repeat need not be adjacent to the entry that it repeats.
+#[rstest]
+#[case::separated_repeat(0, 0, 1, Violation::DuplicateNeighbour { node: 0, target: 1, layer: 0 })]
+#[case::upper_layer_repeat(1, 1, 0, Violation::DuplicateNeighbour { node: 1, target: 0, layer: 1 })]
+#[case::upper_layer_loop(0, 1, 0, Violation::SelfLoop { node: 0, layer: 1 })]
+#[case::last_node_loop(2, 0, 2, Violation::SelfLoop { node: 2, layer: 0 })]
+fn diagnoses_a_defect_in_any_list(
+    #[case] node: usize,
+    #[case] layer: usize,
+    #[case] extra: usize,
+    #[case] expected: Violation,
+) {
+    let params = HnswParams::new(4, 8).expect("valid bounds");
+    let index = CpuHnsw::with_capacity(params, 3).expect("capacity");
+    index
+        .write_graph(|graph| {
+            let context = |id| NodeContext {
+                node: id,
+                level: 1,
+                sequence: id as u64,
+            };
+            graph.insert_first(context(0))?;
+            graph.attach_node(context(1))?;
+            graph.attach_node(context(2))?;
+            for level in 0..=1 {
+                for (origin, target) in [(0, 1), (0, 2), (1, 0), (1, 2), (2, 0), (2, 1)] {
+                    add_edge_if_missing(graph, origin, target, level);
+                }
+            }
+            if let Some(list) = graph.node_mut(node).and_then(|n| n.neighbours_mut(layer)) {
+                list.push(extra);
+            }
+            Ok(())
+        })
+        .expect("fixture");
+    assert_eq!(index.invariants().check_all(), Err(expected.clone()));
+    assert_eq!(index.invariants().collect_all(), [expected]);
+}
+
 /// Either node of a tie at the highest level is a valid entry.
 #[test]
 fn accepts_an_entry_tied_at_the_maximum_level() {
