@@ -2803,9 +2803,10 @@ to live elsewhere, currently only
 listed in `OWN_ALLOWANCE`, which
 `tests/workflow_contracts/trybuild_override_test.py` owns. Each name in the
 list must be matched by the filter of a `default` profile override that extends
-the base allowance, and any `package(...)` predicate in that filter must name
-the test's own package; `ci` inherits it. A newly discovered test goes into the
-pinned set, `COMPILE_CONTRACT_TESTS`, as well.
+the base allowance, in an intersection whose every other conjunct is either
+another `test(...)` carrying the name or a `package(...)` naming the test's own
+package; `ci` inherits it. A newly discovered test goes into the pinned set,
+`COMPILE_CONTRACT_TESTS`, as well.
 
 The declaration matcher accepts every shape a test may take, for the same
 reason. `async fn` is the only way a `#[tokio::test]` or `#[async_std::test]`

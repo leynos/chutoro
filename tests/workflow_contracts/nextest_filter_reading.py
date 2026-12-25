@@ -1,7 +1,7 @@
 """Read whether a nextest filterset selects one named test of one package.
 
 This is deliberately not a filterset evaluator: it answers yes only for a
-positive naming that no package predicate contradicts, and fails closed on
+positive naming that no other conjunct narrows away, and fails closed on
 anything it would have to evaluate.
 
 Re-use policy: import from :mod:`trybuild_override_test` only.
@@ -14,37 +14,72 @@ import re
 
 import tomllib
 
-#: An operator that removes tests from a filterset rather than adding them.
-#: `not test(/costly/)` and `all() - test(/costly/)` both name `costly` and
-#: both exclude it, so a reader that looks for the name in the text reports
-#: coverage exactly where nextest applies none.
-_EXCLUDING_OPERATOR = re.compile(r"(?:^|[^\w])(?:not\b|!|-)")
+#: One predicate, with a `/regex/` matcher or a plain one. A matcher holding
+#: parentheses outside a regex is not read.
+_PREDICATE = re.compile(
+    r"\s*(?P<kind>\w+)\(\s*(?P<matcher>/(?:\\.|[^/\\])*/|[^()/]*?)\s*\)\s*"
+)
+
+#: What may join two predicates. Every other operator, grouping and negation is
+#: left unread, because `not test(/costly/)` and `all() - test(/costly/)` both
+#: name `costly` and both exclude it.
+_JOINER = re.compile(r"[&|+]|(?:and|or)\b")
+
+#: The joiners that start a new branch of a union; the rest bind tighter.
+_UNION_JOINERS = frozenset({"|", "+", "or"})
 
 
-#: A `package(...)` predicate, capturing its matcher. A matcher this cannot
-#: read whole, such as a regex holding parentheses, is captured in part and so
-#: equals no package name.
-_PACKAGE_PREDICATE = re.compile(r"\bpackage\(([^)]*)\)")
+def _branches(filter_text: str) -> list[list[tuple[str, str]]] | None:
+    """Split a filter into the conjunctions its union joins.
 
-
-def _selects_package(filter_text: str, package: str) -> bool:
-    """Return whether every package constraint in a filter admits ``package``.
-
-    A union of differently constrained branches fails closed, like the
-    excluding operators below.
+    Returns ``None`` for any filter that is not predicates joined by unions and
+    intersections.
 
     Examples
     --------
-    >>> _selects_package("package(=a-b) & test(/c/)", "a-b")
-    True
-    >>> _selects_package("package(a) & test(/c/)", "a-b")
-    False
-    >>> _selects_package("test(/c/)", "a-b")
+    >>> _branches("package(a) & test(/b|c/) | test(d)")
+    [[('package', 'a'), ('test', '/b|c/')], [('test', 'd')]]
+    >>> _branches("not test(d)") is None
     True
     """
-    return all(
-        matcher.strip().removeprefix("=") == package
-        for matcher in _PACKAGE_PREDICATE.findall(filter_text)
+    branches: list[list[tuple[str, str]]] = [[]]
+    position = 0
+    while (found := _PREDICATE.match(filter_text, position)) is not None:
+        branches[-1].append((found["kind"], found["matcher"]))
+        if found.end() == len(filter_text):
+            return branches
+        joiner = _JOINER.match(filter_text, found.end())
+        if joiner is None:
+            break
+        if joiner[0] in _UNION_JOINERS:
+            branches.append([])
+        position = joiner.end()
+    return None
+
+
+def _admits(predicate: tuple[str, str], name: str, package: str) -> bool:
+    """Return whether one conjunct is known to keep the named test selected.
+
+    Examples
+    --------
+    >>> _admits(("package", "=a-b"), "c", "a-b")
+    True
+    >>> _admits(("test", "/^unrelated$/"), "c", "a-b")
+    False
+    >>> _admits(("binary", "c"), "c", "a-b")
+    False
+    """
+    kind, matcher = predicate
+    if kind == "package":
+        return matcher.removeprefix("=") == package
+    boundary = rf"(?<![0-9A-Za-z_]){re.escape(name)}(?![0-9A-Za-z_])"
+    return kind == "test" and re.search(boundary, matcher) is not None
+
+
+def _selects_by_name(branch: list[tuple[str, str]], name: str, package: str) -> bool:
+    """Return whether a conjunction names the test and nothing narrows it away."""
+    return any(kind == "test" for kind, _ in branch) and all(
+        _admits(predicate, name, package) for predicate in branch
     )
 
 
@@ -68,18 +103,19 @@ def _package_name(source: pathlib.Path) -> str:
 def _names_test(filter_text: str, name: str, package: str) -> bool:
     """Return whether a filter names this test rather than one containing it.
 
-    A `package(...)` predicate naming another package selects nothing of this
-    one, however well the test's name matches.
+    One branch of the filter's union must be an intersection in which every
+    conjunct is either a `package(...)` naming the owning package or a
+    `test(...)` carrying the name, with at least one of the latter.
 
     A substring test is not enough. `dataset_recipe` is a substring of
     `dataset_recipe_phase_order`, so a filter naming the longer test would
     report the shorter one as covered and leave it on the base allowance.
     Identifier boundaries are required on both sides.
 
-    A filter carrying an excluding operator names nothing here. Evaluating a
-    filterset is nextest's work, and a reader that guessed at set arithmetic
-    would be the same defect one layer down; failing closed costs an override
-    that must be written as a positive union, and says so.
+    Anything else names nothing here. Evaluating a filterset is nextest's work,
+    and a reader that guessed at set arithmetic would be the same defect one
+    layer down; failing closed costs an override that must be written as a
+    positive union, and says so.
 
     Examples
     --------
@@ -87,16 +123,12 @@ def _names_test(filter_text: str, name: str, package: str) -> bool:
     True
     >>> _names_test("test(/a_b_c/)", "a_b", "p")
     False
+    >>> _names_test("test(/a_b_c/) & test(/^other$/)", "a_b_c", "p")
+    False
     >>> _names_test("not test(/a_b_c/)", "a_b_c", "p")
     False
-    >>> _names_test("all() - test(/a_b_c/)", "a_b_c", "p")
-    False
     """
-    if _EXCLUDING_OPERATOR.search(filter_text):
-        return False
-    if not _selects_package(filter_text, package):
-        return False
-    return (
-        re.search(rf"(?<![0-9A-Za-z_]){re.escape(name)}(?![0-9A-Za-z_])", filter_text)
-        is not None
+    return any(
+        _selects_by_name(branch, name, package)
+        for branch in _branches(filter_text) or []
     )

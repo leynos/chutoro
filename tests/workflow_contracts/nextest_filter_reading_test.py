@@ -63,6 +63,26 @@ from nextest_filter_reading import _names_test
             False,
             id="a-package-matcher-it-cannot-read",
         ),
+        # A second predicate narrows the intersection, here to nothing.
+        pytest.param(
+            "test(/a_b_c/) & test(/^unrelated$/)",
+            "a_b_c",
+            False,
+            id="a-conjunct-naming-another-test",
+        ),
+        pytest.param(
+            "kind(bench) & test(/a_b_c/)",
+            "a_b_c",
+            False,
+            id="a-conjunct-it-cannot-judge",
+        ),
+        pytest.param(
+            "package(other) & test(/d_e/) | test(/a_b_c/)",
+            "a_b_c",
+            True,
+            id="one-branch-of-a-union",
+        ),
+        pytest.param("package(chutoro-benches)", "a_b_c", False, id="no-test-named"),
     ],
 )
 def test_a_filter_names_a_test_only_at_identifier_boundaries(
