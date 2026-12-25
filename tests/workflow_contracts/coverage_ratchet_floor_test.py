@@ -43,6 +43,8 @@ _FLOOR_CONTEXTS = (
         },
         "85",
     ),
+    # Actions ignores case, so this base takes the strict comparison too.
+    ({"github.event_name": "pull_request", "github.base_ref": "Main"}, "0"),
     ({"github.event_name": "push", "github.base_ref": ""}, "0"),
     ({"github.event_name": "workflow_dispatch", "github.base_ref": ""}, "0"),
 )
@@ -115,7 +117,7 @@ def evaluate(expression: str, context: dict[str, str]) -> str:
     parentheses, quoted literals, and dotted context paths. As in Actions,
     ``&&`` returns its first falsey operand or its last operand, and ``||``
     returns its first truthy operand or its last. A non-empty string is
-    truthy.
+    truthy. String comparisons ignore case.
 
     Parameters
     ----------
@@ -223,7 +225,8 @@ class _Parser:
         if operator in ("==", "!="):
             self._advance()
             right = self._atom()
-            return left == right if operator == "==" else left != right
+            is_equal = _fold_case(left) == _fold_case(right)
+            return is_equal if operator == "==" else not is_equal
         return left
 
     def _peek(self) -> str | None:
@@ -247,6 +250,19 @@ def _literal(token: str) -> str:
     return token[1:-1]
 
 
+def _fold_case(value: str | bool) -> str | bool:
+    """Return a value as Actions compares it, ignoring ASCII letter case.
+
+    Examples
+    --------
+    >>> [_fold_case(value) for value in ("Main", "main", True)]
+    ['main', 'main', True]
+    """
+    if isinstance(value, bool):
+        return value
+    return re.sub("[A-Z]", lambda letter: letter.group().lower(), value)
+
+
 def _truthy(value: str | bool) -> bool:
     """Return whether a GitHub expression value is truthy.
 
@@ -261,7 +277,7 @@ def _truthy(value: str | bool) -> bool:
 @pytest.mark.parametrize(
     ("context", "expected"),
     _FLOOR_CONTEXTS,
-    ids=["main-target", "stacked-target", "push", "dispatch"],
+    ids=["main-target", "stacked-target", "case-variant", "push", "dispatch"],
 )
 def test_the_floor_is_strict_on_trunk_and_main_targets(
     context: dict[str, str], expected: str
@@ -295,12 +311,15 @@ def floor_expression() -> str:
 
 @given(
     event=st.one_of(st.just("pull_request"), st.text()),
-    base=st.one_of(st.just("main"), st.text()),
+    base=st.one_of(st.sampled_from(("main", "Main", "MAIN")), st.text()),
 )
 def test_floor_for_arbitrary_event_and_base(
     floor_expression: str, event: str, base: str
 ) -> None:
     """Only stacked pull requests may relax the coverage comparison."""
     context = {"github.event_name": event, "github.base_ref": base}
-    expected = "85" if event == "pull_request" and base != "main" else "0"
+    flags = re.ASCII | re.IGNORECASE
+    is_pull_request = re.fullmatch("pull_request", event, flags) is not None
+    is_trunk = re.fullmatch("main", base, flags) is not None
+    expected = "85" if is_pull_request and not is_trunk else "0"
     assert evaluate(floor_expression, context) == expected
