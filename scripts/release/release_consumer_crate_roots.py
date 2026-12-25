@@ -20,6 +20,9 @@ _NOT_CODE: typ.Final[re.Pattern[str]] = re.compile(
     r"""//[^\n]*|/\*|(?<!\w)[bc]?r(\#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""",
     re.DOTALL,
 )
+#: The prefix of a raw identifier, such as ``r#rayon``. It is no part of the
+#: name. Raw strings, which share it, are literals and already blanked.
+_RAW_PREFIX: typ.Final[re.Pattern[str]] = re.compile(r"\br#(?=\w)")
 #: The tokens that change how deeply block comments are nested.
 _BLOCK_DELIMITER: typ.Final[re.Pattern[str]] = re.compile(r"/\*|\*/")
 #: One ``use`` declaration: any leading ``::``, its first segment, then
@@ -124,8 +127,8 @@ def external_crate_roots(body: str) -> frozenset[str]:
     import binding it starts from a different root, as ``use std::sync;`` does
     for ``use sync::Arc;``. Other segments of an imported path hide nothing. A
     leading ``::`` names an external crate outright, so neither an import nor a
-    declared module hides such a root. A grouped root, as in
-    ``use {a::b, c::d};``, is not recognized.
+    declared module hides such a root. A raw identifier is read as its bare
+    name. A grouped root, as in ``use {a::b, c::d};``, is not recognized.
 
     Parameters
     ----------
@@ -142,7 +145,7 @@ def external_crate_roots(body: str) -> frozenset[str]:
     >>> sorted(external_crate_roots("use std::thread; rayon::join(a, b);"))
     ['rayon']
     """
-    code = _code_only(body)
+    code = _RAW_PREFIX.sub("", _code_only(body))
     imports = _USE.findall(code)
     bindings = [(root, _bound_names(root + rest)) for _, root, rest in imports]
     paths = _PATH_ROOT.findall(_USE.sub(" ", code))

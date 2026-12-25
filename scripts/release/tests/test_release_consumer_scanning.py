@@ -83,6 +83,15 @@ from release_consumer_crate_roots import external_crate_roots
             {"rayon"},
             id="alias-keeps-use-root",
         ),
+        pytest.param("use r#rayon::prelude::*;", {"rayon"}, id="raw-use-root"),
+        pytest.param("r#rayon::join(a, b);", {"rayon"}, id="raw-path-root"),
+        pytest.param("use ::r#rayon::x;", {"rayon"}, id="raw-absolute-use"),
+        pytest.param(
+            "mod rayon {} ::r#rayon::join(a, b);", {"rayon"}, id="raw-absolute-path"
+        ),
+        pytest.param(
+            "use std::thread as r#pool; pool::yield_now();", set(), id="raw-alias"
+        ),
         pytest.param(
             "f32::MAX; u64::from(1_u8); Vec::<u8>::new(); crate::a(); self::b();",
             set(),
