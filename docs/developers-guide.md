@@ -1592,8 +1592,8 @@ floor checks also take the chutoro crates from the registry, so they cannot run
 until those exist. The `verify-crates-io` job in
 `.github/workflows/release.yml` runs the script after `publish-crates-io`, and
 `github-release` waits for that job's success. A floor failure therefore
-withholds the announcement but not the upload. The [release
-guide](releasing-crates.md) gives the operator procedure.
+withholds the announcement but not the upload. The
+[release guide](releasing-crates.md) gives the operator procedure.
 
 The weekly `.github/workflows/fresh-consumer.yml` run, which is not a required
 check, re-runs the newest published release's `consumer-smoke.sh` from its tag.
@@ -1627,9 +1627,9 @@ reads the published text so that no test keeps a copy that could drift.
   `[dependencies]` or `[dev-dependencies]`, must name a published crate at the
   workspace version and may enable only features that crate declares. A listed
   third-party crate must repeat the requirement a published crate declares.
-  Install commands must fetch that version of `chutoro-cli`. Each documented CLI
-  run is parsed by the real `clap` definition, executed against its documented
-  input, and compared with its documented output, byte for byte.
+  Install commands must fetch that version of `chutoro-cli`. Each documented
+  CLI run is parsed by the real `clap` definition, executed against its
+  documented input, and compared with its documented output, byte for byte.
 
 `EXPECTED_EXAMPLE_IDS` in that test is the exact set of markers. To add an
 example, add its marker and its identifier, and give any non-Rust fence a
