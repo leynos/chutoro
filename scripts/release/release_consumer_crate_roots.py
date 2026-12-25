@@ -30,6 +30,8 @@ _USE: typ.Final[re.Pattern[str]] = re.compile(r"\buse\s+(::)?\s*(\w+)([^;]*);")
 _PATH_ROOT: typ.Final[re.Pattern[str]] = re.compile(
     r"(?<![\w:>$])(::)?\b([a-z_]\w*)\s*::(?!\s*<)"
 )
+#: The parts of a ``use`` tree that decide which names it binds.
+_USE_TOKEN: typ.Final[re.Pattern[str]] = re.compile(r"\w+|[{},*]")
 _MODULE: typ.Final[re.Pattern[str]] = re.compile(r"\bmod\s+(\w+)")
 #: Path roots that need no dependency: the language's own crates and keywords,
 #: primitive types, and tool attribute namespaces.
@@ -66,16 +68,40 @@ def _code_only(body: str) -> str:
     return " ".join(code)
 
 
-def _use_roots(imports: list[tuple[str, str, str]]) -> set[str]:
-    """Return each ``use`` root that no differently rooted import names."""
+def _bound_names(tree: str) -> set[str]:
+    """Return the names one ``use`` tree brings into scope.
+
+    Each item binds the last word written for it, which is its alias when it
+    has one. ``self`` in a group binds the group's parent segment. A glob and
+    an ``_`` alias bind no name.
+    """
+    names: set[str] = set()
+    parents: list[str] = []
+    last = ""
+    # The added comma ends the final item.
+    for token in [*_USE_TOKEN.findall(tree), ","]:
+        if token == "{":
+            parents.append(last)
+            last = ""
+        elif token in (",", "}"):
+            names.add(parents[-1] if last == "self" and parents else last)
+            last = ""
+            if token == "}":
+                del parents[-1:]
+        elif token == "*":
+            last = ""
+        elif token != "as":
+            last = token
+    return names - {"", "_"}
+
+
+def _use_roots(bindings: list[tuple[str, set[str]]]) -> set[str]:
+    """Return each ``use`` root that no differently rooted import binds."""
     return {
         root
-        for _, root, _ in imports
+        for root, _ in bindings
         if root[0].islower()
-        and not any(
-            other != root and root in re.findall(r"\w+", imported)
-            for _, other, imported in imports
-        )
+        and not any(other != root and root in names for other, names in bindings)
     }
 
 
@@ -92,10 +118,11 @@ def external_crate_roots(body: str) -> frozenset[str]:
 
     This is a lexical reading, not a parse. A root is the lower-case first
     segment of a ``use`` declaration or of a ``::`` path. Built-in roots are left
-    out, as are modules the example declares. A name the example imports, or an
-    alias it declares, also hides a ``::`` path root of that name. It hides the
-    root of a ``use`` declaration too when the import naming it starts from a
-    different root, as ``use std::sync;`` does for ``use sync::Arc;``. A
+    out, as are modules the example declares. A name an import binds, which is
+    the last segment of an imported path or its alias, also hides a ``::`` path
+    root of that name. It hides the root of a ``use`` declaration too when the
+    import binding it starts from a different root, as ``use std::sync;`` does
+    for ``use sync::Arc;``. Other segments of an imported path hide nothing. A
     leading ``::`` names an external crate outright, so neither an import nor a
     declared module hides such a root. A grouped root, as in
     ``use {a::b, c::d};``, is not recognized.
@@ -117,11 +144,11 @@ def external_crate_roots(body: str) -> frozenset[str]:
     """
     code = _code_only(body)
     imports = _USE.findall(code)
-    bindings = {
-        word for *_, imported in imports for word in re.findall(r"\w+", imported)
-    }
+    bindings = [(root, _bound_names(root + rest)) for _, root, rest in imports]
     paths = _PATH_ROOT.findall(_USE.sub(" ", code))
-    path_roots = {root for _, root in paths} - bindings
+    path_roots = {root for _, root in paths}.difference(
+        *(names for _, names in bindings)
+    )
     modules = set(_MODULE.findall(code))
-    relative = (_use_roots(imports) | path_roots) - modules
+    relative = (_use_roots(bindings) | path_roots) - modules
     return frozenset((relative | _absolute_roots(imports, paths)) - _BUILT_IN_ROOTS)

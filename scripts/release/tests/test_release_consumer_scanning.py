@@ -41,6 +41,19 @@ from release_consumer_crate_roots import external_crate_roots
             id="chained-import-beside-crate",
         ),
         pytest.param(
+            "use core::num::NonZeroUsize; use num::BigInt;",
+            {"num"},
+            id="inner-segment-keeps-use-root",
+        ),
+        pytest.param(
+            "use core::num::NonZeroUsize; num::BigInt::new();",
+            {"num"},
+            id="inner-segment-keeps-path-root",
+        ),
+        pytest.param(
+            "use std::io::{self, Read}; use io::Write;", set(), id="self-binds-parent"
+        ),
+        pytest.param(
             "use serde::de as rayon; rayon::from_str();",
             {"serde"},
             id="alias-hides-path",
