@@ -84,7 +84,7 @@ BUILDER = 'fn build() { std::process::Command::new("cargo"); }\n'
             id="a-nested-function-on-its-callers-line",
         ),
         pytest.param(
-            '#[test]\nfn ordinary() {\n    fn unused() {\n'
+            "#[test]\nfn ordinary() {\n    fn unused() {\n"
             '        Command::new("cargo");\n    }\n}',
             [],
             id="a-spawn-inside-an-uncalled-nested-function",
@@ -102,9 +102,39 @@ BUILDER = 'fn build() { std::process::Command::new("cargo"); }\n'
             id="a-nested-function-is-local-to-its-parent",
         ),
         pytest.param(
-            BUILDER + "#[test]\nfn ordinary() { extern \"C\" { fn build(); } }",
+            BUILDER + '#[test]\nfn ordinary() { extern "C" { fn build(); } }',
             [],
             id="a-nested-bodyless-declaration-is-not-a-call",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { let _ = 0..build(); }",
+            ["ordinary"],
+            id="a-range-end-is-a-call",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { let _ = value.build(); }",
+            [],
+            id="a-member-call-is-not-a-bare-call",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { let _ = ..build(); }",
+            ["ordinary"],
+            id="an-unbounded-range-end-is-a-call",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { let _ = value. build(); }",
+            [],
+            id="a-spaced-member-call-is-not-a-bare-call",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { let _ = 0..=build(); }",
+            ["ordinary"],
+            id="an-inclusive-range-end-is-a-call",
+        ),
+        pytest.param(
+            BUILDER + "#[test]\nfn ordinary() { let _ = other::build(); }",
+            [],
+            id="a-path-call-is-not-a-bare-call",
         ),
     ],
 )

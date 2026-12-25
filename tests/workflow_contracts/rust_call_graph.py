@@ -92,6 +92,10 @@ def _after_generics(code: str, opening: int) -> int | None:
 #: second dot of a `..` range is not one.
 _SPACED_MEMBER_DOT = re.compile(r"(?<!\.)\.\s+")
 
+#: What may not precede a bare call's name: an identifier, a path separator or
+#: a member dot. A dot preceded by another ends a `..` range instead.
+_NOT_BARE: typ.Final[str] = r"(?<![\w:])(?<!(?<!\.)\.)"
+
 
 def _calls(code: str, name: str) -> bool:
     """Report whether the code calls ``name`` bare, with or without turbofish.
@@ -104,9 +108,11 @@ def _calls(code: str, name: str) -> bool:
     False
     >>> _calls("value. check();", "check")
     False
+    >>> _calls("let _ = ..check();", "check")
+    True
     """
     code = _SPACED_MEMBER_DOT.sub(".", code)
-    for found in re.finditer(rf"(?<![\w.:]){re.escape(name)}(?!\w)", code):
+    for found in re.finditer(rf"{_NOT_BARE}{re.escape(name)}(?!\w)", code):
         end = found.end()
         if code.startswith("::<", end):
             end = _after_generics(code, end + 2)
