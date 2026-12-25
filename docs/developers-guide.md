@@ -5457,9 +5457,10 @@ so the Verus lemma still does not verify the Rust implementation. The
 edge-extraction lemma proves the complete ordered sequence of target and
 distance pairs for the model, and derives the edge count and the absence of
 self-edges from it. It does not verify the Rust extractor, which a bit-level
-test compares with an independent tuple oracle. The saturated-prefix lemma does
-not prove monotonicity after an HNSW append. Those are representation
-assumptions, not proved facts.
+test compares with an independent tuple oracle. The session order-statistic
+lemma assumes that every old neighbour occurrence survives, which an
+approximate HNSW append need not ensure. Those are representation assumptions,
+not proved facts.
 
 Bounded Kani harnesses in `hnsw::kani_proofs::edge_harvest` and
 `core_distance::kani_proofs` exercise the shipped comparator, canonicalization,
