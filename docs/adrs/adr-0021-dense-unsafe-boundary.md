@@ -102,6 +102,15 @@ when the three native SIMD features are off.
 A `forbid` attribute at the root of every target of every other crate was
 rejected: a new test or benchmark target would silently lack it.
 
+### Entry points
+
+The six functions that call a target-feature kernel are safe to call only once
+the processor has the feature, so they are private to `simd/kernels/mod.rs`.
+Its selector matches the backend that run-time detection established. The only
+other route is the test resolver, which refuses a backend that
+`enabled_backends()` omits. Privacy therefore keeps each kernel bound to its
+check without a branch on the hot path.
+
 ### Inventory check
 
 `chutoro-compile-contracts/tests/unsafe_inventory.rs` parses the dense crate's

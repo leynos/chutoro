@@ -1,18 +1,19 @@
 //! x86 and `x86_64` AVX2 and AVX-512 Euclidean kernels.
 //!
-//! Lane loads and stores are written out per register width, because they
-//! hold this file's only unsafe Rust. The macros in this module generate the pairwise squared-L2 and
-//! query-to-points kernels for each enabled x86 SIMD width. They are
-//! instantiated for the `simd_avx2` and `simd_avx512` features, producing
-//! `squared_l2_avx2`, `euclidean_distance_avx2`,
-//! `euclidean_distance_query_points_avx2` and their AVX-512 counterparts.
-//! Each is a safe function carrying the matching `target_feature`, so its
-//! value intrinsics and lane helpers need no unsafe block.
+//! Lane loads and stores are written out per register width, because they hold
+//! this file's only unsafe Rust. The macros in this module generate the
+//! pairwise squared-L2 and query-to-points kernels for each enabled x86 SIMD
+//! width. They are instantiated for the `simd_avx2` and `simd_avx512` features,
+//! producing `squared_l2_avx2`, `euclidean_distance_avx2`,
+//! `euclidean_distance_query_points_avx2` and their AVX-512 counterparts. Each
+//! is a safe function carrying the matching `target_feature`, so its value
+//! intrinsics and lane helpers need no unsafe block.
 //!
 //! The checked entry points in `kernels/mod.rs` call these kernels once the
-//! runtime dispatch in `dispatch.rs` has established the feature. The kernels read the packed `DensePointView` layout, use
-//! `squared_l2_tail` for dimensions that do not fill a vector, and hand their
-//! lane results to `write_lane_outputs` for bounds-checked finalization.
+//! runtime dispatch in `dispatch.rs` has established the feature. The kernels
+//! read the packed `DensePointView` layout, use `squared_l2_tail` for
+//! dimensions that do not fill a vector, and hand their lane results to
+//! `write_lane_outputs` for bounds-checked finalization.
 
 use super::super::lanes::{AlignedLanes, lane_blocks, lanes_of};
 use super::{DensePointView, finalize_distance, squared_l2_tail};
