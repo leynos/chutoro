@@ -27,19 +27,38 @@ WORKFLOW = REPOSITORY_ROOT / ".github" / "workflows" / "release-package.yml"
 LIBRARIES = ("chutoro-core", "chutoro-providers-dense", "chutoro-providers-text")
 
 
-def _candidate(directory: Path, crates: tuple[str, ...]) -> Path:
-    """Write an archive for each crate, laid out as Cargo packages it."""
+def _candidate(directory: Path, crates: tuple[str, ...], misnamed: str = "") -> Path:
+    """Write an archive for each crate, laid out as Cargo packages it.
+
+    The archive of the ``misnamed`` crate, if any, unpacks to another directory.
+    """
     directory.mkdir()
     for crate in crates:
         stem = f"{crate}-{RELEASE_VERSION}"
         manifest = directory / "Cargo.toml"
         manifest.write_text("[package]\n", encoding="utf-8")
         with tarfile.open(directory / f"{stem}.crate", "w:gz") as archive:
-            archive.add(manifest, arcname=f"{stem}/Cargo.toml")
+            top = "wrong-name" if crate == misnamed else stem
+            archive.add(manifest, arcname=f"{top}/Cargo.toml")
     return directory
 
 
-def _assert_built_from_candidate(result: _Smoke) -> None:
+def _assert_patched_to_unpacked(tmp_path: Path) -> None:
+    """Each patch named the directory its archive had been unpacked into."""
+    record = tmp_path / "manifests" / "patches"
+    patches = record.read_text(encoding="utf-8").splitlines()
+    assert len(patches) == len(RUST_EXAMPLES) * len(LIBRARIES), patches
+    for patch in patches:
+        argument, state, consumer = patch.split("\t")
+        setting, value = argument.split("=", 1)
+        library = setting.removeprefix("patch.crates-io.").removesuffix(".path")
+        # The script unpacks beside the consumer crate it runs Cargo in.
+        unpacked = Path(consumer).parent / "candidate" / f"{library}-{RELEASE_VERSION}"
+        assert value == f'"{unpacked}"', f"{library} is patched to {value}"
+        assert state == "unpacked", f"no manifest at {value} while Cargo ran"
+
+
+def _assert_built_from_candidate(result: _Smoke, tmp_path: Path) -> None:
     """Every example ran with each library patched to its unpacked archive."""
     assert result.status == 0, result.output
     cargo = [call for call in result.calls if call.startswith("cargo ")]
@@ -50,6 +69,7 @@ def _assert_built_from_candidate(result: _Smoke) -> None:
                 f"{library} is not patched to its archive in: {call}"
             )
         assert "chutoro-cli" not in call, f"the CLI must not be patched: {call}"
+    _assert_patched_to_unpacked(tmp_path)
     assert "built and ran from the packaged candidate" in result.output, result.output
 
 
@@ -75,7 +95,7 @@ def test_a_candidate_is_built_without_the_registry_release(tmp_path: Path) -> No
 
     result = _run_smoke(tmp_path, RELEASE_VERSION, str(candidate))
 
-    _assert_built_from_candidate(result)
+    _assert_built_from_candidate(result, tmp_path)
 
 
 def test_the_package_job_step_reaches_the_recorded_candidate(tmp_path: Path) -> None:
@@ -95,7 +115,7 @@ def test_the_package_job_step_reaches_the_recorded_candidate(tmp_path: Path) -> 
 
     result = _run_smoke(tmp_path, step=_Step(step["run"], environment))
 
-    _assert_built_from_candidate(result)
+    _assert_built_from_candidate(result, tmp_path)
 
 
 def test_the_candidate_is_exercised_before_it_is_retained() -> None:
@@ -125,4 +145,18 @@ def test_an_incomplete_candidate_fails_before_cargo_runs(tmp_path: Path) -> None
     assert result.status != 0, result.output
     assert not any(call.startswith("cargo ") for call in result.calls), (
         f"Cargo ran for an incomplete candidate: {result.calls}"
+    )
+
+
+def test_a_misnamed_archive_fails_before_cargo_runs(tmp_path: Path) -> None:
+    """A patch must not point at a directory the archive did not create."""
+    misnamed = LIBRARIES[1]
+    candidate = _candidate(tmp_path / "candidate", LIBRARIES, misnamed)
+
+    result = _run_smoke(tmp_path, RELEASE_VERSION, str(candidate))
+
+    assert result.status == 1, result.output
+    assert f"{misnamed}-{RELEASE_VERSION}.crate does not unpack" in result.output
+    assert not any(call.startswith("cargo ") for call in result.calls), (
+        f"Cargo ran for a misnamed archive: {result.calls}"
     )

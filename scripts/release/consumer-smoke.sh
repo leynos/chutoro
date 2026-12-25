@@ -55,7 +55,12 @@ if [[ -n $candidate ]]; then
     libraries=$(run_helper libraries)
     for crate in $libraries; do
         tar -xzf "$candidate/$crate-$version.crate" -C "$work/candidate"
-        overrides+=(--config "patch.crates-io.$crate.path=\"$work/candidate/$crate-$version\"")
+        unpacked="$work/candidate/$crate-$version"
+        if [[ ! -f $unpacked/Cargo.toml ]]; then
+            echo "consumer-smoke: $crate-$version.crate does not unpack to $crate-$version/" >&2
+            exit 1
+        fi
+        overrides+=(--config "patch.crates-io.$crate.path=\"$unpacked\"")
     done
 fi
 
