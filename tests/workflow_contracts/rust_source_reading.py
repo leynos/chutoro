@@ -116,7 +116,8 @@ def _body_opening(
     ``start`` lies just inside the parameter list's parenthesis, where a match
     of the declaration pattern ends. A `;` outside every bracket ends a
     bodyless declaration, such as a trait method or an `extern` item; one
-    inside brackets belongs to an array type such as `[u8; 4]`.
+    inside brackets belongs to an array type such as `[u8; 4]`. A `{` inside
+    brackets likewise opens a constant expression, not the body.
 
     Examples
     --------
@@ -129,10 +130,8 @@ def _body_opening(
     for index in range(start, len(text)):
         if not _outside(index, literals):
             continue
-        if text[index] == "{":
-            return index
-        if text[index] == ";" and depth == 0:
-            return None
+        if depth == 0 and text[index] in "{;":
+            return index if text[index] == "{" else None
         depth += _BRACKET_DELTA.get(text[index], 0)
     return None
 

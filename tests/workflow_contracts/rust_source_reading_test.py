@@ -29,9 +29,14 @@ BODYLESS = "trait Check {\n    fn check();\n}\n"
             id="a-free-function-after-a-bodyless-declaration",
         ),
         pytest.param(BODYLESS, None, id="only-a-bodyless-declaration"),
+        pytest.param(
+            "fn check(x: [u8; { 1 + 1 }]) { work(); }",
+            "{ work(); }",
+            id="a-constant-expression-brace-in-the-parameters",
+        ),
     ],
 )
-def test_a_bodyless_declaration_is_passed_over(
+def test_the_body_read_is_the_declarations_own(
     source: str, expected: str | None
 ) -> None:
     """The body read is that of the first declaration that has one."""
