@@ -25,8 +25,10 @@ use std::{collections::BTreeSet, num::NonZeroUsize};
 
 type Points = BTreeSet<usize>;
 type Edge = (usize, usize, f32);
-/// A cluster's members, parent members, score bits and direct point exits.
-type Summary = (Points, Option<Points>, u32, Vec<(usize, u32)>);
+/// The points that leave together, their recorded size and their level's bits.
+type Exit = (Points, usize, u32);
+/// A cluster's members, parent members, score bits and exits.
+type Summary = (Points, Option<Points>, u32, Vec<Exit>);
 
 /// One cluster derived from the input edges alone.
 struct Expected {
@@ -146,8 +148,12 @@ impl Expected {
             .leaves
             .iter()
             .filter(|(point, _)| !self.children.iter().any(|c| c.points.contains(point)))
-            .map(|&(point, level)| (point, level.to_bits()))
+            .map(|&(point, level)| (Points::from([point]), 1, level.to_bits()))
             .collect();
+        exits.extend(self.children.iter().map(|child| {
+            let size = child.points.len();
+            (child.points.clone(), size, child.birth.to_bits())
+        }));
         exits.sort_unstable();
         // A sum over no lifetimes is negative zero; production starts at zero.
         let score = self.score().abs().to_bits();
@@ -212,9 +218,15 @@ fn production_summary(forest: &CondensedForest) -> Vec<Summary> {
             let mut exits: Vec<_> = cluster
                 .events
                 .iter()
-                .filter_map(|event| match *event {
-                    CondensedEvent::Point { index, lambda } => Some((index, lambda.to_bits())),
-                    CondensedEvent::ChildCluster { .. } => None,
+                .map(|event| match *event {
+                    CondensedEvent::Point { index, lambda } => {
+                        (Points::from([index]), 1, lambda.to_bits())
+                    }
+                    CondensedEvent::ChildCluster {
+                        cluster: child,
+                        lambda,
+                        size,
+                    } => (members_of(forest, child), size, lambda.to_bits()),
                 })
                 .collect();
             exits.sort_unstable();
