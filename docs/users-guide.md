@@ -1225,6 +1225,13 @@ base-layer reachability after insertion.
 `into_inner`. `as_slice` suits a parallel consumer, because it lends the whole
 list without first collecting references. The first `insert_harvesting` call on
 an empty index returns no edges, because there is nothing to connect to yet.
+`CandidateEdge`, `Neighbour`, and `MstEdge` use the same fields for equality
+and ordering. Distances follow `f32::total_cmp`, so negative zero sorts before
+positive zero and the two compare unequal. Identical NaN encodings compare
+equal where construction permits them. MST input validation still rejects
+non-finite weights. Earlier snapshots compared distances with `==`; see
+[the migration guide](v0-1-0-migration-guide.md#expect-edge-equality-to-follow-distance-bits).
+
 `CandidateEdge::canonicalize()` orders an edge's two endpoints so that the same
 undirected edge always compares equal; the older spelling `canonicalise()`
 remains as an alias.

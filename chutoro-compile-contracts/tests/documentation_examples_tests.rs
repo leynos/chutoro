@@ -49,6 +49,7 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
     "migration-bench-datasets",
     "migration-cli-verbose",
     "migration-dependency",
+    "migration-edge-equality",
     "migration-error-code-match",
     "migration-point-pair-construction",
     "migration-point-pair-override",
