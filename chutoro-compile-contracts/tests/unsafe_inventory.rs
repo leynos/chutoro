@@ -193,3 +193,30 @@ fn the_dense_lints_differ_from_the_workspace_only_in_denying_unsafe_rust() {
 
     assert_eq!(dense.get("lints"), Some(&expected));
 }
+
+/// Features that compile the dense provider's unsafe Rust.
+const SIMD_FEATURES: [&str; 3] = ["simd_avx2", "simd_avx512", "simd_neon"];
+
+/// The command-line tool can only turn the kernels off if it forwards each
+/// feature and neither of its dependency tables asks for the defaults.
+#[test]
+fn the_cli_can_turn_every_dense_simd_feature_off() {
+    let cli = manifest("chutoro-cli/Cargo.toml").expect("the CLI manifest parses");
+
+    let default = lookup(&cli, &["features", "default"]);
+    assert_eq!(default, Some(&toml::Value::from(SIMD_FEATURES.to_vec())));
+    for feature in SIMD_FEATURES {
+        let forwarded = format!("chutoro-providers-dense/{feature}");
+        assert_eq!(
+            lookup(&cli, &["features", feature]),
+            Some(&toml::Value::from(vec![forwarded])),
+        );
+    }
+    for table in ["dependencies", "dev-dependencies"] {
+        let defaults = lookup(
+            &cli,
+            &[table, "chutoro-providers-dense", "default-features"],
+        );
+        assert_eq!(defaults, Some(&toml::Value::Boolean(false)), "{table}");
+    }
+}
