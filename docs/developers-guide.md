@@ -3629,6 +3629,11 @@ selection-parity rule compares the expression text, so the two workflows must
 keep it identical. The stored baseline therefore advances only on a genuine
 trunk improvement.
 
+`ci.yml` also runs on `edited`, so retargeting a stacked pull request to `main`
+repeats the coverage comparison without the floor. GitHub sends the same
+activity type for title and body edits, so each of those costs a full CI run
+and cancels one already in progress for the pull request.
+
 `make test-workflow-contracts` holds all of this by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
 (`packages/cv005-contracts`), from a full commit named by `CV005_CONTRACTS_REF`
@@ -5417,16 +5422,17 @@ cannot be relied on either. All three are therefore defined by a job that
 reports on every pull request to `main` with no path filter, no display-name
 override, no matrix and no job-level condition, and
 `tests/workflow_contracts/required_checks_test.py` holds that shape for the
-whole list. A pull request retargeted to `main` from another base does not fire
-`opened`, `synchronize` or `reopened`, so it can carry no result for the new
-base; that fails closed once the context is required, because an absent
-required context blocks the merge until a push or a re-run produces one.
-Absence is never read as success.
+whole list. Retargeting a pull request to `main` fires `edited`, not `opened`,
+`synchronize` or `reopened`. `ci.yml` lists `edited`, so `build-test` and
+`verus-proofs` run again for the new base. `kani-pr.yml` does not, so a
+retargeted pull request can carry no `kani` result; that fails closed once the
+context is required, because an absent required context blocks the merge until
+a push or a re-run produces one. Absence is never read as success.
 
 Verus runs on every pull request. The `verus-proofs` job in `ci.yml` has no
-path filter, so an opened, synchronized or reopened pull request pays its
-runtime whether or not the change touches a proof. Each selected root adds to
-that job's runtime for the lifetime of the proof. Whether that extends the
+path filter, so an opened, synchronized, reopened or edited pull request pays
+its runtime whether or not the change touches a proof. Each selected root adds
+to that job's runtime for the lifetime of the proof. Whether that extends the
 elapsed pull-request time depends on the critical path: the job is short
 compared with `build-test`, so added runtime first matters when the job grows
 past the longest parallel job. The `.verus` cache reduces the installation cost
