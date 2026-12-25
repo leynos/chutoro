@@ -24,7 +24,7 @@ text = ["dep:chutoro-providers-text"]
 features = ["cpu", "gpu", "dense", "text"]
 
 [dependencies.chutoro-core]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-core"
 default-features = false
 
@@ -32,12 +32,12 @@ default-features = false
 # kernels. It already turns off `chutoro-core`'s defaults, as the text provider
 # does, so neither one can re-enable `cpu` behind the facade's back.
 [dependencies.chutoro-providers-dense]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-providers/dense"
 optional = true
 
 [dependencies.chutoro-providers-text]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-providers/text"
 optional = true
 

@@ -34,30 +34,30 @@ toml = "1.1.4"
 trybuild = "1.0.114"
 
 [dev-dependencies.chutoro-bench-datasets]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-bench-datasets"
 features = ["testing"]
 
 [dev-dependencies.chutoro]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro"
 features = ["dense"]
 
 [dev-dependencies.chutoro-core]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-core"
 
 [dev-dependencies.chutoro-cli]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-cli"
 
 [dev-dependencies.chutoro-providers-dense]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-providers/dense"
 features = ["testing"]
 
 [dev-dependencies.chutoro-providers-text]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-providers/text"
 
 [lints]

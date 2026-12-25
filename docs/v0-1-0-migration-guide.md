@@ -18,7 +18,7 @@ requirement does not match a prerelease, so name the alpha explicitly:
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-alpha1"
+chutoro-core = "0.1.0-alpha2"
 ```
 
 The data-source crates and the command-line tool follow the same version:

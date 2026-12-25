@@ -71,7 +71,7 @@ class _Smoke(typ.NamedTuple):
     calls: list[str]
 
 
-RELEASE_VERSION = "0.1.0-alpha1"
+RELEASE_VERSION = "0.1.0-alpha2"
 FLOOR = tomllib.loads(
     (REPOSITORY_ROOT / "Cargo.toml").read_text(encoding="utf-8")
 )["workspace"]["package"]["rust-version"]
