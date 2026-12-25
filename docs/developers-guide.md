@@ -3592,9 +3592,10 @@ re-use rules are:
 `aligned_lane_block` returns `Option`. On `None`, a build with debug assertions
 panics at the kernel's `debug_assert!`. Without them, the kernel sets every
 output to `NaN` and returns, so the wrappers add no panic path to the query
-inner loop in release builds. The harness proves that the visited block indices
-never yield `None`. Pairwise kernels iterate complete blocks, which needs no
-per-load check.
+inner loop in release builds. For a fixed 17-point view, the harness proves
+that the visited block indices never yield `None`. For other shapes, that rests
+on the kernels bounding their block index by the stride, not on the proof.
+Pairwise kernels iterate complete blocks, which needs no per-load check.
 
 When changing dense SIMD tail padding, lane batching, or runtime backend
 selection:

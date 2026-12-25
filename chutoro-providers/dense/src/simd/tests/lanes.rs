@@ -1,4 +1,10 @@
 //! Tests for the lane-block wrappers that native kernels load through.
+//!
+//! The wrappers in `simd::lanes` hand kernels whole registers of scalars, so
+//! that no kernel computes an offset itself. These tests check that a block
+//! never crosses the end of a slice or the edge of one coordinate, and that a
+//! register-sized type reports the right scalar count. They also check that
+//! invalidated outputs can never be read as distances.
 
 use rstest::rstest;
 
