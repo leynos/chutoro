@@ -8,7 +8,9 @@ outside the checkout.
 
 Behavioural coverage lives in
 ``scripts/release/tests/test_release_consumer.py``, and that of the external
-crate reading in ``scripts/release/tests/test_release_consumer_scanning.py``.
+crate reading in ``scripts/release/tests/test_release_consumer_scanning.py``,
+with its properties in
+``scripts/release/tests/test_release_consumer_scanning_properties.py``.
 """
 
 import dataclasses
