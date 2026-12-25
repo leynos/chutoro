@@ -1363,7 +1363,9 @@ For non-empty, equal-length finite inputs the scalar Euclidean helper returns a
 finite distance or `DistanceError::DistanceOverflow` if conversion to `f32`
 overflows. Cosine requires non-zero vectors with representable norms. A zero
 norm gives `ZeroMagnitude` and an overflowing norm gives `InvalidNorm`. These
-are floating-point estimates, with rounding even for valid inputs.
+are floating-point estimates, with rounding even for valid inputs. Cosine norms
+are rounded to `f32`, so vectors whose components are all subnormal can lose
+their angle entirely.
 
 `CosineNorms` caches the two vectors' lengths so repeated comparisons skip
 their square roots. Chutoro checks that cached norms are finite and positive,

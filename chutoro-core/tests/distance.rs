@@ -255,6 +255,35 @@ fn cached_cosine_matches_at_scale_boundaries(#[case] Coordinate(magnitude): Coor
     assert_same_float(distance.value(), magnitude);
 }
 
+/// Rounding both norms to `f32` hides the 45 degree angle between these
+/// vectors, whose exact distance is about 0.293. This pins the documented
+/// result; it is not an accuracy claim.
+#[test]
+fn subnormal_norm_rounding_can_hide_an_angle() {
+    let smallest = f32::from_bits(1);
+    let a = [smallest, smallest];
+    let b = [smallest, 0.0];
+    let norms = CosineNorms::from_vectors(&a, &b).expect("nonzero norms");
+    for cached in [None, Some(norms)] {
+        let distance = cosine_distance(&a, &b, cached).expect("nonzero vectors");
+        assert_same_float(distance.value(), 0.0);
+    }
+}
+
+#[rstest]
+#[case::rounds_down_to_max(Coordinate(2.0_f32.powi(115)), Some(f32::MAX))]
+#[case::rounds_up_to_infinity(Coordinate(2.0_f32.powi(116)), None)]
+fn distances_just_above_max_round_to_nearest(
+    #[case] Coordinate(offset): Coordinate,
+    #[case] expected: Option<f32>,
+) {
+    let result = euclidean_distance(&[f32::MAX, offset], &[0.0, 0.0]);
+    match expected {
+        Some(value) => assert_same_float(result.expect("rounds to a finite value").value(), value),
+        None => assert_eq!(result, Err(DistanceError::DistanceOverflow)),
+    }
+}
+
 #[rstest]
 fn unrepresentable_distances_and_norms_are_errors() {
     assert_eq!(

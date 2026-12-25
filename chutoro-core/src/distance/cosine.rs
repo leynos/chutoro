@@ -14,6 +14,11 @@ use crate::distance::types::{
 /// The optional [`CosineNorms`] parameter allows callers to reuse pre-computed
 /// L2 norms and avoid recomputing them for every query.
 ///
+/// Norms are rounded to `f32` before use, whether cached or not. For vectors
+/// whose components are all subnormal, that rounding can dominate the result:
+/// with `m = f32::from_bits(1)`, `[m, m]` and `[m, 0.0]` have distance `0.0`
+/// here, but about `0.293` in exact arithmetic.
+///
 /// # Examples
 ///
 /// ```
@@ -44,8 +49,9 @@ use crate::distance::types::{
 ///   infinite.
 /// - [`crate::distance::DistanceError::ZeroMagnitude`] when either vector has
 ///   zero L2 norm.
-/// - [`crate::distance::DistanceError::InvalidNorm`] when pre-computed norms
-///   are non-finite.
+/// - [`crate::distance::DistanceError::InvalidNorm`] when a norm computed from
+///   either input rounds to infinity as an `f32`. [`CosineNorms`] validates
+///   pre-computed norms on construction.
 pub fn cosine_distance(
     left_values: &[f32],
     right_values: &[f32],
