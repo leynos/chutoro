@@ -3594,6 +3594,9 @@ The rules for changing that code are:
 - Give each function that needs unsafe Rust its own
   `#[expect(unsafe_code, reason = "...")]`, and give each block a `// SAFETY:`
   comment. Do not put unsafe Rust in a macro.
+- Keep the entry points that call target-feature kernels private to
+  `kernels/mod.rs`. Tests obtain one from `pairwise_entry` or
+  `query_points_entry`, which return `None` for a backend the host lacks.
 - A new operation needs an ADR amendment, then an entry in
   `chutoro-providers/dense/unsafe-inventory.toml`. When the check fails, it
   prints the inventory the sources currently hold.

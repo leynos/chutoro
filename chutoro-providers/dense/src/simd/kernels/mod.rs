@@ -121,14 +121,15 @@ pub(super) fn euclidean_distance_scalar(left: &[f32], right: &[f32]) -> f32 {
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
 )]
-pub(super) fn euclidean_distance_avx2_entry(left: &[f32], right: &[f32]) -> f32 {
+fn euclidean_distance_avx2_entry(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(
         left.len(),
         right.len(),
         "distance rows must have matching dimensions",
     );
-    // SAFETY: only backend selection and tests reach this entry point, and
-    // both first establish AVX2 on the running processor.
+    // SAFETY: this function is private to this module. Its only callers are
+    // the selector, which matches a backend established by run-time detection,
+    // and the test resolver, which checks `enabled_backends()`.
     unsafe { x86_simd::euclidean_distance_avx2(left, right) }
 }
 
@@ -141,14 +142,15 @@ pub(super) fn euclidean_distance_avx2_entry(left: &[f32], right: &[f32]) -> f32 
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
 )]
-pub(super) fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f32 {
+fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(
         left.len(),
         right.len(),
         "distance rows must have matching dimensions",
     );
-    // SAFETY: only backend selection and tests reach this entry point, and
-    // both first establish AVX-512F on the running processor.
+    // SAFETY: this function is private to this module. Its only callers are
+    // the selector, which matches a backend established by run-time detection,
+    // and the test resolver, which checks `enabled_backends()`.
     unsafe { x86_simd::euclidean_distance_avx512(left, right) }
 }
 
@@ -163,14 +165,15 @@ pub(super) fn euclidean_distance_avx512_entry(left: &[f32], right: &[f32]) -> f3
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
 )]
-pub(super) fn euclidean_distance_neon_entry(left: &[f32], right: &[f32]) -> f32 {
+fn euclidean_distance_neon_entry(left: &[f32], right: &[f32]) -> f32 {
     assert_eq!(
         left.len(),
         right.len(),
         "distance rows must have matching dimensions",
     );
-    // SAFETY: only backend selection and tests reach this entry point, and
-    // NEON is detected at run time on `arm` and baseline on `aarch64`.
+    // SAFETY: this function is private to this module. Its only callers are
+    // the selector, which matches a backend established by run-time detection,
+    // and the test resolver, which checks `enabled_backends()`.
     unsafe { neon_simd::euclidean_distance_neon(left, right) }
 }
 
@@ -202,15 +205,16 @@ pub(super) fn euclidean_distance_query_points(
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
 )]
-pub(super) fn euclidean_distance_query_points_avx2_entry(
+fn euclidean_distance_query_points_avx2_entry(
     query: &[f32],
     points: &DensePointView<'_>,
     out: &mut [f32],
 ) {
     debug_assert_eq!(query.len(), points.dimension().get());
     debug_assert_eq!(out.len(), points.point_count());
-    // SAFETY: only backend selection and tests reach this entry point, and
-    // both first establish AVX2 on the running processor.
+    // SAFETY: this function is private to this module. Its only callers are
+    // the selector, which matches a backend established by run-time detection,
+    // and the test resolver, which checks `enabled_backends()`.
     unsafe { x86_simd::euclidean_distance_query_points_avx2(query, points, out) }
 }
 
@@ -223,15 +227,16 @@ pub(super) fn euclidean_distance_query_points_avx2_entry(
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
 )]
-pub(super) fn euclidean_distance_query_points_avx512_entry(
+fn euclidean_distance_query_points_avx512_entry(
     query: &[f32],
     points: &DensePointView<'_>,
     out: &mut [f32],
 ) {
     debug_assert_eq!(query.len(), points.dimension().get());
     debug_assert_eq!(out.len(), points.point_count());
-    // SAFETY: only backend selection and tests reach this entry point, and
-    // both first establish AVX-512F on the running processor.
+    // SAFETY: this function is private to this module. Its only callers are
+    // the selector, which matches a backend established by run-time detection,
+    // and the test resolver, which checks `enabled_backends()`.
     unsafe { x86_simd::euclidean_distance_query_points_avx512(query, points, out) }
 }
 
@@ -244,15 +249,16 @@ pub(super) fn euclidean_distance_query_points_avx512_entry(
     unsafe_code,
     reason = "calling a target-feature kernel is sound only once the processor has the feature"
 )]
-pub(super) fn euclidean_distance_query_points_neon_entry(
+fn euclidean_distance_query_points_neon_entry(
     query: &[f32],
     points: &DensePointView<'_>,
     out: &mut [f32],
 ) {
     debug_assert_eq!(query.len(), points.dimension().get());
     debug_assert_eq!(out.len(), points.point_count());
-    // SAFETY: only backend selection and tests reach this entry point, and
-    // NEON is detected at run time on `arm` and baseline on `aarch64`.
+    // SAFETY: this function is private to this module. Its only callers are
+    // the selector, which matches a backend established by run-time detection,
+    // and the test resolver, which checks `enabled_backends()`.
     unsafe { neon_simd::euclidean_distance_query_points_neon(query, points, out) }
 }
 

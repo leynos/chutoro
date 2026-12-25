@@ -7,10 +7,11 @@
 //! feature on each kernel.
 //!
 //! The kernels read the packed layout owned by `DensePointView`; the checked
-//! entry points in `kernels/mod.rs` validate matching lengths first, the scalar tail covers dimensions
-//! that do not fill a four-lane block, and `write_lane_outputs` writes only the
-//! in-bounds lanes of a partial final block. `finalize_distance` canonicalizes
-//! non-finite squared distances to `NaN`.
+//! entry points in `kernels/mod.rs` validate matching lengths first, the scalar
+//! tail covers dimensions that do not fill a four-lane block, and
+//! `write_lane_outputs` writes only the in-bounds lanes of a partial final
+//! block. `finalize_distance` canonicalizes non-finite squared distances to
+//! `NaN`.
 
 use super::super::lanes::{lane_blocks, lanes_of};
 use super::{DensePointView, finalize_distance, squared_l2_tail};
