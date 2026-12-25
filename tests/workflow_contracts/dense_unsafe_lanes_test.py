@@ -76,7 +76,7 @@ def miri_command(features: str, target: str) -> str:
 def miri_env(backend: str, flag: str) -> dict[str, str]:
     """Return the environment a Miri step must set, and nothing else."""
     return {
-        "RUSTFLAGS": f"-D warnings{flag}",
+        "RUSTFLAGS": f"-D warnings -Clink-arg=-fuse-ld=mold{flag}",
         "MIRIFLAGS": "-Zmiri-disable-isolation",
         "PROPTEST_CASES": "4",
         "CHUTORO_EXPECTED_SIMD_BACKEND": backend,
