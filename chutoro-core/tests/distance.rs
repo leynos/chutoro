@@ -236,11 +236,14 @@ fn cosine_is_bounded_zero_to_two(#[case] a: &[f32], #[case] b: &[f32]) {
     );
 }
 
+/// One vector component at a boundary of the `f32` domain.
+struct Coordinate(f32);
+
 #[rstest]
-#[case::underflow(f32::from_bits(1))]
-#[case::large(f32::MAX)]
-#[case::normal(f32::MIN_POSITIVE)]
-fn cached_cosine_matches_at_scale_boundaries(#[case] magnitude: f32) {
+#[case::underflow(Coordinate(f32::from_bits(1)))]
+#[case::large(Coordinate(f32::MAX))]
+#[case::normal(Coordinate(f32::MIN_POSITIVE))]
+fn cached_cosine_matches_at_scale_boundaries(#[case] Coordinate(magnitude): Coordinate) {
     let a = [magnitude, -0.0];
     let b = [0.0, magnitude];
     let norms = CosineNorms::from_vectors(&a, &b).expect("representable norms");
@@ -266,10 +269,10 @@ fn unrepresentable_distances_and_norms_are_errors() {
 }
 
 #[rstest]
-#[case::nan(f32::NAN)]
-#[case::positive(f32::INFINITY)]
-#[case::negative(f32::NEG_INFINITY)]
-fn non_finite_coordinates_are_rejected(#[case] value: f32) {
+#[case::nan(Coordinate(f32::NAN))]
+#[case::positive(Coordinate(f32::INFINITY))]
+#[case::negative(Coordinate(f32::NEG_INFINITY))]
+fn non_finite_coordinates_are_rejected(#[case] Coordinate(value): Coordinate) {
     for result in [
         euclidean_distance(&[value], &[1.0]),
         cosine_distance(&[value], &[1.0], None),
