@@ -23,7 +23,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from release_stand_ins import stand_in
+from release_stand_ins import RECORD_PATCHES, stand_in
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "scripts" / "release"))
@@ -138,6 +138,7 @@ def _install_cargo_stand_in(bin_directory: Path, log: Path) -> None:
         "cargo",
         log,
         'argv=("$@"); if [[ ${argv[0]:-} == +* ]]; then argv=("${argv[@]:1}"); fi\n'
+        f"{RECORD_PATCHES}"
         'if [[ ${argv[0]:-} == check ]]; then\n'
         '  name=$(basename "$PWD")\n'
         '  cp Cargo.toml "$MANIFESTS/$name.toml"\n'
