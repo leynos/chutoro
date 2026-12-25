@@ -8,6 +8,8 @@ Run via ``make test-workflow-contracts``.
 from __future__ import annotations
 
 import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from nextest_filter_reading import _names_test
 
 
@@ -96,4 +98,18 @@ def test_a_filter_names_a_test_only_at_identifier_boundaries(
     """
     assert _names_test(filter_text, name, "chutoro-benches") is names_it, (
         f"`{filter_text}` must {'name' if names_it else 'not name'} `{name}`"
+    )
+
+
+#: Text that could continue an identifier on either side of a name.
+AFFIX = st.text("ab_1", max_size=3)
+
+
+@settings(max_examples=100, derandomize=True)
+@given(prefix=AFFIX, suffix=AFFIX)
+def test_only_the_whole_identifier_names_a_test(prefix: str, suffix: str) -> None:
+    """Any identifier character on either side makes it a different name."""
+    filter_text = f"test(/{prefix}a_b_c{suffix}/)"
+    assert _names_test(filter_text, "a_b_c", "p") is (prefix == suffix == ""), (
+        f"`{filter_text}` must name `a_b_c` only when nothing extends it"
     )
