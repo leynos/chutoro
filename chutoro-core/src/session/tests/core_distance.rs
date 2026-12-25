@@ -11,8 +11,8 @@ use rstest::rstest;
 
 use super::common::{make_session, session_builder, session_test_source_with_len};
 use super::core_distance_search_width::{
-    BatchSnapshot, SEARCH_WIDTH_SEED, assert_full_width_distances, assert_old_link_evicted,
-    assert_population_exceeds_width, replay_shuffled_on_pool,
+    BatchSnapshot, SEARCH_WIDTH_SEED, assert_full_width_distances, assert_population_exceeds_width,
+    assert_trimming_lost_old_link, replay_shuffled_on_pool,
 };
 use super::core_distance_support::{
     assert_core_distances_eq, expected_batch_cores, monotonic_append_order, observed_cores,
@@ -359,22 +359,19 @@ fn closer_points_and_ties_change_the_saturated_rank(session_builder: ChutoroBuil
 ///
 /// The replay runs on a one-thread pool. Replays are not bit-reproducible even
 /// on one worker, so these assertions must hold for any graph the replay
-/// builds. They held in 200 of 200 one-thread replays.
+/// builds.
 #[rstest]
 fn recomputation_beyond_search_width(session_builder: ChutoroBuilder) {
     let params = HnswParams::new(2, 4)
         .expect("valid parameters")
         .with_rng_seed(SEARCH_WIDTH_SEED);
-    // Level 0 holds twice `max_connections` links, so a list at this length is
-    // full and any insertion into it runs the trimming path.
-    let full_list_limit = 2 * params.max_connections();
     let builder = session_builder
         .with_min_cluster_size(2)
         .with_hnsw_params(params);
     let snapshots =
         replay_shuffled_on_pool(1, builder, 32, SEARCH_WIDTH_SEED).expect("replay must succeed");
 
-    assert_old_link_evicted(&snapshots, full_list_limit);
+    assert_trimming_lost_old_link(&snapshots);
     assert_population_exceeds_width(&snapshots);
     assert!(
         snapshots

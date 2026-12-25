@@ -4,8 +4,8 @@
 //! population outgrows that width the search is approximate, so a stored
 //! estimate bounds the exact order statistic rather than equalling it. This
 //! module replays appends in shuffled batches, pairs each estimate with a
-//! brute-force oracle over the appended points, and snapshots base-layer links
-//! so that trimming can be observed.
+//! brute-force oracle over the appended points, and captures the links that
+//! trimming drops beside a snapshot of the base layer.
 //!
 //! Arrival order matters. In a sweep over sizes and seeds, sequential batches
 //! never evicted an old link, because each newcomer lands beyond its neighbours
@@ -15,13 +15,16 @@
 
 use std::{num::NonZeroUsize, sync::Arc};
 
+use proptest::prelude::*;
 use rand::{SeedableRng, rngs::SmallRng, seq::SliceRandom};
 use rstest::rstest;
 
-use super::common::{make_session, session_builder};
+use super::common::make_session;
 use crate::{
     ChutoroBuilder, ChutoroError, ClusteringSession, DataSource, HnswParams,
-    session::core_distance::effective_ef, test_utils::with_rayon_pool,
+    hnsw::{DroppedLink, capture_dropped_links},
+    session::core_distance::effective_ef,
+    test_utils::{suite_proptest_config, with_rayon_pool},
 };
 
 /// Seed shared by the HNSW graph and the arrival shuffle in these scenarios.
@@ -34,31 +37,34 @@ fn shuffled_insertion_order(len: usize, seed: u64) -> Vec<usize> {
     order
 }
 
-/// Counts links lost from base-layer lists that were already at `limit`.
+/// Counts links that a batch lost from the base layer because of trimming.
 ///
-/// A full list losing a neighbour is the trimming signature: an insertion
-/// added a candidate, trimming kept the `limit` nearest, and an old link fell
-/// out. Lists below `limit` are never trimmed, so they are not counted. This
-/// is evidence of trimming rather than proof, because reconciliation can also
-/// drop a link.
+/// A link counts when it was in `before`, a trim job dropped it while the batch
+/// was inserted, and it is missing from `after`. A link that trimming never
+/// dropped was removed by something else, and a dropped newcomer was never an
+/// old link.
 ///
 /// # Examples
 ///
 /// ```ignore
-/// // A full list of length 2 that loses link 1 counts once.
-/// assert_eq!(count_evicted_from_full_lists(&[vec![1, 2]], &[vec![2]], 2), 1);
+/// // Trimming node 0 dropped its old link to 1.
+/// let dropped = [DroppedLink { node: 0, level: 0, neighbour: 1 }];
+/// assert_eq!(count_links_lost_to_trimming(&[vec![1, 2]], &[vec![2]], &dropped), 1);
 /// ```
-pub(super) fn count_evicted_from_full_lists(
+fn count_links_lost_to_trimming(
     before: &[Vec<usize>],
     after: &[Vec<usize>],
-    limit: usize,
+    dropped: &[DroppedLink],
 ) -> usize {
-    before
+    let links = |lists: &[Vec<usize>], drop: &DroppedLink| {
+        lists
+            .get(drop.node)
+            .is_some_and(|list| list.contains(&drop.neighbour))
+    };
+    dropped
         .iter()
-        .zip(after)
-        .filter(|(old, _)| old.len() == limit)
-        .map(|(old, new)| old.iter().filter(|link| !new.contains(link)).count())
-        .sum()
+        .filter(|drop| drop.level == 0 && links(before, drop) && !links(after, drop))
+        .count()
 }
 
 /// One appended point's stored estimate beside its brute-force reference.
@@ -85,6 +91,8 @@ pub(super) struct BatchSnapshot {
     observations: Vec<PointObservation>,
     /// Base-layer neighbour lists indexed by point identifier.
     links: Vec<Vec<usize>>,
+    /// Links that trimming dropped while this batch was inserted.
+    dropped: Vec<DroppedLink>,
 }
 
 impl BatchSnapshot {
@@ -96,11 +104,6 @@ impl BatchSnapshot {
     /// Returns the effective HNSW search width used for this batch.
     pub(super) const fn search_width(&self) -> usize {
         self.search_width
-    }
-
-    /// Returns the base-layer neighbour lists indexed by point identifier.
-    pub(super) fn links(&self) -> &[Vec<usize>] {
-        &self.links
     }
 
     /// Returns `true` when every point's search returned at least `rank`
@@ -160,10 +163,11 @@ fn replay_batches<D: DataSource + Send + Sync>(
     order
         .chunks(batch_size)
         .map(|batch| {
-            session.append(batch)?;
+            let (inserted, dropped) = capture_dropped_links(|| session.append(batch));
+            inserted?;
             session.recompute_core_distances_full()?;
             appended.extend_from_slice(batch);
-            observe_batch(session, &appended)
+            observe_batch(session, &appended, dropped)
         })
         .collect()
 }
@@ -199,6 +203,7 @@ pub(super) fn replay_shuffled_on_pool(
 fn observe_batch<D: DataSource + Send + Sync>(
     session: &ClusteringSession<D>,
     appended: &[usize],
+    dropped: Vec<DroppedLink>,
 ) -> crate::Result<BatchSnapshot> {
     let search_width = search_width_for(session, appended.len());
     let observations = appended
@@ -210,6 +215,7 @@ fn observe_batch<D: DataSource + Send + Sync>(
         search_width: search_width.get(),
         observations,
         links: base_layer_links(session)?,
+        dropped,
     })
 }
 
@@ -288,20 +294,17 @@ fn base_layer_links<D: DataSource + Send + Sync>(
         .map_err(|error| session.map_hnsw_error(error))
 }
 
-/// Asserts that trimming evicted an old link from a base-layer list that was
-/// already at `full_list_limit`, across the replay's consecutive batches.
-pub(super) fn assert_old_link_evicted(snapshots: &[BatchSnapshot], full_list_limit: usize) {
-    let evicted: usize = snapshots
+/// Asserts that trimming dropped a link that an earlier batch had committed, and
+/// that the link stayed lost.
+pub(super) fn assert_trimming_lost_old_link(snapshots: &[BatchSnapshot]) {
+    let lost: usize = snapshots
         .iter()
         .zip(snapshots.iter().skip(1))
         .map(|(before, after)| {
-            count_evicted_from_full_lists(before.links(), after.links(), full_list_limit)
+            count_links_lost_to_trimming(&before.links, &after.links, &after.dropped)
         })
         .sum();
-    assert!(
-        evicted > 0,
-        "trimming must evict an old link from a full list"
-    );
+    assert!(lost > 0, "trimming must drop a link from an earlier batch");
 }
 
 /// Asserts that the final population is larger than its effective search width,
@@ -341,40 +344,55 @@ pub(super) fn assert_full_width_distances<D: DataSource + Send + Sync>(
 }
 
 #[rstest]
-#[case::full_list_loses_old_link(vec![1, 2, 3, 4], vec![1, 3, 4, 5], 4, 1)]
-#[case::partial_list_loss_is_not_trimming(vec![1, 2, 3], vec![1, 3], 4, 0)]
-#[case::full_list_reordered_keeps_links(vec![1, 2, 3, 4], vec![4, 3, 2, 1], 4, 0)]
-fn count_evicted_counts_only_links_lost_from_full_lists(
-    #[case] before: Vec<usize>,
+#[case::trimmed_old_link(vec![2, 3], 0, 1, 1)]
+#[case::trimmed_newcomer(vec![1, 2], 0, 3, 0)]
+#[case::removed_without_trimming(vec![2, 3], 0, 2, 0)]
+#[case::trimmed_then_relinked(vec![2, 1], 0, 1, 0)]
+#[case::trimmed_from_an_upper_layer(vec![2, 3], 1, 1, 0)]
+fn links_lost_to_trimming_need_a_matching_drop(
     #[case] after: Vec<usize>,
-    #[case] limit: usize,
+    #[case] level: usize,
+    #[case] neighbour: usize,
     #[case] expected: usize,
 ) {
+    let before = [vec![1, 2]];
+    let dropped = [DroppedLink {
+        node: 0,
+        level,
+        neighbour,
+    }];
     assert_eq!(
-        count_evicted_from_full_lists(&[before], &[after], limit),
+        count_links_lost_to_trimming(&before, &[after], &dropped),
         expected
     );
 }
 
-/// Checks the bound on the multi-worker path, where insertion and recompute
-/// run on a four-worker pool.
-///
-/// Only schedule-independent claims are asserted here: estimates are populated
-/// and finite, and every estimate whose search reached `rank` is at least its
-/// exact statistic. Eviction and the strict search-depth precondition are left
-/// to the one-thread test, because the graph this replay builds is not
-/// reproducible even on one worker, so no particular graph can be assumed.
-#[rstest]
-fn recomputation_bound_holds_on_parallel_pool(session_builder: ChutoroBuilder) {
-    let params = HnswParams::new(2, 4)
-        .expect("valid parameters")
-        .with_rng_seed(SEARCH_WIDTH_SEED);
-    let builder = session_builder
-        .with_min_cluster_size(2)
-        .with_hnsw_params(params);
-    let snapshots =
-        replay_shuffled_on_pool(4, builder, 32, SEARCH_WIDTH_SEED).expect("replay must succeed");
-    for snapshot in &snapshots {
-        snapshot.assert_estimates_bound_exact();
+proptest! {
+    #![proptest_config(suite_proptest_config(64))]
+
+    /// Estimates bound the exact order statistic for any arrival order.
+    ///
+    /// The bound does not depend on the graph or the schedule, so the property
+    /// also varies the graph seed and the number of workers. It makes no claim
+    /// about trimming or search depth, which `recomputation_beyond_search_width`
+    /// checks on a shape chosen to reach both.
+    #[test]
+    fn estimates_bound_exact_for_any_arrival_order(
+        seed in any::<u64>(),
+        len in 2_usize..=32,
+        min_cluster_size in 1_usize..=3,
+        threads in 1_usize..=4,
+    ) {
+        let params = HnswParams::new(2, 4)
+            .expect("valid parameters")
+            .with_rng_seed(seed);
+        let builder = ChutoroBuilder::new()
+            .with_min_cluster_size(min_cluster_size)
+            .with_hnsw_params(params);
+        let snapshots =
+            replay_shuffled_on_pool(threads, builder, len, seed).expect("replay must succeed");
+        for snapshot in &snapshots {
+            snapshot.assert_estimates_bound_exact();
+        }
     }
 }

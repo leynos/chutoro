@@ -11,6 +11,8 @@ pub(super) mod trim;
 
 #[cfg(test)]
 pub(super) mod test_helpers;
+#[cfg(test)]
+pub(super) mod trim_probe;
 
 use std::{
     num::NonZeroUsize,
