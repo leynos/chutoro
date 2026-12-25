@@ -36,6 +36,7 @@ camino = "1.2.6"
 mockable = { workspace = true }
 
 [dev-dependencies]
+cap-std = { version = "4.0.3", features = ["fs_utf8"] }
 googletest = "0.14.4"
 insta = "1.49.0"
 mockable = { workspace = true, features = ["mock"] }

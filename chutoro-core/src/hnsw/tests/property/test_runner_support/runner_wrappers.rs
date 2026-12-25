@@ -1,6 +1,7 @@
 //! Proptest execution wrappers for HNSW property tests.
 
 use chutoro_test_support::ci::property_test_profile::{PROPTEST_RNG_SEED, max_global_rejects_for};
+use mockable::DefaultEnv;
 use proptest::{
     prelude::any,
     test_runner::{Config, RngSeed, TestCaseError, TestCaseResult, TestError, TestRunner},
@@ -9,7 +10,7 @@ use proptest::{
 use super::budget_selection::{ShrinkIterations, StackSize, TestCases, property_run_profile};
 use crate::hnsw::tests::property::{
     idempotency_property::run_idempotency_property,
-    mutation_property::run_mutation_property,
+    mutation_property::{case_record::CaseRecorder, run_recorded_mutation_property},
     search_property::run_search_correctness_property,
     strategies::{hnsw_fixture_strategy, idempotency_plan_strategy, mutation_plan_strategy},
 };
@@ -224,10 +225,12 @@ fn run_mutation_proptest(mut config: Config) -> TestCaseResult {
     {
         config.rng_seed = RngSeed::Fixed(seed);
     }
+    // Forked children inherit the environment, so each one records its cases.
+    let recorder = CaseRecorder::from_env(&DefaultEnv);
     run_proptest(
         config,
         (hnsw_fixture_strategy(), mutation_plan_strategy()),
-        |(fixture, plan)| run_mutation_property(&fixture, &plan),
+        |(fixture, plan)| run_recorded_mutation_property(&fixture, &plan, &recorder),
     )
 }
 

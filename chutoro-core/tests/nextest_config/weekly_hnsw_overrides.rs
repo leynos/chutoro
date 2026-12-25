@@ -12,6 +12,7 @@ use super::has_override_with_fragments;
 /// allowance sized for that workload.
 #[rstest]
 #[case("hnsw_search_matches_brute_force_proptest", "1500s")]
+#[case("hnsw_mutations_preserve_invariants_proptest", "1500s")]
 #[case("hnsw_idempotency_preserved_proptest", "600s")]
 #[case("sequential_insertions_preserve_base_layer_invariants", "600s")]
 fn weekly_hnsw_properties_keep_their_allowance(#[case] property: &str, #[case] period: &str) {
