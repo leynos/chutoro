@@ -238,6 +238,30 @@ report more clusters than before: the eight words in the
 cluster and now form two. Regenerate any stored cluster counts or labels for
 integer-valued metrics; continuous metrics rarely tie.
 
+## Expect edge equality to follow distance bits
+
+`CandidateEdge`, `Neighbour`, and `MstEdge` now compare distances with
+`f32::total_cmp` in `==`, as their ordering already did. Earlier snapshots
+compared the `f32` values. Two results change:
+
+- edges that differ only in the sign of a zero distance are unequal;
+- edges with the same NaN bit pattern are equal, where they can be constructed.
+
+Equality for every other distance is unchanged. Code that treats `-0.0` and
+`0.0` as the same distance should compare the `f32` values themselves:
+
+<!-- tested-example: migration-edge-equality -->
+
+```rust
+use chutoro_core::CandidateEdge;
+
+let negative = CandidateEdge::new(0, 1, -0.0, 0);
+let positive = CandidateEdge::new(0, 1, 0.0, 0);
+
+assert_ne!(negative, positive);
+assert!(negative.distance() == positive.distance());
+```
+
 ## Note the quieter command-line defaults
 
 `chutoro-cli` no longer prints a spurious "structured logging already
