@@ -1,4 +1,14 @@
 //! Validate per-layer adjacency and the highest occupied layer independently.
+//!
+//! `check_lists` reports self-loops and repeated neighbours, and `check_entry`
+//! reports an entry point below the highest occupied level. The sibling degree,
+//! symmetry and reachability checks accept all three defects, so each needs its
+//! own check. The parent module dispatches both functions as
+//! [`HnswInvariant`](super::HnswInvariant) variants.
+//!
+//! The per-entry predicates live in `helpers` and are shared with the Kani
+//! proofs. The fixtures in `tests::integrity` build each defect by hand instead
+//! of deriving it from those predicates.
 
 use super::{
     EvaluationMode, GraphContext, HnswInvariantViolation as Violation,

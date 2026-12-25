@@ -1,4 +1,10 @@
 //! Single-defect and accepted fixtures over a reciprocal base edge.
+//!
+//! Each rejected graph has exactly one defect, which the sibling `integrity`
+//! checks must diagnose. The fixtures write the defect and the expected
+//! violation by hand, and require both `check_all` and `collect_all` to report
+//! that violation alone. The accepted graph pins the tie rule: any node at the
+//! highest level may be the entry point.
 
 use super::*;
 use HnswInvariantViolation as Violation;

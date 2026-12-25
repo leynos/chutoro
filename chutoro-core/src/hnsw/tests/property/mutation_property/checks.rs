@@ -1,4 +1,10 @@
 //! Invariant selection and base-layer observations for the mutation property.
+//!
+//! The mutation property inserts, deletes and reconfigures one index, then
+//! checks it after every step. This module decides which invariants each step
+//! must satisfy, and runs the independent base-layer oracle from
+//! `base_layer_reachability` before test-only healing can hide a split. The
+//! parent module generates the plans and applies the mutations.
 
 use proptest::test_runner::TestCaseError;
 use tracing::debug;
