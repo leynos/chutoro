@@ -81,7 +81,10 @@ def test_a_candidate_is_built_without_the_registry_release(tmp_path: Path) -> No
 def test_the_package_job_step_reaches_the_recorded_candidate(tmp_path: Path) -> None:
     """The step's own command finds the candidate where earlier steps wrote it."""
     step = _consumer_step(_package_steps())
-    assert step["env"]["RELEASE_VERSION"] == "${{ steps.survey.outputs.version }}"
+    expression = step["env"]["RELEASE_VERSION"]
+    assert expression == "${{ steps.survey.outputs.version }}", (
+        f"the step must take the surveyed version, not: {expression}"
+    )
     runner_temp = tmp_path / "runner"
     runner_temp.mkdir()
     _candidate(runner_temp / "release-candidate", LIBRARIES)
@@ -105,7 +108,12 @@ def test_the_candidate_is_exercised_before_it_is_retained() -> None:
         and step["with"]["name"] == "release-candidate"
     )
 
-    assert steps.index(_consumer_step(steps)) < steps.index(retain)
+    consumer_position = steps.index(_consumer_step(steps))
+    retain_position = steps.index(retain)
+    assert consumer_position < retain_position, (
+        f"the consumer step (position {consumer_position}) must come before the "
+        f"candidate is retained (position {retain_position})"
+    )
 
 
 def test_an_incomplete_candidate_fails_before_cargo_runs(tmp_path: Path) -> None:
