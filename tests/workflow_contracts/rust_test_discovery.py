@@ -105,13 +105,79 @@ def _is_test(text: str, start: int) -> bool:
     return False
 
 
+class _Function(typ.NamedTuple):
+    """One declared function, read for its own cost and its calls."""
+
+    name: str
+    is_test: bool
+    spawns: bool
+    code: str
+
+
+def _declared_functions(text: str) -> list[_Function]:
+    """Return every function the source declares, in declaration order.
+
+    Markers are sought with literals kept, because one of them contains a
+    string. Calls are sought in ``code``, with literals blanked too, so that a
+    helper's name quoted in a message is not read as a call.
+    """
+    regions = _regions(text)
+    # Comments blanked and literals kept, so every index below is the source's
+    # own. Normalising the whole source first would change its length and the
+    # spans would no longer line up.
+    source = _blank(text, (region for region in regions if region.is_comment))
+    code = _blank(text, regions)
+    literals = _literal_spans(regions)
+    found = []
+    for match in _FUNCTION.finditer(source):
+        span = _body_span(source, literals, match.end())
+        if span is None:
+            continue
+        body = _normalised(source[span[0] : span[1]])
+        found.append(_Function(
+            match["name"],
+            _is_test(source, match.start()),
+            any(marker in body for marker in COST_MARKERS),
+            _normalised(code[span[0] : span[1]]),
+        ))
+    return found
+
+
+def _calls_any(code: str, names: set[str]) -> bool:
+    """Report whether the code calls one of the names as a bare function.
+
+    A method or a path such as ``value.check()`` or ``other::check()`` is not
+    a call of the local ``check``.
+    """
+    return any(
+        re.search(rf"(?<![\w.:]){re.escape(name)}(?:::<[^()]*>)?\(", code)
+        for name in names
+    )
+
+
+def _costly_names(functions: list[_Function]) -> set[str]:
+    """Return the functions that spawn a build, directly or through another."""
+    costly = {function.name for function in functions if function.spawns}
+    while True:
+        callers = {
+            function.name
+            for function in functions
+            if function.name not in costly and _calls_any(function.code, costly)
+        }
+        if not callers:
+            return costly
+        costly |= callers
+
+
 def compile_contract_tests(text: str) -> list[str]:
     """Return every test in the source that pays a nested build's cost.
 
     A test pays it by constructing a `trybuild::TestCases` harness, which
     compiles a scratch crate against this workspace's dependency graph, or by
     spawning a nested `cargo`, which builds a fixture workspace. Both cost what
-    a cold build costs and both overrun the base allowance.
+    a cold build costs and both overrun the base allowance. A test also pays it
+    by calling a function declared in the same file that pays it, however many
+    calls deep. A helper declared in another file is not followed.
 
     The reading is per test function rather than per file, because the defect
     this contract exists to catch is a sibling: one test of a pair named in an
@@ -145,26 +211,17 @@ def compile_contract_tests(text: str) -> list[str]:
     Returns
     -------
     list[str]
-        The name of each test whose body constructs a trybuild harness or
-        spawns a nested cargo, in declaration order.
+        The name of each test that constructs a trybuild harness or spawns a
+        nested cargo, itself or through a local helper, in declaration order.
     """
-    regions = _regions(text)
-    # One text, with comments blanked and literals kept, so every index below
-    # is the source's own. Normalising the whole source first would change its
-    # length and the spans would no longer line up.
-    source = _blank(text, (region for region in regions if region.is_comment))
-    literals = _literal_spans(regions)
-    found = []
-    for match in _FUNCTION.finditer(source):
-        if not _is_test(source, match.start()):
-            continue
-        span = _body_span(source, literals, match.end())
-        if span is None:
-            continue
-        body = _normalised(source[span[0] : span[1]])
-        if any(marker in body for marker in COST_MARKERS):
-            found.append(match["name"])
-    return found
+    functions = _declared_functions(text)
+    costly = _costly_names(functions)
+    return [
+        function.name
+        for function in functions
+        if function.is_test
+        and (function.spawns or _calls_any(function.code, costly))
+    ]
 
 
 #: Directories the sweep never enters: build output and the repository-local uv

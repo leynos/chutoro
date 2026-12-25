@@ -39,7 +39,8 @@ NEXTEST_CONFIG = REPO_ROOT / ".config" / "nextest.toml"
 #: well as discovered: the rule below is satisfied by a discovery that finds
 #: nothing, so without this a reading narrowed by accident would read as a
 #: repository with no such tests. All harnesses live in the compile-contract
-#: package, including the CPU-disabled checks that spawn nested Cargo builds.
+#: package, including the CPU-disabled checks that spawn nested Cargo builds,
+#: apart from those in ``OWN_ALLOWANCE``.
 COMPILE_CONTRACT_TESTS: typ.Final[frozenset[str]] = frozenset({
     "session_api_compiles_when_cpu_feature_is_enabled",
     "session_api_is_unavailable_without_cpu_feature",
@@ -61,6 +62,19 @@ COMPILE_CONTRACT_TESTS: typ.Final[frozenset[str]] = frozenset({
     "checksum_unsupported_variant_is_removed",
     "mst_scenario_target_requires_the_cpu_feature",
     "dense_packed_batch_view_is_private",
+    "dense_testing_module_is_available_with_the_feature",
+    "dense_testing_module_is_unavailable_without_the_feature",
+    "facade_builds_with_each_feature_combination",
+    "facade_hides_items_without_their_feature",
+    "staging_lock_is_available_with_the_http_feature",
+    "staging_lock_is_unavailable_without_the_http_feature",
+    "benchmark_binaries_cover_discovery_and_exact_smoke_paths",
+})
+
+#: Tests outside the compile-contract package that start Cargo, each needing an
+#: override that names it.
+OWN_ALLOWANCE: typ.Final[frozenset[str]] = frozenset({
+    "benchmark_binaries_cover_discovery_and_exact_smoke_paths",
 })
 
 def _period_seconds(timeout: object) -> float | None:
@@ -217,11 +231,18 @@ def test_every_compile_contract_test_inherits_the_package_override() -> None:
         name: path
         for name, path in discovered.items()
         if not path.startswith("chutoro-compile-contracts/tests/")
+        and name not in OWN_ALLOWANCE
     }
     assert not misplaced, (
         f"these tests spawn a build outside chutoro-compile-contracts: {misplaced}. "
         "Move them into that package to inherit its nested-Cargo policy"
     )
+    # `ci` inherits the default profile's overrides, so naming it there is
+    # enough.
+    for name in OWN_ALLOWANCE:
+        assert any(_names_test(found, name) for found in by_profile["default"]), (
+            f"{name} spawns a build outside the package and needs its own override"
+        )
     for profile in ("default", "ci"):
         assert "package(chutoro-compile-contracts)" in by_profile[profile], (
             f"{profile} must extend the allowance for the compile-contract package"
