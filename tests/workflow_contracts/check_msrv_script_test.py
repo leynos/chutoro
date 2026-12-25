@@ -24,6 +24,7 @@ PUBLISHED: typ.Final[tuple[str, ...]] = (
     "chutoro-core",
     "chutoro-providers-dense",
     "chutoro-providers-text",
+    "chutoro",
     "chutoro-cli",
 )
 
@@ -122,11 +123,18 @@ def test_the_declared_version_is_installed_and_selected(tmp_path: Path) -> None:
 
 
 def test_every_published_crate_is_checked(tmp_path: Path) -> None:
-    """The ``-p`` set equals the four published crates, so omitting one fails."""
+    """The ``-p`` set equals the five published crates, so omitting one fails."""
     outcome = _run(tmp_path, MANIFEST)
     words = outcome.calls["cargo"]["args"].split()
     packages = {words[i + 1] for i, word in enumerate(words) if word == "-p"}
     assert packages == set(PUBLISHED)
+
+
+def test_the_facade_is_checked_with_its_providers(tmp_path: Path) -> None:
+    """The facade's gated re-exports compile only with their features on."""
+    outcome = _run(tmp_path, MANIFEST)
+    words = outcome.calls["cargo"]["args"].split()
+    assert words[words.index("--features") + 1] == "chutoro/dense,chutoro/text"
 
 
 def test_the_nightly_flags_never_reach_the_stable_compiler(tmp_path: Path) -> None:

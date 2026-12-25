@@ -36,7 +36,8 @@ echo "==> Checking the published crates on Rust $msrv from the lock file"
     env -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS=" " \
         cargo "+$msrv" check --locked --lib --bins \
         -p chutoro-core -p chutoro-providers-dense -p chutoro-providers-text \
-        -p chutoro-cli
+        -p chutoro -p chutoro-cli \
+        --features chutoro/dense,chutoro/text
 )
 
 echo "==> Rust $msrv compiles the published crates"

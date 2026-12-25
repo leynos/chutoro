@@ -38,6 +38,10 @@ version = "0.1.0-alpha1"
 path = "../chutoro-bench-datasets"
 features = ["testing"]
 
+[dev-dependencies.chutoro]
+version = "0.1.0-alpha1"
+path = "../chutoro"
+
 [dev-dependencies.chutoro-core]
 version = "0.1.0-alpha1"
 path = "../chutoro-core"

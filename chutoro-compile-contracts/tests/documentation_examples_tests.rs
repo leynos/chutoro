@@ -70,6 +70,7 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
 /// Crates a reader may install or depend on from crates.io, with the
 /// repository path of each crate's manifest.
 const PUBLISHED_CRATES: &[(&str, &str)] = &[
+    ("chutoro", "chutoro/Cargo.toml"),
     ("chutoro-cli", "chutoro-cli/Cargo.toml"),
     ("chutoro-core", "chutoro-core/Cargo.toml"),
     (

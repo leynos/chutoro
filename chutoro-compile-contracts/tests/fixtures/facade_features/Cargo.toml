@@ -1,0 +1,23 @@
+[package]
+name = "facade-features"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# `facade-*` features pick what the `chutoro` facade is asked to enable, and
+# `import-*` features pick what the fixture then tries to import, so that each
+# contract can ask for an item with or without the feature that provides it.
+[features]
+facade-defaults = ["chutoro/default"]
+facade-metrics = ["chutoro/metrics"]
+facade-gpu = ["chutoro/gpu"]
+facade-dense = ["chutoro/dense"]
+facade-text = ["chutoro/text"]
+import-cpu = []
+import-dense = []
+import-text = []
+
+[dependencies]
+chutoro = { path = "../../../../chutoro", default-features = false }
+
+[workspace]
