@@ -260,6 +260,16 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-costly-method-does-not-taint-a-test-of-its-name",
         ),
         pytest.param(
+            "struct Runner;\n"
+            "impl Runner {\n"
+            '    fn check(&self) { Command::new("cargo"); }\n'
+            "}\n"
+            "fn check() {}\n"
+            "#[test]\nfn caller() { check(); }",
+            [],
+            id="a-cheap-helper-sharing-a-costly-methods-name",
+        ),
+        pytest.param(
             "trait Build {\n"
             '    fn check() { Command::new("cargo"); }\n'
             "}\n"
