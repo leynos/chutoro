@@ -1,4 +1,15 @@
 //! Verus proof that cluster selection attains the greatest antichain score.
+//!
+//! This file models the recurrence in `select_stable_clusters_inner`, in
+//! `chutoro-core/src/hierarchy/single_linkage/mod.rs`. For a condensed tree of
+//! any shape, it proves that the selected clusters form an antichain and that
+//! no other antichain scores more.
+//!
+//! The model is not compiled into `chutoro-core`, and the proof is not a
+//! refinement of the Rust selector. It leaves addition abstract and assumes
+//! only that it is monotone, so it does not prove that property for `f32`.
+//! The `oracle` and `property` test modules beside the selector connect the
+//! two on small forests. Run the proof with `make verus`.
 
 use vstd::prelude::*;
 
