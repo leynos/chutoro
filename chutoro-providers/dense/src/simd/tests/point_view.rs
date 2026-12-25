@@ -18,6 +18,14 @@ fn leading_rows(matrix: RowMajorMatrix<'_>, point_count: usize) -> DensePointVie
     DensePointView::from_row_indices(matrix, &indices).expect("point view must build")
 }
 
+/// Read one packed coordinate, padding lanes included, from its blocks.
+fn coordinate_values(view: &DensePointView<'_>, dimension_index: usize) -> Vec<f32> {
+    view.coordinate_blocks(dimension_index)
+        .iter()
+        .flat_map(|block| block.values().iter().copied())
+        .collect()
+}
+
 #[rstest]
 #[case(vec![RowIndex::new(0), RowIndex::new(2)], vec![vec![1.0, 2.0], vec![2.0, 1.0]])]
 #[case(
@@ -36,7 +44,7 @@ fn dense_point_view_packs_structure_of_arrays(
     assert!(view.is_aligned_to(SIMD_ALIGNMENT_BYTES));
 
     for (dimension_index, expected_prefix) in expected_blocks.into_iter().enumerate() {
-        let block = view.coordinate_block(dimension_index);
+        let block = coordinate_values(&view, dimension_index);
         let prefix = block
             .get(..expected_prefix.len())
             .expect("expected block prefix must fit the packed block");
@@ -121,7 +129,7 @@ fn dense_point_view_zero_fills_unused_lanes(#[case] point_count: usize) {
         .collect();
     let matrix = row_major(&values, 17, 1);
     let view = leading_rows(matrix, point_count);
-    let block = view.coordinate_block(0);
+    let block = coordinate_values(&view, 0);
 
     let unused_lanes = block
         .get(point_count..view.padded_point_count())

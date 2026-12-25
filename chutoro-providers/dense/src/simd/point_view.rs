@@ -13,7 +13,15 @@ use super::{Dimension, MAX_SIMD_LANES, RowIndex, RowMajorMatrix};
 /// One 64-byte-aligned SIMD block.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug)]
-struct AlignedBlock([f32; MAX_SIMD_LANES]);
+pub(super) struct AlignedBlock([f32; MAX_SIMD_LANES]);
+
+impl AlignedBlock {
+    /// Borrow the block's lanes.
+    #[inline]
+    pub(super) const fn values(&self) -> &[f32; MAX_SIMD_LANES] {
+        &self.0
+    }
+}
 
 /// Owns lane-aligned blocks for a packed Structure-of-Arrays view.
 #[derive(Debug)]
@@ -31,37 +39,15 @@ impl PackedSoaStorage {
         }
     }
 
-    /// Return the scalar capacity represented by the aligned blocks.
-    #[inline]
-    const fn len(&self) -> usize {
-        self.blocks.len() * MAX_SIMD_LANES
-    }
-
-    /// View the aligned blocks as contiguous scalar values.
-    const fn as_slice(&self) -> &[f32] {
-        let ptr = self.blocks.as_ptr().cast::<f32>();
-        // SAFETY: `AlignedBlock` is `repr(C)` over `[f32; MAX_SIMD_LANES]`, so
-        // the blocks are contiguous `f32` values with no interior padding.
-        unsafe { std::slice::from_raw_parts(ptr, self.len()) }
-    }
-
-    /// View the aligned blocks as mutable contiguous scalar values.
-    const fn as_mut_slice(&mut self) -> &mut [f32] {
-        let ptr = self.blocks.as_mut_ptr().cast::<f32>();
-        // SAFETY: `AlignedBlock` is `repr(C)` over `[f32; MAX_SIMD_LANES]`, so
-        // the blocks are contiguous `f32` values with no interior padding.
-        unsafe { std::slice::from_raw_parts_mut(ptr, self.len()) }
-    }
-
-    /// Return the packed coordinate block for one dimension.
+    /// Return the consecutive blocks holding one coordinate of every point.
     #[expect(
         clippy::indexing_slicing,
         reason = "packed storage is allocated for every dimension and padded point before block access"
     )]
-    fn block(&self, dimension_index: usize, padded_point_count: usize) -> &[f32] {
-        let start = dimension_index * padded_point_count;
-        let end = start + padded_point_count;
-        &self.as_slice()[start..end]
+    fn coordinate(&self, dimension_index: usize, padded_point_count: usize) -> &[AlignedBlock] {
+        let blocks = padded_point_count.div_euclid(MAX_SIMD_LANES);
+        let start = dimension_index * blocks;
+        &self.blocks[start..start + blocks]
     }
 }
 
@@ -95,12 +81,14 @@ impl<'a> DensePointView<'a> {
         let (padded_point_count, total_values) =
             packed_layout(point_count, dimension.get()).ok_or(DataSourceError::BatchTooLarge)?;
         let mut storage = PackedSoaStorage::zeroed(total_values);
-        let packed = storage.as_mut_slice();
+        let blocks_per_coordinate = padded_point_count.div_euclid(MAX_SIMD_LANES);
 
         for (point_offset, index) in point_indices.iter().copied().enumerate() {
             let row = matrix.row(index)?;
+            let block = point_offset.div_euclid(MAX_SIMD_LANES);
+            let lane = point_offset.rem_euclid(MAX_SIMD_LANES);
             for (dimension_offset, value) in row.as_slice().iter().copied().enumerate() {
-                packed[dimension_offset * padded_point_count + point_offset] = value;
+                storage.blocks[dimension_offset * blocks_per_coordinate + block].0[lane] = value;
             }
         }
 
@@ -154,27 +142,36 @@ impl<'a> DensePointView<'a> {
         self.point_count <= 1 || self.dimension.get() == 0
     }
 
-    /// Returns the packed values for a single coordinate across all points.
+    /// Returns the aligned blocks holding one coordinate across all points.
+    ///
+    /// Block `b` holds points `16 * b .. 16 * (b + 1)`; lanes past the point
+    /// count are zero.
     #[must_use]
-    pub(crate) fn coordinate_block(&self, dimension_index: usize) -> &[f32] {
+    pub(super) fn coordinate_blocks(&self, dimension_index: usize) -> &[AlignedBlock] {
         debug_assert!(
             dimension_index < self.dimension.get(),
             "coordinate block index must be within the packed dimension"
         );
-        self.storage.block(dimension_index, self.padded_point_count)
+        self.storage
+            .coordinate(dimension_index, self.padded_point_count)
     }
 
-    /// Returns every packed value, so proofs can compare coordinate offsets
+    /// Returns every packed block, so proofs can compare coordinate offsets
     /// with the length of the allocation.
     #[cfg(kani)]
-    pub(super) fn packed_values(&self) -> &[f32] {
-        self.storage.as_slice()
+    pub(super) fn packed_blocks(&self) -> &[AlignedBlock] {
+        &self.storage.blocks
     }
 
     /// Returns whether the packed storage base pointer satisfies `alignment`.
     #[must_use]
     pub(crate) fn is_aligned_to(&self, alignment: usize) -> bool {
-        self.storage.as_slice().as_ptr().align_offset(alignment) == 0
+        self.storage
+            .blocks
+            .as_ptr()
+            .cast::<f32>()
+            .align_offset(alignment)
+            == 0
     }
 
     /// Removes the phantom source lifetime from a view that owns its storage.
@@ -202,7 +199,7 @@ impl<'a> DensePointView<'a> {
     }
 }
 
-/// Check the stride and scalar capacity before allocation or pointer casts.
+/// Check the stride and scalar capacity before allocating.
 /// For example, 17 points in two dimensions need a stride of 32 and 64 values.
 pub(super) fn packed_layout(points: usize, dimensions: usize) -> Option<(usize, usize)> {
     let stride = points.checked_next_multiple_of(MAX_SIMD_LANES)?;

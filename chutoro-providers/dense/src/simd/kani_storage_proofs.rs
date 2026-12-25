@@ -9,7 +9,10 @@ use chutoro_core::DataSourceError;
 
 use super::kernels::write_lane_outputs;
 use super::lanes::lane_blocks;
-use super::{DensePointView, Dimension, MatrixValues, RowCount, RowIndex, RowMajorMatrix};
+use super::point_view::AlignedBlock;
+use super::{
+    DensePointView, Dimension, MAX_SIMD_LANES, MatrixValues, RowCount, RowIndex, RowMajorMatrix,
+};
 
 const ROWS: usize = 3;
 const MAX_DIMENSIONS: usize = 3;
@@ -37,6 +40,11 @@ fn matrix(values: &[f32], dimensions: usize) -> RowMajorMatrix<'_> {
     )
 }
 
+/// Read the value at `offset` lanes from the start of `blocks`.
+fn lane_value(blocks: &[AlignedBlock], offset: usize) -> f32 {
+    blocks[offset.div_euclid(MAX_SIMD_LANES)].values()[offset.rem_euclid(MAX_SIMD_LANES)]
+}
+
 /// Pack `rows` and check the allocation, coordinate offsets and every value.
 fn verify_packing<const DIMENSIONS: usize, const POINTS: usize>(
     rows: [usize; POINTS],
@@ -50,22 +58,24 @@ fn verify_packing<const DIMENSIONS: usize, const POINTS: usize>(
     assert_eq!(view.point_count(), POINTS);
     assert_eq!(view.padded_point_count(), stride);
 
-    let packed = view.packed_values();
-    assert_eq!(packed.len(), DIMENSIONS * stride);
+    let packed = view.packed_blocks();
+    assert_eq!(packed.len() * MAX_SIMD_LANES, DIMENSIONS * stride);
 
     let dimension = below(DIMENSIONS);
-    let block = view.coordinate_block(dimension);
-    assert_eq!(block.len(), stride);
+    let blocks = view.coordinate_blocks(dimension);
+    assert_eq!(blocks.len() * MAX_SIMD_LANES, stride);
     assert_eq!(
-        block.as_ptr(),
-        packed.as_ptr().wrapping_add(dimension * stride)
+        blocks.as_ptr(),
+        packed
+            .as_ptr()
+            .wrapping_add(dimension * stride.div_euclid(MAX_SIMD_LANES))
     );
 
     let lane = below(stride);
     let expected = rows
         .get(lane)
         .map_or(0, |row| values[row * DIMENSIONS + dimension].to_bits());
-    assert_eq!(block[lane].to_bits(), expected);
+    assert_eq!(lane_value(blocks, lane).to_bits(), expected);
 }
 
 /// Two symbolic rows cover both repeated and distinct selections.
@@ -133,17 +143,20 @@ fn verify_aligned_blocks<const N: usize>(view: &DensePointView<'_>) {
     if let Some(block) = block {
         let values = *block.as_array();
         let start = block_index * N;
-        let coordinate = view.coordinate_block(dimension);
+        let coordinate = view.coordinate_blocks(dimension);
         assert_eq!(
             block.as_array().as_ptr(),
-            coordinate.as_ptr().wrapping_add(start)
+            coordinate.as_ptr().cast::<f32>().wrapping_add(start)
         );
         // Storage is 64-byte aligned by type, so an offset from its base that
         // is a multiple of the register size keeps the load aligned.
         let offset = dimension * view.padded_point_count() + start;
         assert!(offset.is_multiple_of(N));
         let lane = below(N);
-        assert_eq!(values[lane].to_bits(), coordinate[start + lane].to_bits());
+        assert_eq!(
+            values[lane].to_bits(),
+            lane_value(coordinate, start + lane).to_bits()
+        );
     }
 }
 
