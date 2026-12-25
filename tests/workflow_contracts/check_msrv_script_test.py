@@ -83,6 +83,13 @@ def _run(
     return Outcome(process, _read_calls(log), root)
 
 
+def _output(outcome: Outcome) -> str:
+    """Render the script's output for an assertion message."""
+    return (
+        f"stdout:\n{outcome.process.stdout}\nstderr:\n{outcome.process.stderr}"
+    )
+
+
 def _read_calls(log: Path) -> dict[str, list[dict[str, str]]]:
     """Group the stub log into one ``key -> value`` record per tool run."""
     calls: dict[str, list[dict[str, str]]] = {}
@@ -121,10 +128,16 @@ def test_the_declared_version_is_installed_and_selected(tmp_path: Path) -> None:
     """``rustup`` installs, and ``cargo`` runs under, the declared version."""
     outcome = _run(tmp_path, MANIFEST)
     assert outcome.process.returncode == 0, outcome.process.stderr
-    assert "toolchain install 1.89.0" in outcome.calls["rustup"][0]["args"]
+    assert "toolchain install 1.89.0" in outcome.calls["rustup"][0]["args"], (
+        f"rustup must install the declared version\n{_output(outcome)}"
+    )
     for call in outcome.calls["cargo"]:
-        assert call["args"].startswith("+1.89.0 check ")
-        assert "--locked" in call["args"].split()
+        assert call["args"].startswith("+1.89.0 check "), (
+            f"`cargo {call['args']}` must check under 1.89.0\n{_output(outcome)}"
+        )
+        assert "--locked" in call["args"].split(), (
+            f"`cargo {call['args']}` must use the lock file\n{_output(outcome)}"
+        )
 
 
 def test_every_published_crate_is_checked(tmp_path: Path) -> None:
@@ -134,14 +147,20 @@ def test_every_published_crate_is_checked(tmp_path: Path) -> None:
     for call in outcome.calls["cargo"]:
         words = call["args"].split()
         packages |= {words[i + 1] for i, word in enumerate(words) if word == "-p"}
-    assert packages == set(PUBLISHED)
+    assert packages == set(PUBLISHED), (
+        f"the checks must cover every published crate\n{_output(outcome)}"
+    )
 
 
 def test_a_failing_facade_combination_fails_the_script(tmp_path: Path) -> None:
     """A later check's failure is not masked by the checks that passed."""
     outcome = _run(tmp_path, MANIFEST, {"STUB_FAIL_ON": "--no-default-features"})
-    assert outcome.process.returncode != 0
-    assert "compiles the published crates" not in outcome.process.stdout
+    assert outcome.process.returncode != 0, (
+        f"a failing check must fail the script\n{_output(outcome)}"
+    )
+    assert "compiles the published crates" not in outcome.process.stdout, (
+        f"the success line must not follow a failure\n{_output(outcome)}"
+    )
 
 
 def test_the_nightly_flags_never_reach_the_stable_compiler(tmp_path: Path) -> None:
@@ -155,20 +174,29 @@ def test_the_nightly_flags_never_reach_the_stable_compiler(tmp_path: Path) -> No
         },
     )
     for seen in outcome.calls["cargo"]:
-        assert seen["rustflags"].strip("[] ") == "", seen
-        assert seen["encoded"] == "unset", "CARGO_ENCODED_RUSTFLAGS must be removed"
+        assert seen["rustflags"].strip("[] ") == "", (
+            f"`cargo {seen['args']}` saw RUSTFLAGS {seen['rustflags']}\n"
+            f"{_output(outcome)}"
+        )
+        assert seen["encoded"] == "unset", (
+            f"`cargo {seen['args']}` saw CARGO_ENCODED_RUSTFLAGS\n{_output(outcome)}"
+        )
 
 
 def test_the_target_directory_defaults_to_a_separate_tree(tmp_path: Path) -> None:
     """Artefacts land in ``target/msrv``, apart from the pinned nightly's."""
     outcome = _run(tmp_path, MANIFEST)
-    assert {call["target"] for call in outcome.calls["cargo"]} == {
-        str(outcome.root / "target" / "msrv")
-    }
+    targets = {call["target"] for call in outcome.calls["cargo"]}
+    assert targets == {str(outcome.root / "target" / "msrv")}, (
+        f"every check must use target/msrv, not {targets}\n{_output(outcome)}"
+    )
 
 
 def test_a_caller_may_override_the_target_directory(tmp_path: Path) -> None:
     """An exported ``CARGO_TARGET_DIR`` wins over the default."""
     custom = str(tmp_path / "elsewhere")
     outcome = _run(tmp_path, MANIFEST, {"CARGO_TARGET_DIR": custom})
-    assert {call["target"] for call in outcome.calls["cargo"]} == {custom}
+    targets = {call["target"] for call in outcome.calls["cargo"]}
+    assert targets == {custom}, (
+        f"every check must use {custom}, not {targets}\n{_output(outcome)}"
+    )
