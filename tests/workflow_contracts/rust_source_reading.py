@@ -167,6 +167,20 @@ def _body_span(
     return opening, len(text)
 
 
+def _declarations(
+    source: str, literals: list[tuple[int, int]]
+) -> cabc.Iterator[re.Match[str]]:
+    """Yield each function declaration that is not quoted in a literal.
+
+    ``source`` is comment-free with its literals kept. A declaration quoted in
+    a literal declares nothing, and reading it would lend it the body of the
+    next real function.
+    """
+    for match in _FUNCTION.finditer(source):
+        if _outside(match.start("name"), literals):
+            yield match
+
+
 def function_body(text: str, name: str) -> str | None:
     """Return one named function's body as code, or None when it is absent.
 
@@ -205,6 +219,9 @@ def function_body(text: str, name: str) -> str | None:
     False
     >>> function_body("pub(crate) const fn a() -> usize { 8 }", "a")
     '{ 8 }'
+    >>> quoted = 'const D: &str = r#"\\nfn a() {}\\n"#;\\n'
+    >>> function_body(quoted + "fn b() { other(); }\\nfn a() { real(); }", "a")
+    '{ real(); }'
 
     Returns
     -------
@@ -219,7 +236,7 @@ def function_body(text: str, name: str) -> str | None:
     declarations = _blank(text, comments)
     code = _blank(text, regions)
     literals = _literal_spans(regions)
-    for match in _FUNCTION.finditer(declarations):
+    for match in _declarations(declarations, literals):
         if match["name"] != name:
             continue
         span = _body_span(declarations, literals, match.end())
