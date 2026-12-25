@@ -85,16 +85,13 @@ def _bound_names(tree: str) -> set[str]:
     for token in [*_USE_TOKEN.findall(tree), ","]:
         if token == "{":
             parents.append(last)
-            last = ""
-        elif token in (",", "}"):
+        if token in (",", "}"):
             names.add(parents[-1] if last == "self" and parents else last)
-            last = ""
-            if token == "}":
-                del parents[-1:]
-        elif token == "*":
-            last = ""
-        elif token != "as":
-            last = token
+        if token == "}":
+            del parents[-1:]
+        # ``as`` is skipped, so that the alias after it replaces the segment.
+        if token != "as":
+            last = "" if token in ("{", "}", ",", "*") else token
     return names - {"", "_"}
 
 
