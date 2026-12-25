@@ -1509,7 +1509,9 @@ forwarding, so that a type is the same whichever crate imports it. New
 behaviour belongs in `chutoro-core` or a provider. Its `cpu`, `metrics`, and
 `gpu` features mirror `chutoro-core`'s, including the default, so a new core
 feature needs a matching forward; `dense` and `text` enable the providers. The
-`facade_features` compile contract holds these rules. Its crates.io page is
+`facade_features` compile contract holds these rules.
+[ADR 0022](adrs/adr-0022-chutoro-facade-crate.md) records why the facade exists
+and why `chutoro-core` was not renamed. Its crates.io page is
 `chutoro/README.md`, whose Rust example runs as a doctest of the crate.
 
 The workspace carries a single version. During a prerelease series it is a
@@ -2789,6 +2791,16 @@ asks whether the discovered set is covered is satisfied by discovering nothing,
 so a reading narrowed by accident would read as a repository with no such tests
 rather than failing.
 
+A discovered test belongs in `chutoro-compile-contracts`, whose package
+override gives it an allowance. The exception is a build-spawning test that has
+to live elsewhere, currently only
+`benchmark_binaries_cover_discovery_and_exact_smoke_paths`. Such a test is
+listed in `OWN_ALLOWANCE`, which
+`tests/workflow_contracts/trybuild_override_test.py` owns. Each name in the
+list must be matched by the filter of a `default` profile override that extends
+the base allowance; `ci` inherits it. A newly discovered test goes into the
+pinned set, `COMPILE_CONTRACT_TESTS`, as well.
+
 The declaration matcher accepts every shape a test may take, for the same
 reason. `async fn` is the only way a `#[tokio::test]` or `#[async_std::test]`
 test is written and both attributes are recognized, so a matcher without it
@@ -2816,11 +2828,14 @@ for their shared artefact directories. It reserves four test slots and allows
 final Arrow and Parquet check at 1,500 seconds but timed out before trybuild
 returned. See the Nextest test-group documentation[^1]. The benchmark smoke
 test runs nested release-mode `cargo bench` commands, so it also reserves eight
-slots and 1,800 seconds. Tests in `chutoro-core/tests/nextest_config.rs` pin
-the compile-contract and benchmark smoke allowances to the authoritative
-overrides in `.config/nextest.toml`.
+slots and 1,800 seconds. The `benchmark_baseline_end_to_end` test binary in
+`chutoro-test-support` has a `nested-cargo` allowance of the same size, also
+with eight slots. Its Cargo invocations sit in a helper file, so discovery does
+not find them and `OWN_ALLOWANCE` does not list them. Tests in
+`chutoro-core/tests/nextest_config.rs` pin the compile-contract and benchmark
+smoke allowances to the authoritative overrides in `.config/nextest.toml`.
 
-Those two groups no longer pay for their nested builds inside a timed test, or
+Those groups no longer pay for their nested builds inside a timed test, or
 inside a kill timer of any kind. `make prepare-nested-builds` runs
 `cargo bench --no-run` for the benchmark crate, then the compile-contract tests
 once and serially with all features (as `make test` does), then the same suite

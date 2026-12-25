@@ -2341,6 +2341,11 @@ manage complexity and ensure a robust final product.
 The public API should be ergonomic, safe, and idiomatic Rust, abstracting away
 the internal complexity of the CPU/GPU execution paths from the end-user.
 
+Users depend on the `chutoro` facade crate, which re-exports `chutoro-core`
+and, behind the `dense` and `text` features, the data-source providers. The
+facade adds no behaviour of its own;
+[ADR 0022](adrs/adr-0022-chutoro-facade-crate.md) records the decision.
+
 #### 10.1. Core Chutoro struct and builder
 
 A builder pattern will be used to configure the clustering algorithm.
