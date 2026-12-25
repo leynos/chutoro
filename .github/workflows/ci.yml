@@ -184,7 +184,7 @@ jobs:
             --no-default-features \
             --features nightly_portable_simd
       - name: Install the AArch64 Rust target
-        # The NEON kernel module compiles only for `arm` or `aarch64` with
+        # The NEON kernel module compiles only for `aarch64` with
         # `simd_neon`, so the host-target workspace lint never sees it. The
         # repository pin in rust-toolchain.toml selects the toolchain this
         # installs into, keeping the cross-target lint on the same compiler
@@ -537,13 +537,14 @@ jobs:
         # Adds to the toolchain that rust-toolchain.toml pins, so the weekly
         # toolchain update moves Miri with every other gate.
         run: rustup component add miri rust-src
-      - name: Install the AArch64 cross C toolchain
-        # Miri interprets the Rust for AArch64, but `zstd-sys` still builds C
-        # for the target.
+      - name: Install the Arm cross C toolchains
+        # Miri interprets the Rust for each Arm target, but `zstd-sys` still
+        # builds C for it.
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            gcc-aarch64-linux-gnu libc6-dev-arm64-cross
+            gcc-aarch64-linux-gnu libc6-dev-arm64-cross \
+            gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
       - name: Fetch locked dependencies
         # Before any step that runs tests (the Concordat
         # nested-cargo-offline-tests rule, NC-008).
@@ -601,6 +602,21 @@ jobs:
           cargo miri test --locked -p chutoro-providers-dense \
             --lib \
             --target aarch64-unknown-linux-gnu \
+            --no-default-features --features simd_neon \
+            -- simd::tests \
+            --skip simd::tests::config_tests::the_parity_config_scales_its_reject_budget
+      - name: Miri 32-bit Arm dense SIMD tests
+        # `simd_neon` is on by default and must have no effect here, where the
+        # intrinsics are unstable. Compiling them, or selecting NEON, fails.
+        env:
+          RUSTFLAGS: -D warnings
+          MIRIFLAGS: -Zmiri-disable-isolation
+          PROPTEST_CASES: '4'
+          CHUTORO_EXPECTED_SIMD_BACKEND: scalar
+        run: |
+          cargo miri test --locked -p chutoro-providers-dense \
+            --lib \
+            --target armv7-unknown-linux-gnueabihf \
             --no-default-features --features simd_neon \
             -- simd::tests \
             --skip simd::tests::config_tests::the_parity_config_scales_its_reject_budget

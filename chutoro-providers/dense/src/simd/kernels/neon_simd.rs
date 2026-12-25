@@ -2,9 +2,9 @@
 //!
 //! This module implements the pairwise squared-L2 and query-to-points kernels
 //! that the dense dispatcher selects for the NEON backend. It is compiled only
-//! for `arm` or `aarch64` with the `simd_neon` feature: `aarch64` has Advanced
-//! SIMD as baseline, while the 32-bit ARM build enables the `neon` target
-//! feature on each kernel.
+//! for `aarch64`, which has Advanced SIMD as baseline, with the `simd_neon`
+//! feature. The 32-bit ARM intrinsics are unstable, so that target uses the
+//! scalar kernels.
 //!
 //! The kernels read the packed layout owned by `DensePointView`; the checked
 //! entry points in `kernels/mod.rs` validate matching lengths first, the scalar
@@ -16,10 +16,7 @@
 use super::super::lanes::{lane_blocks, lanes_of};
 use super::{DensePointView, finalize_distance, squared_l2_tail};
 
-#[cfg(target_arch = "aarch64")]
 use std::arch::aarch64 as arm_arch;
-#[cfg(target_arch = "arm")]
-use std::arch::arm as arm_arch;
 
 /// Lanes in one NEON quadword register, taken from the register type.
 const LANES: usize = lanes_of::<arm_arch::float32x4_t>();

@@ -51,10 +51,7 @@ impl PackedSoaStorage {
             feature = "simd_avx512",
             any(target_arch = "x86", target_arch = "x86_64")
         ),
-        all(
-            feature = "simd_neon",
-            any(target_arch = "arm", target_arch = "aarch64")
-        ),
+        all(feature = "simd_neon", target_arch = "aarch64"),
         all(feature = "nightly_portable_simd", nightly),
     ))]
     #[expect(
@@ -185,10 +182,7 @@ impl<'a> DensePointView<'a> {
             feature = "simd_avx512",
             any(target_arch = "x86", target_arch = "x86_64")
         ),
-        all(
-            feature = "simd_neon",
-            any(target_arch = "arm", target_arch = "aarch64")
-        ),
+        all(feature = "simd_neon", target_arch = "aarch64"),
     ))]
     #[must_use]
     pub(crate) const fn padded_point_count(&self) -> usize {
@@ -222,10 +216,7 @@ impl<'a> DensePointView<'a> {
             feature = "simd_avx512",
             any(target_arch = "x86", target_arch = "x86_64")
         ),
-        all(
-            feature = "simd_neon",
-            any(target_arch = "arm", target_arch = "aarch64")
-        ),
+        all(feature = "simd_neon", target_arch = "aarch64"),
         all(feature = "nightly_portable_simd", nightly),
     ))]
     #[must_use]

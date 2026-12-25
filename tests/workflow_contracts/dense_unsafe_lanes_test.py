@@ -2,7 +2,8 @@
 
 ADR 0021 needs two things from CI that the ordinary gates do not give: a build
 and test of ``chutoro-providers-dense`` with its native SIMD features off, and a
-Miri run of the SIMD tests for each backend Miri can interpret. Each Miri step
+Miri run of the SIMD tests for each backend Miri can interpret. The 32-bit Arm
+run also shows that ``simd_neon`` has no effect there. Each Miri step
 names the backend it expects, and the dense test
 ``the_selected_backend_is_the_one_the_build_names`` fails if another is chosen,
 so these contracts pin the flag and the name together.
@@ -53,6 +54,12 @@ MIRI_LANES = {
         "neon",
         " --features simd_neon",
         " --target aarch64-unknown-linux-gnu",
+        "",
+    ),
+    "32-bit Arm": (
+        "scalar",
+        " --features simd_neon",
+        " --target armv7-unknown-linux-gnueabihf",
         "",
     ),
 }
