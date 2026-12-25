@@ -225,6 +225,11 @@ def _after_generics(code: str, opening: int) -> int | None:
     return None
 
 
+#: Whitespace, line breaks included, after the dot of a member access. The
+#: second dot of a `..` range is not one.
+_SPACED_MEMBER_DOT = re.compile(r"(?<!\.)\.\s+")
+
+
 def _calls(code: str, name: str) -> bool:
     """Report whether the code calls ``name`` bare, with or without turbofish.
 
@@ -234,7 +239,10 @@ def _calls(code: str, name: str) -> bool:
     True
     >>> _calls("value.check::<()>(); other::check();", "check")
     False
+    >>> _calls("value. check();", "check")
+    False
     """
+    code = _SPACED_MEMBER_DOT.sub(".", code)
     for found in re.finditer(rf"(?<![\w.:]){re.escape(name)}(?!\w)", code):
         end = found.end()
         if code.startswith("::<", end):

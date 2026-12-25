@@ -232,6 +232,24 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-method-a-path-and-a-literal-are-not-the-helper",
         ),
         pytest.param(
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn only_mentions() { value.check(); }",
+            [],
+            id="a-method-call-is-not-the-helper",
+        ),
+        pytest.param(
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn only_mentions() { value. check(); other.\n    check(); }",
+            [],
+            id="a-spaced-method-call-is-not-the-helper",
+        ),
+        pytest.param(
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn calls_bare() { check(); }",
+            ["calls_bare"],
+            id="a-bare-call-is-the-helper",
+        ),
+        pytest.param(
             'fn check<T>() { Command::new("cargo"); }\n'
             "#[test]\nfn passes_a_unit() { check::<()>(); }",
             ["passes_a_unit"],
