@@ -41,6 +41,7 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
     "guide-error-codes",
     "guide-first-run",
     "guide-memory-limit",
+    "guide-memory-limit-dependency",
     "guide-min-cluster-size",
     "guide-mst-hierarchy",
     "guide-quality-score",
@@ -166,7 +167,8 @@ fn examples_use_known_fence_languages() -> Result<()> {
     Ok(())
 }
 
-/// Dependency snippets must name published crates at the released version.
+/// Dependency snippets must name published crates at the released version, or
+/// a listed third-party crate at the requirement a published crate declares.
 ///
 /// A plain `0.1.0` requirement does not match a `0.1.0-alpha1` prerelease, so
 /// a stale version here would fail to resolve for every reader. A detailed
@@ -200,7 +202,10 @@ fn dependency_snippets_name_published_crates_at_the_workspace_version() -> Resul
             snippet.id
         );
         for (name, requirement) in sections.into_iter().flatten() {
-            check_requirement(&snippet.id, name, requirement)?;
+            match THIRD_PARTY_DEPENDENCIES.iter().find(|(dep, _)| dep == name) {
+                Some((_, path)) => check_third_party(&snippet.id, name, requirement, path)?,
+                None => check_requirement(&snippet.id, name, requirement)?,
+            }
         }
     }
     Ok(())
@@ -215,6 +220,29 @@ const DEPENDENCY_SECTIONS: &[&str] = &["dependencies", "dev-dependencies"];
 /// configuration example must be named here. The TOML parse check still
 /// applies to it.
 const CONFIGURATION_EXAMPLE_IDS: &[&str] = &["guide-cli-config-file"];
+
+/// Third-party crates an example asks a reader to add, each with the manifest
+/// of the published crate whose requirement the snippet repeats.
+const THIRD_PARTY_DEPENDENCIES: &[(&str, &str)] = &[("rayon", "chutoro-core/Cargo.toml")];
+
+fn check_third_party(
+    id: &str,
+    name: &str,
+    requirement: &toml::Value,
+    manifest_path: &str,
+) -> Result<()> {
+    let manifest: toml::Table = toml::from_str(&read_repository_file(manifest_path)?)?;
+    let declared = manifest
+        .get("dependencies")
+        .and_then(|table| table.get(name))
+        .and_then(|entry| entry.get("version").unwrap_or(entry).as_str())
+        .with_context(|| format!("{manifest_path} should require `{name}`"))?;
+    ensure!(
+        requirement.as_str() == Some(declared),
+        "{id} should require `{name}` at \"{declared}\", found {requirement}"
+    );
+    Ok(())
+}
 
 fn check_requirement(id: &str, name: &str, requirement: &toml::Value) -> Result<()> {
     let manifest_path = PUBLISHED_CRATES

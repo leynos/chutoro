@@ -2,8 +2,9 @@
 
 The README and users' guide are the source of truth. This module owns the
 ``tested-example`` marker grammar and returns each fence with its stable
-identifier, language, and exact body. It runs without the workspace, so the
-consumer can be built outside the checkout.
+identifier, language, and exact body. It also names the external crates a Rust
+fence refers to. It runs without the workspace, so the consumer can be built
+outside the checkout.
 
 Behavioural coverage lives in
 ``scripts/release/tests/test_release_consumer.py``.
@@ -11,6 +12,7 @@ Behavioural coverage lives in
 
 import dataclasses
 import pathlib
+import re
 import typing as typ
 
 #: Documents whose fenced examples are released as user-facing contracts.
@@ -39,6 +41,25 @@ RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
 
 _MARKER_PREFIX = "<!-- tested-example:"
 _MARKER_SUFFIX = "-->"
+
+#: Comments and literals, whose text is not code.
+_NOT_CODE: typ.Final[re.Pattern[str]] = re.compile(
+    r"""//[^\n]*|/\*.*?\*/|\br(\#*)".*?"\1|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'""",
+    re.DOTALL,
+)
+#: One ``use`` declaration: its first segment, then everything it imports.
+_USE: typ.Final[re.Pattern[str]] = re.compile(r"\buse\s+(?:::)?\s*(\w+)([^;]*);")
+#: The first segment of a path, excluding turbofish such as ``size_of::<T>``.
+_PATH_ROOT: typ.Final[re.Pattern[str]] = re.compile(
+    r"(?<![\w:>$])(?:::)?\b([a-z_]\w*)\s*::(?!\s*<)"
+)
+_MODULE: typ.Final[re.Pattern[str]] = re.compile(r"\bmod\s+(\w+)")
+#: Path roots that need no dependency: the language's own crates and keywords,
+#: primitive types, and tool attribute namespaces.
+_BUILT_IN_ROOTS: typ.Final[frozenset[str]] = frozenset(
+    "std core alloc crate self super bool char str f32 f64 i8 i16 i32 i64 "
+    "i128 isize u8 u16 u32 u64 u128 usize clippy rustfmt diagnostic".split()
+)
 
 class ConsumerError(ValueError):
     """Report a consumer that cannot be built, or evidence that is not clean."""
@@ -236,3 +257,36 @@ def documented_example(examples: dict[str, Example], identifier: str, language: 
     return example
 
 
+
+
+def external_crate_roots(body: str) -> frozenset[str]:
+    """Return the external crates a Rust example refers to by name.
+
+    This is a lexical reading, not a parse. A root is the lower-case first
+    segment of a ``use`` declaration or of a ``::`` path. Built-in roots, modules
+    the example declares, and names it has already imported are left out. A
+    grouped root, as in ``use {a::b, c::d};``, is not recognized.
+
+    Parameters
+    ----------
+    body
+        The source of one Rust example.
+
+    Returns
+    -------
+    frozenset[str]
+        Crate names as Rust spells them, with underscores for hyphens.
+
+    Examples
+    --------
+    >>> sorted(external_crate_roots("use std::thread; rayon::join(a, b);"))
+    ['rayon']
+    """
+    code = _NOT_CODE.sub(" ", body)
+    imports = _USE.findall(code)
+    local = set(_MODULE.findall(code))
+    for _, imported in imports:
+        local.update(re.findall(r"\w+", imported))
+    named = {root for root, _ in imports if root[0].islower()}
+    named.update(_PATH_ROOT.findall(_USE.sub(" ", code)))
+    return frozenset(named - local - _BUILT_IN_ROOTS)

@@ -4,7 +4,7 @@ import pathlib
 import tomllib
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_consumer import (
     CLI_CASES,
@@ -16,6 +16,7 @@ from release_consumer import (
     assert_registry,
     consumer_manifest,
     declared_floor,
+    external_crate_roots,
     load_examples,
     main,
     materialize,
@@ -314,3 +315,74 @@ def test_an_unusable_floor_is_refused(
 
     with pytest.raises(ConsumerError, match=reason):
         declared_floor(tmp_path)
+
+
+def test_every_example_names_only_crates_the_consumer_declares() -> None:
+    """An undeclared crate would fail only when the consumer is compiled."""
+    examples = load_examples(REPOSITORY_ROOT)
+    manifest = tomllib.loads(consumer_manifest(VERSION))
+    declared = {name.replace("-", "_") for name in manifest["dependencies"]}
+
+    for identifier in RUST_EXAMPLES:
+        roots = external_crate_roots(examples[identifier].body)
+        assert roots <= declared, f"{identifier}: {sorted(roots - declared)}"
+
+
+def test_materialize_refuses_an_undeclared_crate(tmp_path: pathlib.Path) -> None:
+    """The refusal names the example and the crate, before Cargo runs."""
+    (tmp_path / "docs").mkdir()
+    for document in ("README.md", "docs/users-guide.md"):
+        text = (REPOSITORY_ROOT / document).read_text(encoding="utf-8")
+        (tmp_path / document).write_text(
+            text.replace("rayon::current_num_threads()", "num_cpus::get()"),
+            encoding="utf-8",
+        )
+    destination = tmp_path / "consumer"
+
+    with pytest.raises(ConsumerError, match=r"guide-memory-limit .*: num_cpus"):
+        materialize(VERSION, tmp_path, destination)
+
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize(
+    ("body", "roots"),
+    [
+        pytest.param("use serde::Serialize;", {"serde"}, id="use"),
+        pytest.param("use rayon as pool;", {"rayon"}, id="bare-use"),
+        pytest.param("let n = rayon::current_num_threads();", {"rayon"}, id="path"),
+        pytest.param("for _ in 0..rayon::max_num_threads() {}", {"rayon"}, id="range"),
+        pytest.param("::log::info!(\"x\");", {"log"}, id="leading-colons"),
+        pytest.param("#[tokio::main]", {"tokio"}, id="attribute"),
+        pytest.param(
+            "use std::{sync::mpsc, thread}; mpsc::channel(); thread::yield_now();",
+            set(),
+            id="imported-names",
+        ),
+        pytest.param("mod inner {} inner::run();", set(), id="local-module"),
+        pytest.param(
+            "f32::MAX; u64::from(1_u8); Vec::<u8>::new(); crate::a(); self::b();",
+            set(),
+            id="built-ins",
+        ),
+        pytest.param("it.collect::<Vec<_>>(); <T as Tr>::make();", set(), id="turbofish"),
+        pytest.param(
+            '// a::b\n/* c::d */ let s = "e::f"; let r = r#"g::h"#;',
+            set(),
+            id="not-code",
+        ),
+    ],
+)
+def test_external_crate_roots_reads_only_crate_names(
+    body: str, roots: set[str]
+) -> None:
+    """Only the first segment of a path outside the example is a crate."""
+    assert external_crate_roots(body) == roots
+
+
+@settings(deadline=None, derandomize=True)
+@given(name=st.from_regex(r"ext_[a-z0-9_]{0,12}", fullmatch=True))
+def test_any_named_crate_is_reported_by_use_and_by_path(name: str) -> None:
+    """Both spellings of a dependency are found, whatever its name."""
+    assert external_crate_roots(f"use {name}::Item;") == {name}
+    assert external_crate_roots(f"fn main() {{ {name}::run(); }}") == {name}

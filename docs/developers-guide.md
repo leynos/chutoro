@@ -1530,6 +1530,17 @@ each release workflow installs uv through the pinned setup action before
 invoking either. A host without that interpreter cannot run the release driver,
 so provision it with `uv` rather than a distribution package.
 
+### Building the consumer before publication
+
+`release_consumer.py materialize` writes the consumer crate, and refuses an
+example that names a crate the consumer manifest does not declare.
+`external_crate_roots()` in `release_consumer_documents.py` finds those names
+with a lexical reading of the example. It is intended only for that check, and
+does not recognize a grouped root such as `use {a::b, c::d};`. A new
+third-party dependency of an example needs a requirement in
+`consumer_manifest()`, a `toml` snippet in the users' guide, and an entry in
+`THIRD_PARTY_DEPENDENCIES` in the documentation-example contracts.
+
 ### Checking the Rust floor after publication
 
 The consumer smoke test also checks the published crates on the minimum Rust
@@ -1608,10 +1619,11 @@ reads the published text so that no test keeps a copy that could drift.
 - **Every other fence** is checked by a semantic contract in
   `tests/documentation_examples_tests.rs`. Dependency snippets, in
   `[dependencies]` or `[dev-dependencies]`, must name a published crate at the
-  workspace version and may enable only features that crate declares. Install
-  commands must fetch that version of `chutoro-cli`. Each documented CLI run is
-  parsed by the real `clap` definition, executed against its documented input,
-  and compared with its documented output, byte for byte.
+  workspace version and may enable only features that crate declares. A listed
+  third-party crate must repeat the requirement a published crate declares.
+  Install commands must fetch that version of `chutoro-cli`. Each documented CLI
+  run is parsed by the real `clap` definition, executed against its documented
+  input, and compared with its documented output, byte for byte.
 
 `EXPECTED_EXAMPLE_IDS` in that test is the exact set of markers. To add an
 example, add its marker and its identifier, and give any non-Rust fence a
