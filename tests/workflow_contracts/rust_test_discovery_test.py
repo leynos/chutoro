@@ -251,6 +251,13 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-turbofish-method-and-path-are-not-the-helper",
         ),
         pytest.param(
+            'const DOC: &str = r#"\nfn check() {}\n"#;\n'
+            'fn build() { std::process::Command::new("cargo"); }\n'
+            "#[test]\nfn ordinary() { check(); }",
+            [],
+            id="a-declaration-quoted-in-a-raw-string-borrows-no-body",
+        ),
+        pytest.param(
             "struct Runner;\n"
             "impl Runner {\n"
             '    fn check(&self) { Command::new("cargo"); }\n'
