@@ -286,7 +286,7 @@ needs `arrow-array` and `arrow-schema`:
 
 ```toml
 [dependencies]
-chutoro = { version = "0.1.0-alpha1", features = ["dense"] }
+chutoro = { version = "0.1.0-alpha2", features = ["dense"] }
 arrow-array = "60.2.0"
 arrow-schema = "60.2.0"
 ```
