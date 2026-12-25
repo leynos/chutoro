@@ -226,7 +226,7 @@ jobs:
       - name: Install Whitaker
         uses: leynos/shared-actions/.github/actions/install-whitaker@ca8551858ad49a5c974eba543d11ca154061d4c0 # action default whitaker-installer 0.2.12
       - name: Set up uv for the YAML lint tools
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           enable-cache: false
       - name: Install the YAML lint tools
