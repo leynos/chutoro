@@ -136,6 +136,21 @@ def _resolved(name: str, scope: tuple[int, ...], free: _Free) -> set[int]:
     return set()
 
 
+def _reaches_costly(
+    caller: _Function, names: set[str], free: _Free, costly: set[int]
+) -> bool:
+    """Report whether a bare call in ``caller`` reaches a costly declaration.
+
+    ``names`` holds the names worth looking for; each call is then resolved in
+    the caller's scope, since another declaration may share the name.
+    """
+    return any(
+        _calls(caller.code, name)
+        and not costly.isdisjoint(_resolved(name, caller.scope, free))
+        for name in names
+    )
+
+
 def _costly_declarations(functions: list[_Function]) -> set[int]:
     """Return the indices of the declarations that spawn a build, however deep.
 
@@ -147,18 +162,11 @@ def _costly_declarations(functions: list[_Function]) -> set[int]:
     free = _free_declarations(functions)
     costly = {index for index, function in enumerate(functions) if function.spawns}
     while True:
-        names = {
-            functions[index].name for index in costly if not functions[index].is_member
-        }
+        names = {functions[index].name for index in costly}
         callers = {
             index
             for index, function in enumerate(functions)
-            if index not in costly
-            and any(
-                _calls(function.code, name)
-                and not costly.isdisjoint(_resolved(name, function.scope, free))
-                for name in names
-            )
+            if index not in costly and _reaches_costly(function, names, free, costly)
         }
         if not callers:
             return costly
