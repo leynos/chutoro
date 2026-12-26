@@ -23,9 +23,7 @@ fn any_candidate_edge() -> CandidateEdge {
 /// A differing distance decides first through `f32::total_cmp`. Equal
 /// distances fall through to source, then target, then sequence. The harness
 /// also asserts antisymmetry and that comparison equality is exactly bitwise
-/// equality of all four fields, which is the property the Verus
-/// antisymmetry lemma cannot transfer to the Rust type while the signed-zero
-/// and NaN `PartialEq` mismatch remains (FV01).
+/// equality of all four fields and agrees with Rust equality.
 ///
 /// # Verification Bounds
 ///
@@ -39,6 +37,10 @@ fn verify_candidate_edge_order_matches_fields() {
     let first = any_candidate_edge();
     let second = any_candidate_edge();
     let observed = first.cmp(&second);
+    kani::assert(
+        (first == second) == observed.is_eq(),
+        "equality agrees with ordering",
+    );
     let distance_order = first.distance().total_cmp(&second.distance());
 
     if distance_order.is_ne() {

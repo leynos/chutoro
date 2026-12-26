@@ -33,6 +33,9 @@ pub use self::{
 };
 
 #[cfg(test)]
+pub(crate) use self::cpu::trim_probe::{DroppedLink, capture_dropped_links};
+
+#[cfg(test)]
 mod tests;
 
 #[cfg(kani)]

@@ -5,6 +5,8 @@
 //! indices and representative violations. It sits beside those implementation
 //! modules so invariant behaviour and regression coverage stay close together.
 
+mod integrity;
+
 use super::{
     EvaluationMode, GraphContext, HnswInvariant, HnswInvariantViolation, check_degree_bounds,
     check_reachability, helpers,

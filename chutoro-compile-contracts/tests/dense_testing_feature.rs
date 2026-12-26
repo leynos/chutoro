@@ -39,6 +39,18 @@ fn dense_packed_batch_view_is_private() {
     cases.compile_fail("tests/trybuild/dense_packed_batch_view_private.rs");
 }
 
+/// Confirms a lane width that breaks block alignment stops the build.
+///
+/// The guard runs when its caller is instantiated, which `cargo check` never
+/// does. Trybuild runs `cargo build` only when a set of cases includes a pass
+/// case, so both cases must stay in one set.
+#[test]
+fn dense_lane_width_must_divide_the_widest_register() {
+    let cases = trybuild::TestCases::new();
+    cases.pass("tests/trybuild/dense_lane_width_supported.rs");
+    cases.compile_fail("tests/trybuild/dense_lane_width_unsupported.rs");
+}
+
 /// Checks one downstream fixture crate with an isolated Cargo target directory.
 fn check_fixture(fixture: &str) -> std::io::Result<Output> {
     let package_dir = Utf8Path::new(env!("CARGO_MANIFEST_DIR"));

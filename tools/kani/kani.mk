@@ -139,6 +139,30 @@ kani: $(KANI_SUITE_PREREQ) ## Run Kani practical harnesses
 	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
 		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 18 --exact \
 		--harness simd::kani_proofs::verify_dense_simd_tail_padding_lane_bounds
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_packed_view_one_dimension
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_packed_view_two_dimensions
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_packed_view_three_dimensions
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_packed_view_crosses_lane_boundary
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_packed_view_rejects_invalid_rows
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_native_query_loads_stay_in_bounds
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_native_pairwise_loads_stay_in_bounds
+	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-providers-dense --scope fast -- \
+		$(KANI_ENV) $(CARGO) kani -p chutoro-providers-dense --lib --default-unwind 19 --exact \
+		--harness simd::kani_storage_proofs::verify_native_lane_stores_cover_outputs
 
 kani-full: $(KANI_SUITE_PREREQ) ## Run all Kani formal verification harnesses
 	$(KANI_SUITE) --manifest "$(KANI_MANIFEST)" --package chutoro-core --scope full -- \

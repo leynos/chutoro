@@ -57,6 +57,8 @@ pub enum ExecutionStrategy {
 pub struct ChutoroBuilder {
     /// Requested minimum number of items per resulting cluster.
     min_cluster_size: usize,
+    /// Whether the whole dataset may be returned as one cluster.
+    allow_single_cluster: bool,
     /// Backend-selection policy used by constructed orchestrators.
     execution_strategy: ExecutionStrategy,
     /// Optional upper bound for estimated peak memory usage.
@@ -95,6 +97,7 @@ impl Default for ChutoroBuilder {
     fn default() -> Self {
         Self {
             min_cluster_size: 5,
+            allow_single_cluster: false,
             execution_strategy: ExecutionStrategy::Auto,
             max_bytes: None,
             #[cfg(feature = "cpu")]
@@ -147,6 +150,28 @@ impl ChutoroBuilder {
     #[rustfmt::skip]
     #[must_use]
     pub const fn min_cluster_size(&self) -> usize { self.min_cluster_size }
+
+    /// Sets whether the whole dataset may be returned as one cluster.
+    ///
+    /// Off by default, because stability scoring favours the whole dataset.
+    ///
+    /// # Examples
+    /// ```
+    /// use chutoro_core::ChutoroBuilder;
+    ///
+    /// let builder = ChutoroBuilder::new().with_allow_single_cluster(true);
+    /// assert!(builder.allow_single_cluster());
+    /// ```
+    #[must_use]
+    pub const fn with_allow_single_cluster(mut self, allow: bool) -> Self {
+        self.allow_single_cluster = allow;
+        self
+    }
+
+    /// Returns whether the whole dataset may be returned as one cluster.
+    #[rustfmt::skip]
+    #[must_use]
+    pub const fn allow_single_cluster(&self) -> bool { self.allow_single_cluster }
 
     /// Sets the execution strategy to use when running the algorithm.
     ///
@@ -286,7 +311,7 @@ impl ChutoroBuilder {
         let execution_config = ExecutionConfig::new(min_cluster_size);
 
         Ok(Chutoro::new(
-            execution_config,
+            execution_config.with_allow_single_cluster(self.allow_single_cluster),
             self.execution_strategy,
             self.max_bytes,
         ))
@@ -325,7 +350,8 @@ impl ChutoroBuilder {
     ) -> Result<ClusteringSession<D>> {
         let min_cluster_size = self.validate_min_cluster_size()?;
         self.validate_execution_strategy(Some(GpuRejectionReason::SessionsCpuOnly))?;
-        let execution_config = ExecutionConfig::new(min_cluster_size, self.hnsw_params);
+        let execution_config = ExecutionConfig::new(min_cluster_size, self.hnsw_params)
+            .with_allow_single_cluster(self.allow_single_cluster);
         let config = SessionConfig::new(execution_config, self.session_refresh_policy);
         debug!(
             min_cluster_size = %config.min_cluster_size(),

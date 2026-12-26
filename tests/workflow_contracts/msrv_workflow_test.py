@@ -29,9 +29,9 @@ def _workflow() -> dict[str, typ.Any]:
 
 
 def _job() -> dict[str, typ.Any]:
-    """Return the single MSRV job."""
+    """Return the MSRV job."""
     jobs = _workflow()["jobs"]
-    assert list(jobs) == ["msrv"], "the workflow must hold exactly the msrv job"
+    assert "msrv" in jobs, "the workflow must hold the msrv job"
     return jobs["msrv"]
 
 

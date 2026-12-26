@@ -11,6 +11,7 @@ use tempfile::TempDir;
 
 mod common;
 mod limits;
+mod single_cluster;
 mod sources;
 
 use common::{

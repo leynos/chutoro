@@ -14,7 +14,7 @@ mod recovery;
 mod warm_up;
 
 use super::{RefreshInputs, rebuild_mst_labels};
-use crate::{CandidateEdge, ChutoroError, MstError};
+use crate::{CandidateEdge, ChutoroError, HierarchyConfig, MstError};
 
 /// Cluster-size threshold of two, the smallest that forms a cluster here.
 ///
@@ -44,7 +44,7 @@ fn inputs<'a>(
         historical_edges: &[],
         pending_edges,
         core_distances,
-        min_cluster_size: min_size,
+        hierarchy: HierarchyConfig::new(min_size),
     }
 }
 
@@ -177,7 +177,7 @@ fn duplicated_edge_across_a_buffer_pair_leaves_the_result_unchanged(#[case] pair
         historical_edges,
         pending_edges,
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_TWO,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_TWO),
     };
     let actual = rebuild_mst_labels("refresh-test", &duplicated)
         .expect("the duplicated fixture must cluster");
@@ -213,7 +213,7 @@ fn historical_edges_participate_in_the_merge() {
         historical_edges: &historical,
         pending_edges: &pending,
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_TWO,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_TWO),
     };
 
     let outcome =

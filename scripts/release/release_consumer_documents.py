@@ -22,6 +22,7 @@ RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
     "readme-library-usage",
     "guide-first-run",
     "guide-min-cluster-size",
+    "guide-allow-single-cluster",
     "guide-text-provider",
     "guide-dense-provider",
     "guide-distance-batch",

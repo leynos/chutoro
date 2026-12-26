@@ -21,6 +21,7 @@ use super::{CondensedEvent, CondensedForest, HierarchyError, select_stable_clust
 pub(crate) fn extract_flat_labels(
     node_count: usize,
     condensed: &CondensedForest,
+    allow_single_cluster: bool,
 ) -> Result<Vec<usize>, HierarchyError> {
     if node_count == 0 {
         return Err(HierarchyError::EmptyDataset);
@@ -30,7 +31,7 @@ pub(crate) fn extract_flat_labels(
         return Ok(vec![0; node_count]);
     }
 
-    let selected_ids = selected_cluster_ids(condensed)?;
+    let selected_ids = selected_cluster_ids(condensed, allow_single_cluster)?;
     let label_lookup = build_label_lookup(condensed.clusters.len(), &selected_ids)?;
     let labels = label_points(node_count, condensed, &label_lookup)?;
 
@@ -48,8 +49,11 @@ pub(crate) fn extract_flat_labels(
 /// The identifiers are sorted so the labels derived from their positions form
 /// a deterministic numbering regardless of the order stability scoring visits
 /// them in.
-fn selected_cluster_ids(condensed: &CondensedForest) -> Result<Vec<usize>, HierarchyError> {
-    let mut selected_ids: Vec<usize> = select_stable_clusters(condensed)?.into_iter().collect();
+fn selected_cluster_ids(
+    condensed: &CondensedForest,
+    allow_single_cluster: bool,
+) -> Result<Vec<usize>, HierarchyError> {
+    let mut selected_ids = select_stable_clusters(condensed, allow_single_cluster)?;
     selected_ids.sort_unstable();
     Ok(selected_ids)
 }
@@ -128,11 +132,30 @@ impl<'a> Labeller<'a> {
             .events
             .as_slice();
 
+        let core_lambda = self.core_lambda(cluster_id, events);
         for &event in events {
-            self.apply_event(event, cluster_label)?;
+            let label = cluster_label.filter(|_| event.lambda() >= core_lambda);
+            self.apply_event(event, label)?;
         }
 
         Ok(())
+    }
+
+    /// Lifetime a point must reach to belong to the cluster it leaves.
+    ///
+    /// Every point enters an ordinary cluster when it splits from its parent,
+    /// so leaving it early still counts as membership. A whole-dataset root
+    /// has no such entry condition: every point starts there. Only points that
+    /// stay until its last event belong to it, which matches `hdbscan` and
+    /// scikit-learn.
+    fn core_lambda(&self, cluster_id: usize, events: &[CondensedEvent]) -> f32 {
+        if self.condensed.whole_dataset_root() != Some(cluster_id) {
+            return f32::NEG_INFINITY;
+        }
+        events
+            .iter()
+            .map(|event| event.lambda())
+            .fold(f32::NEG_INFINITY, f32::max)
     }
 
     /// Write one event: a point leaf takes the label, a child recurses.

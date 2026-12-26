@@ -22,7 +22,7 @@ around can jump straight to a part:
 6. [Advanced building blocks](#advanced-building-blocks): incremental
    sessions, the HNSW index, and the tree and hierarchy stages.
 
-Chutoro v0.1.0-beta1 is a preview release, so interfaces may still change
+Chutoro v0.1.0-alpha1 is a preview release, so interfaces may still change
 before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 [v0.1.0 migration guide](v0-1-0-migration-guide.md).
 
@@ -31,7 +31,7 @@ before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 ### Choose the crates
 
 Chutoro is published as four crates. Every crate in the series shares the
-version `0.1.0-beta1`. The workspace is built and tested on the pinned nightly
+version `0.1.0-alpha1`. The workspace is built and tested on the pinned nightly
 `nightly-2026-12-03`. All four published crates declare a minimum supported
 Rust version of 1.89.0 (`chutoro-cli` needs it for its OrthoConfig dependency,
 and the AVX-512 kernels need Rust 1.89 or later), and a dedicated workflow
@@ -54,7 +54,7 @@ Cargo:
 <!-- tested-example: guide-cli-install -->
 
 ```sh
-cargo install chutoro-cli@0.1.0-beta1
+cargo install chutoro-cli@0.1.0-alpha1
 ```
 
 Save one item per line in a UTF-8 text file. This one is called `fruit.txt`:
@@ -109,12 +109,15 @@ written by most embedding pipelines, and compares rows by Euclidean distance:
 chutoro-cli run --min-cluster-size 5 --max-bytes 2G parquet embeddings.parquet --column embedding
 ```
 
-The column must have the Arrow type `FixedSizeList<Float32, D>` with no null
-rows. Every option is listed in Table 2.
+The column must have the Arrow type `FixedSizeList<Float32, D>`. Chutoro
+rejects a nullable column field, a nullable child field, and any null row or
+null value, so the column must hold no nulls at any level. Every option is
+listed in Table 2.
 
 | Option                   | Applies to           | Meaning                                                            |
 | ------------------------ | -------------------- | ------------------------------------------------------------------ |
 | `--min-cluster-size <N>` | `run`                | Smallest group reported as a cluster. Defaults to 5.               |
+| `--allow-single-cluster` | `run`                | Let the whole dataset be one cluster. Off by default.              |
 | `--max-bytes <SIZE>`     | `run`                | Refuse runs estimated to need more memory, such as `512M` or `2G`. |
 | `--column <NAME>`        | `parquet`            | Column holding the vectors. Required.                              |
 | `--metric levenshtein`   | `text`               | Distance between lines. Defaults to `levenshtein`.                 |
@@ -145,6 +148,7 @@ source's table:
 ```toml
 [cmds.run]
 min_cluster_size = 8
+allow_single_cluster = true
 max_bytes = "2G"
 
 [cmds.text]
@@ -187,6 +191,7 @@ or malformed file is a configuration error.
 The equivalent environment variables are:
 
 - `CHUTORO_CMDS_RUN_MIN_CLUSTER_SIZE`
+- `CHUTORO_CMDS_RUN_ALLOW_SINGLE_CLUSTER`
 - `CHUTORO_CMDS_RUN_MAX_BYTES`
 - `CHUTORO_CMDS_TEXT_NAME`
 - `CHUTORO_CMDS_PARQUET_NAME`
@@ -224,7 +229,7 @@ Add `chutoro-core` to `Cargo.toml`:
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-beta1"
+chutoro-core = "0.1.0-alpha1"
 ```
 
 A run needs a `DataSource`, which tells Chutoro how many items there are and
@@ -285,8 +290,8 @@ stay together across the widest range of density. The
 Together these mean a group needs **at least `min_cluster_size + 1` members**
 to stand out as its own cluster: only then does each member find enough
 neighbours inside the group to look dense. The readings from the first example
-form two groups of four, which separate with a minimum cluster size of 3 and
-merge with a minimum of 4:
+form two groups of four, which separate with a minimum cluster size of 3. With
+a minimum of 4 neither stands out, so every reading is noise:
 
 <!-- tested-example: guide-min-cluster-size -->
 
@@ -313,7 +318,7 @@ fn clusters(min_cluster_size: usize) -> Result<usize, ChutoroError> {
 
 fn main() -> Result<(), ChutoroError> {
     assert_eq!(clusters(3)?, 2, "each group of four has three neighbours of its own");
-    assert_eq!(clusters(4)?, 1, "a fourth neighbour lies in the other group");
+    assert_eq!(clusters(4)?, 1, "every reading is noise, which is one label");
     Ok(())
 }
 ```
@@ -326,15 +331,19 @@ items than `min_cluster_size` is rejected by `run` with
 
 ### Read noise labels
 
+[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) defines explicit noise
+labels for future snapshots. The following rules apply to the current API.
+
 Items that never settle into a cluster are noise. Chutoro gives every noise
 item the same extra label, numbered after the real clusters: with two clusters
 and some noise, labels `0` and `1` are clusters and label `2` is noise.
 `cluster_count()` counts that noise label too. When nothing qualifies as a
 cluster, every item is noise and receives label `0`.
 
-`ClusteringResult` does not yet report which label, if any, is noise. Until the
-planned clustering snapshot lands (roadmap item 12.1), treat a label whose
-members are scattered rather than close as likely noise.
+Sessions publish a `ClusteringSnapshot`, but `ClusteringResult` still does not
+report which label, if any, is noise. Roadmap item 12.1 extends the snapshot
+with outlier and membership probabilities. Until a noise marker is available,
+treat a label whose members are scattered rather than close as likely noise.
 
 ### See how clusters are selected
 
@@ -345,14 +354,50 @@ tie keeps the children. Integer-valued metrics, such as Levenshtein distance
 over short words, produce exact ties often, which is why the two fruit families
 in the command-line example come back as two clusters rather than one.
 
+### Allow a single cluster
+
+By default, Chutoro does not return the whole dataset as one cluster. The
+stability score favours it, so a single outlier could otherwise merge separate
+groups. If the data may really be one group, allow that answer:
+
+<!-- tested-example: guide-allow-single-cluster -->
+
+```rust
+use chutoro_core::ChutoroBuilder;
+use chutoro_providers_text::TextProvider;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let words = [
+        "apple", "apply", "apples", "appel", "banana", "bananas", "bandana", "banane", "zebra",
+    ];
+    let source = TextProvider::new("words", words.map(String::from).to_vec())?;
+    let builder = ChutoroBuilder::new().with_min_cluster_size(2);
+
+    let default = builder.clone().build()?.run(&source)?;
+    assert_eq!(default.cluster_count(), 3, "two word families, plus noise");
+
+    let single = builder.with_allow_single_cluster(true).build()?.run(&source)?;
+    assert_eq!(single.cluster_count(), 2, "one cluster, plus noise");
+    Ok(())
+}
+```
+
+`zebra` is noise in both results. When the whole dataset is chosen, only items
+that stay until its last split belong to the cluster, so a small group can lose
+many items to noise.
+
+Without the option, a dataset that is one group comes back as noise, or as the
+denser parts within it. If the harvested graph falls into separate parts, each
+part can be a cluster under either setting.
+
+On the command line, pass `--allow-single-cluster`, or set
+`allow_single_cluster` in a configuration file. An explicit
+`--allow-single-cluster=false` overrides a configured `true`.
+
 ### Expect less from very small datasets
 
-Cluster selection may choose the whole dataset as a single cluster when that
-explains the data at least as well as any split. Large datasets rarely end up
-there, but a handful of items can: one outlier added to the two word families
-in the command-line example tips the selection towards a single cluster. Prefer
-tens of items or more when judging results, and treat clusterings of a few
-items as illustrations rather than benchmarks.
+Prefer tens of items or more when judging results, and treat clusterings of a
+few items as illustrations rather than benchmarks.
 
 ## Bringing application data
 
@@ -423,7 +468,7 @@ dependency only, so the builders stay out of release builds:
 
 ```toml
 [dev-dependencies]
-chutoro-providers-dense = { version = "0.1.0-beta1", features = ["testing"] }
+chutoro-providers-dense = { version = "0.1.0-alpha1", features = ["testing"] }
 ```
 
 The feature exposes builders for fixed-size list arrays, feature fields, and
@@ -606,9 +651,10 @@ fn main() -> Result<(), ChutoroError> {
 
 `DataSourceError` codes are `DATA_SOURCE_OUT_OF_BOUNDS`,
 `DATA_SOURCE_OUTPUT_LENGTH_MISMATCH`, `DATA_SOURCE_DIMENSION_MISMATCH`,
-`DATA_SOURCE_EMPTY`, and `DATA_SOURCE_ZERO_DIMENSION`. A `DataSource`
-implementation should return these errors unchanged rather than wrapping them,
-so callers keep the stable codes.
+`DATA_SOURCE_EMPTY`, `DATA_SOURCE_ZERO_DIMENSION`, and
+`DATA_SOURCE_BATCH_TOO_LARGE` for a batch that needs more memory than the
+platform can address. A `DataSource` implementation should return these errors
+unchanged rather than wrapping them, so callers keep the stable codes.
 
 `ChutoroError`, `DataSourceError`, and their code enums are always available.
 The subsystem errors described next require the default `cpu` feature.
@@ -750,6 +796,24 @@ _Table 8: `chutoro-core` feature flags._
 A crate that only implements `DataSource`, as the provider crates do, can turn
 off default features and avoid compiling the CPU backend.
 
+`chutoro-providers-dense` has its own feature flags, listed in Table 9. Its
+SIMD features decide which Euclidean distance kernels are compiled. At run
+time, Chutoro picks the first compiled kernel that the host supports, trying
+AVX-512, then AVX2, then NEON, then portable SIMD. When none qualifies, it uses
+the scalar implementation. Disabling a SIMD feature therefore removes that
+kernel from the choice, and the provider still works through the remaining
+kernels or the scalar path.
+
+| Feature                 | Default | Effect                                                                                                     |
+| ----------------------- | ------- | ---------------------------------------------------------------------------------------------------------- |
+| `simd_avx2`             | Yes     | Compiles the x86 and x86_64 AVX2 kernel, which runs only on hosts that report AVX2 support.                |
+| `simd_avx512`           | Yes     | Compiles the x86 and x86_64 AVX-512 kernel, which runs only on hosts that report AVX-512F support.         |
+| `simd_neon`             | Yes     | Compiles the Arm NEON kernel for arm and aarch64 targets.                                                  |
+| `nightly_portable_simd` | No      | Compiles the portable-SIMD kernel. Requires a nightly Rust compiler, and the feature is ignored otherwise. |
+| `testing`               | No      | Exposes fixture builders for tests. See [Use the bundled data sources](#use-the-bundled-data-sources).     |
+
+_Table 9: `chutoro-providers-dense` feature flags._
+
 ### Tune the HNSW index
 
 Chutoro finds neighbours with a Hierarchical Navigable Small World (HNSW) index.
@@ -869,20 +933,22 @@ through that constructor. The spans are opt-in at `info`; the default `warn`
 filter hides them.
 
 A panic that poisons an auxiliary lock is recovered rather than fatal. The
-distance cache, the diagnostic invariant pass, the fixed monotonic clock, and
-the recording layer record a `WARN` event on the `chutoro::poison_recovery`
-target with a fixed `resource` field naming the lock. The recording layer's
-synthetic records also carry an `operation` field naming the recovering
-accessor or callback. Logging initialization writes the same fixed diagnostic,
-including `operation=init_logging`, to standard error because it may run before
-a tracing subscriber exists. The graph and insertion locks keep their existing
-`LockPoisoned` error behaviour. No cached value, distance, or source data is
-included.
+distance cache (`distance_cache.lru_shard`), the diagnostic invariant pass
+(`hnsw.invariants.graph`), and the clustering snapshot publication lock
+(`session.snapshot_publication`) record a `WARN` event on the
+`chutoro::poison_recovery` target. Each event carries a fixed `resource` field
+naming the lock and no other field. The CLI's logging initialization writes a
+diagnostic to standard error instead, because it may run before a tracing
+subscriber exists. That line names `resource=cli.logging.init_guard` and
+`operation=init_logging`, and it is the only place the `operation` field
+appears. The graph and insertion locks keep their existing `LockPoisoned` error
+behaviour. No cached value, distance, or source data is included.
 
 Each `run` increments the counter `chutoro.batch.runs_total` once. Its labels
 are `backend` (`cpu`, `gpu`, or `unavailable`), `outcome` (`success` or
 `error`), and `error_code` (`none`, or a code from Table 4). Runs that pass the
-source checks also record the histograms in Table 9, labelled only by `backend`.
+source checks also record the histograms in Table 10, labelled only by
+`backend`.
 
 | Metric                                    | Unit    | Records                                                     |
 | ----------------------------------------- | ------- | ----------------------------------------------------------- |
@@ -892,14 +958,14 @@ source checks also record the histograms in Table 9, labelled only by `backend`.
 | `chutoro.batch.memory_limit_bytes`        | Bytes   | The `with_max_bytes` limit, when one is set.                |
 | `chutoro.cpu_pipeline.stage_seconds`      | Seconds | Stage duration, labelled `stage` (see below).               |
 
-_Table 9: Batch histograms._
+_Table 10: Batch histograms._
 
 Byte histograms are exact up to 8 PiB. `chutoro.cpu_pipeline.stage_seconds`
 records one sample for each CPU stage that succeeds, with the `stage` label set
 to `core_distances`, `mutual_reachability`, or `kruskal`. A stage that fails
 records nothing.
 
-The HNSW index and its distance cache add the metrics in Table 10.
+The HNSW index and its distance cache add the metrics in Table 11.
 
 | Metric                                            | Kind      | Records                                                                                           |
 | ------------------------------------------------- | --------- | ------------------------------------------------------------------------------------------------- |
@@ -916,7 +982,7 @@ The HNSW index and its distance cache add the metrics in Table 10.
 | `chutoro.hnsw.trim.duration_seconds`              | Histogram | Seconds to score one non-empty batch of trims, including failed ones.                             |
 | `chutoro.hnsw.constructor.duration_seconds`       | Histogram | Seconds per public constructor, labelled `operation` and `outcome`.                               |
 
-_Table 10: HNSW and distance-cache metrics._
+_Table 11: HNSW and distance-cache metrics._
 
 A successful `build` or `build_with_edges` also records a nested
 `with_capacity` sample because it allocates the index through that constructor.
@@ -1043,25 +1109,25 @@ Further limits apply to this preview:
 - Sessions cannot yet be seeded from a batch run.
 - `with_max_bytes` does not apply to sessions.
 
-With the `metrics` feature, sessions record the metrics in Table 11.
+With the `metrics` feature, sessions record the metrics in Table 12.
 
 | Metric                                                         | Kind      | Records                                                                                                              |
 | -------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
 | `chutoro.session.append.errors_total`                          | Counter   | Append failures, labelled `reason` = `out_of_bounds` or `hnsw_failure`.                                              |
-| `chutoro.session.append.point_seconds`                         | Histogram | Seconds to insert one item.                                                                                          |
-| `chutoro.session.harvested_edges`                              | Counter   | Candidate edges gathered by `append` for the next refresh.                                                           |
+| `chutoro.session.append.point_seconds`                         | Histogram | Seconds to insert one item. Recorded only after a successful insert.                                                 |
+| `chutoro.session.harvested_edges`                              | Counter   | Candidate edges gathered by `append` for the next refresh. Recorded only after a successful insert.                  |
 | `chutoro.session.core_distance.queries_total`                  | Counter   | Index searches made while recomputing core distances.                                                                |
 | `chutoro.session.core_distance.recomputed_existing`            | Counter   | Existing items refreshed because new items landed near them.                                                         |
 | `chutoro.session.core_distance.appends_left_dirty_total`       | Counter   | Recomputes that found items still waiting for a core distance.                                                       |
 | `chutoro.session.core_distance.errors_total`                   | Counter   | Failures, labelled `reason` = `data_source`, `hnsw_failure`, or `other`.                                             |
 | `chutoro.session.core_distance.touched_existing_per_recompute` | Histogram | Existing items touched by one incremental recompute.                                                                 |
 | `chutoro.session.core_distance.recompute_seconds`              | Histogram | Seconds spent in one recompute.                                                                                      |
-| `chutoro.session.refresh.seconds`                              | Histogram | Seconds spent in one refresh, including its core-distance recompute.                                                 |
-| `chutoro.session.refresh.candidate_edges`                      | Histogram | Candidate edges merged by one refresh.                                                                               |
-| `chutoro.session.refresh.cluster_count`                        | Histogram | Distinct labels in the snapshot a refresh published.                                                                 |
+| `chutoro.session.refresh.seconds`                              | Histogram | Seconds spent in one refresh, including its core-distance recompute. Recorded only after a successful refresh.       |
+| `chutoro.session.refresh.candidate_edges`                      | Histogram | Candidate edges merged by one refresh. Recorded only after a successful refresh.                                     |
+| `chutoro.session.refresh.cluster_count`                        | Histogram | Distinct labels in the snapshot a refresh published. Recorded only after a successful refresh.                       |
 | `chutoro.session.refresh.errors_total`                         | Counter   | Refresh failures, labelled `reason` = `data_source`, `hnsw_failure`, `mst_failure`, `hierarchy_failure`, or `other`. |
 
-_Table 11: Session metrics._
+_Table 12: Session metrics._
 
 #### Read snapshots from other threads
 
@@ -1125,10 +1191,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-Call `snapshot()` once when version and labels are both needed: it returns the
-pair as one consistent `ClusteringSnapshot`, while separate
-`snapshot_version()` and `snapshot()` calls can observe different publications.
-`SnapshotReader::snapshot_version()` is a cheap "has anything changed?" check.
+Call `snapshot()` once when version and labels are both needed: it returns an
+`Arc<ClusteringSnapshot>` holding the pair as one consistent publication, while
+separate `snapshot_version()` and `snapshot()` calls can observe different
+publications. `SnapshotReader::snapshot_version()` is a cheap "has anything
+changed?" check.
 
 A returned `Arc<ClusteringSnapshot>` is immutable and keeps that exact
 publication alive. Holding it never delays the writer, and later refreshes
@@ -1189,11 +1256,12 @@ base-layer reachability: every indexed item stays reachable from the entry
 point through level-0 edges alone. This repair follows any level-0 edge the
 insert removes, through trimming, reciprocal-edge cleanup, or an eviction
 scrub, and it can add or evict level-0 edges to reconnect a split. Upper layers
-are left alone. The cross-layer reachability check can still pass when the base
-layer is split, so `index.invariants()` reports the checks it performs rather
-than a promise that every item is reachable from every entry point. Search is
-still approximate: a larger `ef` trades time for recall. Bounded Kani proofs
-check reciprocal links, self-loop rejection, neighbour uniqueness, entry-point
+are left alone. Use `index.invariants().check_all()` to detect base-layer
+splits, self-loops, repeated neighbours within a layer, and an entry below the
+highest level. The narrower `reachability()` method follows links at any layer
+and can still pass a split bridged above level zero. Search is still
+approximate: a larger `ef` trades time for recall. Bounded Kani proofs check
+reciprocal links, self-loop rejection, neighbour uniqueness, entry-point
 validity, and isolation healing on two-node graphs. Property tests check
 base-layer reachability after insertion.
 
@@ -1201,6 +1269,13 @@ base-layer reachability after insertion.
 `into_inner`. `as_slice` suits a parallel consumer, because it lends the whole
 list without first collecting references. The first `insert_harvesting` call on
 an empty index returns no edges, because there is nothing to connect to yet.
+`CandidateEdge`, `Neighbour`, and `MstEdge` use the same fields for equality
+and ordering. Distances follow `f32::total_cmp`, so negative zero sorts before
+positive zero and the two compare unequal. Identical NaN encodings compare
+equal where construction permits them. MST input validation still rejects
+non-finite weights. Earlier snapshots compared distances with `==`; see
+[the migration guide](v0-1-0-migration-guide.md#expect-edge-equality-to-follow-distance-bits).
+
 `CandidateEdge::canonicalize()` orders an edge's two endpoints so that the same
 undirected edge always compares equal; the older spelling `canonicalise()`
 remains as an alias.

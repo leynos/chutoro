@@ -79,8 +79,8 @@ def test_collector_uses_hosted_runners_and_least_privilege() -> None:
         "the collector must grant nothing at the workflow level"
     )
     definitions = jobs(workflow)
-    assert set(definitions) == {"collect", "publish"}, (
-        "the collector must keep exactly one collect and one publish job"
+    assert set(definitions) == {"collect", "publish", "report-failure"}, (
+        "the collector must keep one collect, one publish and one reporting job"
     )
     for name, definition in definitions.items():
         assert runner_labels(definition) == ["ubuntu-latest"], (

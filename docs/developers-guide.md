@@ -482,6 +482,8 @@ Table: Every workflow job, the runner it uses, and what it does.
 | `ci.yml`                    | `verus-proofs`               | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Verus edge-harvest proofs                     |
 | `coverage-main.yml`         | `coverage-upload`            | `ubicloud-standard-4`                                                                       | Upload trunk coverage and advance the ratchet |
 | `dependabot-automerge.yml`  | `automerge`                  | callee-selected                                                                             | Reusable workflow, API-bound                  |
+| `fresh-consumer.yml`        | `survey`                     | `ubuntu-latest`                                                                             | Find the newest published release             |
+| `fresh-consumer.yml`        | `fresh-consumer`             | `ubuntu-latest`                                                                             | Weekly check of the published release         |
 | `kani-pr.yml`               | `kani`                       | `ubuntu-latest`                                                                             | Kani practical harnesses                      |
 | `mutation-testing.yml`      | `mutation`                   | callee-selected                                                                             | Reusable workflow, scheduled                  |
 | `nightly-kani.yml`          | `kani-full`                  | `ubuntu-latest`                                                                             | Full Kani harness suite                       |
@@ -1143,6 +1145,8 @@ The architectural rationale for that split lives in
 
 ```rust
 // ChutoroBuilder (cpu feature required for session APIs)
+pub const fn with_allow_single_cluster(self, allow: bool) -> Self;
+pub const fn allow_single_cluster(&self) -> bool;
 pub fn with_hnsw_params(self, params: HnswParams) -> Self;
 pub fn hnsw_params(&self) -> &HnswParams;
 pub fn with_session_refresh_policy(self, policy: SessionRefreshPolicy) -> Self;
@@ -1159,6 +1163,7 @@ pub fn refresh_every_n(&self) -> Option<NonZeroUsize>;
 
 // SessionConfig
 pub fn min_cluster_size(&self) -> NonZeroUsize;
+pub const fn allow_single_cluster(&self) -> bool;
 pub fn hnsw_params(&self) -> &HnswParams;
 pub fn refresh_policy(&self) -> &SessionRefreshPolicy;
 
@@ -1197,12 +1202,17 @@ returns an inert session whose initial observable state is `point_count() == 0`
 and `snapshot_version() == 0`.
 
 The internal `ExecutionConfig` is the single validated source for
-`min_cluster_size` and CPU `HnswParams`. `ChutoroBuilder` creates it after
-validation and passes it unchanged to batch `Chutoro` or `SessionConfig`.
-One-shot runs use these same HNSW settings for both CPU pipeline construction
-and memory estimates. It is a composition boundary only: execution and session
-code may read it, but must not create or revalidate alternate copies of those
-settings.
+`min_cluster_size`, `allow_single_cluster` and CPU `HnswParams`.
+`ChutoroBuilder` creates it after validation and passes it unchanged to batch
+`Chutoro` or `SessionConfig`. Its `hierarchy_config()` derives the
+`HierarchyConfig` for label extraction. Direct callers of
+`extract_labels_from_mst` set the same choice with
+`HierarchyConfig::with_allow_single_cluster`. Within `single_linkage`,
+`select_stable_clusters` and `extract_flat_labels` take it as a parameter, so
+selection and labelling must receive the same value. One-shot runs use these
+same HNSW settings for both CPU pipeline construction and memory estimates. It
+is a composition boundary only: execution and session code may read it, but
+must not create or revalidate alternate copies of those settings.
 
 `append` inserts source indices into the live HNSW index by calling
 `CpuHnsw::insert_harvesting` for each index. It must not duplicate HNSW
@@ -1490,7 +1500,7 @@ for its OrthoConfig dependency, as
 `chutoro-core` ships the repository `README.md` as its crates.io page.
 
 The workspace carries a single version. During a prerelease series it is a
-prerelease such as `0.1.0-beta1`. A plain `0.1.0` requirement does not match a
+prerelease such as `0.1.0-alpha1`. A plain `0.1.0` requirement does not match a
 prerelease, so every internal path dependency between published crates states
 the exact workspace version alongside its `path`. Path dev-dependencies on
 `chutoro-test-support` carry no version: Cargo strips version-less path
@@ -1507,12 +1517,71 @@ workspace, the dependency order, and every packaged manifest before retaining
 the candidate. `make test-release-scripts` and `make test-workflow-contracts`
 cover the modules and the workflow boundaries.
 
+`release_published_survey.py` answers one question for `fresh-consumer.yml`:
+which published version is newest, if any. It reuses the allowlisted registry
+transport and response adapter, takes the crate names from `lading.toml`, and
+takes no part in publication decisions; those stay with
+`release_workspace_cli.py survey`, which asks about one candidate version.
+
 The release driver runs on Python 3.14 through `uv`. `make install-lading`
 syncs the locked project under `tools/lading`; `make test-release-scripts` runs
 the module tests and doctests with `uv run --no-project --python 3.14`; and
 each release workflow installs uv through the pinned setup action before
 invoking either. A host without that interpreter cannot run the release driver,
 so provision it with `uv` rather than a distribution package.
+
+### Checking the Rust floor after publication
+
+The consumer smoke test also checks the published crates on the minimum Rust
+version, which is the value declared in `[workspace.package] rust-version`.
+`scripts/release/consumer-smoke.sh` runs these checks after the release
+compiler checks, in this order:
+
+- The floor is read first, through the `floor` command of
+  `scripts/release/release_consumer.py`. That command prints the result of
+  `declared_floor()`, which lives in `release_consumer_crate.py` and is
+  re-exported by `release_consumer.py`. A missing or malformed value stops the
+  script before anything is built.
+- The floor toolchain is installed with the `minimal` profile.
+- The consumer is materialized twice, with `materialize --floor-resolver 3` and
+  `materialize --floor-resolver 2`. Each run writes `rust-version` and the
+  matching `resolver` into the consumer manifest, through the `ConsumerFloor`
+  value passed to `consumer_manifest()`.
+- Each example check runs the same invocation in the materialized consumer,
+  with `$floor` set to the declared version:
+
+  ```sh
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=fallback cargo "+$floor" check --bins
+  CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=allow cargo "+$floor" check --bins
+  ```
+
+  The first line is resolver 3, which prefers dependency versions that declare
+  support for the floor. The second is resolver 2, which takes the newest
+  compatible versions whatever they declare, so it shows what resolver 3 would
+  hide.
+
+- `chutoro-cli` is installed at the floor with `--locked`, from the crates.io
+  registry, at the exact release version.
+
+The three floor checks, two examples and the CLI install, each run through
+`report_floor`. It records `passed` or `FAILED` and moves on, so one failure
+does not hide another. The script then prints the number of failed checks and
+exits non-zero. The steps before the floor stage run under `set -e`, so a
+failure there stops the script before any floor check runs.
+
+A floor failure can be found only after upload. The consumer resolves its
+dependencies from crates.io without this repository's lockfile, so the result
+depends on the newest compatible releases in the registry at the time. The
+consumer also pins the chutoro crates from the registry, so it cannot be built
+until they exist. The `verify-crates-io` job in `.github/workflows/release.yml`
+runs the script after `publish-crates-io`, and `github-release` waits for that
+job's success. A floor failure therefore withholds the announcement but not the
+upload. The [release guide](releasing-crates.md) gives the operator procedure.
+
+The weekly `.github/workflows/fresh-consumer.yml` run, which is not a required
+check, re-runs the newest published release's `consumer-smoke.sh` from its tag.
+It resolves dependencies again, so a dependency release made after that
+release, and needing a newer compiler than the floor, shows up there.
 
 ## User-facing documentation examples
 
@@ -1642,10 +1711,12 @@ application configuration. All four published crates inherit the workspace
 relying on the pinned nightly.
 
 Configuration types live in `chutoro-cli/src/cli/config.rs`; the published clap
-DTOs and execution functions stay in `chutoro-cli/src/cli/commands.rs`. The
-binary parses once through clap's match tree, resolves the effective settings,
-and passes a `ResolvedRunSettings` value to the executor. The resolution is the
-only place that knows about file discovery, environment names, or precedence.
+DTOs and execution functions stay in `chutoro-cli/src/cli/commands.rs`, and
+`chutoro-cli/src/cli/source_label.rs` derives the reported data-source name.
+The binary parses once through clap's match tree, resolves the effective
+settings, and passes a `ResolvedRunSettings` value to the executor. The
+resolution is the only place that knows about file discovery, environment
+names, or precedence.
 
 The settings types derive `OrthoConfig` but are not the command-line parser.
 `RunSettings` mirrors the `run` flags so the match-aware loader can consult the
@@ -1657,9 +1728,10 @@ output do not change.
 `min_cluster_size` uses `cli_default_as_absent`: the matches-aware loader
 includes it only when clap reports `ValueSource::CommandLine`. Keep
 `RunSettings::default()` in step with the clap default, because the loader
-seeds its lowest layer from `Default`. `max_bytes` uses the `ByteSize` newtype
-so the CLI parser, TOML values, and environment strings share one
-human-readable grammar.
+seeds its lowest layer from `Default`. `allow_single_cluster` follows the same
+rule, and its flag takes an optional value so that an explicit `false` can
+override a file. `max_bytes` uses the `ByteSize` newtype so the CLI parser,
+TOML values, and environment strings share one human-readable grammar.
 
 File discovery is OrthoConfig's subcommand stack: `$HOME/.chutoro.toml`, the
 first existing XDG `chutoro/config.toml`, and `./.chutoro.toml`, merged in that
@@ -2199,6 +2271,9 @@ The dense `testing` feature also exposes benchmark fixtures for the
 `FixtureError::BufferShape` and `FixtureError::DataSource` variants. The packed
 batch is opaque: it deliberately hides `DensePointView` and SIMD tokens, so
 downstream code cannot name or construct them through this seam.
+`require_aligned_lane_width::<N>()` exposes a private compile-time check to the
+`dense_lane_width` trybuild fixtures: a call with an unsupported lane width
+stops the build, and a supported one does nothing at run time.
 `DensePointView::detach` is crate-internal and supports that opacity. None of
 these items is a stable provider API; they are enabled only through a
 `[dev-dependencies]` declaration with `features = ["testing"]`.
@@ -3492,9 +3567,50 @@ progress and budget reporting across the property suites is tracked in
 ## Dense SIMD Kani harnesses
 
 Dense SIMD Kani harnesses live in
-`chutoro-providers/dense/src/simd/kani_proofs.rs` and are compiled only under
-`#[cfg(kani)]`. They prove boundary policy for the safe SIMD seams, not raw
-architecture intrinsics.
+`chutoro-providers/dense/src/simd/kani_proofs.rs` (dispatch and tail
+arithmetic) and `kani_storage_proofs.rs` (packed construction and lane access),
+and are compiled only under `#[cfg(kani)]`. They prove boundary policy for the
+safe SIMD seams, not raw architecture intrinsics.
+
+### Packed layout
+
+`packed_layout` in `chutoro-providers/dense/src/simd/point_view.rs` is the only
+source of a packed batch's stride and capacity. It checks the padded stride,
+the number of scalars and the size of the 64-byte aligned allocation.
+`DensePointView::from_row_indices` calls it before allocating or packing
+anything, and returns `DataSourceError::BatchTooLarge` when the layout cannot
+be represented. `DensePointView::padded_point_count` only reports the stride
+that was computed then, so do not recompute a stride or a capacity elsewhere.
+
+### Lane access wrappers
+
+`chutoro-providers/dense/src/simd/lanes.rs` owns the blocks that native kernels
+load: `lane_blocks` for unaligned pairwise rows and
+`DensePointView::aligned_lane_block` for packed coordinates. Its scope and
+re-use rules are:
+
+- Only the AVX2, AVX-512 and NEON kernels, their Kani harnesses and unit tests
+  call it. It is private to the `simd` module. The portable-SIMD and scalar
+  kernels use safe slices and do not need it.
+- Every native load takes its pointer from a `[f32; N]`, and every native store
+  returns one. `N` is `lanes_of` the intrinsic's register type, so do not write
+  a numeric lane width in a kernel. A block or intrinsic of another width does
+  not type-check.
+- Call intrinsics that touch memory only from the per-width `load`,
+  `load_aligned` and `store` adapters in the kernel modules.
+- Construct `AlignedLanes` only in `lanes.rs`. Aligned loads rely on it: storage
+  is 64-byte aligned, the stride is a multiple of `MAX_SIMD_LANES`, and `N`
+  divides `MAX_SIMD_LANES`. `require_aligned_lane_width` stops the build for
+  any other `N`, and the `dense_lane_width` trybuild fixtures check that it
+  does.
+
+`aligned_lane_block` returns `Option`. On `None`, a build with debug assertions
+panics at the kernel's `debug_assert!`. Without them, the kernel sets every
+output to `NaN` and returns, so the wrappers add no panic path to the query
+inner loop in release builds. For a fixed 17-point view, the harness proves
+that the visited block indices never yield `None`. For other shapes, that rests
+on the kernels bounding their block index by the stride, not on the proof.
+Pairwise kernels iterate complete blocks, which needs no per-load check.
 
 When changing dense SIMD tail padding, lane batching, or runtime backend
 selection:
@@ -3543,6 +3659,26 @@ input is the only part of the boundary visible in the workflow file: the action
 archives the report under a step inside itself, which no scan of this file's
 steps can see, so a caller that reaches the action without the opt-out has
 published the report whether or not the workflow declares an artefact step.
+
+Stacked branches lag the trunk, so a branch's whole-tree measurement can sit
+below the trunk baseline before its own work lands. Both the pull-request lane
+and the publisher carry the same `ratchet-floor` expression. It resolves to
+`85` only for a pull request into a base other than `main`. Pull requests into
+`main`, pushes and `workflow_dispatch` runs resolve to `0`. GitHub ignores case
+when it compares strings, so a base named `Main` also takes the strict `0`. The
+floor is conditional, not a hard minimum: while the stored baseline is above 85
+the gate only requires the run to reach 85, and a drop of more than one point
+warns; once the baseline is at or below 85 the one-point dead-band applies
+again, so a run within one point of the baseline still passes. Trunk and
+main-targeted pull requests keep the strict dead-band throughout. cv005's
+selection-parity rule compares the expression text, so the two workflows must
+keep it identical. The stored baseline therefore advances only on a genuine
+trunk improvement.
+
+`ci.yml` also runs on `edited`, so retargeting a stacked pull request to `main`
+repeats the coverage comparison without the floor. GitHub sends the same
+activity type for title and body edits, so each of those costs a full CI run
+and cancels one already in progress for the pull request.
 
 `make test-workflow-contracts` holds all of this by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
@@ -3878,6 +4014,15 @@ pattern. The five entry-transition proofs call real `insert_first` and
 the full tier. The full tier remains the package-wide sweep across every
 declared harness, including the distance, HNSW invariant, and entry-transition
 proofs that are not in the fast list.
+
+Both MST harnesses assert `mst::spanning::preserves_components`, an oracle that
+shares no code with the union-find under test. The module is compiled only under
+`cfg(any(kani, test))`. For canonical inputs of one to four nodes, it compares
+the connectivity of the input and the forest by transitive closure over bit
+rows, checks the reported component count, and matches each forest edge to an
+input edge by endpoints, exact weight bits, and sequence. When changing the
+oracle, add a unit test in `chutoro-core/src/mst/spanning.rs` with a forest
+that only the changed check rejects.
 
 What the HNSW harnesses prove is bounded. The graph-structure obligations FV04
 and FV08 model graph state — adjacency, reciprocity, level membership, and the
@@ -4863,6 +5008,17 @@ therefore return the same value for a reversed pair; use the order-sensitive
 `OrderedDummy` in `tests/datasource.rs` or the
 `datasource::tests::ordered_source` fixture instead.
 
+## Test-only capture of trimmed links
+
+Reconciliation, healing and base repair remove links as well as trimming, so a
+committed graph cannot show why a link was lost. A test that depends on
+trimming wraps its insertions in `hnsw::capture_dropped_links`, which returns
+every link that a trim job was offered and did not keep.
+
+The capture is thread-local, because trimming runs on the inserting thread. Use
+it only in unit tests, insert from the thread that calls it, and do not nest
+captures. It observes trimming and must not influence it.
+
 ## Test-only HNSW mutation healing
 
 The mutation property harness is the only consumer of the graph-owned,
@@ -4879,25 +5035,176 @@ queue alongside nodes and the entry point when a mutation is rolled back. Tests
 should verify that a successful healing pass drains the queue and that a failed
 mutation leaves its prior contents unchanged.
 
+Test-only deletion can leave a base-layer split, because it reconnects former
+neighbours only where degree limits allow and healing follows every layer. The
+mutation property therefore omits `BaseReachability` from the first applied
+deletion to the end of the plan, and runs every other invariant throughout.
+`delete_then_healing_can_leave_a_bridged_base_split` pins such a split.
+
 For an empty insertion layer, `ReciprocityWorkspace` chooses fallback candidate
 A from the original list and puts the new node at the tail of A's final list
 before commit. The plan stages at most L existing update owners at that level,
 where L is the connection limit. With A as one owner, at most L - 1 other
-updates can add distinct reverse links to A. Commit appends each reverse link
-and removes the front entry when full, so evicting the new node from the tail
-would need L insertions. Commit ordering therefore keeps A reciprocated, and
-`heal_connectivity_gaps` skips its candidate fallback. If the original
-candidate slice is empty, that helper falls back to the entry node instead. The
-new node's layer is empty on that first link. A non-isolated cleanup may queue
-the entry as a sentinel; the entry-node check skips it. If the base-layer queue
-retries the target, both directed edges are already present, so the duplicate
-insertions do not evict neighbours.
+updates can add distinct reverse links to A.
+
+Commit then edits A's list in four ways, and each preserves the link or leads
+to a step that restores it:
+
+- **Reverse links** append and remove the front entry when the list is full, so
+  evicting the new node from the tail would need L of them.
+- **Removed-edge reconciliation and eviction clean-up** delete another node from
+  the list. That shortens the list by as much as it advances the new node, so
+  the new node is no closer to eviction. They delete the origin of an update or
+  the entry node, and the new node is neither.
+- **Deferred scrubs** delete the evicting node from the evicted node's list. A
+  scrub could delete the new node from A only if the new node's own list had
+  evicted A. A is the only owner that links to the new node at this level, so
+  nothing else is appended to that list and it evicts nothing.
+- **Healing** runs at level 0 only. It adds links to the entry node's list and
+  to the list of the isolated node that it heals. A's list holds the new node,
+  so A is never isolated. If A is not the entry node, healing can only delete
+  from A's list.
+
+A therefore keeps the new node at every upper level, and at level 0 when A is
+not the entry node. `heal_connectivity_gaps` then has nothing to do for that
+level.
+
+If A is the entry node, healing replaces the tail of a full list, which may be
+the new node. That strands the new node, so the healer queues it and relinks
+it. Healing can also lengthen a list that is not full. Later reverse links can
+then evict the new node, and the scrub that follows tries to relink it. If the
+new node still has no link after the scrubs, `heal_connectivity_gaps` links it
+to A. That step can displace a node whose only link was to the entry node.
+Healing the displaced node evicts the new node again, and the queue relinks the
+new node last. The new node therefore ends linked, and the displaced node is
+left for `BaseConnectivityRepair`.
+
+When trimming leaves the new node in some owner's list, `ReciprocityWorkspace`
+selects no fallback. The tail argument does not apply there, because staging
+puts the new node at the front. A later owner's reverse link can then evict it.
+For example, let owner A at an upper level hold the new node and B, with a
+limit of two. A's trimming dropped Z, but Z's trimming kept A and dropped the
+new node. If Z's update runs second, its reverse link evicts the new node from
+A.
+
+The commit does not need those links to survive, because it checks them. After
+the last update and scrub, `compute_reciprocated_edges` finds the nodes that
+still link to the new node, and `heal_connectivity_gaps` acts on the result:
+
+- If it found a node, that node supplies the level's link.
+- If it found none, the step links the new node to a retained candidate, or to
+  the entry node. This happens at upper levels too.
+
+One of the two always applies, so every planned level ends with a link however
+the staged lists were ordered. The second branch cannot fail there: the planner
+stops at the entry node's level, so the entry node has a list at every planned
+level.
+
+A new node can be taller than the entry node. It then has levels above the
+planned ones, where no other node has a list. Gap filling finds no candidate
+there, so those lists stay empty and the new node becomes the entry point. That
+is the expected state of a level with one node. Fallback retention shows more:
+the selected link itself survives, except in the entry-node case above.
+
+If the original candidate slice is empty, `heal_connectivity_gaps` uses the
+entry node instead. A non-isolated cleanup may queue the entry as a sentinel;
+the entry-node check skips it. If the queue retries a target whose directed
+edges are both present, the duplicate insertions do not evict neighbours.
 
 `ConnectivityHealer` intentionally cleans only an origin-side eviction and
 ignores an eviction from the reciprocal insertion. This relies on the planner's
 owner limit, update multiplicity, and commit ordering; revisit it if any of
 those change. A direct helper call with a full destination list is outside this
 precondition and can evict on the reciprocal insertion.
+
+The new node's own lists come last. `compute_reciprocated_edges` scans every
+populated node once and records those that link to the new node.
+`heal_connectivity_gaps` then cuts each list to the level's limit L, and the
+commit writes the result. The written lists still name exactly the nodes that
+link to the new node:
+
+- **The cut drops nothing.** At most L existing nodes can link to the new node
+  at one level. Only an update owner gains that link from staging, and there
+  are at most L owners. Healing can add the link to the entry node, but only
+  when the new node has no level-0 link left. That happens only after an owner
+  has dropped the new node, so the entry takes that owner's place.
+- **Filling a gap changes only an empty list.** The step skips a level whose
+  recorded list is not empty. For an empty one, no node links to the new node
+  yet. The step links the chosen owner in both directions and records that
+  owner. Later evictions concern other nodes, or relink the new node to the
+  same owner.
+
+The healing model matches `process_eviction_queue` as follows. Linking a node
+to a full entry list displaces its tail. The healer queues the displaced node
+only if it has no other level-0 link, and then links it, which displaces the
+node that was linked first. The visited set stops that node from being linked
+again, so the queue ends. `heal_from` models those two links. `fill_gap` starts
+its queue at the displaced node instead, so the new node can still be linked
+once more. Eviction clean-up also edits the displaced nodes' own lists, which
+the model of the entry's list does not need.
+
+The Verus model in `verus/insertion_commit.rs` supports this argument. It is a
+specification model, not a refinement of the Rust functions, so the evidence
+divides as follows.
+
+- Proved, in the model:
+  - `fallback_retained`: given distinct owners, at most L of them, and the new
+    node at the tail of a list of at most L entries, any interleaving of reverse
+    links from the other owners and removals of other nodes keeps the new node.
+  - `healing_keeps_new_node`: healing another node keeps a new node that only
+    the entry links.
+  - `entry_fallback_linked`: the gap-filling step leaves the new node linked,
+    whatever the entry's list held before.
+  - `commit_write_backs_succeed`: after the new node fills a vacant slot, no
+    sequence of neighbour writes removes a node or a level. Every write-back to
+    a staged owner or to the new node therefore finds its list, and the graph
+    gains exactly one node. The model returns `None` where production returns a
+    missing-node or missing-level error.
+  - `truncation_drops_nothing`: when at most L nodes can link to the new node at
+    a level, cutting the scanned list to L leaves it unchanged.
+  - `commit_links_new_node`: the composed theorem. It attaches the new node,
+    applies the staged writes, and derives each level's link from one of three
+    cases: a node that the scan found, `fallback_retained` or
+    `entry_fallback_linked`. It then cuts and writes the new node's lists.
+    Every write succeeds, one node is added, no planned level is empty, and
+    any level above them is. At every level the new node links to exactly the
+    nodes that link to it.
+- Tested, in production code:
+  - `staging_establishes_fallback_retention_preconditions` generates graphs and
+    one-plan-per-level insertion plans. It checks one update per owner and level,
+    at most L owners per level, deduplicated candidates with the new node first,
+    final lists within L after trim scoring, and one owner of a selected
+    fallback, with the new node at its tail.
+  - `generated_commits_keep_every_slot_and_link_the_new_node` runs the same
+    cases through `InsertionExecutor::commit` in a generated update order. It
+    checks that the commit succeeds, that one node is added, that no level count
+    changes, and that at every planned level the new node has a link and links
+    to exactly the nodes that link to it.
+  - `healing_the_fallback_owner_retains_the_new_node` commits a case where
+    healing evicts the new node from the entry's list.
+  - `a_level_whose_only_link_is_evicted_is_filled` commits the example above in
+    both update orders. One order evicts the new node, and the other keeps it.
+  - `healing_relinks_the_neighbour_that_it_strands` runs the healer alone. A
+    commit cannot show the loss of this step, because gap filling would link the
+    new node anyway.
+- Matched by inspection: each model edit names the Rust function it stands for.
+  `Graph::attach_node` is the only function that fills a slot during a commit.
+  Every other edit goes through `Node::neighbours_mut`, which cannot add or
+  remove a level.
+- Assumed: a single writer and no deletion between staging and commit; one
+  `LayerPlan` per level, as the planner emits; degree-bounded lists before
+  insertion; and planned neighbours that hold the planned level, which the
+  planner inherits from the graph's layer consistency and staging does not
+  check.
+
+The model covers the write-back of existing and new lists, up to the point where
+`BaseConnectivityRepair` runs. It shows neither that the repair keeps those
+links nor that it cannot return its invariant errors; that pass has its own
+contract and tests. The theorem's premises are what the Rust code must supply:
+each chosen owner's list is the one that its case describes, the scan is
+complete, and at most L nodes link to the new node. The argument above gives
+the reasons. The generated commits check the conclusions in production code,
+after base repair has run.
 
 The healer's local pass runs before the final adjacency writes. Once commit has
 written those lists and promoted the new entry point, `BaseConnectivityRepair`
@@ -4958,13 +5265,67 @@ identifier order. It reports `BaseLayerOracleError` when a populated graph has
 no entry point, when the entry is outside the graph's slots or names an
 unpopulated slot, or when a followed level-0 edge targets an invalid node.
 
+`HnswInvariant::BaseReachability`, which `check_all` runs, applies the same
+requirement in the public checker. `HnswInvariant::Reachability` and
+`HnswInvariantChecker::reachability` keep their wider scope: they follow links
+at every layer, so an upper-layer edge can bridge two base-layer components and
+let a split pass.
+
 Tests that check the normative base-layer requirement must use this oracle, not
-`HnswInvariantChecker::reachability`. The public checker traverses every layer,
-so an upper-layer edge can bridge two base-layer components and let a split
-pass. The oracle is test-only. The
-[checker and oracle gap](https://github.com/leynos/chutoro/issues/393) is
-tracked separately from
-[production enforcement](https://github.com/leynos/chutoro/issues/495).
+the checker, so that a defect in the checker cannot hide a split. The oracle is
+test-only.
+
+### HNSW invariant suite
+
+`chutoro-core/src/hnsw/invariants/` holds the public checker.
+`HnswInvariant::all` lists the invariants in the order that `check_all` runs
+them:
+
+| Invariant            | Rejects                                                         |
+| -------------------- | --------------------------------------------------------------- |
+| `LayerConsistency`   | a link to a node that is missing or absent from that layer      |
+| `DegreeBounds`       | a neighbour list longer than its layer allows                   |
+| `Reachability`       | a node that links at any layer cannot reach                     |
+| `BidirectionalLinks` | a link without its reverse                                      |
+| `NeighbourIntegrity` | `SelfLoop` and `DuplicateNeighbour`, within one layer           |
+| `MaximalEntry`       | `NonMaximalEntry`: an entry point below the highest level       |
+| `BaseReachability`   | `BaseUnreachable`: a node that level-0 links alone cannot reach |
+
+`HnswInvariant` and `HnswInvariantViolation` are `#[non_exhaustive]`, so adding
+a check does not break callers.
+
+The `is_self_loop`, `repeats_earlier_entry` and `is_above_entry` predicates in
+`invariants/helpers.rs` define those defects for both the checker and the Kani
+harnesses in `hnsw::kani_proofs::invariants`. Do not use them in negative
+tests: the fixtures in `invariants/tests/integrity.rs` write each defect by
+hand, so an error in a predicate cannot hide itself.
+
+### Single-linkage hierarchy oracle
+
+`chutoro-core/src/hierarchy/single_linkage/oracle/` checks hierarchy extraction
+on small forests. It is compiled for tests only, and production code must not
+use it. `expected.rs` derives the clusters, their scores, the level at which
+each point leaves, and the selection from the input edges alone. `mod.rs`
+compares them with production, along with the flat labels.
+
+Production merges edges upwards and selects with a recurrence. The oracle works
+downwards by removing the heaviest edge, and enumerates every cover of a
+cluster by its descendants. A mistake in one is therefore unlikely to be
+repeated in the other, but only while they stay separate: `expected.rs` must
+not call production hierarchy, score or selection code.
+
+The enumeration limits the forests to six points. Weights are zero, a subnormal
+or powers of two, so scores are exact and compare bit for bit. Each forest is
+checked with `allow_single_cluster` off and on. One test requires the forests
+to reach every kind of selection outcome, such as a tie that keeps the children.
+
+When the selection policy changes, update the oracle from
+[the design document](chutoro-design.md#62-algorithmic-implementation-sketch)
+rather than from the production code. Two neighbouring modules cover what it
+does not: `stability.rs` holds hand-calculated scores for zero, subnormal and
+infinite levels, and `property.rs` checks larger generated graphs. The
+[Verus proofs](#verus-proofs) section describes the model proof of the same
+recurrence.
 
 ## Benchmark dataset recipes
 
@@ -5089,18 +5450,26 @@ pipeline is described in
 ## Verus proofs
 
 Verus is used for formal verification of edge harvest primitives, session
-core-distance logic, and the incremental refresh model, in
-`verus/edge_harvest_proofs.rs`, `verus/session_core_distance.rs`, and
-`verus/session_refresh.rs`. The refresh file discharges two obligations from
-the 11.2.1 plan: OBL-1 reweight faithfulness (the weight is the pointwise
-maximum of the raw distance and both current core distances, so it depends on
-nothing else) and OBL-2 merge multiset preservation (the combined sequence's
-length and each buffer's elements at their concatenation offsets). Its header
-states the model-to-production trust boundary: the proof covers an integer
-abstraction of finite `f32`, not a refinement of the Rust functions. Run proofs
-via `make verus`, which delegates to the pinned `rust-prover-tools` package.
-Installation is idempotent: it probes for the installed executable first and
-otherwise downloads the pinned release archive recorded in
+core-distance logic, the incremental refresh model, insertion fallback
+retention, and cluster selection, in `verus/edge_harvest_proofs.rs`,
+`verus/session_core_distance.rs`, `verus/session_refresh.rs`,
+`verus/insertion_commit.rs`, and `verus/cluster_selection.rs`. The selection
+file proves the maximality claim in the
+[design document](chutoro-design.md#62-algorithmic-implementation-sketch) for
+any monotone addition. The refresh file discharges two obligations from the
+11.2.1 plan: OBL-1 reweight faithfulness (the weight is the pointwise maximum
+of the raw distance and both current core distances, so it depends on nothing
+else) and OBL-2 merge multiset preservation (the combined sequence's length and
+each buffer's elements at their concatenation offsets). Its header states the
+model-to-production trust boundary: the proof covers an integer abstraction of
+finite `f32`, not a refinement of the Rust functions. The insertion file models
+one fallback owner's list under reverse links, removals and connectivity
+healing, and the slot map from node attachment to the final writes. It does not
+model `BaseConnectivityRepair`. Its two modules, `insertion_fallback_list` and
+`insertion_slots`, hold the parts that `commit_links_new_node` joins. Run
+proofs via `make verus`, which delegates to the pinned `rust-prover-tools`
+package. Installation is idempotent: it probes for the installed executable
+first and otherwise downloads the pinned release archive recorded in
 `tools/verus/VERSION` and verifies it against `tools/verus/SHA256SUMS`. Verus
 accepts one input filename per invocation, so the target passes each proof file
 in turn, in order, stopping at the first failure. Add a proof by naming it in
@@ -5115,11 +5484,11 @@ repository different amounts at review time. The distinction that matters is
 not which tool is stronger but what each one actually checks and what runs
 before a merge.
 
-| Tool       | CI execution                                                                                                                  | Proof selection                                                    | Standing pull-request cost                                                                             | What it checks                                           |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
-| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`                | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
-| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; eleven harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
-| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                                | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
+| Tool       | CI execution                                                                                                                  | Proof selection                                                | Standing pull-request cost                                                                             | What it checks                                           |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------- |
+| Verus      | Every pull request (`ci.yml`, no path filter)                                                                                 | Default `VERUS_PROOF_FILES` roots in the `Makefile`            | `verus-proofs` job runtime on every pull request; elapsed impact only while it is on the critical path | A specification model transcribed from production logic  |
+| Kani       | Every pull request to `main` (`kani-pr.yml`, no path filter); nightly full suite                                              | `tools/kani/harnesses.toml` tiers; 19 harnesses in `make kani` | `kani` job runtime on every pull request; elapsed impact only while it is on the critical path         | Executable Rust under `cfg(kani)`, within harness bounds |
+| `proptest` | Every pull request through the `build-test` coverage run; extra path-filtered suites in `property-tests.yml`; weekly deep run | Test targets in the property suites                            | Always, within the existing test run; extra cases only when a path filter matches                      | Shipped code at realistic sizes                          |
 
 *Table 1: Verification tools, what each checks, and what it costs at review
 time.*
@@ -5141,24 +5510,25 @@ cannot be relied on either. All three are therefore defined by a job that
 reports on every pull request to `main` with no path filter, no display-name
 override, no matrix and no job-level condition, and
 `tests/workflow_contracts/required_checks_test.py` holds that shape for the
-whole list. A pull request retargeted to `main` from another base does not fire
-`opened`, `synchronize` or `reopened`, so it can carry no result for the new
-base; that fails closed once the context is required, because an absent
-required context blocks the merge until a push or a re-run produces one.
-Absence is never read as success.
+whole list. Retargeting a pull request to `main` fires `edited`, not `opened`,
+`synchronize` or `reopened`. `ci.yml` lists `edited`, so `build-test` and
+`verus-proofs` run again for the new base. `kani-pr.yml` does not, so a
+retargeted pull request can carry no `kani` result; that fails closed once the
+context is required, because an absent required context blocks the merge until
+a push or a re-run produces one. Absence is never read as success.
 
 Verus runs on every pull request. The `verus-proofs` job in `ci.yml` has no
-path filter, so an opened, synchronized or reopened pull request pays its
-runtime whether or not the change touches a proof. Each selected root adds to
-that job's runtime for the lifetime of the proof. Whether that extends the
+path filter, so an opened, synchronized, reopened or edited pull request pays
+its runtime whether or not the change touches a proof. Each selected root adds
+to that job's runtime for the lifetime of the proof. Whether that extends the
 elapsed pull-request time depends on the critical path: the job is short
 compared with `build-test`, so added runtime first matters when the job grows
 past the longest parallel job. The `.verus` cache reduces the installation cost
 but does not remove it: a cache miss downloads and verifies the pinned release
 again.
 
-Kani runs as often as Verus and is not yet enforced. `make kani` runs eleven
-curated harnesses through the `kani_suite` checker, and
+Kani runs as often as Verus and is not yet enforced. `make kani` runs the
+`fast` tier through the `kani_suite` checker, and
 `.github/workflows/kani-pr.yml` declares no path filter, so the `kani` job
 reports on every pull request to `main`. A proof reaches that check when
 `tools/kani/harnesses.toml` classifies it `fast` and the `make kani` target
@@ -5196,14 +5566,19 @@ connection check, and evidence class so that hazard is stated rather than
 inferred.
 
 The model's distance is `int`, not `f32`, and that difference is load-bearing.
-`CandidateEdge::PartialEq` follows `f32 ==` while `Ord` follows
-`f32::total_cmp`, so `-0.0` and `+0.0` compare equal under `PartialEq` and
-ordered under `Ord`, and NaN payloads have an `Ord` position but compare
-unequal to themselves. The Verus antisymmetry lemma therefore cannot be
-transferred to the Rust `Eq` implementation; FV01 records the mismatch. The
-edge-extraction lemma does not assert per-edge distance mapping, and the
-saturated-prefix lemma does not prove monotonicity after an HNSW append. Those
-are representation assumptions, not proved facts.
+Since issue 390, equality follows `cmp` for all three types, `CandidateEdge`,
+`Neighbour`, and `MstEdge`, so equality uses `f32::total_cmp`: `-0.0` and
+`+0.0` are unequal, and NaNs are equal only when their bit patterns match. The
+model's distance is `int`, assumed to be the order-preserving unsigned rank of
+the `total_cmp` key. That mapping is an assumption, not a verified refinement,
+so the Verus lemma still does not verify the Rust implementation. The
+edge-extraction lemma proves the complete ordered sequence of target and
+distance pairs for the model, and derives the edge count and the absence of
+self-edges from it. It does not verify the Rust extractor, which a bit-level
+test compares with an independent tuple oracle. The session order-statistic
+lemma assumes that every old neighbour occurrence survives, which an
+approximate HNSW append need not ensure. Those are representation assumptions,
+not proved facts.
 
 Bounded Kani harnesses in `hnsw::kani_proofs::edge_harvest` and
 `core_distance::kani_proofs` exercise the shipped comparator, canonicalization,
@@ -5468,6 +5843,19 @@ targets in `build_standard_contract.rs`, and no merge gate runs them. See
 
 [^1]: Nextest test-group documentation:
     <https://nexte.st/docs/configuration/test-groups/>
+
+## Consumer check
+
+`[package.metadata.df12.consumer]` in `Cargo.toml` declares how the crate is
+checked as a new dependant would use it: built from its packaged archive, at
+`rust-version`, with freshly resolved dependencies. `consumer/canary.rs` is the
+program the check builds and runs. It must use the public API and need no
+network, credential or fixture.
+
+The check is the `fresh-consumer` action in `leynos/shared-actions`; its README
+describes every key. When a feature is added that enables an optional
+dependency, or that holds `dependency/feature`, name it in the default set, in
+a feature set or in `internal-features` with a reason.
 
 ## YAML lint
 

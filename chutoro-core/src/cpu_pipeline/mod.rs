@@ -31,20 +31,16 @@ use tracing::debug;
 pub(crate) fn run_cpu_pipeline_with_len<D: DataSource + Sync>(
     source: &D,
     items: usize,
-    min_cluster_size: NonZeroUsize,
+    hierarchy: HierarchyConfig,
     hnsw_params: &HnswParams,
 ) -> Result<ClusteringResult> {
     let (harvested, core_distances) =
-        build_index_and_core_distances(source, items, min_cluster_size, hnsw_params)?;
+        build_index_and_core_distances(source, items, hierarchy.min_cluster_size(), hnsw_params)?;
     let forest =
         build_mutual_reachability_forest(source.name(), items, &harvested, &core_distances)?;
 
-    let labels = crate::extract_labels_from_mst(
-        items,
-        forest.edges(),
-        HierarchyConfig::new(min_cluster_size),
-    )
-    .map_err(|error| map_cpu_hierarchy_error(&error))?;
+    let labels = crate::extract_labels_from_mst(items, forest.edges(), hierarchy)
+        .map_err(|error| map_cpu_hierarchy_error(&error))?;
 
     let assignments = labels
         .into_iter()

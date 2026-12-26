@@ -10,7 +10,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use clap::{ArgMatches, Parser};
+use clap::{ArgAction, ArgMatches, Parser};
 use ortho_config::{
     EnvSource, OrthoConfig, ProcessEnv, ScanEnvSource, SharedScanEnvSource, SubcommandCliMatches,
     SubcommandFileContext, load_and_merge_subcommand_for_with_matches_with_sources_at,
@@ -56,6 +56,18 @@ struct RunSettings {
     #[ortho_config(cli_default_as_absent)]
     min_cluster_size: usize,
 
+    /// Whether the whole dataset may be returned as one cluster.
+    #[arg(
+        long = "allow-single-cluster",
+        default_value_t = false,
+        action = ArgAction::Set,
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+    )]
+    #[ortho_config(cli_default_as_absent)]
+    allow_single_cluster: bool,
+
     /// Maximum estimated memory allowed for the pipeline.
     #[arg(long = "max-bytes")]
     max_bytes: Option<ByteSize>,
@@ -67,6 +79,7 @@ impl Default for RunSettings {
     fn default() -> Self {
         Self {
             min_cluster_size: DEFAULT_MIN_CLUSTER_SIZE,
+            allow_single_cluster: false,
             max_bytes: None,
         }
     }
@@ -77,6 +90,7 @@ impl RunSettings {
     fn from_cli(command: &RunCommand) -> Self {
         Self {
             min_cluster_size: command.min_cluster_size,
+            allow_single_cluster: command.allow_single_cluster,
             max_bytes: command.max_bytes.map(ByteSize::new),
         }
     }
@@ -123,6 +137,8 @@ impl TextSettings {
 pub struct ResolvedRunSettings {
     /// Minimum number of items retained in a cluster.
     pub min_cluster_size: usize,
+    /// Whether the whole dataset may be returned as one cluster.
+    pub allow_single_cluster: bool,
     /// Maximum estimated memory allowed for the pipeline, in bytes.
     pub max_bytes: Option<u64>,
     /// Effective data-source name override for the selected source.
@@ -144,6 +160,7 @@ impl ResolvedRunSettings {
         };
         Self {
             min_cluster_size: command.min_cluster_size,
+            allow_single_cluster: command.allow_single_cluster,
             max_bytes: command.max_bytes,
             source_name,
         }
@@ -271,6 +288,7 @@ where
 
     Ok(ResolvedRunSettings {
         min_cluster_size: run.min_cluster_size,
+        allow_single_cluster: run.allow_single_cluster,
         max_bytes: run.max_bytes.map(ByteSize::get),
         source_name,
     })

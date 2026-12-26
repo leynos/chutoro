@@ -976,17 +976,99 @@ clusters.
 
 Cluster stability is computed using an excess-of-mass score:
 `stability(cluster) = Σ (lambda_leave - lambda_birth) * child_size`, summing
-over point leaves and child-cluster exits. The extractor then selects clusters
-using a recursive EOM rule (choose the parent if its stability exceeds the sum
-of its children's selected stabilities, otherwise keep the children). An exact
-tie therefore keeps the children: integer-valued metrics such as Levenshtein
+over point leaves and child-cluster exits. A lifetime contributes zero when the
+exit level does not exceed the birth level, including equal infinities from
+zero weights or overflowing reciprocals. A finite birth followed by an infinite
+exit contributes positive infinity. This avoids subtracting two infinities and
+keeps all contributions non-negative. The extractor selects clusters using a
+recursive EOM rule (choose the parent if its stability exceeds the sum of its
+children's selected stabilities, otherwise keep the children). An exact tie
+therefore keeps the children: integer-valued metrics such as Levenshtein
 distance produce such ties routinely, and resolving them towards the parent
-would merge well-separated groups. Flat labels are produced by propagating the
-nearest selected ancestor label to each point. Points that never observe a
-selected ancestor are classified as noise and are assigned a dedicated label
-appended after the selected clusters so labels remain contiguous starting at
-zero. When no clusters are selected, all points are classified as noise and
-receive label `0`.
+would merge well-separated groups. The rule applies at every component root
+that meets the minimum size, unless the root policy below excludes it. Flat
+labels are produced by propagating the nearest selected ancestor label to each
+point. Points that never observe a selected ancestor are classified as noise
+and are assigned a dedicated label appended after the selected clusters so
+labels remain contiguous starting at zero. When no clusters are selected, all
+points are classified as noise and receive label `0`.
+
+The sole qualifying root stands for the whole dataset. It is not a candidate
+unless `allow_single_cluster` is set, because its lifetime starts at zero and
+the score favours it. When it is selected, points that leave it before its last
+event are noise. Several qualifying component roots compete like any other
+cluster. A component smaller than `min_cluster_size` is noise and does not
+qualify, so a sole remaining root still stands for the whole dataset. An
+unreachable outlier therefore has the same effect as a remote one.
+[ADR 0019](adrs/adr-0019-root-selection.md) records this policy and its
+consequences.
+
+_Selection maximizes the excess of mass._ Fix the condensed forest and its
+stored stabilities. An _antichain_ is a set of clusters in which none is an
+ancestor of another. Define its score at a cluster `c` as follows:
+
+- the empty set scores `0`, and `{c}` scores `stability(c)`;
+- any other antichain below `c` is a union of one antichain, possibly empty,
+  from each child. It scores the `f32` sum of their scores, accumulated from
+  `0` in child order, as `select_stable_clusters_inner` does.
+
+**Claim.** For every condensed forest and every valid weight, the value
+returned for `c` is the greatest score of any antichain in the subtree of `c`,
+and the clusters selected there attain it.
+
+**Premise.** Every stability lies in `[0, +∞]` and is not NaN. Weights are
+finite and non-negative, so split levels are positive or `+∞`. A contribution
+is added only when the exit level exceeds the birth level. The birth level is
+then finite, the difference is positive, and its product with a size of at
+least one is positive. Sums of such values cannot be NaN.
+
+**Lemma.** On `[0, +∞]`, `f32` addition does not decrease when either operand
+increases. Exact addition has this property, and so does rounding to nearest,
+including overflow to `+∞`.
+
+**Proof.** The proof is by induction on the height of `c`. A cluster without
+children has two antichains, the empty set and `{c}`. Production selects `c`,
+and `stability(c)` is at least `0`.
+
+Otherwise, let `t` be the accumulated sum of the values returned for the
+children. By the induction hypothesis, an antichain that excludes `c` draws
+from each child a score no greater than the value returned for that child.
+Applying the lemma at each addition, its score is at most `t`, and the
+children's selections attain `t`. The only other antichain is `{c}`. Production
+returns `stability(c)` and selects `c` when that strictly exceeds `t`;
+otherwise it returns `t` and keeps the children's selections. In both cases,
+the result is the maximum and is attained. ∎
+
+`verus/cluster_selection.rs` machine-checks this induction for a condensed tree
+of any shape, and `make verus` runs it. Its addition is abstract and monotone,
+so the lemma is a premise there, and the proof does not depend on how `f32`
+rounds. The proof is about a model of the recurrence, not the Rust function.
+The oracle and property tests connect the two on bounded forests.
+
+`select_stable_clusters` applies the recurrence to each candidate separately.
+The candidates are the qualifying component roots. If there is only one, the
+default excludes it and uses its children instead, even when smaller components
+leave some points as noise. Applying the lemma at each addition again, the
+selections together attain the greatest score of any antichain built from the
+candidates' subtrees. With an excluded root, that is the greatest score of any
+antichain without the root. The same induction shows that each candidate's
+selection is not empty, so nothing is selected only when there are no
+candidates.
+
+The claim is about the score as production computes it:
+
+- **Rounding.** Without rounding, the score is the exact sum of the selected
+  stabilities, so the selection maximizes that sum. With rounding, a cluster
+  that splits has exactly two children, so a score is rounded at most once per
+  level. For a subtree of height `h` whose sums stay finite, the selection's
+  exact sum is at least `((1 - u) / (1 + u))^h` times the best exact sum, where
+  `u = 2^-24`. Rounding can therefore decide between selections that are closer
+  than that.
+- **Stored stabilities.** Each stability is itself an `f32` sum in traversal
+  order. The claim takes that stored value as given.
+- **Infinite scores.** All infinite scores are equal, whether they come from
+  coincident points or overflow. If both sides are infinite, the tie keeps the
+  children.
 
 #### 6.3. SIMD utilization
 
@@ -1261,6 +1343,19 @@ priority order remains:
 - portable SIMD;
 - scalar fallback.
 
+Only the dense point view and its tests use `packed_layout`. It checks lane
+rounding, scalar multiplication and the aligned block allocation layout before
+packing. The constructor harnesses cover one, two and three dimensions,
+repeated, distinct and invalid row selections, and a 17-point batch, including
+allocation length, coordinate offsets, bit preservation and zero padding.
+Allocation failure due to memory pressure remains outside this contract.
+
+Native kernels load and store only through register-width arrays produced by
+`simd/lanes.rs` and the per-width adapters. Further harnesses call those bounds
+wrappers for widths four, eight and sixteen. The
+[developers' guide](./developers-guide.md#lane-access-wrappers) records their
+scope.
+
 The tail-padding harness proves the bounded lane contract used by packed
 query-to-points kernels for lane widths four, eight, and sixteen. It proves
 that the padded point count is a 16-lane multiple, every full lane load stays
@@ -1271,8 +1366,8 @@ not raw `std::arch` intrinsics.
 
 Concrete `rstest` unit tests keep the proof connected to production storage:
 `DensePointView<'a>` still pads logical point counts around `0`, `1`, `15`,
-`16`, and `17`, and zero-fills unused lanes for tail sizes `15` and `17`. There
-is no public API or user-observable behaviour change.
+`16`, and `17`, and zero-fills unused lanes for tail sizes `15` and `17`.
+Unrepresentable layouts return `BatchTooLarge`.
 
 _Implementation update (2026-06-25)._ Roadmap item `2.3.1` is resolved as an
 evidence-backed verification and boundary decision rather than a speculative
@@ -1457,6 +1552,10 @@ records the maintainer's dependency authorization and architecture. The
 proposal preserves the pairwise kernels, packed layout, public interfaces,
 scalar reference, and existing feature controls.
 
+[ADR 0021](adrs/adr-0021-dense-unsafe-boundary.md) sets the conditions under
+which the dense provider may keep unsafe Rust in its packed storage, dispatch
+and architecture-specific kernels.
+
 | Component                          | Responsibility                                                                        |
 | ---------------------------------- | ------------------------------------------------------------------------------------- |
 | Public `DataSource` API            | Ordinary Rust values and existing contracts; no SIMD types                            |
@@ -1568,17 +1667,17 @@ and expressive input space.
 
 _Implementation update (2025-11-08)._ The CPU graph now exposes a dedicated
 `HnswInvariantChecker` via `CpuHnsw::invariants()`, providing direct access to
-the four structural checks enumerated in `docs/property-testing-design.md`
-(layer consistency, degree bounds, reachability, and bidirectional links). Each
-batch of invariants holds the graph read lock for the entire evaluation so the
-caller observes a consistent view of the topology and avoids repeated lock
-acquisition. Failures are surfaced via the typed `HnswInvariantViolation` enum.
-The payloads capture the offending node, layer, and contextual detail (e.g.,
-whether a neighbour is missing entirely or merely lacks the referenced layer),
-which keeps property failures actionable during shrinking. Degree checks now
-emit a dedicated `ConfigError` variant whenever the configured fan-out would
-overflow the base-layer bound (an early warning that the chosen `HnswParams`
-are unsound).
+the seven structural checks enumerated in `docs/property-testing-design.md`
+(layer consistency, degree bounds, reachability, bidirectional links, neighbour
+integrity, maximal entry, and base reachability). Each batch of invariants
+holds the graph read lock for the entire evaluation so the caller observes a
+consistent view of the topology and avoids repeated lock acquisition. Failures
+are surfaced via the typed `HnswInvariantViolation` enum. The payloads capture
+the offending node, layer, and contextual detail (e.g., whether a neighbour is
+missing entirely or merely lacks the referenced layer), which keeps property
+failures actionable during shrinking. Degree checks now emit a dedicated
+`ConfigError` variant whenever the configured fan-out would overflow the
+base-layer bound (an early warning that the chosen `HnswParams` are unsound).
 
 The checker can run individual invariants (
 `check(HnswInvariant::Reachability)`), subsets (`check_many`), or the entire
@@ -1796,14 +1895,20 @@ that need the normative requirement use the test-only base-layer oracle in
 `chutoro-core/src/hnsw/tests/base_layer_reachability.rs`, which runs a
 breadth-first search from the entry point over level-0 edges only.
 
-**Known divergence.** The public cross-layer `reachability()` checker still
-accepts a base-layer split bridged by an upper-layer edge, so the checker's
-scope remains narrower than the insertion contract. Production insertion no
-longer leaves such a split: the commit-level pass runs whenever a level-0 edge
-was removed or the new node or promoted entry has no base-layer neighbour. The
-checker and oracle work is tracked by
-[issue #393](https://github.com/leynos/chutoro/issues/393). The production
-enforcement requested by
+The complete suite also runs `BaseReachability`. Both traversals use the
+checker's validated breadth-first search, with expansion restricted to level
+zero for the base check. The independent test oracle remains separate.
+`NeighbourIntegrity` rejects loops and repeated targets per layer.
+`MaximalEntry` validates the entry and accepts ties for highest level. These
+diagnostics belong to the read-only checker and never repair the graph.
+
+The per-entry predicates `is_self_loop` and `repeats_earlier_entry` in
+`chutoro-core/src/hnsw/invariants/helpers.rs` are the single definition of
+neighbour integrity. They are for the runtime checker and the Kani predicates
+only, which compose them per list and keep their own reporting. The test-only
+base-layer oracle deliberately shares no code with the checker.
+
+The production enforcement requested by
 [issue #495](https://github.com/leynos/chutoro/issues/495) is implemented for
 the insertion path here; the issue remains the tracking point for the broader
 observable-signal and regression evidence.
@@ -1820,9 +1925,9 @@ Focused unit and commit-level tests cover the bounded cut check, the full
 component repair, the spare-degree and non-bridge eviction paths, saturated
 degree-two cycles, the upper-layer exclusion, and the minimum-width public
 insertion. The stateful mutation harness asserts the oracle after bootstrap
-before its cross-layer test healing, then records both observations; after
-bootstrap a remaining split indicates a mutation or healing path rather than an
-unhealed insertion.
+before its cross-layer test healing. Its later observations are diagnostic:
+test-only deletion can leave a bridged base split that healing does not close,
+so steps omit `BaseReachability` once a deletion has been applied.
 
 #### 6.6. Search correctness property
 
@@ -1906,7 +2011,8 @@ strategy pairs each generated fixture with a bounded sequence of `Add`,
 harness materializes the vectors into the in-memory `DenseVectorSource`, seeds
 `CpuHnsw::with_capacity`, and executes the plan with a deterministic
 `MutationPools` tracker that keeps “available” and “inserted” node sets in
-sync. After every successful mutation the test calls `CpuHnsw::invariants()` so
+sync. After every successful mutation the test calls `CpuHnsw::invariants()`,
+omitting `BaseReachability` only after a deletion has been applied (§6.5.1), so
 the first failing operation is reported with exact context, and the summary of
 each step is emitted at `tracing::debug` to make shrinking transcripts
 actionable.
@@ -2724,6 +2830,10 @@ Both variants share common options:
 
 - `--min-cluster-size <usize>` maps to `ChutoroBuilder::with_min_cluster_size`
   and defaults to `5`, matching the library baseline.
+- `--allow-single-cluster[=<bool>]` maps to
+  `ChutoroBuilder::with_allow_single_cluster` and defaults to `false`. It lets
+  the whole dataset be one cluster, as
+  [ADR-0019](adrs/adr-0019-root-selection.md) describes.
 - `--name <string>` overrides the data-source name reported in diagnostics and
   output. When omitted the CLI derives the name from the file name using a
   lossy UTF-8 conversion to preserve visibility for non-Unicode paths.
@@ -2782,6 +2892,7 @@ Three subcommand namespaces mirror the command tree:
 ```toml
 [cmds.run]
 min_cluster_size = 8
+allow_single_cluster = true
 max_bytes = "2G"
 
 [cmds.parquet]
@@ -2791,12 +2902,13 @@ name = "feature-vectors"
 name = "words"
 ```
 
-`min_cluster_size` and `max_bytes` are shared run settings. `name` is the
-existing optional data-source override and is configured per source. The
-positional path, `--column`, and `--metric` remain command-line only: the first
-two identify the data rather than tune the pipeline, and the single-valued
-metric cannot differ from its default. `max_bytes` accepts the same
-human-readable suffixes in files and environment variables as the flag.
+`min_cluster_size`, `allow_single_cluster`, and `max_bytes` are shared run
+settings. `name` is the existing optional data-source override and is
+configured per source. The positional path, `--column`, and `--metric` remain
+command-line only: the first two identify the data rather than tune the
+pipeline, and the single-valued metric cannot differ from its default.
+`max_bytes` accepts the same human-readable suffixes in files and environment
+variables as the flag.
 
 Discovery merges every existing TOML candidate in this order:
 `$HOME/.chutoro.toml`, the first existing XDG `chutoro/config.toml`, and
@@ -2816,9 +2928,11 @@ Precedence is built-in defaults, then configuration files, then environment
 variables, then explicit command-line arguments. `min_cluster_size` uses
 `cli_default_as_absent`: omitting the flag lets a file or environment value
 win, while an explicit `--min-cluster-size 5` still overrides a configured
-value. The CLI offers no named profiles, no `--config-path` flag, no
-localization, and no Cargo external-subcommand wrapper; those choices are
-recorded in [ADR-0015](adrs/adr-0015-cli-configuration-layering.md).
+value. `allow_single_cluster` follows the same rule. Its flag takes an optional
+value, so `--allow-single-cluster=false` overrides a configured `true`. The CLI
+offers no named profiles, no `--config-path` flag, no localization, and no
+Cargo external-subcommand wrapper; those choices are recorded in
+[ADR-0015](adrs/adr-0015-cli-configuration-layering.md).
 
 #### 10.6. Error taxonomy and propagation
 
@@ -3713,7 +3827,11 @@ currently recomputes from scratch. Specifically:
   therefore move core distances downward relative to a literal FISHDBC port.
   This is not a blanket monotonicity guarantee: the batch-compatible fallback
   rule can increase before a point has at least `min_cluster_size` non-self
-  neighbours. Monotonic non-increase applies only after that saturation point.
+  neighbours. After saturation, the exact order statistic can only decrease or
+  stay constant when each old occurrence survives with unchanged distance. This
+  includes closer insertions and tied distances. Approximate HNSW searches may
+  lose old candidates after trimming, even on a full recomputation, so session
+  estimates can increase. Append retains successful prefixes.
 
   **Baseline contract for trigger (b).** The "batch baseline" is a label
   snapshot produced by a full batch `Chutoro::run()` on the current dataset. To
@@ -4007,6 +4125,17 @@ literature.[^32]
 
 #### 13.1. `ClusteringSnapshot`
 
+[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) defines
+`enum ClusterLabel { Cluster(ClusterId), Noise }` for this extension.
+`ClusterId` wraps a contiguous zero-based index that is meaningful only within
+its snapshot; §13.3 maps it to a persistent `StableClusterId`. Preserve
+selection when building labels: hierarchy extraction supplies typed labels,
+because the integer output of `extract_labels_from_mst` cannot tell a selected
+root from an all-noise result. Label live points only: a tombstoned point has
+no entry, and §15.2 maps the remaining entries to the original indices. Count
+noise points separately from genuine clusters. The existing batch-compatible
+snapshot retains its integer representation until migration.
+
 The `ClusteringSnapshot` replaces the raw `Arc<Vec<usize>>` label vector as the
 primary output of `ClusteringSession::refresh`. It is an immutable,
 self-describing record of one clustering state:
@@ -4017,11 +4146,12 @@ pub struct ClusteringSnapshot {
     /// Monotonically increasing version, set by the session on publish.
     version: SnapshotVersion,
 
-    /// Flat cluster labels, one per point (length == total point count).
+    /// Flat cluster labels, one per live point. A tombstoned point has no
+    /// entry, so without deletions the length is the total point count.
     labels: Arc<Vec<ClusterLabel>>,
 
-    /// Per-point outlier/membership scores in [0, 1], derived from
-    /// hierarchy stability during extraction. Points closer to 0 are
+    /// Outlier/membership scores in [0, 1], one per entry of `labels`,
+    /// derived from hierarchy stability during extraction. Points closer to 0 are
     /// more likely outliers; points closer to 1 are strongly assigned.
     /// Populated when the `probabilities` feature is enabled.
     probabilities: Option<Arc<Vec<f32>>>,
@@ -4064,7 +4194,9 @@ The checkpoint captures:
 - Accumulated MST edges.
 - Pending delta edges.
 - Per-point core distances.
-- Current `ClusteringSnapshot` (labels, probabilities, stats, lineage).
+- Current `ClusteringSnapshot` (labels, probabilities, stats, lineage). Each
+  label carries an explicit noise or cluster tag, as
+  [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) specifies.
 - Session configuration (`SessionConfig`).
 
 The serialization format uses a self-describing binary envelope with a version
@@ -4087,15 +4219,15 @@ preventing silent use of stale or incompatible state.
 #### 13.3. Stable cluster-identity matching
 
 Cluster label integers are not semantically stable across refreshes (§12.2).
-The stable-identity layer assigns each cluster a persistent `ClusterId` and
-maintains a mapping from the raw extraction labels in each snapshot to these
-persistent identifiers.
+The stable-identity layer assigns each cluster a persistent `StableClusterId`
+and maintains a mapping from the raw extraction labels in each snapshot to
+these persistent identifiers.
 
 Matching uses a bipartite assignment between the previous snapshot's clusters
 and the new snapshot's clusters, scored by Jaccard overlap of point membership.
 Clusters above a configurable overlap threshold (default 0.5) are matched and
-retain their `ClusterId`. Unmatched new clusters receive fresh identifiers.
-Unmatched old clusters are recorded as extinct.
+retain their `StableClusterId`. Unmatched new clusters receive fresh
+identifiers. Unmatched old clusters are recorded as extinct.
 
 To keep matching deterministic, cluster memberships should be materialized in a
 canonical ordered form before scoring, and the algorithm should return an
@@ -4115,7 +4247,7 @@ The diff API compares two `ClusteringSnapshot` values (typically consecutive)
 and emits a stream of `ClusterEvent` values describing structural changes:
 
 - **`Survive { id, size_delta }`**: a cluster persists across snapshots with
-  the same `ClusterId`.
+  the same `StableClusterId`.
 - **`Split { parent_id, child_ids }`**: a cluster from the old snapshot maps
   to two or more clusters in the new snapshot.
 - **`Merge { parent_ids, child_id }`**: two or more old clusters merge into a
@@ -4151,15 +4283,17 @@ inspection and restructuring.[^32]
 
 #### 14.1. `ClusterStats`
 
-Each cluster in a `ClusteringSnapshot` carries a `ClusterStats` summary:
+Under [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md), only
+`ClusterLabel::Cluster(id)` has a statistics row. A noise point has none. Each
+cluster in a `ClusteringSnapshot` carries a `ClusterStats` summary:
 
 ```rust,no_run
 /// Per-cluster summary statistics, computed during snapshot
 /// construction.
 pub struct ClusterStats {
-    /// Persistent cluster identifier (if stable-identity matching is
-    /// enabled; otherwise mirrors the raw label).
-    id: ClusterLabel,
+    /// Cluster identifier within this snapshot. Stable-identity matching
+    /// (§13.3) maps it to a persistent `StableClusterId` when enabled.
+    id: ClusterId,
 
     /// Number of points assigned to this cluster.
     size: usize,
@@ -4180,16 +4314,16 @@ pub struct ClusterStats {
 
     /// Inter-cluster separation: distance from medoid to the nearest
     /// neighbouring cluster's medoid. Higher values indicate more
-    /// distinct clusters.
-    separation: f32,
+    /// distinct clusters. `None` for a lone cluster.
+    separation: Option<f32>,
 
     /// Fraction of points whose outlier probability (§13.1) falls below
     /// a configurable threshold. Requires the `probabilities` feature.
     noise_ratio: Option<f32>,
 
     /// Identifier of the nearest neighbouring cluster by medoid
-    /// distance.
-    nearest_cluster: ClusterLabel,
+    /// distance. `None` for a lone cluster.
+    nearest_cluster: Option<ClusterId>,
 }
 ```
 
@@ -4209,7 +4343,8 @@ behind an opt-in surface.
 
 Verification for this layer should be data-source agnostic: generate tiny
 partitions and symmetric distance matrices, then assert medoid minimality,
-exemplar membership, finite and non-negative cohesion and separation, and
+exemplar membership, finite and non-negative cohesion and separation,
+separation absent exactly when the snapshot has one cluster, and
 probability-bound or noise-ratio consistency when the optional probability
 surface is enabled.
 

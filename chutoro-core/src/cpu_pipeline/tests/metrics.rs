@@ -2,7 +2,7 @@
 
 use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 
-use crate::HnswParams;
+use crate::{HierarchyConfig, HnswParams};
 
 use super::super::run_cpu_pipeline_with_len;
 use super::fixture::{ClusteredSource, ITEM_COUNT, MIN_CLUSTER_SIZE};
@@ -18,8 +18,13 @@ fn every_stage_records_a_latency_sample() {
     let params = HnswParams::new(4, 16).expect("fixture parameters must be valid");
 
     ::metrics::with_local_recorder(&recorder, || {
-        run_cpu_pipeline_with_len(&source, ITEM_COUNT, MIN_CLUSTER_SIZE, &params)
-            .expect("production pipeline must succeed");
+        run_cpu_pipeline_with_len(
+            &source,
+            ITEM_COUNT,
+            HierarchyConfig::new(MIN_CLUSTER_SIZE),
+            &params,
+        )
+        .expect("production pipeline must succeed");
     });
 
     let mut stages: Vec<(String, usize)> = snapshotter

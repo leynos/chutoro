@@ -1,10 +1,6 @@
 //! Comparator and extraction fixtures for the edge-harvest ordering contract.
 //!
-//! These cases sit beside the bounded Kani checks in
-//! `hnsw::kani_proofs::edge_harvest`. They state the finite examples that make
-//! the ordering and the signed-zero/NaN mismatch observable in the ordinary
-//! test suite. `CandidateEdge::PartialEq` is deliberately left unchanged:
-//! equality follows `f32 ==`, while `Ord` follows `f32::total_cmp`.
+//! These cases complement the Kani checks with named bit-pattern regressions.
 
 use super::*;
 
@@ -59,7 +55,7 @@ fn extract_candidate_edges_copies_every_distance_in_plan_order() {
 }
 
 #[test]
-fn candidate_edge_ord_uses_total_cmp_while_partial_eq_uses_float_equality() {
+fn candidate_edge_equality_matches_total_order() {
     let negative_zero = CandidateEdge::new(0, 1, -0.0, 0);
     let positive_zero = CandidateEdge::new(0, 1, 0.0, 0);
 
@@ -77,9 +73,9 @@ fn candidate_edge_ord_uses_total_cmp_while_partial_eq_uses_float_equality() {
         negative_zero < positive_zero,
         "Ord must order -0.0 before +0.0 through total_cmp",
     );
-    assert_eq!(
+    assert_ne!(
         negative_zero, positive_zero,
-        "the derived PartialEq must keep following f32 equality",
+        "equality must distinguish signed zeros",
     );
 
     let low_nan = CandidateEdge::new(0, 1, f32::from_bits(0x7fc0_0001), 0);
@@ -91,8 +87,44 @@ fn candidate_edge_ord_uses_total_cmp_while_partial_eq_uses_float_equality() {
         low_nan < high_nan,
         "total_cmp must distinguish NaN payloads by bit pattern",
     );
+    assert_ne!(low_nan, high_nan, "equality must distinguish NaN payloads");
+}
+
+#[test]
+fn extraction_preserves_each_non_self_occurrence_by_bits() {
+    let nan = f32::from_bits(0x7fc0_0023);
+    let input = vec![
+        vec![(7, 3.0), (1, -0.0), (1, nan)],
+        vec![],
+        vec![(1, nan), (7, 0.0), (2, 4.5)],
+    ];
+    let expected = input
+        .iter()
+        .flatten()
+        .filter(|(id, _)| *id != 7)
+        .map(|(id, d)| (7, *id, d.to_bits(), 42))
+        .collect::<Vec<_>>();
+    let edges = extract_candidate_edges(7, 42, &build_insertion_plan(input));
+    let actual = edges
+        .iter()
+        .map(|edge| {
+            (
+                edge.source(),
+                edge.target(),
+                edge.distance().to_bits(),
+                edge.sequence(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(actual, expected);
+    let [first, second, third, last] = actual.as_slice() else {
+        panic!("expected four non-self occurrences");
+    };
+    assert_ne!([*first, *second, *last].as_slice(), expected);
+    assert_ne!([*first, *second, *last, *last].as_slice(), expected);
     assert_ne!(
-        low_nan, high_nan,
-        "the derived PartialEq must keep following f32 equality for NaNs",
+        [(7, 2, first.2, 42), *second, *third, *last].as_slice(),
+        expected
     );
+    assert_ne!([(7, 1, 0, 42), *second, *third, *last].as_slice(), expected);
 }

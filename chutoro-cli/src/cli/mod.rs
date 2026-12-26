@@ -9,6 +9,7 @@ mod commands;
 mod config;
 mod name_de;
 mod name_env;
+mod source_label;
 mod summary;
 
 pub use commands::{

@@ -25,7 +25,13 @@ mod forest;
 mod labels;
 
 #[cfg(test)]
+mod oracle;
+#[cfg(test)]
 mod property;
+#[cfg(test)]
+mod root_selection;
+#[cfg(test)]
+mod stability;
 
 use core::ops::AddAssign;
 use std::num::NonZeroUsize;
@@ -55,6 +61,15 @@ enum CondensedEvent {
         /// Number of points assigned to the child.
         size: usize,
     },
+}
+
+impl CondensedEvent {
+    /// Lifetime at which this event leaves the cluster.
+    const fn lambda(self) -> f32 {
+        match self {
+            Self::Point { lambda, .. } | Self::ChildCluster { lambda, .. } => lambda,
+        }
+    }
 }
 
 /// One cluster in the condensed hierarchy and its stability evidence.
@@ -95,6 +110,21 @@ pub(crate) struct CondensedForest {
 }
 
 impl CondensedForest {
+    /// Return the root that stands for the whole dataset, if there is one.
+    ///
+    /// Several retained roots are separate components. Each then competes like
+    /// any other cluster, because none of them covers the dataset.
+    ///
+    /// A component below the minimum cluster size is not retained, so it does not
+    /// count as a rival. Its points are noise, just as they would be if they were
+    /// connected to the root by a very long edge.
+    const fn whole_dataset_root(&self) -> Option<usize> {
+        match self.roots.as_slice() {
+            [root] => Some(*root),
+            _ => None,
+        }
+    }
+
     /// Reject an MST endpoint that lies outside the input dataset.
     const fn validate_endpoint(endpoint: usize, node_count: usize) -> Result<(), HierarchyError> {
         if endpoint < node_count {
@@ -185,16 +215,33 @@ impl CondensedForest {
     }
 }
 
-/// Select the maximum-stability cluster set beneath every condensed root.
-fn select_stable_clusters(condensed: &CondensedForest) -> Result<Vec<usize>, HierarchyError> {
+/// Select the maximum-stability cluster set from the eligible candidates.
+///
+/// Excess of mass favours the root that stands for the whole dataset, because
+/// its lifetime starts at zero. That is the sole retained root, even when points
+/// in smaller components are noise. It competes only when `allow_single_cluster`
+/// is set; otherwise selection starts at its children, and a root without
+/// children selects nothing.
+fn select_stable_clusters(
+    condensed: &CondensedForest,
+    allow_single_cluster: bool,
+) -> Result<Vec<usize>, HierarchyError> {
+    let excluded_root = condensed
+        .whole_dataset_root()
+        .filter(|_| !allow_single_cluster);
+    let candidates = match excluded_root {
+        Some(cluster_id) => condensed
+            .clusters
+            .get(cluster_id)
+            .ok_or(HierarchyError::InvalidClusterReference { cluster_id })?
+            .children
+            .as_slice(),
+        None => condensed.roots.as_slice(),
+    };
+
     let mut selected = Vec::new();
-    for root in condensed.roots.iter().copied() {
-        select_stable_clusters_inner(condensed, root, &mut selected)?;
-    }
-    if selected.is_empty() {
-        // Fallback: select all roots to avoid returning only noise for
-        // well-formed condensed forests.
-        selected.extend(condensed.roots.iter().copied());
+    for candidate in candidates.iter().copied() {
+        select_stable_clusters_inner(condensed, candidate, &mut selected)?;
     }
     Ok(selected)
 }

@@ -83,10 +83,14 @@ impl Chutoro {
     ///     .expect("builder must accept non-zero min_cluster_size");
     /// assert_eq!(chutoro.min_cluster_size().get(), 9);
     /// ```
+    #[rustfmt::skip]
     #[must_use]
-    pub const fn min_cluster_size(&self) -> NonZeroUsize {
-        self.execution_config.min_cluster_size()
-    }
+    pub const fn min_cluster_size(&self) -> NonZeroUsize { self.execution_config.min_cluster_size() }
+
+    /// Returns whether the whole dataset may be returned as one cluster.
+    #[rustfmt::skip]
+    #[must_use]
+    pub const fn allow_single_cluster(&self) -> bool { self.execution_config.allow_single_cluster() }
 
     /// Returns the HNSW parameters configured for CPU execution.
     #[cfg(feature = "cpu")]
@@ -335,7 +339,7 @@ impl Chutoro {
             crate::cpu_pipeline::run_cpu_pipeline_with_len(
                 source,
                 items,
-                self.min_cluster_size(),
+                self.execution_config.hierarchy_config(),
                 self.hnsw_params(),
             )
         }

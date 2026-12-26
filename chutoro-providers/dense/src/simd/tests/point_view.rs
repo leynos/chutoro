@@ -3,6 +3,21 @@
 use super::*;
 use proptest::prelude::*;
 
+/// View `values` as a row-major matrix with the given shape.
+const fn row_major(values: &[f32], rows: usize, dimension: usize) -> RowMajorMatrix<'_> {
+    RowMajorMatrix::new(
+        MatrixValues::new(values),
+        RowCount::new(rows),
+        Dimension::new(dimension),
+    )
+}
+
+/// Pack the first `point_count` rows of `matrix`.
+fn leading_rows(matrix: RowMajorMatrix<'_>, point_count: usize) -> DensePointView<'_> {
+    let indices: Vec<RowIndex> = (0..point_count).map(RowIndex::new).collect();
+    DensePointView::from_row_indices(matrix, &indices).expect("point view must build")
+}
+
 #[rstest]
 #[case(vec![RowIndex::new(0), RowIndex::new(2)], vec![vec![1.0, 2.0], vec![2.0, 1.0]])]
 #[case(
@@ -44,16 +59,23 @@ fn dense_point_view_pads_point_count_to_lane_boundary(
     #[case] expected_padded_count: usize,
 ) {
     let values = vec![1.0_f32; 17];
-    let matrix = RowMajorMatrix::new(
-        MatrixValues::new(&values),
-        RowCount::new(17),
-        Dimension::new(1),
-    );
-    let indices: Vec<RowIndex> = (0..point_count).map(RowIndex::new).collect();
-
-    let view = DensePointView::from_row_indices(matrix, &indices).expect("point view must build");
+    let matrix = row_major(&values, 17, 1);
+    let view = leading_rows(matrix, point_count);
 
     assert_eq!(view.padded_point_count(), expected_padded_count);
+}
+
+/// The matrix holds no values, so reaching row access would return
+/// `OutOfBounds` and a missing layout check could not pass this test.
+#[rstest]
+#[case::scalar_count(usize::MAX)]
+#[case::allocation_size(usize::MAX.div_euclid(MAX_SIMD_LANES))]
+fn dense_point_view_rejects_an_unrepresentable_layout(#[case] dimension: usize) {
+    let matrix = row_major(&[], 0, dimension);
+
+    let error = DensePointView::from_row_indices(matrix, &[RowIndex::new(0)]).err();
+
+    assert_eq!(error, Some(DataSourceError::BatchTooLarge));
 }
 
 #[rstest]
@@ -97,14 +119,8 @@ fn dense_point_view_zero_fills_unused_lanes(#[case] point_count: usize) {
     let values: Vec<f32> = (0_u8..17)
         .map(|value| f32::from(value.saturating_add(1)))
         .collect();
-    let matrix = RowMajorMatrix::new(
-        MatrixValues::new(&values),
-        RowCount::new(17),
-        Dimension::new(1),
-    );
-    let indices: Vec<RowIndex> = (0..point_count).map(RowIndex::new).collect();
-
-    let view = DensePointView::from_row_indices(matrix, &indices).expect("point view must build");
+    let matrix = row_major(&values, 17, 1);
+    let view = leading_rows(matrix, point_count);
     let block = view.coordinate_block(0);
 
     let unused_lanes = block
@@ -122,12 +138,24 @@ fn dense_point_view_reports_scalar_fallback_preference(
     #[case] expected: bool,
 ) {
     const VALUES: [f32; 6] = [1.0, 2.0, 4.0, 6.0, 2.0, 1.0];
-    let matrix = RowMajorMatrix::new(
-        MatrixValues::new(&VALUES),
-        RowCount::new(3),
-        Dimension::new(2),
-    );
-    let indices: Vec<RowIndex> = (0..point_count).map(RowIndex::new).collect();
-    let view = DensePointView::from_row_indices(matrix, &indices).expect("view must build");
+    let matrix = row_major(&VALUES, 3, 2);
+    let view = leading_rows(matrix, point_count);
     assert_eq!(view.prefers_scalar_fallback(), expected);
+}
+
+#[rstest]
+#[case(usize::MAX, 1, None)]
+#[case(16, usize::MAX, None)]
+#[case(16, usize::MAX >> 4, None)]
+#[case(0, 2, Some((0, 0)))]
+#[case(17, 2, Some((32, 64)))]
+fn packing_checks_rounding_product_and_allocation(
+    #[case] points: usize,
+    #[case] dimensions: usize,
+    #[case] expected: Option<(usize, usize)>,
+) {
+    assert_eq!(
+        super::super::point_view::packed_layout(points, dimensions),
+        expected
+    );
 }

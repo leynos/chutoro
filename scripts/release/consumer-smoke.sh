@@ -6,6 +6,11 @@
 # users'-guide examples are compiled and run against the exact published
 # libraries, the exact CLI is installed from the registry, and the documented
 # text-cluster commands are replayed against that binary.
+#
+# The same examples are then checked, and the CLI installed again, with the
+# minimum Rust version the workspace declares. A consumer does not inherit this
+# repository's lockfile, so only a fresh resolution shows what a reader on that
+# compiler gets.
 
 set -euo pipefail
 
@@ -28,6 +33,9 @@ consumer="$work/consumer"
 run_helper() {
     uv run --no-project --python 3.14 "$helper" "$@"
 }
+
+# Read before anything is built, so an unreadable floor fails at once.
+floor=$(run_helper floor --repository-root "$repo_root")
 
 run_helper materialize \
     --version "$version" --repository-root "$repo_root" --destination "$consumer"
@@ -89,5 +97,56 @@ for case_dir in "$consumer"/cli/*; do
     )
     echo "consumer-smoke: $name printed the documented output"
 done
+
+rustup toolchain install "$floor" --profile minimal --no-self-update
+
+# Resolver 3 prefers dependency versions that declare support for the floor.
+# Resolver 2 takes the newest compatible versions whatever they declare, so it
+# is the control that shows what resolver 3 would otherwise hide.
+check_floor() {
+    local resolver=$1 policy=fallback
+    local directory="$work/floor-resolver$1"
+    if [[ $resolver == 2 ]]; then
+        policy=allow
+    fi
+    run_helper materialize \
+        --version "$version" --repository-root "$repo_root" \
+        --destination "$directory" --floor-resolver "$resolver" &&
+        (
+            cd "$directory" &&
+                CARGO_RESOLVER_INCOMPATIBLE_RUST_VERSIONS=$policy \
+                    cargo "+$floor" check --bins
+        )
+}
+
+floor_failures=0
+# Run and report every floor check, so one failure does not hide another.
+report_floor() {
+    local label=$1
+    shift
+    if "$@"; then
+        echo "consumer-smoke: Rust $floor $label: passed"
+    else
+        echo "consumer-smoke: Rust $floor $label: FAILED"
+        floor_failures=$((floor_failures + 1))
+    fi
+}
+
+install_floor_cli() {
+    (
+        cd "$work" &&
+            cargo "+$floor" install --version "=$version" --locked \
+                --registry crates-io --root "$work/cli-floor" chutoro-cli
+    )
+}
+
+for resolver in 3 2; do
+    report_floor "examples with resolver $resolver" check_floor "$resolver"
+done
+report_floor "install of chutoro-cli $version" install_floor_cli
+if ((floor_failures > 0)); then
+    echo "consumer-smoke: $floor_failures check(s) failed on Rust $floor" >&2
+    exit 1
+fi
 
 echo "consumer-smoke: chutoro $version built and ran from crates.io alone"

@@ -20,6 +20,16 @@ gpu = []
 features = ["cpu", "gpu"]
 rustdoc-args = ["--cfg", "docsrs"]
 
+# What a fresh consumer of the published crate is checked with: see
+# "Consumer check" in docs/developers-guide.md.
+[package.metadata.df12.consumer]
+canary = "consumer/canary.rs"
+no-default-features = true
+
+[[package.metadata.df12.consumer.feature-sets]]
+name = "metrics"
+features = ["metrics"]
+
 [dependencies]
 dashmap = { version = "6.1.0", optional = true }
 lru = { version = "0.19.0", optional = true }

@@ -42,12 +42,18 @@ pub(crate) struct LayerPlan {
 /// assert_eq!(neighbour.id, 3);
 /// assert!(neighbour.distance < 1.0);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Neighbour {
     /// Index of the neighbour within the [`crate::DataSource`].
     pub id: usize,
     /// Distance between the query item and [`Neighbour::id`].
     pub distance: f32,
+}
+
+impl PartialEq for Neighbour {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
+    }
 }
 
 impl Eq for Neighbour {}
@@ -155,7 +161,7 @@ impl PartialOrd for RankedNeighbour {
 /// assert_eq!(canonical.source(), 2);
 /// assert_eq!(canonical.target(), 5);
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct CandidateEdge {
     /// Source node identifier.
     source: usize,
@@ -255,6 +261,12 @@ impl CandidateEdge {
         self.sequence()
             .cmp(&other.sequence())
             .then_with(|| self.cmp(other))
+    }
+}
+
+impl PartialEq for CandidateEdge {
+    fn eq(&self, other: &Self) -> bool {
+        self.cmp(other).is_eq()
     }
 }
 

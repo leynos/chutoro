@@ -113,6 +113,15 @@ open each document.
 - [ADR 0018: pinned nightly toolchain](adrs/adr-0018-pinned-nightly-toolchain.md):
   accepted dated-nightly pin with the parallel frontend and `mold` as defaults,
   and a stable MSRV check of the published crates.
+- [ADR 0021: dense SIMD safety boundary](adrs/adr-0021-dense-unsafe-boundary.md):
+  accepted exception for audited unsafe operations in the dense provider, with
+  seven conditions.
+
+- [ADR 0019: root selection](adrs/adr-0019-root-selection.md) records the
+  accepted policy that the whole dataset is one cluster only on request.
+
+- [ADR 0020: snapshot noise labels](adrs/adr-0020-snapshot-noise-labels.md)
+  keeps noise apart from clusters in snapshots.
 
 ## Requests for comments
 

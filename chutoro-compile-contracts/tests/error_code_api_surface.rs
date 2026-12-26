@@ -1,4 +1,4 @@
-//! Compile-time contract checks for the stable error-code enums.
+//! Compile-time contract checks for the `#[non_exhaustive]` public enums.
 //!
 //! `MstErrorCode`, `HierarchyErrorCode`, and `HnswErrorCode` are
 //! `#[non_exhaustive]`, so downstream code must keep a wildcard arm when it
@@ -10,6 +10,10 @@
 //! `unused_must_use` warning by default. The fixtures deny that lint, which
 //! turns the warning into the compile error they assert. An explicit discard
 //! with `let _ = ...` stays valid under the denial.
+//!
+//! `HnswInvariant` and `HnswInvariantViolation` carry the same wildcard-arm
+//! contract. Their fixtures live here because this binary already belongs to the
+//! nextest group that runs compiler-starting tests one at a time.
 
 /// Verifies the error-code enums require a wildcard arm downstream.
 #[test]
@@ -27,4 +31,14 @@ fn error_code_accessors_are_must_use() {
     let cases = trybuild::TestCases::new();
     cases.compile_fail("tests/trybuild/error_code_code_must_use.rs");
     cases.compile_fail("tests/trybuild/error_code_as_str_must_use.rs");
+}
+
+/// Verifies the invariant enums require a wildcard arm, and that
+/// `HnswInvariant::all()` returns seven invariants.
+#[test]
+fn hnsw_invariants_require_wildcard_arm() {
+    let cases = trybuild::TestCases::new();
+    cases.pass("tests/trybuild/hnsw_invariant_wildcard_match.rs");
+    cases.compile_fail("tests/trybuild/hnsw_invariant_exhaustive.rs");
+    cases.compile_fail("tests/trybuild/hnsw_invariant_violation_exhaustive.rs");
 }

@@ -26,6 +26,7 @@ upload that Trusted Publishing cannot perform.
 | `release_workspace_policy`                               | Plan publication or rehearsal and check archive identity      |
 | `rehearsal_report`                                       | Check lading's archive outcomes for every candidate crate     |
 | `release_consumer`                                       | Materialize the documented registry consumer and its evidence |
+| `release_published_survey`                               | Find the newest published release for the weekly check        |
 | `consumer-smoke.sh`, `github-release.sh`                 | Build a consumer from crates.io, and announce the release     |
 
 The [release guide](../../docs/releasing-crates.md) describes how these scripts

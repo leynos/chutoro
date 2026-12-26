@@ -1,0 +1,19 @@
+error[E0080]: evaluation panicked: assertion failed: MAX_SIMD_LANES.is_multiple_of(N)
+ --> $WORKSPACE/chutoro-providers/dense/src/simd/mod.rs
+  |
+  | pub(crate) const fn require_aligned_lane_width<const N: usize>() {
+...
+  |     const { assert!(MAX_SIMD_LANES.is_multiple_of(N)) }
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ evaluation of `chutoro_providers_dense::simd::require_aligned_lane_width::<3>::{constant#0}` failed here
+
+note: erroneous constant encountered
+ --> $WORKSPACE/chutoro-providers/dense/src/simd/mod.rs
+  |
+  |     const { assert!(MAX_SIMD_LANES.is_multiple_of(N)) }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+note: the above error was encountered while instantiating `fn chutoro_providers_dense::simd::require_aligned_lane_width::<3>`
+ --> $WORKSPACE/chutoro-providers/dense/src/testing/mod.rs
+  |
+  |     crate::simd::require_aligned_lane_width::<N>();
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

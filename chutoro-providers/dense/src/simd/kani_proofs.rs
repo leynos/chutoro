@@ -94,7 +94,9 @@ fn verify_dense_simd_dispatch_selection_respects_support_masks() {
 fn verify_dense_simd_tail_padding_lane_bounds() {
     let point_count = bounded_usize(MAX_PROOF_POINTS);
     let lanes = symbolic_lane_width();
-    let padded_count = point_view::padded_point_count(point_count);
+    let (padded_count, capacity) =
+        point_view::packed_layout(point_count, 2).expect("bounded layout fits");
+    assert_eq!(capacity, padded_count * 2);
 
     kani::assert(
         padded_count % super::MAX_SIMD_LANES == 0,

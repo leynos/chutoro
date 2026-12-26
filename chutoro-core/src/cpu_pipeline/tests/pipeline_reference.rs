@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::mst::property::oracle::sequential_kruskal_edges;
-use crate::{ClusterId, DataSource, HnswParams};
+use crate::{ClusterId, DataSource, HierarchyConfig, HnswParams};
 
 use super::super::{
     build_index_and_core_distances, build_mutual_reachability_forest, run_cpu_pipeline_with_len,
@@ -52,8 +52,13 @@ fn production_pipeline_recovers_the_fixture_clusters() {
     let source = ClusteredSource::new();
     let params = HnswParams::new(4, 16).expect("fixture parameters must be valid");
 
-    let result = run_cpu_pipeline_with_len(&source, ITEM_COUNT, MIN_CLUSTER_SIZE, &params)
-        .expect("production pipeline must succeed");
+    let result = run_cpu_pipeline_with_len(
+        &source,
+        ITEM_COUNT,
+        HierarchyConfig::new(MIN_CLUSTER_SIZE),
+        &params,
+    )
+    .expect("production pipeline must succeed");
 
     assert_eq!(
         result.cluster_count(),

@@ -148,7 +148,7 @@ def workspace_version(workspace_root: pathlib.Path) -> str:
     ------
     CandidateError
         If ``Cargo.toml`` is not valid TOML, or declares no string
-        ``package.version``.
+        ``package.version``, or the version carries build metadata.
     """
     manifest = _load_toml(workspace_root / "Cargo.toml")
     try:
@@ -156,8 +156,30 @@ def workspace_version(workspace_root: pathlib.Path) -> str:
     except (KeyError, TypeError) as error:
         message = "Cargo.toml declares no workspace.package.version"
         raise CandidateError(message) from error
+    return _release_version(version)
+
+
+def _release_version(version: object) -> str:
+    """Return ``version`` when it can name a release, or refuse it.
+
+    A version carrying ``+`` build metadata would match its own tag exactly,
+    and the announcement would then treat it as a stable release. A tag with
+    metadata cannot name a version without it, so the tag check covers tags.
+
+    Examples
+    --------
+    >>> _release_version("1.0.0-alpha1")
+    '1.0.0-alpha1'
+    >>> _release_version("1.0.0+x")
+    Traceback (most recent call last):
+        ...
+    workspace_candidate.CandidateError: workspace version '1.0.0+x' carries build metadata (+)
+    """
     if not isinstance(version, str):
         message = "Cargo.toml declares workspace.package.version as something other than text"
+        raise CandidateError(message)
+    if "+" in version:
+        message = f"workspace version {version!r} carries build metadata (+)"
         raise CandidateError(message)
     return version
 

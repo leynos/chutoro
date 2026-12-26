@@ -119,6 +119,8 @@ impl CpuHnsw {
             });
         }
 
+        #[cfg(test)]
+        let offered = candidates.clone();
         let mut heap = BinaryHeap::with_capacity(connection_limit);
         for ((id, sequence), distance) in candidates.into_iter().zip(sequences).zip(distances) {
             heap.push(RankedNeighbour::new(id, distance, sequence));
@@ -133,11 +135,14 @@ impl CpuHnsw {
             .map(|neighbour| neighbour.into_neighbour().id)
             .collect();
 
-        Ok(TrimResult {
+        let result = TrimResult {
             node,
             ctx,
             neighbours,
-        })
+        };
+        #[cfg(test)]
+        super::trim_probe::record(&offered, &result);
+        Ok(result)
     }
 }
 

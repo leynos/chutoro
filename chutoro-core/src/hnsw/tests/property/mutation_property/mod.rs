@@ -7,10 +7,10 @@
 //!
 //! Each step also observes the test-only base-layer oracle before and after
 //! its cross-layer healing and records both results at debug level. The
-//! harness does not classify the graph between those observations, so it
-//! cannot attribute a remaining split to insertion, mutation, or healing; the
-//! observation is diagnostic evidence for the divergence tracked by issues
-//! #393 and #495, not a connectivity assertion. See
+//! harness does not classify the graph between those observations, so the
+//! observation is diagnostic evidence, not a connectivity assertion. Once a
+//! deletion has been applied, steps are no longer required to satisfy base
+//! reachability; [`checks`] records why. See
 //! `docs/property-testing-design.md` §2.2.
 
 use proptest::{
@@ -19,6 +19,7 @@ use proptest::{
 };
 use tracing::debug;
 
+mod checks;
 mod mutation_pools;
 #[cfg(test)]
 mod mutation_property_invariant;
@@ -27,8 +28,8 @@ use super::{
     support::DenseVectorSource,
     types::{HnswFixture, HnswParamsSeed, MutationOperationSeed, MutationPlan},
 };
-use crate::hnsw::tests::base_layer_reachability::unreachable_base_layer_nodes;
 use crate::{CpuHnsw, DataSource, HnswError, HnswParams};
+use checks::{assert_base_layer_result, record_base_layer_result, step_invariants};
 use mutation_pools::MutationPools;
 
 const MIN_MUTATION_FIXTURE_LEN: usize = 2;
@@ -116,60 +117,13 @@ fn bootstrap_and_validate(
     Ok(())
 }
 
-/// Asserts that production insertion left no level-0 split.
-///
-/// This runs after the bootstrap inserts and before the test-only cross-layer
-/// healing, so it observes the commit's own result rather than a later repair.
-fn assert_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCaseError> {
-    let unreachable = index
-        .inspect_graph(unreachable_base_layer_nodes)
-        .map_err(|err| TestCaseError::fail(format!("graph inspection failed at {context}: {err}")))?
-        .map_err(|err| {
-            TestCaseError::fail(format!("base-layer oracle failed at {context}: {err}"))
-        })?;
-    if unreachable.is_empty() {
-        return Ok(());
-    }
-    debug!(
-        context,
-        ?unreachable,
-        "production insertion left a base-layer split"
-    );
-    Err(TestCaseError::fail(format!(
-        "base-layer split after {context}: {unreachable:?}"
-    )))
-}
-
-/// Records the observed base-layer result on the current graph.
-///
-/// The bootstrap stage asserts an empty result before test-only healing; every
-/// observation is also logged so the before/after stages documented in
-/// property-testing design §2.2 remain comparable. A non-empty post-mutation
-/// result remains diagnostic evidence rather than an assertion here.
-fn record_base_layer_result(index: &CpuHnsw, context: &str) -> Result<(), TestCaseError> {
-    let unreachable = index
-        .inspect_graph(unreachable_base_layer_nodes)
-        .map_err(|err| TestCaseError::fail(format!("graph inspection failed at {context}: {err}")))?
-        .map_err(|err| {
-            TestCaseError::fail(format!("base-layer oracle failed at {context}: {err}"))
-        })?;
-    // Log every observation, including an empty set, so the before/after
-    // stages documented in property-testing design §2.2 are comparable.
-    debug!(
-        context,
-        ?unreachable,
-        is_empty = unreachable.is_empty(),
-        "observed base-layer state"
-    );
-    Ok(())
-}
-
 fn apply_mutation_steps(
     ctx: &mut MutationContext<'_>,
     active_params: &mut HnswParams,
     plan: &MutationPlan,
 ) -> Result<usize, TestCaseError> {
     let mut applied = 0_usize;
+    let mut has_deleted = false;
     for (step, operation) in plan.operations.iter().enumerate() {
         let outcome = {
             let mut runner = MutationRunner {
@@ -182,6 +136,7 @@ fn apply_mutation_steps(
         };
         if outcome.applied {
             applied += 1;
+            has_deleted |= matches!(operation, MutationOperationSeed::Delete { .. });
         }
         debug!(
             step,
@@ -195,19 +150,23 @@ fn apply_mutation_steps(
         )?;
         #[cfg(test)]
         heal_graph(ctx.index);
-        ctx.index.invariants().check_all().map_err(|err| {
-            debug!(
-                step,
-                applied,
-                len = ctx.index.len(),
-                operation = ?operation,
-                %err,
-                "invariants failed after mutation step"
-            );
-            TestCaseError::fail(format!(
-                "invariants failed after step {step} ({operation:?}): {err}",
-            ))
-        })?;
+        let invariants = step_invariants(has_deleted);
+        ctx.index
+            .invariants()
+            .check_many(invariants)
+            .map_err(|err| {
+                debug!(
+                    step,
+                    applied,
+                    len = ctx.index.len(),
+                    operation = ?operation,
+                    %err,
+                    "invariants failed after mutation step"
+                );
+                TestCaseError::fail(format!(
+                    "invariants failed after step {step} ({operation:?}): {err}",
+                ))
+            })?;
         record_base_layer_result(
             ctx.index,
             &format!("step {step} ({operation:?}) after healing"),

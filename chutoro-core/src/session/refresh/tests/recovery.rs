@@ -7,7 +7,7 @@
 use pretty_assertions::assert_eq;
 
 use super::{MIN_CLUSTER_SIZE_TWO, RefreshInputs, inputs, rebuild_mst_labels};
-use crate::CandidateEdge;
+use crate::{CandidateEdge, HierarchyConfig};
 
 /// Two same-key candidates with different raw distances must not be confused.
 ///
@@ -198,7 +198,7 @@ fn tied_reweighted_candidates_recover_deterministically() {
         historical_edges: &[],
         pending_edges: &heavy_first,
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_TWO,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_TWO),
     };
     let actual = rebuild_mst_labels("refresh-test", &duplicated)
         .expect("the duplicated tied fixture must cluster");
@@ -244,7 +244,7 @@ fn recovery_is_independent_of_endpoint_orientation() {
         historical_edges: &[],
         pending_edges: &baseline_edges,
         core_distances: &core_distances,
-        min_cluster_size: MIN_CLUSTER_SIZE_TWO,
+        hierarchy: HierarchyConfig::new(MIN_CLUSTER_SIZE_TWO),
     };
     let actual = rebuild_mst_labels("refresh-test", &duplicated)
         .expect("the orientation fixture must cluster");

@@ -2,9 +2,10 @@
 
 ## Status
 
-Proposed. The machinery is implemented and rehearsed, but the first
-publication, its registry bootstrap, and the published-consumer evidence are
-still outstanding.
+Accepted (2026-12-24): publish the workspace from version tags through Trusted
+Publishing, with packaging, publication, verification, and the announcement as
+separate jobs. The first publication, its registry bootstrap, and the
+published-consumer evidence are still outstanding.
 
 ## Date
 
@@ -94,3 +95,20 @@ consumer outside the checkout, installs the exact CLI from crates.io, replays
 the documented text-cluster commands, and asserts that core and both providers
 resolve exactly once from the registry with no path or patch. Its evidence is
 retained as an artefact before the release is announced.
+
+## Amendments
+
+- 2026-12-25: The minimum Rust version checks, which the consumer smoke test
+  runs on the floor declared in `[workspace.package]`, are made after the
+  crates are published, not before. The decision above is unchanged, and the
+  floor checks stay in the `verify-crates-io` job, which the GitHub release
+  waits for. The consumer resolves its dependencies from crates.io without this
+  repository's lockfile, so the result depends on the newest compatible
+  releases in the registry. The consumer also pins the chutoro crates from the
+  registry, so it cannot be built before they exist. A floor failure is
+  therefore found only after the upload, which cannot be withdrawn. The
+  announcement is withheld, and the remedy is a new version, not a republish.
+  The weekly `fresh-consumer.yml` check repeats the floor checks on the newest
+  published release, so a later dependency release that needs a newer compiler
+  than the floor surfaces there. The [release guide](../releasing-crates.md)
+  owns the operator procedure.

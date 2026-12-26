@@ -17,6 +17,13 @@ simd_avx512 = []
 simd_neon = []
 testing = ["dep:bytes"]
 
+# What a fresh consumer of the published crate is checked with: see
+# "Consumer check" in docs/developers-guide.md.
+[package.metadata.df12.consumer]
+canary = "consumer/canary.rs"
+no-default-features = true
+internal-features = [{ name = "testing", reason = "test fixtures for this workspace's own tests" }]
+
 [dependencies]
 arrow-array = { workspace = true }
 arrow-schema = { workspace = true }
@@ -24,7 +31,7 @@ bytes = { version = "1.10", optional = true }
 parquet = { workspace = true, features = ["arrow"] }
 thiserror = "2.0.17"
 [dependencies.chutoro-core]
-version = "0.1.0-beta1"
+version = "0.1.0-alpha1"
 path = "../../chutoro-core"
 default-features = false
 

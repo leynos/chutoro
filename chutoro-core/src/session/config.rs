@@ -8,7 +8,7 @@
 
 use std::num::NonZeroUsize;
 
-use crate::{HnswParams, execution_config::ExecutionConfig};
+use crate::{HierarchyConfig, HnswParams, execution_config::ExecutionConfig};
 
 /// Refresh behaviour for a [`super::ClusteringSession`].
 ///
@@ -120,6 +120,17 @@ impl SessionConfig {
     #[must_use]
     pub const fn min_cluster_size(&self) -> NonZeroUsize {
         self.execution_config.min_cluster_size()
+    }
+
+    /// Returns whether the whole dataset may be returned as one cluster.
+    #[must_use]
+    pub const fn allow_single_cluster(&self) -> bool {
+        self.execution_config.allow_single_cluster()
+    }
+
+    /// Returns the label-extraction settings used by each refresh.
+    pub(crate) const fn hierarchy_config(&self) -> HierarchyConfig {
+        self.execution_config.hierarchy_config()
     }
 
     /// Returns the HNSW parameters used for the session index.
