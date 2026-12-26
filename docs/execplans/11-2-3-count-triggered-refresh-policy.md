@@ -484,12 +484,12 @@ test.
   leads the coordination and records the reciprocal entry. Status: that session
   proposed clauses C1–C6 on 2026-12-26 and this plan accepts all six; its
   revision `1c044993` was reviewed against this section and states the same
-  contract, including the twelve-row matrix. At that revision its own `D13`
-  still read "proposed", pending this entry. The contract is an agreement
-  between two planning agents; it approves neither plan and settles no decision
-  reserved for the maintainer. Rationale: the two items change the same call
-  path (`append` → `refresh()` → publication), and each plan's guarantees are
-  only true if the other honours them. Amends: `D3` (ownership of
+  contract, including the twelve-row matrix. Its revision `7bda9f6d` records
+  the agreement in its own `D13`, citing this entry. The contract is an
+  agreement between two planning agents; it approves neither plan and settles
+  no decision reserved for the maintainer. Rationale: the two items change the
+  same call path (`append` → `refresh()` → publication), and each plan's
+  guarantees are only true if the other honours them. Amends: `D3` (ownership of
   `RefreshDecision`) and `D4` (precision on what a failed refresh keeps).
   Date/Author: 2026-12-26, planning agents for 11.2.3 and 11.2.4.
 - D14. Decision: do not reserve an ADR number. The count-trigger ADR takes
@@ -915,8 +915,9 @@ points (so the backlog, not a per-call count, must be compared).
 
 State: natural numbers `p` (points inserted), `s` (points covered by the
 published snapshot), `auto` (successful automatic refreshes) and `m`
-(successful manual refreshes), with `s ≤ p`. The initial state is all zeros.
-The policy is a constant `T`, either `None` or `Some(N)` with `N ≥ 1`.
+(successful manual refreshes; once roadmap 11.2.4 exists this count includes
+`refresh_full()`), with `s ≤ p`. The initial state is all zeros. The policy is
+a constant `T`, either `None` or `Some(N)` with `N ≥ 1`.
 
 Transitions:
 
@@ -1667,7 +1668,11 @@ publications); new label value `reason = "auto_refresh"` on the existing
 Test-support reuse: `session_builder`, `make_session`,
 `session_test_source_with_len`, `harvest_expected_edges`, `FailableSource`,
 `CountingSource` and `suite_proptest_config`. Do not add a failure-injection
-mode to `FailableSource`; the empty-append route makes it unnecessary.
+mode to `FailableSource`; the empty-append route makes it unnecessary for this
+item's tests. The shared matrix uses that two-call form too, except row 6, for
+which the 11.2.4 plan adds a test source that fails from a given distance-call
+ordinal; if that ordinal proves unstable under Rayon, row 6 falls back to the
+two-call form and records the limitation.
 
 ## Revision note
 
