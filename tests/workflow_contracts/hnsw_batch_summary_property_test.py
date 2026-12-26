@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from hnsw_batch_summary import parse_cases, parse_progress, summarize
 
 OUTCOMES = ("passed", "rejected", "failed", "interrupted")
-PHASES = ("saving input", "started", "build", "operation 3", "invariants 12", "done")
+PHASES = ("saving input", "started", "build", "operation 3", "invariants 12")
 PEAKS = st.none() | st.integers(1, 10**7)
 
 CASES = st.lists(
@@ -50,19 +50,34 @@ def test_outcomes_cut_anywhere_count_only_complete_lines(cases: list[dict]) -> N
 def test_progress_cut_anywhere_names_a_whole_phase(
     entries: list[tuple[int, int | None, str]],
 ) -> None:
-    """A phase counts once its line is whole, so a cut `done` ends nothing."""
-    text = "".join(
+    """A phase counts once its line is whole, and so does the header."""
+    text = "outcomes 5\n" + "".join(
         f"{time} {'unknown' if peak is None else peak} {phase}\n"
         for time, peak, phase in entries
     )
     for cut in range(len(text) + 1):
         prefix = text[:cut]
-        whole = entries[: prefix.count("\n")]
+        whole = entries[: max(0, prefix.count("\n") - 1)]
         phase = whole[-1][2] if whole else "saving input"
-        expected = "between_cases" if phase == "done" else phase.replace(" ", "_")
-        progress = parse_progress(prefix, 0.0)
-        assert progress.phase == expected
+        progress = parse_progress(prefix, None, 0.0)
+        assert progress.phase == phase.replace(" ", "_")
         assert progress.peaks == [peak for _, peak, _ in whole if peak is not None]
+
+
+@settings(deadline=None)
+@given(CASES.filter(bool))
+def test_stopped_case_is_active_or_counted_but_never_both(cases: list[dict]) -> None:
+    """Cutting the last outcome anywhere leaves its case active until it is whole."""
+    lines = [f"{json.dumps(case)}\n" for case in cases]
+    before, last = "".join(lines[:-1]), lines[-1]
+    log = f"outcomes {len(before)}\n1000 1 started\n"
+    for cut in range(len(last) + 1):
+        outcomes = before + last[:cut]
+        counted = len(parse_cases(outcomes)[0])
+        progress = parse_progress(log, outcomes, 61.0)
+        is_active = progress.active_seconds == 60
+        assert counted + is_active == len(cases)
+        assert is_active == (progress.phase == "started")
 
 
 @settings(deadline=None, max_examples=25)

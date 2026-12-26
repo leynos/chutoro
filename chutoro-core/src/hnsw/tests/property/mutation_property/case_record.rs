@@ -11,7 +11,7 @@ use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 use cap_std::fs_utf8::camino::Utf8PathBuf;
@@ -77,16 +77,15 @@ impl CaseRecorder {
         let after_failure = self.begin(fixture, plan)?;
         // A panic is a failure to proptest, so record it as one and re-raise.
         let outcome: thread::Result<TestCaseResult> = catch_unwind(AssertUnwindSafe(evaluate));
-        let elapsed = (self.probes.now)()
-            .duration_since(started)
-            .unwrap_or_default();
-        let is_late = self.limit.is_some_and(|limit| elapsed > limit);
-        let recorded = self.complete(&Outcome {
-            label: label(&outcome, is_late),
-            elapsed,
-            after_failure,
-            process_peak_kib: (self.probes.process_peak_kib)(),
-        });
+        let elapsed = self.elapsed_since(started);
+        let recorded = self
+            .complete(&Outcome {
+                label: label(&outcome, self.is_late(elapsed)),
+                elapsed,
+                after_failure,
+                process_peak_kib: (self.probes.process_peak_kib)(),
+            })
+            .and_then(|()| self.keep_if_now_late(&outcome, started));
         match outcome {
             Ok(result) => match recorded {
                 Ok(()) => result,
@@ -101,6 +100,33 @@ impl CaseRecorder {
                 resume_unwind(panic)
             }
         }
+    }
+
+    fn elapsed_since(&self, started: SystemTime) -> Duration {
+        (self.probes.now)()
+            .duration_since(started)
+            .unwrap_or_default()
+    }
+
+    fn is_late(&self, elapsed: Duration) -> bool {
+        self.limit.is_some_and(|limit| elapsed > limit)
+    }
+
+    /// Keeps a case that passed in time but whose outcome took too long to write.
+    ///
+    /// proptest's clock is still running then, so it fails the case. Nothing is
+    /// written between this check and proptest's own.
+    fn keep_if_now_late(
+        &self,
+        outcome: &thread::Result<TestCaseResult>,
+        started: SystemTime,
+    ) -> Result<(), TestCaseError> {
+        let has_passed = matches!(outcome, Ok(Ok(())));
+        if !has_passed || !self.is_late(self.elapsed_since(started)) {
+            return Ok(());
+        }
+        self.write("mark a late case", CaseStore::mark_failure)
+            .map(drop)
     }
 
     /// Records the start of a case. Returns whether an earlier case failed or
@@ -163,3 +189,7 @@ pub(super) mod tests;
 #[cfg(test)]
 #[path = "case_record_process_tests.rs"]
 mod process_tests;
+
+#[cfg(test)]
+#[path = "case_record_late_tests.rs"]
+mod late_tests;

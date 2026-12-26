@@ -50,35 +50,57 @@ class Progress(typ.NamedTuple):
     peaks: list[int]
 
 
-def parse_progress(text: str | None, now: float) -> Progress:
+class CaseLog(typ.NamedTuple):
+    """A phase log: the outcomes recorded before its case, then its lines."""
+
+    outcomes_before: int
+    lines: list[list[str]]
+
+
+def parse_log(text: str | None) -> CaseLog:
+    """Split a phase log into its `outcomes N` header and its phase lines.
+
+    Each phase line is `MILLISECONDS PEAK_KIB PHASE`.
+    """
+    outcomes_before = 0
+    lines = []
+    for line in split_lines(text)[0]:
+        if line.startswith("outcomes "):
+            outcomes_before = int(line.split(" ")[1])
+        else:
+            lines.append(line.split(" ", 2))
+    return CaseLog(outcomes_before, lines)
+
+
+def parse_progress(text: str | None, outcomes: str | None, now: float) -> Progress:
     """Read `phases.log`, the last case's progress, up to the time `now`.
 
-    Each line is `MILLISECONDS PEAK_KIB PHASE`. A case that never logged `done`
-    was still running, so it has been active since its first line. After `done`,
-    the batch was generating input, choosing a smaller failing case, or forking,
-    which the log cannot tell apart.
+    The case is over once `cases.jsonl` holds a whole line past the length that
+    the log gives. Until then it has been active since its first phase line.
+    Afterwards the batch was generating input, choosing a smaller failing case,
+    or forking, which the record cannot tell apart.
     """
-    lines = [line.split(" ", 2) for line in split_lines(text)[0]]
+    log = parse_log(text)
+    lines = log.lines
     if not lines:
         # The recorder empties the log before it writes the first line.
         return Progress("none" if text is None else "saving_input", 0.0, [])
     peaks = [int(peak) for _, peak, _ in lines if peak.isdigit()]
     phase = lines[-1][2]
-    if phase == "done":
+    if "\n" in (outcomes or "")[log.outcomes_before :]:
         return Progress("between_cases", 0.0, peaks)
     active = max(0.0, now - int(lines[0][0]) / 1e3)
     return Progress(phase.replace(" ", "_"), active, peaks)
 
 
 def first_failure_phase(text: str | None) -> str:
-    """Name the last phase in `first-failure-phases.log`, before any `done`.
+    """Name the last phase in `first-failure-phases.log`.
 
     The recorder sets that case aside once a later one starts. Until then it is
     the last case, and `last_phase` describes it.
     """
-    phases = [line.split(" ", 2)[2] for line in split_lines(text)[0]]
-    entered = [phase for phase in phases if phase != "done"]
-    return entered[-1].replace(" ", "_") if entered else "none"
+    lines = parse_log(text).lines
+    return lines[-1][2].replace(" ", "_") if lines else "none"
 
 
 def summarize(directory: Path, started: float, now: float) -> str:
@@ -91,10 +113,11 @@ def summarize(directory: Path, started: float, now: float) -> str:
     is the highest process peak read as a phase began or a case ended, so it
     misses memory that a stalled phase took later.
     """
-    cases, unreadable = parse_cases(read_text(directory / "cases.jsonl"))
+    recorded = read_text(directory / "cases.jsonl")
+    cases, unreadable = parse_cases(recorded)
     outcomes = [case["outcome"] for case in cases]
     elapsed = [case["elapsed_us"] for case in cases]
-    progress = parse_progress(read_text(directory / "phases.log"), now)
+    progress = parse_progress(read_text(directory / "phases.log"), recorded, now)
     first_failure = read_text(directory / "first-failure-phases.log")
     peaks = [case["process_peak_kib"] for case in cases if case["process_peak_kib"]]
     peaks += progress.peaks

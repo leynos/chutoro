@@ -24,9 +24,10 @@ cargo() {
         printf '{"outcome":"%s","elapsed_us":2500,"after_failure":false,' "$outcome"
         printf '"process_peak_kib":4096}\\n'
     done >>"$dir/cases.jsonl"
+    local before=$(wc -c <"$dir/cases.jsonl")
     printf '{"outcome":' >>"$dir/cases.jsonl"
     echo '{}' >"$dir/last-case.json"
-    printf '%s\\n' '1000 8192 started' '1200 8192 operation 3' >"$dir/phases.log"
+    printf '%s\\n' "outcomes $before" '1000 8192 started' '1200 8192 operation 3' >"$dir/phases.log"
     [[ "$batch" != "$stop_at" ]] || return 124
 }
 """
@@ -124,7 +125,7 @@ def test_summary_counts_failures_and_shrinking(tmp_path: Path) -> None:
         for outcome, after_failure, peak in cases
     ]
     (tmp_path / "cases.jsonl").write_text("\n".join([*record, ""]), encoding="utf-8")
-    kept = "1000 1 started\n1200 1 operation 7\n1300 1 done\n"
+    kept = "outcomes 0\n1000 1 started\n1200 1 operation 7\n"
     (tmp_path / "first-failure-phases.log").write_text(kept, encoding="utf-8")
     summary = summary_line(tmp_path)
     assert "passed=1 rejected=0 failed=2 interrupted=1 shrinking=2 " in summary
@@ -139,7 +140,7 @@ def test_stalled_case_is_not_counted_as_overhead(tmp_path: Path) -> None:
     line = json.dumps({**case, "process_peak_kib": 2048})
     (tmp_path / "cases.jsonl").write_text(f"{line}\n", encoding="utf-8")
     began = int((now - 60) * 1e3)
-    log = f"{began} 4096 started\n{began + 5} 8192 operation 0\n"
+    log = f"outcomes {len(line) + 1}\n{began} 4096 started\n{began + 5} 8192 operation 0\n"
     (tmp_path / "phases.log").write_text(log, encoding="utf-8")
     summary = summary_line(tmp_path, started=now - 63)
     fields = dict(field.split("=") for field in summary.split()[1:])
@@ -197,6 +198,12 @@ def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) ->
     assert (tmp_path / "record" / "batch-1" / "last-case.json").is_file()
 
 
+CASE_LINE = (
+    '{"outcome":"passed","elapsed_us":1,"after_failure":false,'
+    '"process_peak_kib":null}\n'
+)
+
+
 @pytest.mark.parametrize(
     ("files", "expected"),
     [
@@ -205,7 +212,14 @@ def test_timed_out_run_keeps_its_evidence(ignores_term: bool, tmp_path: Path) ->
         ({"phases.log": "1000 1 saving input\n"}, "saving_input"),
         ({"phases.log": "1000 1 started\n1200 1 operation 3\n"}, "operation_3"),
         ({"phases.log": "1000 1 operation 3\n12"}, "operation_3"),
-        ({"phases.log": "1000 1 started\n1200 1 done\n"}, "between_cases"),
+        (
+            {"phases.log": "outcomes 0\n1000 1 started\n", "cases.jsonl": CASE_LINE},
+            "between_cases",
+        ),
+        (
+            {"phases.log": "outcomes 0\n1 1 build\n", "cases.jsonl": CASE_LINE[:-1]},
+            "build",
+        ),
     ],
 )
 def test_summary_names_the_phase_reached(

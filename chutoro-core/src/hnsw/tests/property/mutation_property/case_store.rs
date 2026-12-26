@@ -6,10 +6,12 @@
 //! `SIGKILL`, and a line is complete once its newline is written. The files are:
 //!
 //! - `last-case.json`: input of the last case started (see `case_input`).
-//! - `phases.log`: progress of that case, ending in `done` once it completes.
-//!   Each line holds the time in milliseconds since the epoch, the peak memory
+//! - `phases.log`: progress of that case. The first line, `outcomes N`, gives the
+//!   length of `cases.jsonl` when the case began. Each later line holds the time in milliseconds since the epoch, the peak memory
 //!   of the process so far in KiB (or `unknown`), and the phase entered.
-//! - `cases.jsonl`: one line for each case that completed or was interrupted.
+//! - `cases.jsonl`: one line for each case that completed or was interrupted. A
+//!   case is over once a whole line follows the length that its log gives, so one
+//!   write both ends the case and records it, and a kill cannot separate the two.
 //! - `failure-seen`: present once a case failed or was interrupted, so later
 //!   cases are marked as shrinking.
 //! - `first-failure.json` and `first-failure-phases.log`: the input and progress
@@ -33,7 +35,7 @@ pub(super) const OUTCOME_FILE: &str = "cases.jsonl";
 pub(super) const FIRST_FAILURE_PHASE_FILE: &str = "first-failure-phases.log";
 const FAILURE_FILE: &str = "failure-seen";
 const SAVING_INPUT: &str = "saving input";
-const COMPLETE: &str = "done";
+const OUTCOMES_BEFORE: &str = "outcomes";
 
 /// Where a record's clock and memory readings come from.
 #[derive(Clone, Copy)]
@@ -80,14 +82,16 @@ impl CaseStore {
     /// reports `saving input`, never the previous case's phase beside a new input.
     pub(super) fn start_case(&self, input: &[u8]) -> io::Result<bool> {
         let log = self.read_if_present(PHASE_FILE)?;
-        if let Some(case) = log.as_deref().and_then(Interrupted::find) {
-            self.record_interruption(&case)?;
+        if let Some(case) = log.as_deref().map(LoggedCase::read) {
+            self.record_if_interrupted(&case)?;
         }
         let after_failure = self.dir.try_exists(FAILURE_FILE)?;
         if after_failure && !self.dir.try_exists(FIRST_FAILURE_PHASE_FILE)? {
             self.keep_first_failure(&log.unwrap_or_default())?;
         }
-        let restarted = self.progress_line(&SAVING_INPUT);
+        let before = self.outcomes_since(0)?.len();
+        let first = self.progress_line(&SAVING_INPUT);
+        let restarted = format!("{OUTCOMES_BEFORE} {before}\n{first}");
         self.replace(PHASE_FILE, restarted.as_bytes())?;
         self.replace(LAST_CASE_FILE, input)?;
         self.enter(&"started")?;
@@ -99,27 +103,50 @@ impl CaseStore {
         self.append(PHASE_FILE, &self.progress_line(phase))
     }
 
-    /// Appends a case's outcome and ends its phase log.
+    /// Appends a case's outcome, which ends the case.
     pub(super) fn finish_case(&self, outcome: &Outcome) -> io::Result<()> {
         if outcome.label == "failed" {
-            self.dir.write(FAILURE_FILE, "")?;
+            self.mark_failure()?;
         }
-        self.append_outcome(outcome)?;
-        self.enter(&COMPLETE)
+        self.append_outcome(outcome)
     }
 
-    /// Records a case that a later one found unfinished. Its time runs until
-    /// now, so it includes starting the process that found it.
-    fn record_interruption(&self, case: &Interrupted) -> io::Result<()> {
+    /// Has the next case set the last one aside and count itself as shrinking.
+    pub(super) fn mark_failure(&self) -> io::Result<()> {
+        self.dir.write(FAILURE_FILE, "")
+    }
+
+    /// Records `case` if it never ended. Its time runs until now, so it includes
+    /// starting the process that found it.
+    fn record_if_interrupted(&self, case: &LoggedCase) -> io::Result<()> {
+        let since = self.outcomes_since(case.outcomes_before)?;
+        if since.contains('\n') {
+            return Ok(());
+        }
+        if !since.is_empty() {
+            // End a line cut short, so that it spoils no other.
+            self.append(OUTCOME_FILE, "\n")?;
+        }
+        if serde_json::from_str::<serde_json::Value>(&since).is_ok() {
+            // Only the newline was missing, so the case did end.
+            return Ok(());
+        }
         let now = millis((self.probes.now)());
         let elapsed = case.began.map_or(0, |began| now.saturating_sub(began));
+        let after_failure = self.dir.try_exists(FAILURE_FILE)?;
+        self.mark_failure()?;
         self.append_outcome(&Outcome {
             label: "interrupted",
             elapsed: Duration::from_millis(elapsed),
-            after_failure: self.dir.try_exists(FAILURE_FILE)?,
+            after_failure,
             process_peak_kib: case.process_peak_kib,
-        })?;
-        self.dir.write(FAILURE_FILE, "")
+        })
+    }
+
+    /// Reads what `cases.jsonl` holds past `length` bytes.
+    fn outcomes_since(&self, length: usize) -> io::Result<String> {
+        let mut outcomes = self.read_if_present(OUTCOME_FILE)?.unwrap_or_default();
+        Ok(outcomes.split_off(length.min(outcomes.len())))
     }
 
     /// Sets the case described by `log` aside. The log is written last, so its
@@ -175,29 +202,34 @@ impl CaseStore {
     }
 }
 
-/// What a phase log shows of a case that never completed.
+/// What a phase log shows of its case.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct Interrupted {
+pub(super) struct LoggedCase {
+    /// Length of `cases.jsonl` when the case began.
+    pub(super) outcomes_before: usize,
     pub(super) began: Option<u64>,
     pub(super) process_peak_kib: Option<u64>,
 }
 
-impl Interrupted {
-    /// Reads `log`, returning `None` if its case completed. A last line without
-    /// its newline was cut short, so it is ignored.
-    pub(super) fn find(log: &str) -> Option<Self> {
+impl LoggedCase {
+    /// Reads `log`, ignoring a last line that was cut short.
+    pub(super) fn read(log: &str) -> Self {
         let complete = log.rsplit_once('\n').map_or("", |(lines, _)| lines);
         let mut case = Self::default();
-        let mut last_phase = "";
         for line in complete.lines() {
-            let mut columns = line.splitn(3, ' ');
-            let time = columns.next().and_then(|time| time.parse().ok());
-            let peak = columns.next().and_then(|peak| peak.parse().ok());
-            case.began = case.began.or(time);
-            case.process_peak_kib = case.process_peak_kib.max(peak);
-            last_phase = columns.next().unwrap_or_default();
+            let mut columns = line.split(' ');
+            let first = columns.next().unwrap_or_default();
+            let second = columns.next().and_then(|column| column.parse().ok());
+            if first == OUTCOMES_BEFORE {
+                case.outcomes_before = second
+                    .and_then(|length: u64| usize::try_from(length).ok())
+                    .unwrap_or(0);
+            } else {
+                case.began = case.began.or_else(|| first.parse().ok());
+                case.process_peak_kib = case.process_peak_kib.max(second);
+            }
         }
-        (last_phase != COMPLETE).then_some(case)
+        case
     }
 }
 

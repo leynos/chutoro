@@ -39,7 +39,7 @@ fn interrupted_case_is_recorded_and_set_aside() {
     assert!(!store.start_case(b"stalled").expect("first case"));
     reading(1_200, 30);
     store.enter(&"operation 3").expect("phase");
-    let log = "1000 10 saving input\n1000 10 started\n1200 30 operation 3\n";
+    let log = "outcomes 0\n1000 10 saving input\n1000 10 started\n1200 30 operation 3\n";
     assert_eq!(scratch.read(PHASE_FILE).expect("log"), log);
 
     reading(11_000, 900);
@@ -90,17 +90,62 @@ fn only_the_first_failed_case_is_set_aside() {
     assert_eq!(scratch.read(FIRST_FAILURE_FILE).expect("kept"), "b");
 }
 
+/// The outcome is the only write that ends a case, so a kill straight after it
+/// must not count the case again, and one during it must still count it once.
 #[rstest]
-#[case::completed("5 7 started\n6 8 done\n", None)]
-#[case::running("5 7 started\n6 8 operation 0\n", Some((Some(5), Some(8))))]
-#[case::unknown_peak("5 unknown started\n", Some((Some(5), None)))]
-#[case::completion_cut_short("5 7 started\n6 8 done", Some((Some(5), Some(7))))]
-#[case::empty("", Some((None, None)))]
-fn interruption_is_read_from_complete_lines(
+#[case::whole_outcome(0, "passed")]
+#[case::newline_missing(1, "passed")]
+#[case::half_an_outcome(40, "interrupted")]
+#[case::no_outcome(usize::MAX, "interrupted")]
+fn case_stopped_while_ending_counts_once(#[case] cut: usize, #[case] expected: &str) {
+    let scratch = Scratch::new().expect("scratch");
+    let store = CaseStore::open(&scratch.0, FIXED).expect("store");
+    let passed = || Outcome {
+        label: "passed",
+        elapsed: Duration::ZERO,
+        after_failure: false,
+        process_peak_kib: None,
+    };
+    store.start_case(b"earlier").expect("earlier case");
+    store.finish_case(&passed()).expect("earlier outcome");
+    store.start_case(b"stopped").expect("stopped case");
+    let earlier = scratch.read(OUTCOME_FILE).expect("earlier outcomes").len();
+    store.finish_case(&passed()).expect("outcome");
+    let mut text = scratch.read(OUTCOME_FILE).expect("outcomes");
+    text.truncate(text.len().saturating_sub(cut).max(earlier));
+    store
+        .dir
+        .write(OUTCOME_FILE, &text)
+        .expect("cut the outcome");
+
+    for input in ["next", "last"] {
+        store.start_case(input.as_bytes()).expect("later case");
+        store.finish_case(&passed()).expect("later outcome");
+    }
+    let recorded = scratch.read(OUTCOME_FILE).expect("outcomes");
+    let labels: Vec<_> = recorded
+        .lines()
+        .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+        .filter_map(|line| line.get("outcome")?.as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(
+        labels,
+        ["passed", expected, "passed", "passed"],
+        "{recorded}"
+    );
+}
+
+#[rstest]
+#[case::running("outcomes 9\n5 7 started\n6 8 operation 0\n", (9, Some(5), Some(8)))]
+#[case::unknown_peak("outcomes 0\n5 unknown started\n", (0, Some(5), None))]
+#[case::line_cut_short("outcomes 9\n5 7 started\n6 8 oper", (9, Some(5), Some(7)))]
+#[case::empty("", (0, None, None))]
+fn case_is_read_from_complete_lines(
     #[case] log: &str,
-    #[case] expected: Option<(Option<u64>, Option<u64>)>,
+    #[case] expected: (usize, Option<u64>, Option<u64>),
 ) {
-    let found = Interrupted::find(log).map(|case| (case.began, case.process_peak_kib));
+    let case = LoggedCase::read(log);
+    let found = (case.outcomes_before, case.began, case.process_peak_kib);
     assert_eq!(found, expected);
 }
 

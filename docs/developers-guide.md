@@ -3489,7 +3489,9 @@ rejected, failed and interrupted cases, and gives the slowest case and the last
 phase reached. Rejected cases are those the property rejected; inputs discarded
 during generation are not counted. An interrupted case is one that a later case
 found unfinished, usually because it exceeded its ten seconds. A case that
-passes after that limit counts as failed, as it does for proptest.
+passes after that limit counts as failed, as it does for proptest. If only
+writing its outcome took it past the limit, its line still says `passed`, but
+the case is set aside all the same.
 
 After a failure or an interruption, proptest tries smaller inputs. The record
 sets the first such case aside in `first-failure.json` and
