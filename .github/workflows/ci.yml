@@ -242,7 +242,7 @@ jobs:
         uses: leynos/shared-actions/.github/actions/install-whitaker@ca8551858ad49a5c974eba543d11ca154061d4c0 # action default whitaker-installer 0.2.12
       - name: Install uv for the docstring-coverage gate
         # `make lint` runs interrogate through `uv tool run`.
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           # Some repositories hold each cached path to exactly one owner; this step only needs the binary.
           enable-cache: false
@@ -256,7 +256,7 @@ jobs:
         # HNSW constructors and insert paths stay checked against the API.
         run: make test-doc
       - name: Setup uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: '3.14'
           # Setup Rust already invoked setup-uv with caching enabled, so it
@@ -426,7 +426,7 @@ jobs:
       # ~/.cache/uv; enabling the cache again here would give that path a
       # second owner with a competing key.
       - name: Setup uv for the prover tooling
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: '3.14'
           enable-cache: false
