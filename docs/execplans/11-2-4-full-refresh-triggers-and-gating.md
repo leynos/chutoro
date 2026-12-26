@@ -341,7 +341,7 @@ another.
 - [x] (2026-12-26 21:30Z) Composition contract with roadmap item 11.2.3
   (PR #558) drafted and applied to this plan (D13); D11 replaced; ADR number
   made late-bound. Agreed with the 11.2.3 planning agent (D13); its revision
-  `e5e22e4a` reviewed for consistency.
+  `e5e22e4a` and its follow-up `5843e999` reviewed for consistency.
 - [ ] Plan approved by the user, including owner decisions O1 to O9.
 - [ ] `EP-M0` acceptance fixture characterized and benchmark target added.
 - [ ] `EP-M1` explicit `refresh_full()` delivered and accepted.
@@ -824,8 +824,8 @@ agreement status is stated in D13.
 Shared names. `p` or `n` is `point_count()`. `s` is the published label length.
 The _backlog_ is `p - s` (11.2.3's term). `auto` and `m` are 11.2.3's ghost
 counts of successful automatic and manual refreshes. `a` is this plan's
-`appended_since_full`. 11.2.3's own model calls `auto` "`a`"; shared text uses
-the names given here.
+`appended_since_full`; the 11.2.3 plan writes it `af`, because its own `auto`
+is close by.
 
 ### Contract
 
