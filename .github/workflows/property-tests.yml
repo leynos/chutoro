@@ -68,7 +68,7 @@ jobs:
       # leaving a server writing to a local directory nothing ever moves.
       - &setup_rust_step
         name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/setup-rust@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           install-mold: 'true'
           use-sccache: 'false'
@@ -196,7 +196,7 @@ jobs:
       group: report-failure-property-tests
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@ca8551858ad49a5c974eba543d11ca154061d4c0
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           lane: property-tests
           needs: ${{ toJSON(needs) }}

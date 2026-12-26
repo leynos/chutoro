@@ -46,7 +46,7 @@ jobs:
           printf 'Verified commit: %s\n' "$head" >> "$GITHUB_STEP_SUMMARY"
           printf 'verified commit %s\n' "$head"
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/setup-rust@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           install-mold: 'true'
           # Kani compiles through `kani-compiler`, which sccache does not
@@ -76,7 +76,7 @@ jobs:
           # path a second owner with a competing key.
           enable-cache: false
       - name: Install Kani
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           tools: kani
           # Pin the installer to the revision that carries the republished
@@ -104,7 +104,7 @@ jobs:
       group: report-failure-nightly-kani
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@ca8551858ad49a5c974eba543d11ca154061d4c0
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@124e252701c3fe8be910f79924f465a2e4cf401b
         with:
           lane: nightly-kani
           needs: ${{ toJSON(needs) }}
