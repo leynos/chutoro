@@ -16,6 +16,20 @@ mod bench;
 
 pub use bench::{PackedQueryBatch, provider_from_rows, selected_backend_name};
 
+/// Applies the kernels' compile-time check on an aligned lane width.
+///
+/// The aligned-load wrapper is private, so this exposes its guard to the
+/// compile-contract tests. A width that does not divide the widest supported
+/// register, such as 3, stops the build.
+///
+/// # Examples
+/// ```ignore
+/// require_aligned_lane_width::<8>();
+/// ```
+pub const fn require_aligned_lane_width<const N: usize>() {
+    crate::simd::require_aligned_lane_width::<N>();
+}
+
 /// Failure modes of the Arrow and Parquet fixture builders.
 #[derive(Debug, thiserror::Error)]
 pub enum FixtureError {

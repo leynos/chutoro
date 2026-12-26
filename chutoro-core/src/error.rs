@@ -121,6 +121,9 @@ pub enum DataSourceError {
     /// Data source rows must have positive dimension.
     #[error("data source vectors must have positive dimension")]
     ZeroDimension,
+    /// The batch needs more memory than the platform can address.
+    #[error("batch is too large to process")]
+    BatchTooLarge,
 }
 
 define_error_codes! {
@@ -136,6 +139,8 @@ define_error_codes! {
         EmptyData => EmptyData => "DATA_SOURCE_EMPTY",
         /// Data source rows must have positive dimension.
         ZeroDimension => ZeroDimension => "DATA_SOURCE_ZERO_DIMENSION",
+        /// The batch needs more memory than the platform can address.
+        BatchTooLarge => BatchTooLarge => "DATA_SOURCE_BATCH_TOO_LARGE",
     }
 }
 

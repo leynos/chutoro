@@ -44,6 +44,7 @@ COMPILE_CONTRACT_TESTS: typ.Final[frozenset[str]] = frozenset({
     "session_api_compiles_when_cpu_feature_is_enabled",
     "session_api_is_unavailable_without_cpu_feature",
     "dataset_recipe_phase_order",
+    "dense_lane_width_must_divide_the_widest_register",
     "cleanup_failure_api_surface_is_constrained",
     "arrow_parquet_types_share_one_family",
     "portable_simd_is_rejected_without_feature",

@@ -174,3 +174,44 @@ tier = "fast"
 package = "chutoro-providers-dense"
 pretty_name = "simd::kani_proofs::verify_dense_simd_tail_padding_lane_bounds"
 tier = "fast"
+
+# chutoro-providers-dense: packed storage and native lane access. Fast tier.
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_packed_view_one_dimension"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_packed_view_two_dimensions"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_packed_view_three_dimensions"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_packed_view_crosses_lane_boundary"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_packed_view_rejects_invalid_rows"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_native_query_loads_stay_in_bounds"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_native_pairwise_loads_stay_in_bounds"
+tier = "fast"
+
+[[harness]]
+package = "chutoro-providers-dense"
+pretty_name = "simd::kani_storage_proofs::verify_native_lane_stores_cover_outputs"
+tier = "fast"
