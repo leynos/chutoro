@@ -2271,6 +2271,9 @@ The dense `testing` feature also exposes benchmark fixtures for the
 `FixtureError::BufferShape` and `FixtureError::DataSource` variants. The packed
 batch is opaque: it deliberately hides `DensePointView` and SIMD tokens, so
 downstream code cannot name or construct them through this seam.
+`require_aligned_lane_width::<N>()` exposes a private compile-time check to the
+`dense_lane_width` trybuild fixtures: a call with an unsupported lane width
+stops the build, and a supported one does nothing at run time.
 `DensePointView::detach` is crate-internal and supports that opacity. None of
 these items is a stable provider API; they are enabled only through a
 `[dev-dependencies]` declaration with `features = ["testing"]`.
@@ -3568,6 +3571,16 @@ Dense SIMD Kani harnesses live in
 arithmetic) and `kani_storage_proofs.rs` (packed construction and lane access),
 and are compiled only under `#[cfg(kani)]`. They prove boundary policy for the
 safe SIMD seams, not raw architecture intrinsics.
+
+### Packed layout
+
+`packed_layout` in `chutoro-providers/dense/src/simd/point_view.rs` is the only
+source of a packed batch's stride and capacity. It checks the padded stride,
+the number of scalars and the size of the 64-byte aligned allocation.
+`DensePointView::from_row_indices` calls it before allocating or packing
+anything, and returns `DataSourceError::BatchTooLarge` when the layout cannot
+be represented. `DensePointView::padded_point_count` only reports the stride
+that was computed then, so do not recompute a stride or a capacity elsewhere.
 
 ### Lane access wrappers
 
