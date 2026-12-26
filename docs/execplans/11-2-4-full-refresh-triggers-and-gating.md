@@ -6,8 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (design review applied; awaiting user approval). No
-implementation has started.
+Status: DRAFT (design review and the 11.2.3 composition contract applied;
+awaiting user approval). No implementation has started.
 
 Branch: `11-2-4-full-refresh-triggers-and-gating`
 
@@ -142,6 +142,19 @@ are roadmap item `11.2.4`").
   (bounded `historical_edges`) are separate, unchecked items. This plan must
   not implement them. Roadmap item 11.2.6 owns the Verus proofs of the gates;
   see decision D7.
+- The composition contract with 11.2.3 (decision D13) binds this plan. Mode
+  selection lives only inside `refresh()` and `refresh_full()`; `append` is not
+  edited to select a mode, call `refresh_full()`, or read full-refresh state.
+  The count kernel, `refresh_if_due`, the derived backlog and the deletion of
+  `last_refresh_len` belong to 11.2.3: this plan must not read, reset, rename
+  or delete `last_refresh_len`, and must not add a counter for the backlog. Its
+  one new counter, `appended_since_full`, resets only when a full refresh
+  publishes.
+- Every failed refresh, incremental or full, automatic or manual, returns its
+  error, publishes nothing, and leaves the version, labels, backbone, pending
+  edges, `appended_since_full`, the baseline and its spent flag unchanged
+  (D11). The full core-distance pass used by a refresh commits all of its
+  values or none.
 - Completed ExecPlans under `docs/execplans/` are historical and must not be
   edited. The roadmap checkbox for 11.2.4 stays unchecked until the accepted
   deliverable and its evidence are complete.
@@ -236,22 +249,42 @@ another.
   it.
 - Risk: a caller cannot tell which `refresh()` will be expensive.
   Severity: medium. Likelihood: high. Mitigation: `full_refresh_due()` predicts
-  trigger (a) exactly; the `mode` label separates the two latency populations;
-  escalations are logged at `info`. Cost is bounded: full passes happen at
-  geometrically growing sizes (ratio 4/3), so over any append stream reaching
-  `N` points trigger (a) performs at most about `4N` full-pass searches in
-  total.
+  trigger (a) exactly for a refresh issued now, and `full_refresh_due_after(k)`
+  (owner decision O9) predicts it for a refresh issued after `k` further
+  points, which is what a caller of an automatically refreshing `append` needs;
+  the `mode` label separates the two latency populations; escalations are
+  logged at `info`. Trigger (b) cannot be predicted without building the
+  candidate labels; it is bounded at one escalation per accepted baseline. The
+  cost model is in `Cost model and caller guarantees`.
 - Risk: a full-refresh storm, where a trigger fires on every refresh.
   Severity: high. Likelihood: low. Mitigation: by construction. A full refresh
   resets the appended counter, and each supplied baseline can cause at most one
   drift escalation (`INV-drift-budget`), so trigger (b) cannot fire repeatedly
   however the clusters evolve.
 - Risk: after the 25% trigger arms, a data source that fails on one old row
-  makes every `refresh()` fail, where before only refreshes touching that row
-  failed. Severity: high. Likelihood: low. Mitigation: D11. A failed automatic
-  escalation falls back to the incremental result, records the abandoned
-  escalation in the decision, logs at `warn`, and increments a counter. Only an
-  explicit `refresh_full()` returns the error.
+  makes every `refresh()` fail, where before only refreshes whose searches
+  touched that row failed; once 11.2.3 lands, every `append` under a count
+  threshold then returns that error too. Severity: high. Likelihood: low.
+  Mitigation: accepted, not removed (D11, owner decision O8). The failure is
+  loud and loses nothing: points stay inserted, pending edges and counters are
+  kept, and the first refresh after the source recovers succeeds. A source that
+  permanently cannot read an inserted row already fails HNSW insertion and
+  incremental searches that visit the row, so the session was degraded before
+  this item. The users' guide states the recovery; a counter and a `warn` event
+  carry the failing mode.
+- Risk: a refresh retried after a failed full pass selects a different mode
+  because the failed pass changed core distances. Severity: high. Likelihood:
+  medium if unaddressed, because `recompute_core_distances_full` on `main`
+  commits the successful prefix before the lowest failing index. Mitigation:
+  the refresh path uses a staged full pass that commits all values or none
+  (D11), and `staged_full_pass_failure_does_not_change_the_retry_decision`
+  holds the counterexample as a regression test.
+- Risk: an explicit or fraction-triggered full refresh is followed by a
+  redundant drift-triggered one, because a fresh, unspent baseline still
+  disagrees and neither of the first two reasons spends it. Severity: low.
+  Likelihood: low. Mitigation: bounded at one such pass per accepted baseline
+  (`INV-drift-budget`); stated in the users' guide; `INV-quiescence` is
+  narrowed so that it does not claim otherwise.
 - Risk: trigger (b) fires on legitimate cluster evolution rather than drift,
   or never fires on real drift. A prefix comparison against a batch baseline
   cannot fully separate the two, and a single cluster losing one point to noise
@@ -284,9 +317,12 @@ another.
   Severity: low. Likelihood: high. Mitigation: modules are split up front; the
   kernel is small predicates; tests use `rstest` tables with at most four
   parameters per signature.
-- Risk: ADR number 0019 is taken by another branch before this work merges.
-  Severity: low. Likelihood: medium. Mitigation: check `docs/adrs/` on
-  `origin/main` and open pull requests at `EP-M4`; take the next free number.
+- Risk: the ADR number chosen at planning time is taken before this work
+  merges. This has already happened once: `main` gained ADR-0019 (root
+  selection), 0020 and 0021 after the first draft. Severity: low. Likelihood:
+  high. Mitigation: this plan names no number. `EP-M4` checks `docs/adrs/` on
+  `origin/main` and open pull requests, including #558, and takes the next free
+  number.
 - Risk: `mdtablefix` (run by `make fmt`) merges wrapped footnote definitions.
   Severity: low. Likelihood: medium. Mitigation: recount `[^n]:` definitions
   after `make fmt` on any edited document.
@@ -302,7 +338,10 @@ another.
   reviewers, six lenses) returned "revise"; findings applied in this revision.
 - [x] (2026-12-24 05:30Z) Two planning-time feasibility probes run; results
   recorded in `Artefacts and notes`; acceptance approach revised (O7).
-- [ ] Plan approved by the user, including owner decisions O1 to O7.
+- [x] (2026-12-26 21:30Z) Composition contract with roadmap item 11.2.3
+  (PR #558) drafted and applied to this plan (D13); D11 replaced; ADR number
+  made late-bound. Agreement status is recorded in D13.
+- [ ] Plan approved by the user, including owner decisions O1 to O9.
 - [ ] `EP-M0` acceptance fixture characterized and benchmark target added.
 - [ ] `EP-M1` explicit `refresh_full()` delivered and accepted.
 - [ ] `EP-M2` appended-fraction policy and trigger delivered.
@@ -354,8 +393,32 @@ another.
   `chutoro-core/src/session/config.rs`,
   `chutoro-core/src/session/refresh_impl.rs`. Impact: no dependency. The
   triggers here are evaluated inside `refresh()`, so they will apply when
-  11.2.3 calls `refresh()` from `append`; that item will need
-  `full_refresh_due()` to keep `append` latency predictable.
+  11.2.3 calls `refresh()` from `append`. Superseded in part on 2026-12-26:
+  `full_refresh_due()` alone does not keep `append` latency predictable; see
+  the next entries and D13.
+- Observation (2026-12-26, cross-plan review): `full_refresh_due()` reads
+  current state, so it cannot answer for an `append` whose own points cross the
+  appended fraction, and the counter it reads is not public. Evidence: phase 1
+  is `a * 1,000,000 > fa * n` on the post-insertion values. Impact: an explicit
+  predictive query is named as an additional API requirement (O9), not added
+  silently.
+- Observation (2026-12-26, independent reviewer, confirmed against `main`
+  `9630dfff`): `recompute_core_distances_full` writes the successful prefix and
+  clears those dirty flags before returning an error. Counterexample: a drift
+  escalation's full pass fails at index `i`; core distances below `i` are now
+  exact; the retry builds a different candidate, its scores can clear the
+  thresholds, and the refresh silently stays incremental. The former D11
+  fallback had the same defect and also published. Impact: D11 replaced by a
+  staged pass and a hard failure.
+- Observation (2026-12-26, independent reviewer): `INV-quiescence` as first
+  written was false. Counterexample: `refresh_full()` succeeds while a fresh,
+  unspent, disagreeing baseline is installed; the next `refresh()` has no
+  append and no `set_baseline` before it, and escalates with reason `Drift`.
+  Impact: the invariant is split into a fraction part and a drift part.
+- Observation (2026-12-26): `main` advanced to `9630dfff` and now holds
+  ADR-0019, 0020 and 0021; the session modules this plan reads are unchanged in
+  the parts cited. Impact: the ADR number is late-bound; the tolerance base is
+  restated at approval.
 
 ## Decision log
 
@@ -463,20 +526,63 @@ another.
   report every ordinary default refresh as "skip metrics", which misleads.
   `EP-M4` updates the design text. Date/Author: 2026-12-24, planning agent
   after design review.
-- D11. Decision: when an automatic escalation's full recomputation fails, the
-  refresh falls back to the incremental result and publishes it. When an
-  explicit `refresh_full()` fails, the call fails and publishes nothing.
-  Rationale: without the fallback, one unreadable old row would make every later
-  `refresh()` fail once trigger (a) arms, a regression in availability. Core
-  distances written before the failure are valid fresher values. The appended
-  counter is not reset, so the next refresh tries again; the cost of repeated
-  attempts is visible through a counter and a `warn` log. Date/Author:
-  2026-12-24, planning agent after design review.
+- D11. Decision (replaces the 2026-12-24 fallback rule): a failed full
+  recomputation fails the refresh, whether the refresh was `refresh_full()`, a
+  manual `refresh()` or one requested by `append`. Nothing is published, and
+  the version, labels, backbone, pending edges, appended counter, baseline and
+  spent flag are unchanged. The full pass used by the refresh path is staged:
+  it computes every inserted point's value and commits all of them or none. The
+  public `recompute_core_distances_full` keeps its documented prefix behaviour;
+  the refresh path does not call it. There is no sticky "full owed" flag: the
+  mode is a pure function of current state, so a retry from the same state
+  selects the same mode. Rationale: the fallback made `append` return `Ok`
+  after a failed full pass, which gave the session two failure contracts once
+  11.2.3 lands; and with the prefix-committing pass, either rule let a retry
+  re-score against changed core distances and silently stay incremental (see
+  `Surprises & discoveries`). Staging is cheap because the parallel pass
+  already collects ordered outcomes before writing. Core distances committed by
+  the incremental stage before a later step fails are kept, as they are today.
+  Cost accepted: the availability risk in `Risks`. Rejected: keeping the
+  fallback with a staged pass (two contracts, and a failure the `append` caller
+  cannot see without a second query); a sticky flag (new state that every path
+  must clear). The owner may restore the fallback (O8). Date/Author:
+  2026-12-26, planning agent, after the cross-plan review and an independent
+  reviewer's counterexample.
 - D12. Decision: the session benchmark added here is run locally for matched
   evidence and is not added to the regression workflow matrix (owner decision
   O4, recommended). Rationale: roadmap item 11.4.3 owns regression benchmarks
   for incremental refresh and requires 11.3.1. Date/Author: 2026-12-24,
   planning agent; awaiting owner.
+- D13. Decision: this plan composes with roadmap item 11.2.3 under the
+  contract in `Composition with count-triggered refresh (11.2.3)`. In short:
+  `append` requests at most one `refresh()` per call; `refresh()` alone chooses
+  incremental or full; one orchestration path and one publication path; 11.2.3
+  owns the count kernel, the derived backlog and the deletion of
+  `last_refresh_len`; this plan owns mode selection and `appended_since_full`;
+  one failure contract (D11); either plan may land first, and the second to
+  land owns the shared test matrix and the model extension. Counterpart: pull
+  request [#558](https://github.com/leynos/chutoro/pull/558), plan
+  `docs/execplans/11-2-3-count-triggered-refresh-policy.md` on branch
+  `11-2-3-count-triggered-refresh-policy`, decision to be named by that plan,
+  Lody session
+  <https://lody.ai/leynos/sessions/dc254d28-f52f-4614-ae48-d490d69a6100>.
+  Agreement status: PROPOSED by this plan on 2026-12-26 and sent to the 11.2.3
+  session; not yet agreed. Until that plan records its reciprocal decision, the
+  contract is this plan's unilateral proposal. The contract does not settle O7,
+  O8 or O9, which stay with the owner. Date/Author: 2026-12-26, 11.2.4 planning
+  agent (lead) with the 11.2.3 planning agent.
+- D14. Decision: `RefreshDecision::Incremental` loses its
+  `abandoned_escalation` field, and the planned counter
+  `chutoro.session.refresh.escalation_failures_total` is dropped. Rationale:
+  under D11 an escalation is never abandoned; the existing
+  `chutoro.session.refresh.errors_total` counter gains the `mode` label
+  instead. Date/Author: 2026-12-26, planning agent.
+- D15. Decision: the ADR for this item takes the next free number when `EP-M4`
+  runs and is referred to here as "the 11.2.4 ADR", with the file name
+  `adr-NNNN-full-refresh-triggers-and-baseline-contract.md`. Rationale: the
+  number first proposed, 0019, was taken on `main` and was also proposed by
+  #558. Provisional allocation agreed with #558, to be rechecked: 0022 for
+  11.2.3 and 0023 for 11.2.4. Date/Author: 2026-12-26, planning agent.
 
 ## Outcomes & retrospective
 
@@ -700,6 +806,184 @@ GAP-design-contradiction, GAP-no-observability -> EP-M1, EP-M3, EP-M4
   -> docs/chutoro-design.md §12.4, the new ADR, docs/users-guide.md
 ```
 
+## Composition with count-triggered refresh (11.2.3)
+
+Roadmap item 11.2.3 (pull request #558) makes `append` call `refresh()` when
+the number of points the published snapshot does not cover reaches a threshold
+`N`. This item makes `refresh()` choose between an incremental and a full
+recomputation. Together, an `append` that looks cheap can start a full pass.
+This section is the contract between the two plans (decision D13). Its
+agreement status is stated in D13.
+
+Shared names. `p` or `n` is `point_count()`. `s` is the published label length.
+The _backlog_ is `p - s` (11.2.3's term). `auto` and `m` are 11.2.3's ghost
+counts of successful automatic and manual refreshes. `a` is this plan's
+`appended_since_full`. 11.2.3's own model calls `auto` "`a`"; shared text uses
+the names given here.
+
+### Contract
+
+- `C1` Trigger composition. `append` inserts every index, then evaluates the
+  count kernel once, on the backlog. If it is due, `append` calls `refresh()`
+  once. Inside that call, and nowhere else, the mode is chosen: phase 1 reads
+  the post-insertion `a` and `n` before any work; otherwise the incremental
+  candidate is built and phase 2 may escalate. One `append` therefore starts at
+  most one refresh, which performs at most one full core-distance pass and, on
+  success, exactly one publication. `append` never calls `refresh_full()` and
+  never reads full-refresh state; the count kernel never reads `a`, the
+  baseline or the mode. An automatic refresh is observably the same as a manual
+  `refresh()` issued at the same point, whatever its mode.
+- `C2` Ownership. 11.2.3 owns the count kernel, `refresh_if_due`, the derived
+  backlog, the deletion of `last_refresh_len` and the automatic-refresh metric.
+  This plan owns mode selection inside `refresh()`, `refresh_full()`,
+  `FullRefreshPolicy`, the baseline and `appended_since_full`. The backlog and
+  `a` are different quantities: the backlog returns to zero at every
+  publication and is derived from the snapshot; `a` returns to zero only at a
+  full refresh and cannot be derived. Neither plan adds a counter for the
+  other's quantity. There is one orchestration path, `refresh()` (with
+  `refresh_full()` sharing its tail), and one publication path,
+  `publish_refresh`. `RefreshDecision` is introduced here as the mode of the
+  last successful refresh; it has no "do not refresh" variant, so the count
+  kernel stays a separate boolean.
+- `C3` Failure. One rule for every refresh (D11): the error is returned,
+  nothing is published, and the version, labels, backbone, pending edges, `a`,
+  the baseline and its spent flag are unchanged. From `append`, 11.2.3's rule
+  applies unchanged to both modes: the refresh error is returned as it is,
+  every index of the call stays inserted, `point_count()` is the witness, and
+  `append(&indices[inserted..])` or `refresh()` retries without inserting
+  anything twice. Core distances committed by the incremental stage before a
+  later step fails are kept; a failed full pass commits none.
+- `C4` Predictability. `full_refresh_due()` is not sufficient for a caller of
+  an automatically refreshing `append`. The additional requirement is named:
+  `full_refresh_due_after(additional_points)` (owner decision O9). Trigger (b)
+  is not predictable and is bounded at one escalation per accepted baseline.
+- `C5` Verification. The linking invariants and the shared matrix below.
+- `C6` Sequencing. Either plan can be implemented first; neither needs the
+  other's code. Recommended order: 11.2.3, then 11.2.4. The second to land owns
+  the shared matrix and the model extension, and re-reads the first plan's
+  documented claims (cost model, proof header, users' guide) against the
+  combined behaviour. If this plan lands first it leaves `last_refresh_len`
+  untouched, and 11.2.3 then owns the matrix. The acceptance question in owner
+  decision O7 is outside this contract.
+
+### Retry and accounting cases
+
+Each row starts from a failed automatic refresh after a successful insertion,
+with count threshold `N` and backlog at least `N`.
+
+| Next action                     | Count trigger           | Mode selected                                         | After success            |
+| ------------------------------- | ----------------------- | ----------------------------------------------------- | ------------------------ |
+| `append(&[])`                   | Due (backlog unchanged) | Same as the failed attempt (`INV-retry-stable`)       | Backlog 0; `a` 0 if full |
+| `append` of `k >= 1` points     | Due (backlog grew)      | Phase 1 stays due if it was; phase 2 is scored afresh | Backlog 0; `a` 0 if full |
+| Manual `refresh()`              | Not consulted           | Same as the failed attempt                            | Backlog 0; `a` 0 if full |
+| Manual `refresh_full()`         | Not consulted           | `Full { Explicit }`; baseline not spent               | Backlog 0; `a` 0         |
+| Any of the above, failing again | Still due               | Unchanged                                             | Not applicable           |
+
+_Table 1: Retry behaviour after a failed automatic refresh._
+
+Zero published points (`s = 0`, version 0) is not a special case. The backlog is
+`p`. `a = n`, so with any appended fraction below 1 the first refresh is
+`Full { AppendedFraction }`; it costs the same searches as the incremental
+pass, because every point is dirty. If it fails, the empty snapshot at version
+0 stays published and the rows above apply. An explicit `refresh_full()` on an
+empty session publishes the empty snapshot and advances the version, as
+`refresh()` does today.
+
+### Linking invariants
+
+These connect 11.2.3's model `(p, s, auto, m)` to this plan's `(n, v, a, B)`.
+
+- `LINK-publish`: a successful refresh of either mode publishes exactly `n`
+  labels and advances `v` by one. This discharges 11.2.3's `AXIOM-REFRESH` for
+  both modes, so its amortization lemma `N * auto <= s <= p` does not depend on
+  the mode.
+- `LINK-backlog`: `p - s <= a <= n` in every reachable state. `append` adds
+  the same `k` to the backlog and to `a`; every publication zeroes the backlog;
+  only a full one zeroes `a`.
+- `LINK-one`: one `Append` transition of 11.2.3's model contains at most one
+  refresh transition of this model.
+- `LINK-fail`: a failed refresh transition changes none of `s`, `v`, `auto`,
+  `m`, `a` or `B`.
+
+Evidence: sampled, by the stateful property extended as described below. No
+machine proof links the two models; 11.2.3's Verus proof is a proof about its
+own abstract model, and `LINK-publish` is what lets it stand unchanged.
+
+### Cost model and caller guarantees
+
+Two bounds must not be confused.
+
+11.2.3's amortization lemma bounds how often an automatic refresh succeeds: at
+most once per `N` appended points. It says nothing about how much work those
+refreshes do. Every refresh merges, reweights and sorts the whole candidate
+set; a full one also runs one search per inserted point, and a drift escalation
+builds the tree twice. A small `N` on a large session is expensive under either
+plan.
+
+Separately, trigger (a) has its own bound on full-pass work. A
+fraction-triggered full refresh at `n` points needs `a > fa * n`, and `a` is at
+most the growth since the previous full refresh, so the previous one happened
+below `(1 - fa) * n` points. The sizes of successive fraction-triggered passes
+therefore grow geometrically, and their total search count over a stream
+reaching `n` points is at most `n / fa`, which is `4n` at the default. This
+holds for any `N`, because the count trigger decides only when a refresh is
+attempted. Drift-triggered passes number at most the accepted baselines.
+Explicit passes are the caller's own.
+
+What a caller can rely on:
+
+- With no count threshold, `append` never refreshes.
+- With a threshold, one `append` performs at most one refresh, one full pass
+  and one publication.
+- If `full_refresh_due_after(k)` is false before appending `k` points, and no
+  fresh unspent baseline is installed or trigger (b) is off, the refresh that
+  `append` starts is incremental.
+- A caller who needs bounded `append` latency uses the manual policy and
+  schedules `refresh()` and `refresh_full()` itself, or sets the appended
+  fraction to 1.
+
+What a caller cannot rely on: a wall-clock bound; that an automatic refresh is
+incremental when a fresh baseline is installed; or that a full refresh improves
+agreement with a batch run (owner decision O7).
+
+### Shared integration-test matrix
+
+File: `chutoro-core/src/session/tests/refresh_trigger_composition.rs`, added by
+whichever plan lands second. Each row is an `rstest` case on a real session
+with the failable source; rows 6 to 8 assert the stored core distances by
+`f32::to_bits`.
+
+| No. | Situation                                                                       | Expected                                                                                       |
+| --- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 1   | Backlog below `N`; fraction not due                                             | No refresh; version unchanged                                                                  |
+| 2   | Backlog reaches `N`; fraction not due; no baseline                              | One incremental refresh; version +1                                                            |
+| 3   | Backlog reaches `N`; fraction due                                               | One `Full { AppendedFraction }`; version +1; `a` 0                                             |
+| 4   | Backlog reaches `N`; fresh disagreeing baseline                                 | One `Full { Drift }`; version +1; baseline spent                                               |
+| 5   | One `append` crossing several multiples of `N` and the fraction                 | One refresh, one full pass, version +1                                                         |
+| 6   | Insertion succeeds; automatic full pass fails                                   | Error returned; points kept; version, labels, pending edges, `a`, backlog, core distances kept |
+| 7   | After row 6: `append(&[])`, manual `refresh()`, and `append` of one more point  | Succeeds; no index inserted twice; modes as in Table 1                                         |
+| 8   | After row 6: manual `refresh_full()`                                            | `Full { Explicit }`; backlog 0; `a` 0; baseline not spent                                      |
+| 9   | Baseline stale by age, or below the overlap fraction                            | No drift escalation; the drift check names the gate; the fraction trigger still fires when due |
+| 10  | Manual policy with the full-refresh policy set; and a threshold with fraction 1 | `append` never refreshes; and behaviour equal to 11.2.3 alone                                  |
+| 11  | Zero published points; first automatic refresh, succeeding and failing          | As in the zero-published paragraph above                                                       |
+| 12  | Insertion fails part-way with the fraction due                                  | Insertion error returned; no refresh attempted; the next successful `append` starts one        |
+
+_Table 2: Shared integration-test matrix for 11.2.3 and 11.2.4._
+
+Model-based testing. 11.2.3's `count_refresh_model` oracle observes only the
+point count, the published length, the version and the results, so it stays
+valid unchanged when this item lands. The second plan to land extends one
+stateful property (that module if 11.2.3 landed first, otherwise this plan's
+`full_refresh_properties.rs`) with `a`, a `RefreshFull` operation, a failing
+full pass and a baseline, and asserts `LINK-backlog`, `LINK-fail` and
+`INV-retry-stable` after every step. Its coverage classifier must see at least
+one count-triggered full refresh, one failed automatic full refresh, and one
+retry of each kind in Table 1. Roadmap item 11.4.5 later absorbs it.
+
+The matrix and the extension fit inside this plan's tolerances (an estimated
+two test files and 500 lines); if they do not, that is a tolerance stop, not a
+reason to drop rows.
+
 ## Verification plan
 
 Verification was designed before the implementation structure. The trigger
@@ -759,10 +1043,17 @@ Otherwise each score is rounded to the nearest part per million, `sa` and `sn`.
 If `sa < ta` or `sn < tn` the refresh attempts a full recomputation with reason
 `Drift`; else the drift check is `Passed`.
 
-If an attempted automatic full recomputation fails, the refresh publishes the
-incremental result instead and records the abandoned reason (D11); for phase 1
-that means running the incremental path after the failure. `refresh_full()`
-always decides `Full { Explicit }` and has no fallback.
+If an attempted full recomputation fails, the refresh fails and the state is
+that of the "failed refresh" transition above (D11). The staged pass writes no
+core distance. `refresh_full()` always decides `Full { Explicit }`.
+
+The decision is a function of `(n, v, a, B, policy)` and the candidate labels
+only. Nothing records that a full refresh was attempted, so a retry from an
+unchanged state decides the same way. An `append` between the failure and the
+retry changes the inputs: phase 1 stays due, because
+`(a + k) * 1,000,000 - fa * (n + k)` is at least `a * 1,000,000 - fa * n` when
+`fa` is at most 1,000,000; phase 2 is scored afresh on the new candidate and
+may pass.
 
 ### Invariants and lemmas
 
@@ -776,8 +1067,20 @@ always decides `Full { Explicit }` and has no fallback.
   point's stored core distance equals the value a further full recomputation
   writes, and a second `refresh_full()` with no appends publishes labels equal
   to the first. Establishes `REQ-full` and `REQ-parity`.
-- `INV-quiescence`: a `refresh()` directly after a successful full refresh,
-  with no `append` and no `set_baseline` in between, is not full.
+- `INV-quiescence`, in two parts. Fraction: after a successful full refresh
+  of any reason, until the next successful `append` of at least one point,
+  phase 1 does not hold (because `a = 0`). Drift: after a successful `Drift`
+  full refresh, until the next accepted `set_baseline`, no refresh is `Drift`
+  (because the baseline is spent). The combined claim "the next refresh is not
+  full" holds only if, in addition, the baseline is absent, spent or not
+  `Fresh`, or its scores clear the thresholds: an `Explicit` or
+  `AppendedFraction` full refresh does not spend a baseline, so a fresh,
+  unspent, disagreeing baseline escalates the next refresh once.
+- `INV-retry-stable`: if a refresh fails and no `append` or `set_baseline`
+  succeeds before the next refresh, that refresh makes the same decision. It
+  rests on the staged pass writing nothing and on `AXIOM-rebuild-deterministic`.
+- `INV-fail-keeps`: a failed refresh of either mode changes none of `n`, `v`,
+  `a`, `B` or the published labels, and the pending edges are kept.
 - `INV-drift-budget`: the number of successful drift escalations never
   exceeds the number of accepted `set_baseline` calls. This is the storm bound
   for trigger (b).
@@ -863,16 +1166,34 @@ always decides `Full { Explicit }` and has no fallback.
   before the `EP-M2` wiring (the counter is absent); green after `EP-M3`.
   Target run time under 20 seconds. Non-vacuity: a fixed-seed companion test
   asserts that one scripted sequence produces an appended-fraction escalation,
-  a drift escalation, a spent baseline, and a stale baseline. Negative
-  controls: remove the counter reset (`INV-quiescence` fails); never mark the
-  baseline spent (`INV-drift-budget` fails). This suite is deliberately
-  narrower than roadmap item 11.4.5, which owns the full stateful suite
-  including `refresh_every_n` and batch bounds.
-- Obligation: `INV-full-idempotent`, `REQ-full`, the D11 fallback.
-  Method: parameterized unit tests, with the failable source for failures.
-  Artefact: `chutoro-core/src/session/tests/full_refresh.rs` and
-  `full_refresh_errors.rs`. Evidence: red (method missing) then green.
-  Non-vacuity: see the repair test below.
+  a drift escalation, a spent baseline, a stale baseline, and an `Explicit`
+  full refresh followed by a `Drift` one with nothing between them (the
+  counterexample that the first wording of `INV-quiescence` missed). Negative
+  controls: remove the counter reset (the fraction part of `INV-quiescence`
+  fails); never mark the baseline spent (`INV-drift-budget` and the drift part
+  fail); reset the counter on a failed refresh (`INV-fail-keeps` fails). This
+  suite is deliberately narrower than roadmap item 11.4.5, which owns the full
+  stateful suite including `refresh_every_n` and batch bounds.
+- Obligation: `INV-full-idempotent`, `REQ-full`, `INV-fail-keeps`,
+  `INV-retry-stable` (D11). Method: parameterized unit tests, with the failable
+  source for failures. Artefact:
+  `chutoro-core/src/session/tests/full_refresh.rs` and
+  `full_refresh_errors.rs`. Named cases:
+  `failed_full_pass_writes_no_core_distance` (arm the source to fail at an
+  interior index; every stored core distance compares equal by `f32::to_bits`
+  before and after, and the dirty flags are unchanged);
+  `staged_full_pass_failure_does_not_change_the_retry_decision` (the reviewer's
+  counterexample: a fresh disagreeing baseline, a drift escalation whose pass
+  fails at an interior index, then a retry with the source healthy, which must
+  decide `Full { Drift }` and publish once);
+  `failed_fraction_escalation_is_retried_as_full`; and
+  `intervening_append_keeps_fraction_due_and_rescores_drift`. Evidence: red
+  (method missing) then green. Non-vacuity: the second case is first run
+  against a temporary build that calls the prefix-committing
+  `recompute_core_distances_full`, on a fixture chosen so that the partial
+  write moves the scores across the threshold, and must fail there; the
+  transcript is recorded. If no small fixture shows the flip, record that and
+  keep the bit-equality case as the evidence. See also the repair test below.
 - Obligation: `REQ-accept`, in two tests (owner decision O7, option A).
   Method: two deterministic tests on `EP-M0` fixtures. Rationale: the bar is an
   empirical agreement threshold against an approximate reference and cannot be
@@ -990,12 +1311,15 @@ Feature: Full refresh of an incremental clustering session
     Then the baseline is rejected naming the label-domain check
     And the drift check of the next refresh reports no baseline
 
-  Scenario: A failed automatic escalation still publishes
+  Scenario: A failed automatic escalation publishes nothing and is retried
     Given a session whose next refresh is due to be full
     And a data source that fails on one previously inserted point
     When the caller refreshes
+    Then the refresh fails with the data source error
+    And the snapshot version is unchanged
+    When the data source recovers and the caller refreshes
     Then the snapshot version advances by exactly 1
-    And the last refresh was incremental with an abandoned escalation
+    And the last refresh was full because of the appended fraction
 ```
 
 The first scenario belongs to `EP-M1`, the next two and the last to `EP-M2`,
@@ -1080,7 +1404,8 @@ Refactor: keep every function single-purpose; confirm no file exceeds 400 lines.
 
 ### `EP-M2` appended-fraction policy and trigger (trigger (a))
 
-Assigned: `REQ-trigger-a`, `GAP-no-policy`, `GAP-no-counter`; D6, D8, D11.
+Assigned: `REQ-trigger-a`, `GAP-no-policy`, `GAP-no-counter`; D6, D8, D11, D13,
+D14.
 
 Before writing code, sweep for an existing equivalent of a unit-interval
 newtype and of a refresh-decision helper (`codegraph_symbol_search` for
@@ -1092,10 +1417,12 @@ Red: `full_refresh_policy.rs` (the appended-fraction default read through
 values, rounding to parts per million, and rejecting negative, above 1, NaN and
 infinite input); phase 1 cases in
 `chutoro-core/src/session/refresh/decision/tests.rs`;
-`full_refresh_due_predicts_the_next_refresh`; the fallback test
-`failed_automatic_escalation_publishes_incremental_result`; three BDD
-scenarios; the first half of the stateful property (`INV-counter`,
-`INV-single-publication`, `INV-quiescence` for trigger (a)).
+`full_refresh_due_predicts_the_next_refresh`;
+`full_refresh_due_after_predicts_a_refresh_after_k_points` (only if O9 is
+approved); the failure tests named under `Methods per obligation` that do not
+need a baseline; three BDD scenarios; the first half of the stateful property
+(`INV-counter`, `INV-single-publication`, `INV-fail-keeps`, the fraction part of
+`INV-quiescence`).
 
 Green: add `chutoro-core/src/session/full_refresh_policy.rs` with
 `UnitFraction` and a `FullRefreshPolicy` that, in this milestone, has only the
@@ -1105,10 +1432,17 @@ appended fraction; extend `SessionRefreshPolicy` with the policy field,
 `chutoro-core/src/session/refresh/decision/mod.rs`, the pure kernel, with
 `full_refresh_is_due`. Add the session field `appended_since_full: usize`,
 incremented in `append` once per successful insert and reset only when a full
-refresh publishes. Add `full_refresh_due()`. Wire phase 1 into `refresh()` with
-the D11 fallback, the `abandoned_escalation` field on
-`RefreshDecision::Incremental`, the counter
-`chutoro.session.refresh.escalation_failures_total`, and a `warn` event.
+refresh publishes. Add `full_refresh_due()` and, if O9 is approved,
+`full_refresh_due_after()`. Add a private staged full pass beside
+`recompute_core_distances_full` in `core_distance.rs` (a query that returns
+every inserted point's value or the lowest-index error, and a command that
+commits them), sharing the existing search helper, and switch the `EP-M1`
+`refresh_full()` to it. Wire phase 1 into `refresh()` with the D11 failure
+rule: a `warn` event and the `mode` label on
+`chutoro.session.refresh.errors_total`. `append` is not edited beyond the one
+counter increment. If 11.2.3 has landed, its `refresh_if_due` already calls
+`refresh()` and needs no change; if it has not, `last_refresh_len` is left
+exactly as it is.
 
 Then run the whole session suite and list tests whose behaviour changes because
 the default now escalates. For each, record in `Surprises & discoveries`
@@ -1159,10 +1493,14 @@ Run the matched benchmark and apply the performance rule. Run `make test-msrv`.
 
 Documentation, each following `docs/documentation-style-guide.md`:
 
-- New ADR
-  `docs/adrs/adr-0019-full-refresh-triggers-and-baseline-contract.md` (number
-  checked first): decisions D1, D2, D5, D8, D9, D10, D11, the alternatives, and
-  how the proof sketch shaped the kernel. Add it to `docs/contents.md`.
+- New ADR `docs/adrs/adr-NNNN-full-refresh-triggers-and-baseline-contract.md`
+  (D15: next free number, checked against `origin/main` and open pull
+  requests): decisions D1, D2, D5, D8, D9, D10, D11, the alternatives, and how
+  the proof sketch shaped the kernel. Its scope is mode selection, the baseline
+  contract and the failure rule. It cites the 11.2.3 ADR for the count trigger
+  and the `append` contract and does not restate them; the composition clauses
+  `C1` to `C6` are recorded once, in whichever of the two ADRs is written
+  second, and cited from the other by amendment. Add it to `docs/contents.md`.
 - `docs/chutoro-design.md` §12.4: correct the `manual_only` sentence (D1);
   state that baselines are caller-supplied and spent after one escalation (D2);
   mark `baseline_mode`, `periodic_sampled` and `baseline_refresh_every_n`
@@ -1235,7 +1573,7 @@ executable copy of the model over the case table.
   `REQ-trigger-b`, `REQ-gate-d`, `REQ-gate-e`, `REQ-gate-f`, `REQ-defaults`.
   Evidence: the four roadmap-named tests, the defaults test, the full table and
   properties, all scenarios, snapshots, the error-code tests. Conformance: no
-  second publication; D2 and D11 hold; no unapproved interface. Recovery:
+  second publication; D2, D11 and D13 hold; no unapproved interface. Recovery:
   trigger (b) defaults off, so reverting the wiring commit alone restores
   `EP-M2` behaviour. Remaining: evidence and documentation. Compatibility: none.
 - `EP-M4`. Outcome: evidence recorded, documents and ADR reconciled, roadmap
@@ -1387,7 +1725,7 @@ gh issue view 430 -> state CLOSED, closedAt 2026-12-07,
   "Parallelize session core-distance recomputation"
 session files: mod.rs 313, config.rs 136, core_distance.rs 357,
   refresh_impl.rs 268, session_impl.rs 287, refresh/mod.rs 311 lines
-ADRs present: 0001..0018 (next free number 0019 at this revision)
+ADRs present: 0001..0018 at 682f4444; 0001..0021 at 9630dfff (2026-12-26)
 ```
 
 Tooling research (Firecrawl, 2026-12-24):
@@ -1410,10 +1748,10 @@ Design review (2026-12-24): three reviewers covering structure, alternatives,
 contracts, scaling, failure modes, and delivery realism returned "revise".
 Applied: D2 (supplied baselines only, spent after one escalation), D5 (parse
 once, no malformed state), D8 (integer gates), D10 (decision shape), D11
-(fallback), the error-code scope, the authorized lint expectations, the
-benchmark protocol, the `EP-M0` characterization tests, `full_refresh_due`, the
-`mode` label, and the raised tolerances. Not applied: a drift cooldown setting
-(made unnecessary by `INV-drift-budget`).
+(fallback; replaced on 2026-12-26), the error-code scope, the authorized lint
+expectations, the benchmark protocol, the `EP-M0` characterization tests,
+`full_refresh_due`, the `mode` label, and the raised tolerances. Not applied: a
+drift cooldown setting (made unnecessary by `INV-drift-budget`).
 
 Planning-time feasibility probes (2026-12-24, base `682f4444`, temporary test
 module removed afterwards, tree left clean). Each ran 60 append-and-refresh
@@ -1522,10 +1860,7 @@ In `chutoro-core/src/session/refresh/decision/mod.rs` (pure and integer-only):
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RefreshDecision {
     #[non_exhaustive]
-    Incremental {
-        drift_check: DriftCheck,
-        abandoned_escalation: Option<FullRefreshReason>,
-    },
+    Incremental { drift_check: DriftCheck },
     #[non_exhaustive]
     Full { reason: FullRefreshReason },
 }
@@ -1566,6 +1901,8 @@ On `ClusteringSession<D>`:
 ```rust
 pub fn refresh_full(&mut self) -> Result<()>;
 pub fn full_refresh_due(&self) -> bool;
+pub fn full_refresh_due_after(&self, additional_points: usize) -> bool;
+                                         // subject to owner decision O9
 pub fn last_refresh_decision(&self) -> Option<RefreshDecision>;
 pub fn set_baseline(&mut self, labels: Arc<Vec<usize>>, snapshot_version: u64)
     -> Result<()>;                       // subject to owner decision O1
@@ -1582,8 +1919,17 @@ the caller's `Arc`; nothing is copied.
 Reuse policy: `UnitFraction` is owned by the session policy module. The
 decision kernel is the single owner of trigger and gate conditions; the session
 shell calls it and must not restate any condition. `refresh_full` reuses
-`recompute_core_distances_full`, `rebuild_mst_labels`, `publish_refresh`, and
-`clustering_quality_score` without modification.
+`rebuild_mst_labels`, `publish_refresh`, and `clustering_quality_score` without
+modification. It does not call the public `recompute_core_distances_full`,
+whose prefix-committing behaviour is kept for its existing callers; it calls
+the private staged pass, which shares that method's search helper and ordered
+collection (D11).
+
+`full_refresh_due_after(k)` returns whether phase 1 would hold for a refresh
+issued after `k` more points are appended:
+`(a + k) * 1,000,000 > fa * (n + k)`, computed in `u128` with saturating
+additions. `full_refresh_due()` is `full_refresh_due_after(0)`. Neither
+predicts trigger (b).
 
 ## Owner decisions and actions
 
@@ -1618,9 +1964,25 @@ The owner alone decides the following. Recommendations are stated.
   same evidence bears on O3: the default trigger buys exact core distances, not
   demonstrated label quality.
 
+- O8. Failure rule for an automatic full pass (D11). Recommended: fail the
+  refresh, publish nothing, retry later, with a staged pass. Alternative: the
+  earlier fallback, which publishes the incremental result and returns `Ok`; it
+  would need the staged pass as well, a second failure contract in the 11.2.3
+  documentation, and the `abandoned_escalation` field restored.
+- O9. Add `full_refresh_due_after(additional_points)` so that a caller of an
+  automatically refreshing `append` can predict a fraction-triggered full
+  refresh? Recommended: yes. Without it the only guarantees are those in
+  `Cost model and caller guarantees`, and a caller who needs bounded `append`
+  latency must use the manual policy. This is a public API addition that the
+  roadmap item does not name.
+
+The owner also decides, across this plan and #558, the order in which the two
+items are implemented (recommended: 11.2.3 first; see the composition section),
+and ratifies either ADR. Nothing in D13 does so.
+
 Actions only the owner can take:
 
-- Approve this plan: reply with approval and the choices for O1 to O7.
+- Approve this plan: reply with approval and the choices for O1 to O9.
   Expected result: the status changes to `APPROVED` and `EP-M0` starts.
 - If benchmark evidence is inconclusive on the shared host, run the matched
   procedure in `Concrete steps` on a quiet machine. Expected result: the
@@ -1629,10 +1991,12 @@ Actions only the owner can take:
 
 ## Out of scope
 
-- Count-triggered refresh from `append` (11.2.3); bounded `historical_edges`
-  (11.2.5); Verus proofs of the gates (11.2.6, unless O2 selects `EP-M5`);
-  `from_source` and `new_empty` (11.3); the differential harness, regression
-  benchmarks in continuous integration, and the full stateful suite (11.4).
+- Count-triggered refresh from `append` (11.2.3), including its count
+  kernel, backlog derivation, automatic-refresh metric and the deletion of
+  `last_refresh_len`; bounded `historical_edges` (11.2.5); Verus proofs of the
+  gates (11.2.6, unless O2 selects `EP-M5`); `from_source` and `new_empty`
+  (11.3); the differential harness, regression benchmarks in continuous
+  integration, and the full stateful suite (11.4).
 - The `baseline_mode` and `periodic_sampled` design elements (D4), and any
   self-captured baseline (unless O1 selects it).
 - Any change to HNSW, the batch pipeline, distance kernels, MST, or label
@@ -1657,3 +2021,12 @@ Actions only the owner can take:
   acceptance evidence into a literal-bar test and a repair-by-construction
   test, added owner decision O7 and the batch-reference risk. Milestone order
   is unchanged.
+- 2026-12-26: revised for the cross-plan review with roadmap item 11.2.3
+  (PR #558). Added the composition contract (D13) and its section, the shared
+  test matrix, the linking invariants and the cost model; replaced the D11
+  fallback with a hard failure over a staged full pass after an independent
+  reviewer's counterexample; narrowed `INV-quiescence`; removed
+  `abandoned_escalation` (D14); made the ADR number late-bound (D15); added
+  owner decisions O8 and O9. Milestones keep their order; `EP-M2` gains the
+  staged pass and `EP-M3` or the second plan to land gains the matrix. No
+  implementation has started.
