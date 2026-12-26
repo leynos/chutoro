@@ -4935,6 +4935,17 @@ therefore return the same value for a reversed pair; use the order-sensitive
 `OrderedDummy` in `tests/datasource.rs` or the
 `datasource::tests::ordered_source` fixture instead.
 
+## Test-only capture of trimmed links
+
+Reconciliation, healing and base repair remove links as well as trimming, so a
+committed graph cannot show why a link was lost. A test that depends on
+trimming wraps its insertions in `hnsw::capture_dropped_links`, which returns
+every link that a trim job was offered and did not keep.
+
+The capture is thread-local, because trimming runs on the inserting thread. Use
+it only in unit tests, insert from the thread that calls it, and do not nest
+captures. It observes trimming and must not influence it.
+
 ## Test-only HNSW mutation healing
 
 The mutation property harness is the only consumer of the graph-owned,
@@ -5457,9 +5468,10 @@ so the Verus lemma still does not verify the Rust implementation. The
 edge-extraction lemma proves the complete ordered sequence of target and
 distance pairs for the model, and derives the edge count and the absence of
 self-edges from it. It does not verify the Rust extractor, which a bit-level
-test compares with an independent tuple oracle. The saturated-prefix lemma does
-not prove monotonicity after an HNSW append. Those are representation
-assumptions, not proved facts.
+test compares with an independent tuple oracle. The session order-statistic
+lemma assumes that every old neighbour occurrence survives, which an
+approximate HNSW append need not ensure. Those are representation assumptions,
+not proved facts.
 
 Bounded Kani harnesses in `hnsw::kani_proofs::edge_harvest` and
 `core_distance::kani_proofs` exercise the shipped comparator, canonicalization,

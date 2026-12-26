@@ -106,4 +106,48 @@ pub proof fn lemma_core_distance_monotone_under_saturated_prefix(
     assert(core_distance(extended, min_cluster_size) == extended[index]);
 }
 
+
+/// Inject old occurrences into the sorted extension. Strictly increasing
+/// positions retain multiplicity even when distances tie.
+pub open spec fn retains_occurrences(old: Seq<int>, new: Seq<int>, positions: Seq<int>) -> bool {
+    &&& positions.len() == old.len()
+    &&& forall|i: int| 0 <= i < old.len() ==>
+        0 <= #[trigger] positions[i] < new.len() && old[i] == new[positions[i]]
+    &&& forall|i: int, j: int| 0 <= i < j < old.len() ==>
+        positions[i] < positions[j]
+}
+
+/// A retained occurrence can only move right when closer values interleave.
+proof fn position_bound(pos: Seq<int>, i: int)
+    requires
+        0 <= i < pos.len(),
+        pos[0] >= 0,
+        forall|a: int, b: int| 0 <= a < b < pos.len() ==> pos[a] < pos[b],
+    ensures pos[i] >= i,
+    decreases i,
+{
+    if i > 0 {
+        position_bound(pos, i - 1);
+        assert(pos[i - 1] < pos[i]);
+    }
+}
+
+/// The kth order statistic cannot increase under sorted multiset inclusion.
+pub proof fn saturated_order_statistic(old: Seq<int>, new: Seq<int>, pos: Seq<int>, k: nat)
+    requires
+        0 < k <= old.len(),
+        retains_occurrences(old, new, pos),
+        forall|i: int, j: int| 0 <= i <= j < new.len() ==> new[i] <= new[j],
+    ensures core_distance(new, k) <= core_distance(old, k),
+{
+    let i = (k - 1) as int;
+    assert(pos[0] >= 0);
+    position_bound(pos, i);
+    assert(i <= pos[i] < new.len());
+    assert(old[i] == new[pos[i]]);
+    assert(new[i] <= new[pos[i]]);
+    lemma_core_distance_selection(old, k);
+    lemma_core_distance_selection(new, k);
+}
+
 }

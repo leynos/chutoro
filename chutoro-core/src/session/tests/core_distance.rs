@@ -10,6 +10,10 @@ use proptest::prelude::*;
 use rstest::rstest;
 
 use super::common::{make_session, session_builder, session_test_source_with_len};
+use super::core_distance_search_width::{
+    BatchSnapshot, SEARCH_WIDTH_SEED, assert_full_width_distances, assert_population_exceeds_width,
+    assert_trimming_lost_old_link, replay_shuffled_on_pool,
+};
 use super::core_distance_support::{
     assert_core_distances_eq, expected_batch_cores, monotonic_append_order, observed_cores,
     unique_sorted,
@@ -324,5 +328,58 @@ proptest! {
 
         let full = observed_cores(&session).expect("point must have a recomputed core distance");
         prop_assert_eq!(incremental, full);
+    }
+}
+
+/// Interleaved points change the second distance and ties retain multiplicity.
+///
+/// Batch 1 puts points 0 and 8 at distance 4 from point 4; batch 2 adds points
+/// 3 and 5 at distance 1. Point 4's non-self list is `[1, 1, 4, 4]`, and rank 2
+/// reads index 1, the second of the tied 1s. Collapsing the ties would leave
+/// `[1, 4]` and wrongly yield 4.0. Both batches have at least two non-self
+/// neighbours, so the farthest-neighbour fallback never applies.
+#[rstest]
+fn closer_points_and_ties_change_the_saturated_rank(session_builder: ChutoroBuilder) {
+    let (mut session, _) =
+        make_session(session_builder.with_min_cluster_size(2), 9).expect("valid session");
+    for (batch, expected) in [(&[4, 0, 8][..], 4.0_f32), (&[3, 5][..], 1.0)] {
+        session.append(batch).expect("append");
+        session.recompute_core_distances_full().expect("recompute");
+        assert_eq!(session.core_distance(4), Some(expected));
+    }
+    assert_full_width_distances(&session, 4, &[1.0, 1.0, 4.0, 4.0]);
+}
+
+/// A narrow search after trimming promises a valid estimate, not exact recall.
+///
+/// Sequential arrival evicted no old link in the sweep that chose this shape,
+/// so the 32 points arrive in a seeded shuffle. The search width of 4 is far
+/// below the population, so each estimate must remain a finite bound on the
+/// exact order statistic.
+///
+/// The replay runs on a one-thread pool. Replays are not bit-reproducible even
+/// on one worker, so these assertions must hold for any graph the replay
+/// builds.
+#[rstest]
+fn recomputation_beyond_search_width(session_builder: ChutoroBuilder) {
+    let params = HnswParams::new(2, 4)
+        .expect("valid parameters")
+        .with_rng_seed(SEARCH_WIDTH_SEED);
+    let builder = session_builder
+        .with_min_cluster_size(2)
+        .with_hnsw_params(params);
+    let snapshots =
+        replay_shuffled_on_pool(1, builder, 32, SEARCH_WIDTH_SEED).expect("replay must succeed");
+
+    assert_trimming_lost_old_link(&snapshots);
+    assert_population_exceeds_width(&snapshots);
+    assert!(
+        snapshots
+            .iter()
+            .all(BatchSnapshot::all_searches_reached_rank),
+        "every search must reach rank"
+    );
+    for snapshot in &snapshots {
+        snapshot.assert_estimates_bound_exact();
     }
 }
