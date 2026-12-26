@@ -115,8 +115,14 @@ pub fn recorded_inventory() -> Result<Inventory> {
 pub fn scan_crate(sources: &Sources) -> Findings {
     let mut findings = Findings::default();
     let mut unread: Sources = sources.clone();
+    // The canary is a program of its own, which the fresh-consumer check builds.
     let mut queue = vec![
         ("build.rs".to_owned(), String::new(), Vec::new()),
+        (
+            "consumer/canary.rs".to_owned(),
+            "consumer".to_owned(),
+            Vec::new(),
+        ),
         ("src/lib.rs".to_owned(), "src".to_owned(), Vec::new()),
     ];
     while let Some((file, directory, cfg)) = queue.pop() {

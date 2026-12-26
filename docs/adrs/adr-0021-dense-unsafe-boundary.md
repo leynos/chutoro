@@ -166,12 +166,13 @@ sources with `syn` and compares them with
 holding unsafe Rust, its `cfg` predicates, its exception and the token text of
 each unsafe block, plus the two `forbid` attributes. Because the check reads
 source rather than compiler output, one run covers every target and feature
-combination, including code the host cannot compile. It rejects what it cannot
-attribute to a function, including unsafe Rust inside a macro, `unsafe fn`,
-`extern` blocks and `include!`, including qualified and renamed forms. It also
-checks the lint tables of every member. The members come from `cargo metadata`,
-because Cargo makes a path dependency inside the workspace a member even if
-`workspace.members` does not list it.
+combination, including code the host cannot compile. It reads the published
+consumer canary, `consumer/canary.rs`, as a program of its own. It rejects what
+it cannot attribute to a function, including unsafe Rust inside a macro,
+`unsafe fn`, `extern` blocks and `include!`, including qualified and renamed
+forms. It also checks the lint tables of every member. The members come from
+`cargo metadata`, because Cargo makes a path dependency inside the workspace a
+member even if `workspace.members` does not list it.
 
 `chutoro-compile-contracts/tests/unsafe_lint_gates.rs` shows that the compiler
 enforces these rules. It builds a small crate with the real lint tables and the

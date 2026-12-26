@@ -178,6 +178,11 @@ impl Change {
     from: "fn as_array(self)",
     to: "fn as_array(#[allow(unsafe_code)] self)",
 })]
+#[case::consumer_canary(Change {
+    file: "consumer/canary.rs",
+    from: "fn main() {",
+    to: "fn main() {\n    unsafe {}",
+})]
 fn a_planted_defect_is_reported(#[case] defect: Change) {
     let mut sources = dense_sources().expect("the dense sources should load");
     let record = recorded_inventory().expect("the record should load");
