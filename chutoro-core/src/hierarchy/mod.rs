@@ -10,7 +10,7 @@
 //!   small).
 //! - Scoring clusters by stability ("excess of mass") and selecting the most
 //!   persistent clusters.
-//!   A root covering the whole dataset competes only on request.
+//!   A sole retained root competes only on request.
 //! - Labelling points by the selected cluster they are contained within,
 //!   falling back to a dedicated noise label when no selected cluster applies.
 //!

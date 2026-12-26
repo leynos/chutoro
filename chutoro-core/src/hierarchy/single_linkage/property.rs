@@ -12,6 +12,11 @@
 //! two sets differ exactly when the comparison is not strict.
 //!
 //! A second property checks which points a selected whole-dataset root keeps.
+//!
+//! A third property draws weights from every valid `f32`, including both zeros
+//! and subnormals whose reciprocals overflow. It checks the claim in the design's
+//! selection proof: stabilities are never NaN or negative, and the selection
+//! attains the greatest score of any eligible set of non-nested clusters.
 
 use core::num::NonZeroUsize;
 use std::collections::HashSet;
@@ -192,8 +197,132 @@ fn early_leavers(condensed: &CondensedForest) -> HashSet<usize> {
         .collect()
 }
 
+/// Largest forest whose non-nested cluster sets are all enumerated.
+const MAX_SPARSE_NODES: usize = 8;
+
+/// Draw any finite, non-negative weight, favouring the numerical boundaries.
+fn valid_weight() -> impl Strategy<Value = f32> {
+    prop_oneof![
+        1 => prop_oneof![Just(0.0_f32), Just(-0.0_f32)],
+        2 => (1_u32..0x0080_0000).prop_map(f32::from_bits),
+        2 => (MIN_WEIGHT..=MAX_WEIGHT).prop_map(f32::from),
+        3 => (0_u32..0x7F80_0000).prop_map(f32::from_bits),
+    ]
+}
+
+/// Draw a forest over a few points and a minimum cluster size it can meet.
+///
+/// Each point after the first may attach to any earlier one, so every tree
+/// shape can occur; a point that does not attach starts a new component.
+fn sparse_forest_strategy() -> impl Strategy<Value = (usize, Vec<CandidateEdge>, NonZeroUsize)> {
+    let link_strategy = prop::collection::vec(
+        (
+            any::<prop::sample::Index>(),
+            valid_weight(),
+            prop::bool::weighted(0.85),
+        ),
+        0..MAX_SPARSE_NODES,
+    );
+    (link_strategy, 1_usize..=3).prop_map(|(links, minimum)| {
+        let node_count = links.len().saturating_add(1);
+        let edges = (1_usize..)
+            .zip(0_u64..)
+            .zip(links)
+            .filter(|(_, (_, _, is_attached))| *is_attached)
+            .map(|((point, sequence), (earlier, weight, _))| {
+                CandidateEdge::new(earlier.index(point), point, weight, sequence)
+            })
+            .collect();
+        let minimum_size = NonZeroUsize::new(minimum.min(node_count)).unwrap_or(NonZeroUsize::MIN);
+        (node_count, edges, minimum_size)
+    })
+}
+
+/// Score every set of non-nested clusters in one subtree, the empty set first.
+///
+/// Sums start at zero and follow child order, as the extractor's do.
+#[expect(
+    clippy::float_arithmetic,
+    reason = "each score must mirror the extractor's f32 child accumulator"
+)]
+fn antichain_scores(condensed: &CondensedForest, cluster_id: usize) -> Vec<f32> {
+    let cluster = cluster_at(condensed, cluster_id);
+    let mut scores = cluster
+        .children
+        .iter()
+        .fold(vec![0.0_f32], |totals, child| {
+            let options = antichain_scores(condensed, *child);
+            totals
+                .iter()
+                .flat_map(|total| options.iter().map(move |option| total + option))
+                .collect()
+        });
+    scores.push(cluster.stability);
+    scores
+}
+
+/// Score the clusters `selected` within one subtree.
+#[expect(
+    clippy::float_arithmetic,
+    reason = "the score must mirror the extractor's f32 child accumulator"
+)]
+fn selected_score(condensed: &CondensedForest, cluster_id: usize, selected: &[usize]) -> f32 {
+    let cluster = cluster_at(condensed, cluster_id);
+    if selected.contains(&cluster_id) {
+        return cluster.stability;
+    }
+    cluster.children.iter().fold(0.0_f32, |total, child| {
+        total + selected_score(condensed, *child, selected)
+    })
+}
+
+/// Count the selected clusters on the path from `cluster_id` to its root.
+fn selected_on_path(condensed: &CondensedForest, cluster_id: usize, selected: &[usize]) -> usize {
+    core::iter::successors(Some(cluster_id), |id| cluster_at(condensed, *id).parent)
+        .filter(|id| selected.contains(id))
+        .count()
+}
+
 proptest! {
     #![proptest_config(suite_proptest_config(CASES))]
+
+    /// Every valid weight yields usable stabilities and a maximal selection.
+    #[test]
+    fn selection_is_maximal_for_any_valid_weight(
+        (node_count, edges, minimum) in sparse_forest_strategy(),
+        allow_single_cluster in any::<bool>(),
+    ) {
+        let forest = parallel_kruskal(node_count, &EdgeHarvest::new(edges))
+            .expect("finite edges between distinct points form a forest");
+        let condensed = CondensedForest::from_mst(node_count, forest.edges(), minimum)
+            .expect("a validated forest must condense");
+        let selected = select_stable_clusters(&condensed, allow_single_cluster)
+            .expect("a condensed forest must select clusters");
+        let excluded = match condensed.roots.as_slice() {
+            [root] if !allow_single_cluster => Some(*root),
+            _ => None,
+        };
+
+        for (id, cluster) in condensed.clusters.iter().enumerate() {
+            prop_assert!(cluster.stability >= 0.0, "stability {}", cluster.stability);
+            if cluster.children.is_empty() {
+                // One selected cluster per path is both a cover and unnested.
+                // An excluded root without children leaves only noise.
+                let expected = usize::from(excluded != Some(id));
+                prop_assert_eq!(selected_on_path(&condensed, id, &selected), expected);
+            }
+        }
+        for root in condensed.roots.iter().copied() {
+            let mut scores = antichain_scores(&condensed, root);
+            if excluded == Some(root) {
+                // The last score is the root on its own, which may not compete.
+                scores.pop();
+            }
+            let best = scores.into_iter().fold(0.0, f32::max);
+            let actual = selected_score(&condensed, root, &selected);
+            prop_assert_eq!(actual.to_bits(), best.to_bits());
+        }
+    }
 
     /// An exact tie keeps the children, so the selection set always matches the
     /// strict excess-of-mass rule, whether or not the root may compete.

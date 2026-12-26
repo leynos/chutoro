@@ -976,27 +976,99 @@ clusters.
 
 Cluster stability is computed using an excess-of-mass score:
 `stability(cluster) = Σ (lambda_leave - lambda_birth) * child_size`, summing
-over point leaves and child-cluster exits. The extractor then selects clusters
-using a recursive EOM rule (choose the parent if its stability exceeds the sum
-of its children's selected stabilities, otherwise keep the children). An exact
-tie therefore keeps the children: integer-valued metrics such as Levenshtein
+over point leaves and child-cluster exits. A lifetime contributes zero when the
+exit level does not exceed the birth level, including equal infinities from
+zero weights or overflowing reciprocals. A finite birth followed by an infinite
+exit contributes positive infinity. This avoids subtracting two infinities and
+keeps all contributions non-negative. The extractor selects clusters using a
+recursive EOM rule (choose the parent if its stability exceeds the sum of its
+children's selected stabilities, otherwise keep the children). An exact tie
+therefore keeps the children: integer-valued metrics such as Levenshtein
 distance produce such ties routinely, and resolving them towards the parent
-would merge well-separated groups. Flat labels are produced by propagating the
-nearest selected ancestor label to each point. Points that never observe a
-selected ancestor are classified as noise and are assigned a dedicated label
-appended after the selected clusters so labels remain contiguous starting at
-zero. When no clusters are selected, all points are classified as noise and
-receive label `0`.
+would merge well-separated groups. The rule applies at every component root
+that meets the minimum size, unless the root policy below excludes it. Flat
+labels are produced by propagating the nearest selected ancestor label to each
+point. Points that never observe a selected ancestor are classified as noise
+and are assigned a dedicated label appended after the selected clusters so
+labels remain contiguous starting at zero. When no clusters are selected, all
+points are classified as noise and receive label `0`.
 
-A root that covers the whole dataset is not a candidate unless
-`allow_single_cluster` is set, because its lifetime starts at zero and the
-score favours it. When it is selected, points that leave it before its last
+The sole qualifying root stands for the whole dataset. It is not a candidate
+unless `allow_single_cluster` is set, because its lifetime starts at zero and
+the score favours it. When it is selected, points that leave it before its last
 event are noise. Several qualifying component roots compete like any other
 cluster. A component smaller than `min_cluster_size` is noise and does not
 qualify, so a sole remaining root still stands for the whole dataset. An
 unreachable outlier therefore has the same effect as a remote one.
 [ADR 0019](adrs/adr-0019-root-selection.md) records this policy and its
 consequences.
+
+_Selection maximizes the excess of mass._ Fix the condensed forest and its
+stored stabilities. An _antichain_ is a set of clusters in which none is an
+ancestor of another. Define its score at a cluster `c` as follows:
+
+- the empty set scores `0`, and `{c}` scores `stability(c)`;
+- any other antichain below `c` is a union of one antichain, possibly empty,
+  from each child. It scores the `f32` sum of their scores, accumulated from
+  `0` in child order, as `select_stable_clusters_inner` does.
+
+**Claim.** For every condensed forest and every valid weight, the value
+returned for `c` is the greatest score of any antichain in the subtree of `c`,
+and the clusters selected there attain it.
+
+**Premise.** Every stability lies in `[0, +∞]` and is not NaN. Weights are
+finite and non-negative, so split levels are positive or `+∞`. A contribution
+is added only when the exit level exceeds the birth level. The birth level is
+then finite, the difference is positive, and its product with a size of at
+least one is positive. Sums of such values cannot be NaN.
+
+**Lemma.** On `[0, +∞]`, `f32` addition does not decrease when either operand
+increases. Exact addition has this property, and so does rounding to nearest,
+including overflow to `+∞`.
+
+**Proof.** The proof is by induction on the height of `c`. A cluster without
+children has two antichains, the empty set and `{c}`. Production selects `c`,
+and `stability(c)` is at least `0`.
+
+Otherwise, let `t` be the accumulated sum of the values returned for the
+children. By the induction hypothesis, an antichain that excludes `c` draws
+from each child a score no greater than the value returned for that child.
+Applying the lemma at each addition, its score is at most `t`, and the
+children's selections attain `t`. The only other antichain is `{c}`. Production
+returns `stability(c)` and selects `c` when that strictly exceeds `t`;
+otherwise it returns `t` and keeps the children's selections. In both cases,
+the result is the maximum and is attained. ∎
+
+`verus/cluster_selection.rs` machine-checks this induction for a condensed tree
+of any shape, and `make verus` runs it. Its addition is abstract and monotone,
+so the lemma is a premise there, and the proof does not depend on how `f32`
+rounds. The proof is about a model of the recurrence, not the Rust function.
+The oracle and property tests connect the two on bounded forests.
+
+`select_stable_clusters` applies the recurrence to each candidate separately.
+The candidates are the qualifying component roots. If there is only one, the
+default excludes it and uses its children instead, even when smaller components
+leave some points as noise. Applying the lemma at each addition again, the
+selections together attain the greatest score of any antichain built from the
+candidates' subtrees. With an excluded root, that is the greatest score of any
+antichain without the root. The same induction shows that each candidate's
+selection is not empty, so nothing is selected only when there are no
+candidates.
+
+The claim is about the score as production computes it:
+
+- **Rounding.** Without rounding, the score is the exact sum of the selected
+  stabilities, so the selection maximizes that sum. With rounding, a cluster
+  that splits has exactly two children, so a score is rounded at most once per
+  level. For a subtree of height `h` whose sums stay finite, the selection's
+  exact sum is at least `((1 - u) / (1 + u))^h` times the best exact sum, where
+  `u = 2^-24`. Rounding can therefore decide between selections that are closer
+  than that.
+- **Stored stabilities.** Each stability is itself an `f32` sum in traversal
+  order. The claim takes that stored value as given.
+- **Infinite scores.** All infinite scores are equal, whether they come from
+  coincident points or overflow. If both sides are infinite, the tie keeps the
+  children.
 
 #### 6.3. SIMD utilization
 

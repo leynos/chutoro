@@ -40,6 +40,7 @@ DEFAULT_PROOFS = (
     "verus/session_core_distance.rs",
     "verus/session_refresh.rs",
     "verus/insertion_commit.rs",
+    "verus/cluster_selection.rs",
 )
 
 #: The Cargo the recipes interpolate into `kani-check`'s command.

@@ -286,6 +286,11 @@ fn record_point_event(
 
 /// Accumulate one branch's lifetime contribution to cluster stability.
 fn record_stability_increment(cluster: &mut CondensedCluster, lambda: f32, size: f32) {
+    // Equal split levels have zero lifetime, including two infinite levels
+    // when zero or subnormal weights have unrepresentable reciprocals.
+    if lambda <= cluster.birth_lambda {
+        return;
+    }
     let increment = lambda.sub(cluster.birth_lambda).mul(size);
     cluster.stability.add_assign(increment);
 }
