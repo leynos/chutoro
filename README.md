@@ -9,7 +9,7 @@
 
 *High-performance FISHDBC clustering in Rust.*
 
-Chutoro implements [FISHDBC](https://doi.org/10.1016/j.ins.2019.06.065), a
+Chutoro implements [FISHDBC](https://doi.org/10.48550/arXiv.1910.07283), a
 density-based clustering method that finds clusters of arbitrary shape without
 being told how many to look for. It follows DBSCAN and HDBSCAN\*, but replaces
 their expensive all-pairs distance matrix with an approximate Hierarchical
