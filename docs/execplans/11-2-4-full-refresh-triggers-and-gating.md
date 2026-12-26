@@ -340,7 +340,8 @@ another.
   recorded in `Artefacts and notes`; acceptance approach revised (O7).
 - [x] (2026-12-26 21:30Z) Composition contract with roadmap item 11.2.3
   (PR #558) drafted and applied to this plan (D13); D11 replaced; ADR number
-  made late-bound. Agreement status is recorded in D13.
+  made late-bound. Agreed with the 11.2.3 planning agent (D13); its revision
+  `e5e22e4a` reviewed for consistency.
 - [ ] Plan approved by the user, including owner decisions O1 to O9.
 - [ ] `EP-M0` acceptance fixture characterized and benchmark target added.
 - [ ] `EP-M1` explicit `refresh_full()` delivered and accepted.
@@ -563,14 +564,19 @@ another.
   land owns the shared test matrix and the model extension. Counterpart: pull
   request [#558](https://github.com/leynos/chutoro/pull/558), plan
   `docs/execplans/11-2-3-count-triggered-refresh-policy.md` on branch
-  `11-2-3-count-triggered-refresh-policy`, decision to be named by that plan,
-  Lody session
+  `11-2-3-count-triggered-refresh-policy`, decisions `D13` to `D15` and the
+  section `Composition with roadmap 11.2.4` of that plan, Lody session
   <https://lody.ai/leynos/sessions/dc254d28-f52f-4614-ae48-d490d69a6100>.
-  Agreement status: PROPOSED by this plan on 2026-12-26 and sent to the 11.2.3
-  session; not yet agreed. Until that plan records its reciprocal decision, the
-  contract is this plan's unilateral proposal. The contract does not settle O7,
-  O8 or O9, which stay with the owner. Date/Author: 2026-12-26, 11.2.4 planning
-  agent (lead) with the 11.2.3 planning agent.
+  Agreement status: AGREED between the two planning agents on 2026-12-26. This
+  plan proposed clauses `C1` to `C6`; the 11.2.3 plan accepted all six at its
+  revision `e5e22e4a` and added two points, which this plan accepts: the
+  wording an `append` uses for its cost when 11.2.3 lands first, and the
+  statement that a persistently failing full pass makes every later `append` on
+  a count-triggered session return an error (already in `Risks`). The agreement
+  is between planning agents only. It approves neither plan and ratifies no
+  ADR. The contract does not settle O7, O8 or O9, which stay with the owner.
+  Date/Author: 2026-12-26, 11.2.4 planning agent (lead) with the 11.2.3
+  planning agent.
 - D14. Decision: `RefreshDecision::Incremental` loses its
   `abandoned_escalation` field, and the planned counter
   `chutoro.session.refresh.escalation_failures_total` is dropped. Rationale:
@@ -852,11 +858,21 @@ the names given here.
   every index of the call stays inserted, `point_count()` is the witness, and
   `append(&indices[inserted..])` or `refresh()` retries without inserting
   anything twice. Core distances committed by the incremental stage before a
-  later step fails are kept; a failed full pass commits none.
+  later step fails are kept; a failed full pass commits none. Consequence both
+  plans state: a full pass that fails persistently makes every later `append`
+  on a count-triggered session return an error while still inserting its
+  points, because the trigger stays due and the policy is fixed at
+  construction. Owner decision O8 weighs this. The 11.2.3 plan is written to be
+  compatible with either answer to O8.
 - `C4` Predictability. `full_refresh_due()` is not sufficient for a caller of
   an automatically refreshing `append`. The additional requirement is named:
   `full_refresh_due_after(additional_points)` (owner decision O9). Trigger (b)
   is not predictable and is bounded at one escalation per accepted baseline.
+  Documentation wording: if 11.2.3 lands first, its text says a triggering
+  `append` "may take as long as a `refresh()`", and this plan's `EP-M4` updates
+  that text to say the refresh may be a full one and to name the predictive
+  query. If this plan lands first, 11.2.3 writes the second form without
+  restating this plan's defaults.
 - `C5` Verification. The linking invariants and the shared matrix below.
 - `C6` Sequencing. Either plan can be implemented first; neither needs the
   other's code. Recommended order: 11.2.3, then 11.2.4. The second to land owns
@@ -930,6 +946,13 @@ holds for any `N`, because the count trigger decides only when a refresh is
 attempted. Drift-triggered passes number at most the accepted baselines.
 Explicit passes are the caller's own.
 
+The `n / fa` figure is a pen-and-paper bound on searches in successful
+fraction-triggered passes only. It excludes drift and explicit passes, the
+searches of a full pass that fails and is retried, and all tree-building cost.
+It does not follow from 11.2.3's lemma and is not machine-proved. The stateful
+property samples it: the harness sums `n` over the `Full { AppendedFraction }`
+refreshes it observes and asserts the sum is at most `n / fa`.
+
 What a caller can rely on:
 
 - With no count threshold, `append` never refreshes.
@@ -979,6 +1002,17 @@ full pass and a baseline, and asserts `LINK-backlog`, `LINK-fail` and
 `INV-retry-stable` after every step. Its coverage classifier must see at least
 one count-triggered full refresh, one failed automatic full refresh, and one
 retry of each kind in Table 1. Roadmap item 11.4.5 later absorbs it.
+
+Failure injection. `FailableSource` is one switch for every distance call, so
+it cannot fail a refresh inside the same `append` call whose insertions must
+succeed. Two forms are used. Two-call form (11.2.3's): an `append` with an
+out-of-range tail leaves a backlog of at least `N` without refreshing; the
+source is armed; `append(&[])` then fails in the refresh. One-call form, for
+row 6: a test source that fails from a given distance-call ordinal onward, with
+the ordinal measured on a twin session with the same seed, so that the
+insertions finish and the full pass fails. This fixture is added by this plan in
+`chutoro-core/src/session/tests/common.rs`. If Rayon scheduling makes the
+ordinal unstable, row 6 uses the two-call form and the limitation is recorded.
 
 The matrix and the extension fit inside this plan's tolerances (an estimated
 two test files and 500 lines); if they do not, that is a tolerance stop, not a
