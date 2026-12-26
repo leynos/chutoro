@@ -9,6 +9,12 @@ description = "Command-line FISHDBC clustering of Parquet feature vectors and te
 keywords = ["clustering", "fishdbc", "hdbscan", "cli", "parquet"]
 categories = ["command-line-utilities", "science"]
 
+# What a fresh consumer of the published crate is checked with: see
+# "Consumer check" in docs/developers-guide.md.
+[package.metadata.df12.consumer]
+canary = "consumer/canary.rs"
+no-default-features = true
+
 [dependencies]
 anyhow = "1.0.86"
 clap = { version = "4.5.51", features = ["derive"] }
