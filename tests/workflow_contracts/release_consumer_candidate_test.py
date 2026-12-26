@@ -143,6 +143,9 @@ def test_an_incomplete_candidate_fails_before_cargo_runs(tmp_path: Path) -> None
     result = _run_smoke(tmp_path, RELEASE_VERSION, str(candidate))
 
     assert result.status != 0, result.output
+    assert f"{LIBRARIES[-1]}-{RELEASE_VERSION}.crate" in result.output, (
+        "the failure should name the missing archive"
+    )
     assert not any(call.startswith("cargo ") for call in result.calls), (
         f"Cargo ran for an incomplete candidate: {result.calls}"
     )

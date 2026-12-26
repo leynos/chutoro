@@ -330,14 +330,23 @@ def test_every_example_names_only_crates_the_consumer_declares() -> None:
 
 
 def test_the_consumer_requires_rayon_as_the_core_crate_does() -> None:
-    """The guide passes Rayon's pool width to core, so both must agree on it."""
-    manifest = tomllib.loads(
+    """The guide passes Rayon's pool width to core, so both must agree on it.
+
+    The rendered manifest is parsed, so a template that stops using
+    ``RAYON_VERSION`` fails here as well as a stale constant.
+    """
+    core = tomllib.loads(
         (REPOSITORY_ROOT / "chutoro-core" / "Cargo.toml").read_text(encoding="utf-8")
     )
-    required = manifest["dependencies"]["rayon"]["version"]
+    required = core["dependencies"]["rayon"]["version"]
+    consumer = tomllib.loads(consumer_manifest(VERSION))
 
     assert RAYON_VERSION == required, (
         f"the consumer pins rayon {RAYON_VERSION}, but chutoro-core requires {required}"
+    )
+    assert consumer["dependencies"]["rayon"] == required, (
+        f"the rendered manifest requires rayon {consumer['dependencies']['rayon']!r}, "
+        f"but chutoro-core requires {required}"
     )
 
 

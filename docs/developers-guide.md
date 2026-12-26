@@ -1541,6 +1541,10 @@ third-party dependency of an example needs a requirement in
 `consumer_manifest()`, a `toml` snippet in the users' guide, and an entry in
 `THIRD_PARTY_DEPENDENCIES` in the documentation-example contracts.
 
+`release_consumer.py libraries` prints the `LIBRARY_CRATES` list.
+`consumer-smoke.sh` reads that list to choose the candidate `.crate` archives
+it unpacks and patches.
+
 `release-package.yml` then runs `consumer-smoke.sh` with the candidate
 directory, which builds the examples against the packaged libraries. The
 [release guide](releasing-crates.md#the-consumer-against-the-packaged-candidate)
