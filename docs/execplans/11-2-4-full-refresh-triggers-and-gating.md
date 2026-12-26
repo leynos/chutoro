@@ -164,7 +164,11 @@ are roadmap item `11.2.4`").
 
 ## Tolerances (exception triggers)
 
-The comparison base is `origin/main` at `682f4444`. Counting uses
+The comparison base was `origin/main` at `682f4444` when this plan was drafted.
+Since D16 it is the head of the parent branch
+`11-2-3-count-triggered-refresh-policy` at the time implementation starts, or
+`origin/main` once #558 has merged; substitute that revision for `682f4444`
+below. Counting uses
 `git diff --numstat 682f4444...HEAD -- . ':(exclude)docs/execplans/'`. All line
 limits are net lines (additions minus deletions). This ExecPlan file, and any
 other file under `docs/execplans/`, is excluded from every count.
@@ -342,6 +346,9 @@ another.
   (PR #558) drafted and applied to this plan (D13); D11 replaced; ADR number
   made late-bound. Agreed with the 11.2.3 planning agent (D13); its revision
   `e5e22e4a` and its follow-up `5843e999` reviewed for consistency.
+- [x] (2026-12-26 22:40Z) Owner chose 11.2.3 first; branch rebased onto
+  `11-2-3-count-triggered-refresh-policy` at `47cb7456` and stacked on #558
+  (D16).
 - [ ] Plan approved by the user, including owner decisions O1 to O9.
 - [ ] `EP-M0` acceptance fixture characterized and benchmark target added.
 - [ ] `EP-M1` explicit `refresh_full()` delivered and accepted.
@@ -583,6 +590,19 @@ another.
   under D11 an escalation is never abandoned; the existing
   `chutoro.session.refresh.errors_total` counter gains the `mode` label
   instead. Date/Author: 2026-12-26, planning agent.
+- D16. Decision (owner, 2026-12-26): roadmap item 11.2.3 lands first, and
+  this branch is stacked on `11-2-3-count-triggered-refresh-policy` (pull
+  request #558) with `gh stack`. Consequences: this plan owns the shared
+  integration matrix, the model extension and the re-reading of 11.2.3's
+  cost-model text, proof header and ledger row (clause `C6`); `EP-M2` finds
+  `refresh_if_due` already calling `refresh()` and `last_refresh_len` already
+  gone, and must not reintroduce it; `EP-M4` takes the ADR number after the
+  count-trigger ADR and records the composition clauses. Tolerances are counted
+  against the head of the parent branch, or against `main` once #558 has
+  merged, so 11.2.3's changes are never counted here. Implementation of this
+  plan still waits for its own approval and does not start before 11.2.3's
+  implementation has landed on the parent branch. Date/Author: 2026-12-26,
+  owner; recorded by the planning agent.
 - D15. Decision: the ADR for this item takes the next free number when `EP-M4`
   runs and is referred to here as "the 11.2.4 ADR", with the file name
   `adr-NNNN-full-refresh-triggers-and-baseline-contract.md`. Rationale: the
@@ -2010,9 +2030,8 @@ The owner alone decides the following. Recommendations are stated.
   latency must use the manual policy. This is a public API addition that the
   roadmap item does not name.
 
-The owner also decides, across this plan and #558, the order in which the two
-items are implemented (recommended: 11.2.3 first; see the composition section),
-and ratifies either ADR. Nothing in D13 does so.
+The owner decided the order on 2026-12-26: 11.2.3 first (D16). The owner still
+ratifies either ADR. Nothing in D13 does so.
 
 Actions only the owner can take:
 
@@ -2064,3 +2083,7 @@ Actions only the owner can take:
   owner decisions O8 and O9. Milestones keep their order; `EP-M2` gains the
   staged pass and `EP-M3` or the second plan to land gains the matrix. No
   implementation has started.
+- 2026-12-26: the owner chose to land 11.2.3 first. Rebased this branch onto
+  the 11.2.3 planning branch and stacked pull request #559 on #558 (D16). This
+  plan now owns the shared matrix and the model extension. No other content
+  changed; no implementation has started.
