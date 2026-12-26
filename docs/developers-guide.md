@@ -1509,15 +1509,17 @@ its OrthoConfig dependency, as
 [the CLI configuration boundary](#cli-configuration-boundary) records.
 `chutoro` and `chutoro-core` both publish the repository `README.md` as their
 crates.io page. crates.io resolves a relative link from the crate's own
-directory, so each crate sets `readme.workspace = true` and carries a copy of
-the README in its directory whose relative links `lading bump` has rewritten to
-resolve from there: `docs/users-guide.md` becomes `../docs/users-guide.md`.
-Edit only the repository `README.md`, then refresh the copies with
-`lading bump <workspace version>` and `make fmt`, and commit both. Cargo warns
-when packaging that the inherited `../README.md` is shadowed by the crate's own
-`README.md`; that is the copy it is meant to archive. The
-`crate_readme_copies_test` contract fails when a copy is stale or one of its
-links does not resolve.
+directory, so each crate carries a copy of the README in its directory whose
+relative links resolve from there, `docs/users-guide.md` becoming
+`../docs/users-guide.md`, and names it with `readme = "README.md"`. Neither
+crate inherits the workspace README: `cargo publish` sends crates.io the text
+of the file the local manifest names, so an inherited `../README.md` would
+publish the original links even though the archive held the copy. `lading bump`
+adopts the README only for `readme.workspace = true`, so until
+[leynos/lading#470](https://github.com/leynos/lading/issues/470) lets it
+publish the adopted copy, edit the copies alongside the repository `README.md`
+and run `make fmt`. The `crate_readme_copies_test` contract fails when a copy
+is stale or one of its links does not resolve.
 
 `chutoro` is a facade and must stay one: it holds only re-exports and feature
 forwarding, so that a type is the same whichever crate imports it. New

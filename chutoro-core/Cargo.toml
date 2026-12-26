@@ -6,7 +6,10 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "FISHDBC density-based clustering over pluggable distance sources, with a parallel CPU backend."
-readme.workspace = true
+# The crate's own copy of the repository README, with its links rewritten to
+# resolve from this directory. `cargo publish` sends this file's text to
+# crates.io, so it must not be the inherited `../README.md`.
+readme = "README.md"
 keywords = ["clustering", "fishdbc", "hdbscan", "hnsw", "density"]
 categories = ["algorithms", "science"]
 

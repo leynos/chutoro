@@ -4,11 +4,14 @@
 crates.io page. crates.io resolves a relative link from the crate's own
 directory in the repository, so the repository README's `docs/users-guide.md`
 would point at `chutoro/docs/users-guide.md`, which does not exist. Each crate
-therefore sets `readme.workspace = true` and carries a copy that `lading bump`
-adopts from the repository README, with its relative links rewritten to resolve
-from the crate directory.
+therefore carries a copy of the repository README with its relative links
+rewritten to resolve from the crate directory, as `lading bump` adopts it, and
+names that copy with `readme = "README.md"`. The crate must not inherit the
+workspace README: `cargo publish` sends the text of the file the local manifest
+names, so an inherited `../README.md` would reach crates.io with the original
+links even though the archive holds the copy.
 
-These tests pin that arrangement: each crate opts in, each copy says what the
+These tests pin that arrangement: each crate names its own copy, each copy says what the
 repository README says, and every relative link in a copy names a file that
 exists. A copy is compared with its whitespace and link targets set aside,
 because `make fmt` rewraps the copy after the prefixed links lengthen its lines.
@@ -76,15 +79,15 @@ def test_prose_notices_a_changed_word() -> None:
 
 
 @pytest.mark.parametrize("crate", README_CRATES)
-def test_the_crate_adopts_the_workspace_readme(crate: str) -> None:
-    """Each crate inherits the workspace README, which `lading bump` adopts."""
+def test_the_crate_publishes_its_own_copy(crate: str) -> None:
+    """Each crate names its own copy, which is what `cargo publish` sends."""
     manifest = tomllib.loads((ROOT / crate / "Cargo.toml").read_text(encoding="utf-8"))
-    assert manifest["package"]["readme"] == {"workspace": True}
+    assert manifest["package"]["readme"] == "README.md"
 
 
 @pytest.mark.parametrize("crate", README_CRATES)
 def test_the_copy_matches_the_repository_readme(crate: str) -> None:
-    """The copy is current; refresh it with `lading bump` and `make fmt`."""
+    """The copy says what the repository README says, apart from its links."""
     copy = (ROOT / crate / "README.md").read_text(encoding="utf-8")
     assert prose(copy) == prose(README.read_text(encoding="utf-8"))
 

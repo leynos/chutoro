@@ -92,8 +92,8 @@ pub use chutoro_providers_dense as dense;
 #[cfg(feature = "text")]
 pub use chutoro_providers_text as text;
 
-/// Compiles and runs the Rust examples in this crate's README, the copy of the
-/// repository README that `lading bump` adopts for the crates.io page.
+/// Compiles and runs the Rust examples in this crate's README, its copy of the
+/// repository README for the crates.io page.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
