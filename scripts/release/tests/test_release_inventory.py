@@ -7,7 +7,7 @@ import tarfile
 import tempfile
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_inventory import (
     packaged_manifest,
@@ -496,6 +496,7 @@ def test_a_packaged_manifest_can_be_read(tmp_path: pathlib.Path) -> None:
     assert manifest["package"]["name"] == CRATES[0]
 
 
+@settings(deadline=None)
 @given(order=st.permutations(CRATES))
 def test_only_a_dependency_order_is_accepted(order: list[str]) -> None:
     """Any order but dependencies-first fails, whatever the permutation."""

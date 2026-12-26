@@ -28,6 +28,11 @@ SAMPLED_JOBS = (
 )
 BENCHMARK_WORKFLOW = "benchmark-regressions.yml"
 CHECKOUT = "actions/checkout@"
+# Upper bounds on how long a wait may last, not on how fast the sampler must be.
+# Each wait returns as soon as its condition holds, so a generous bound costs
+# nothing on a quiet machine and keeps a busy one from failing a correct run.
+ACTION_TIMEOUT_SECONDS = 90
+EXIT_TIMEOUT_SECONDS = 30
 
 
 def write_meminfo(path: Path, *, total_kib: int, available_kib: int) -> None:
@@ -83,7 +88,9 @@ def sampler_environment(tmp_path: Path) -> dict[str, str]:
             "SAMPLER_MEMINFO": str(tmp_path / "meminfo"),
             "SAMPLER_DF": str(tmp_path / "df"),
             "SAMPLER_INTERVAL_SECONDS": "3600",
-            "SAMPLER_STOP_TIMEOUT_SECONDS": "3",
+            # The script's own default. A case that expects the stop to time out
+            # sets a shorter wait itself.
+            "SAMPLER_STOP_TIMEOUT_SECONDS": "15",
             "GITHUB_JOB": "contract-job",
             "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
             "GITHUB_WORKSPACE": str(tmp_path),
@@ -108,7 +115,7 @@ def prepare(
 
 
 def run_action(
-    action: str, environment: dict[str, str], *, timeout: float = 30
+    action: str, environment: dict[str, str], *, timeout: float = ACTION_TIMEOUT_SECONDS
 ) -> subprocess.CompletedProcess[str]:
     """Run one sampler action and return its completed process."""
     return subprocess.run(
@@ -130,7 +137,7 @@ def is_alive(pid: int) -> bool:
     return True
 
 
-def wait_until_gone(pid: int, *, timeout: float = 5) -> bool:
+def wait_until_gone(pid: int, *, timeout: float = EXIT_TIMEOUT_SECONDS) -> bool:
     """Wait for a process to disappear, reporting whether it did."""
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -219,3 +226,32 @@ def expect_match(pattern: str, text: str) -> None:
     assert re.search(pattern, text), (
         f"expected a match for {pattern!r} in the observed output:\n{text}"
     )
+
+
+def start_stand_in_loop(state: Path) -> subprocess.Popen[bytes]:
+    """Start a process that answers the sampler's stop request, and only that.
+
+    It writes the stopped marker after a message arrives on the job's pipe. If
+    none does, its read times out and it exits with an error and no marker, so
+    a report that never asks the loop to stop cannot look like one that did.
+    The caller must kill and reap the process.
+
+    Parameters
+    ----------
+    state
+        The job's state directory, which receives the pipe and the marker.
+
+    Returns
+    -------
+    subprocess.Popen[bytes]
+        The running process. It exits with zero after a completed handshake.
+    """
+    stop_pipe = state / "sampler.stop"
+    os.mkfifo(stop_pipe)
+    stopped = state / "sampler.stopped"
+    command = (
+        f"exec 3<> {shlex.quote(str(stop_pipe))}; "
+        f"read -r -t {ACTION_TIMEOUT_SECONDS} _ <&3 && "
+        f": > {shlex.quote(str(stopped))}"
+    )
+    return subprocess.Popen(["bash", "-c", command])

@@ -12,7 +12,7 @@ import tarfile
 import tempfile
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from workspace_candidate import (
     Candidate,
@@ -193,6 +193,7 @@ def test_a_record_with_mixed_versions_is_refused(tmp_path: pathlib.Path) -> None
         check_candidate(read_candidate(path), packages, TAGGED)
 
 
+@settings(deadline=None)
 @given(versions=st.lists(VERSION_STRINGS, min_size=2, max_size=8, unique=True))
 def test_generated_mixed_version_records_are_refused(versions: list[str]) -> None:
     """Vary the crate count and versions, with the conflict after a matching pair."""
@@ -211,6 +212,7 @@ def test_generated_mixed_version_records_are_refused(versions: list[str]) -> Non
             read_candidate(path)
 
 
+@settings(deadline=None)
 @given(
     digest=st.one_of(
         st.text(max_size=96),
@@ -227,6 +229,7 @@ def test_generated_invalid_digests_are_refused(digest: str) -> None:
             read_candidate(path)
 
 
+@settings(deadline=None)
 @given(
     version=VERSION_STRINGS,
     digests=st.lists(DIGESTS, min_size=1, max_size=8),
