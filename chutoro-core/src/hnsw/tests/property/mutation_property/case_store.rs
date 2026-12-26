@@ -1,9 +1,9 @@
 //! Files of the per-case record, and the readings written into them.
 //!
-//! `case_record` decides what to record; this module owns the file names, the
-//! line formats and the rule for spotting an interrupted case. Each fact is
-//! appended as soon as it is known. Nothing is synced: completed writes survive
-//! `SIGKILL`, and a line is complete once its newline is written. The files are:
+//! `case_record` decides what to record and `case_log` formats and reads the
+//! lines. This module owns the files, the order of the writes and the rule for
+//! spotting an interrupted case. Each fact is appended as soon as it is known.
+//! Nothing is synced, but completed writes survive `SIGKILL`. The files are:
 //!
 //! - `last-case.json`: input of the last case started (see `case_input`).
 //! - `phases.log`: progress of that case. The first line, `outcomes N`, gives the
@@ -29,14 +29,16 @@ use cap_std::{
     fs_utf8::{Dir, OpenOptions, camino::Utf8Path},
 };
 
-use super::case_input::{FIRST_FAILURE_FILE, LAST_CASE_FILE};
+use super::{
+    case_input::{FIRST_FAILURE_FILE, LAST_CASE_FILE},
+    case_log::{LoggedCase, Outcome, Reading, has_outcome, header},
+};
 
 pub(super) const PHASE_FILE: &str = "phases.log";
 pub(super) const OUTCOME_FILE: &str = "cases.jsonl";
 pub(super) const FIRST_FAILURE_PHASE_FILE: &str = "first-failure-phases.log";
 const FAILURE_FILE: &str = "failure-seen";
 const SAVING_INPUT: &str = "saving input";
-const OUTCOMES_BEFORE: &str = "outcomes";
 
 /// Where a record's clock and memory readings come from.
 #[derive(Clone, Copy)]
@@ -51,15 +53,6 @@ impl Probes {
         now: SystemTime::now,
         process_peak_kib: linux_process_peak_kib,
     };
-}
-
-/// How one case ended.
-pub(super) struct Outcome {
-    pub(super) label: &'static str,
-    pub(super) elapsed: Duration,
-    pub(super) after_failure: bool,
-    /// Highest process peak read so far, not a peak of this case alone.
-    pub(super) process_peak_kib: Option<u64>,
 }
 
 /// What the process starting a case knows about the case before it.
@@ -85,35 +78,51 @@ impl CaseStore {
         Ok(Self { dir, probes })
     }
 
-    /// Restarts the phase log and replaces the last-case input. Returns whether
-    /// an earlier case failed, may have failed or was interrupted.
+    /// Settles the case before the next one, if there was one. Call this before
+    /// [`Self::start_case`], which replaces that case's input and progress.
+    ///
+    /// It appends an `interrupted` outcome if the case never ended. It marks a
+    /// failure if the case was interrupted or `previous` leaves it in doubt. Once
+    /// a failure is marked, it sets the first such case aside. Stopping part way
+    /// is safe: the next call finishes the work and counts nothing twice.
+    ///
+    /// A record that contradicts itself is an error, and is left as it was.
+    pub(super) fn settle_previous(&self, previous: PreviousCase) -> io::Result<()> {
+        let Some(log) = self.read_if_present(PHASE_FILE)? else {
+            return Ok(());
+        };
+        let case = LoggedCase::parse(&log)
+            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
+        self.record_if_interrupted(&case)?;
+        if previous == PreviousCase::MayHaveFailed {
+            self.mark_failure()?;
+        }
+        if self.has_failure()? && !self.dir.try_exists(FIRST_FAILURE_PHASE_FILE)? {
+            self.keep_first_failure(&log)?;
+        }
+        Ok(())
+    }
+
+    /// Reports whether a settled case failed, may have failed or was interrupted.
+    pub(super) fn has_failure(&self) -> io::Result<bool> {
+        self.dir.try_exists(FAILURE_FILE)
+    }
+
+    /// Restarts the phase log and replaces the last-case input.
     ///
     /// The log restarts first. A run killed before the input is replaced then
     /// reports `saving input`, never the previous case's phase beside a new input.
-    pub(super) fn start_case(&self, input: &[u8], previous: PreviousCase) -> io::Result<bool> {
-        let log = self.read_if_present(PHASE_FILE)?;
-        if let Some(case) = log.as_deref().map(LoggedCase::read) {
-            self.record_if_interrupted(&case)?;
-            if previous == PreviousCase::MayHaveFailed {
-                self.mark_failure()?;
-            }
-        }
-        let after_failure = self.dir.try_exists(FAILURE_FILE)?;
-        if after_failure && !self.dir.try_exists(FIRST_FAILURE_PHASE_FILE)? {
-            self.keep_first_failure(&log.unwrap_or_default())?;
-        }
+    pub(super) fn start_case(&self, input: &[u8]) -> io::Result<()> {
         let before = self.outcomes_since(0)?.len();
-        let first = self.progress_line(&SAVING_INPUT);
-        let restarted = format!("{OUTCOMES_BEFORE} {before}\n{first}");
+        let restarted = header(before) + &self.reading().progress_line(&SAVING_INPUT);
         self.replace(PHASE_FILE, restarted.as_bytes())?;
         self.replace(LAST_CASE_FILE, input)?;
-        self.enter(&"started")?;
-        Ok(after_failure)
+        self.enter(&"started")
     }
 
     /// Appends the phase a case is entering.
     pub(super) fn enter(&self, phase: &dyn fmt::Display) -> io::Result<()> {
-        self.append(PHASE_FILE, &self.progress_line(phase))
+        self.append(PHASE_FILE, &self.reading().progress_line(phase))
     }
 
     /// Appends a case's outcome, which ends the case.
@@ -121,7 +130,7 @@ impl CaseStore {
         if outcome.label == "failed" {
             self.mark_failure()?;
         }
-        self.append_outcome(outcome)
+        self.append(OUTCOME_FILE, &outcome.line())
     }
 
     /// Has the next case set the last one aside and count itself as shrinking.
@@ -137,27 +146,32 @@ impl CaseStore {
             // End a line cut short, so that it spoils no other.
             self.append(OUTCOME_FILE, "\n")?;
         }
-        // An outcome that lacked only its newline did end the case. A line cut
-        // short did not, even if an earlier recovery ended it and then stopped.
-        if since.lines().any(is_outcome) {
+        if has_outcome(&since) {
             return Ok(());
         }
-        let now = millis((self.probes.now)());
-        let elapsed = case.began.map_or(0, |began| now.saturating_sub(began));
-        let after_failure = self.dir.try_exists(FAILURE_FILE)?;
+        let elapsed = self.reading().millis.saturating_sub(case.began);
+        let after_failure = self.has_failure()?;
         self.mark_failure()?;
-        self.append_outcome(&Outcome {
+        let interrupted = Outcome {
             label: "interrupted",
             elapsed: Duration::from_millis(elapsed),
             after_failure,
             process_peak_kib: case.process_peak_kib,
-        })
+        };
+        self.append(OUTCOME_FILE, &interrupted.line())
     }
 
     /// Reads what `cases.jsonl` holds past `length` bytes.
     fn outcomes_since(&self, length: usize) -> io::Result<String> {
-        let mut outcomes = self.read_if_present(OUTCOME_FILE)?.unwrap_or_default();
-        Ok(outcomes.split_off(length.min(outcomes.len())))
+        let outcomes = self.read_if_present(OUTCOME_FILE)?.unwrap_or_default();
+        outcomes.get(length..).map(str::to_owned).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!(
+                    "{OUTCOME_FILE} is shorter than the {length} bytes that {PHASE_FILE} gives"
+                ),
+            )
+        })
     }
 
     /// Sets the case described by `log` aside. The log is written last, so its
@@ -169,21 +183,13 @@ impl CaseStore {
         self.replace(FIRST_FAILURE_PHASE_FILE, log.as_bytes())
     }
 
-    fn append_outcome(&self, outcome: &Outcome) -> io::Result<()> {
-        let line = serde_json::json!({
-            "outcome": outcome.label,
-            "elapsed_us": outcome.elapsed.as_micros(),
-            "after_failure": outcome.after_failure,
-            "process_peak_kib": outcome.process_peak_kib,
-        });
-        self.append(OUTCOME_FILE, &format!("{line}\n"))
-    }
-
-    fn progress_line(&self, phase: &dyn fmt::Display) -> String {
-        let now = millis((self.probes.now)());
-        let peak = (self.probes.process_peak_kib)()
-            .map_or_else(|| "unknown".to_owned(), |peak| peak.to_string());
-        format!("{now} {peak} {phase}\n")
+    fn reading(&self) -> Reading {
+        let since_epoch = (self.probes.now)().duration_since(UNIX_EPOCH);
+        Reading {
+            // A clock before the epoch reads as zero.
+            millis: u64::try_from(since_epoch.unwrap_or_default().as_millis()).unwrap_or(u64::MAX),
+            process_peak_kib: (self.probes.process_peak_kib)(),
+        }
     }
 
     fn append(&self, name: &str, text: &str) -> io::Result<()> {
@@ -211,48 +217,6 @@ impl CaseStore {
             Ok(None)
         }
     }
-}
-
-/// What a phase log shows of its case.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub(super) struct LoggedCase {
-    /// Length of `cases.jsonl` when the case began.
-    pub(super) outcomes_before: usize,
-    pub(super) began: Option<u64>,
-    pub(super) process_peak_kib: Option<u64>,
-}
-
-impl LoggedCase {
-    /// Reads `log`, ignoring a last line that was cut short.
-    pub(super) fn read(log: &str) -> Self {
-        let complete = log.rsplit_once('\n').map_or("", |(lines, _)| lines);
-        let mut case = Self::default();
-        for line in complete.lines() {
-            let mut columns = line.split(' ');
-            let first = columns.next().unwrap_or_default();
-            let second = columns.next().and_then(|column| column.parse().ok());
-            if first == OUTCOMES_BEFORE {
-                case.outcomes_before = second
-                    .and_then(|length: u64| usize::try_from(length).ok())
-                    .unwrap_or(0);
-            } else {
-                case.began = case.began.or_else(|| first.parse().ok());
-                case.process_peak_kib = case.process_peak_kib.max(second);
-            }
-        }
-        case
-    }
-}
-
-/// Reports whether `line` holds one whole outcome.
-fn is_outcome(line: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(line).is_ok_and(|value| value.is_object())
-}
-
-/// Milliseconds since the epoch. A clock before the epoch reads as zero.
-fn millis(time: SystemTime) -> u64 {
-    let since_epoch = time.duration_since(UNIX_EPOCH).unwrap_or_default();
-    u64::try_from(since_epoch.as_millis()).unwrap_or(u64::MAX)
 }
 
 /// Peak resident memory of this process so far, where Linux reports it.

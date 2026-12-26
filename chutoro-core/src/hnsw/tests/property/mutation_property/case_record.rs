@@ -29,7 +29,8 @@ use proptest::test_runner::{TestCaseError, TestCaseResult};
 
 use super::{
     case_input::encode,
-    case_store::{CaseStore, Outcome, PreviousCase, Probes},
+    case_log::Outcome,
+    case_store::{CaseStore, PreviousCase, Probes},
     phase::{Phase, PhaseObserver},
 };
 use crate::hnsw::tests::property::types::{HnswFixture, MutationPlan};
@@ -143,8 +144,8 @@ impl CaseRecorder {
         }
     }
 
-    /// Records the start of a case. Returns whether an earlier case failed, may
-    /// have failed or was interrupted.
+    /// Settles the last case, then records the start of this one. Returns whether
+    /// an earlier case failed, may have failed or was interrupted.
     pub(super) fn begin(
         &self,
         fixture: &HnswFixture,
@@ -153,7 +154,11 @@ impl CaseRecorder {
         let previous = self.judge_previous();
         self.last_case_after.set(Some(self.idle_since.get()));
         self.write("start a case", |store| {
-            store.start_case(&encode(fixture, plan)?, previous)
+            let input = encode(fixture, plan)?;
+            store.settle_previous(previous)?;
+            let after_failure = store.has_failure()?;
+            store.start_case(&input)?;
+            Ok(after_failure)
         })
         .map(Option::unwrap_or_default)
     }

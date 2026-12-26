@@ -85,7 +85,8 @@ def parse_progress(text: str | None, outcomes: str | None, now: float) -> Progre
     log = parse_log(text)
     lines = log.lines
     if not lines:
-        # The recorder empties the log before it writes the first line.
+        # The recorder writes the header and first phase together, so a log
+        # without a phase line was not left by a case that stopped.
         return Progress("none" if text is None else "saving_input", 0.0, [])
     peaks = [int(peak) for _, peak, _ in lines if peak.isdigit()]
     phase = lines[-1][2]

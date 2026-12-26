@@ -20,6 +20,7 @@ use proptest::{
 use tracing::debug;
 
 mod case_input;
+mod case_log;
 pub(super) mod case_record;
 mod case_store;
 mod checks;
