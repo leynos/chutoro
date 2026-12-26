@@ -16,7 +16,7 @@ use super::super::{
 };
 use super::tests::{Scratch, bits, case};
 use super::*;
-use crate::hnsw::tests::property::test_runner_support::forked_proptest;
+use crate::hnsw::tests::property::test_runner_support::{COVERAGE_MUTATION_CASES, forked_proptest};
 
 const STALLED_VALUE_FILE: &str = "stalled-value";
 
@@ -37,6 +37,8 @@ fn run_test(name: &str, scratch: &Scratch, settings: &[(&str, &str)]) -> Output 
 #[case::forked("true", true)]
 #[case::unforked("false", false)]
 fn weekly_property_records_cases_from_its_batch_seed(#[case] fork: &str, #[case] differs: bool) {
+    // Coverage builds ignore the requested count, so ask for the one they use.
+    let cases = COVERAGE_MUTATION_CASES.to_string();
     let inputs: Vec<_> = ["11", "12"]
         .into_iter()
         .map(|seed| {
@@ -46,13 +48,14 @@ fn weekly_property_records_cases_from_its_batch_seed(#[case] fork: &str, #[case]
                 &scratch,
                 &[
                     ("PROPTEST_RNG_SEED", seed),
-                    ("PROPTEST_CASES", "2"),
+                    ("PROPTEST_CASES", &cases),
                     ("CHUTORO_PBT_FORK", fork),
                 ],
             );
             assert!(output.status.success(), "{output:?}");
             let outcomes = scratch.read(OUTCOME_FILE).expect("outcomes");
-            assert_eq!(outcomes.matches("\"passed\"").count(), 2, "{outcomes}");
+            let passed = outcomes.matches("\"passed\"").count();
+            assert_eq!(passed.to_string(), cases, "{outcomes}");
             scratch.read(LAST_CASE_FILE).expect("last case")
         })
         .collect();
