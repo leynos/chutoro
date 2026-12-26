@@ -2,5 +2,6 @@
 
 /// Run by the consumer check: compiling and linking the calls is the point.
 fn main() {
-    drop(chutoro_cli::cli::run_cli);
+    // Naming the entry point links the library without running a command.
+    let _ = chutoro_cli::cli::run_cli;
 }

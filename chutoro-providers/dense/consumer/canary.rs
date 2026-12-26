@@ -2,6 +2,6 @@
 
 /// Run by the consumer check: compiling and linking the calls is the point.
 fn main() {
-    let dimension = chutoro_providers_dense::DenseMatrixProvider::dimension;
-    drop(dimension);
+    // A provider needs Arrow or Parquet input, so this only names a method.
+    let _ = chutoro_providers_dense::DenseMatrixProvider::dimension;
 }
