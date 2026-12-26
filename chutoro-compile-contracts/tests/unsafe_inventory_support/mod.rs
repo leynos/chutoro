@@ -5,6 +5,7 @@
 //! module tree from each crate root, and reports every difference from
 //! `chutoro-providers/dense/unsafe-inventory.toml`.
 
+mod members;
 mod scan;
 
 use std::collections::BTreeMap;
@@ -14,6 +15,7 @@ use camino::{Utf8Path, Utf8PathBuf};
 use cap_std::{ambient_authority, fs_utf8::Dir};
 use serde::{Deserialize, Serialize};
 
+pub use members::members_without_workspace_lints;
 pub use scan::Findings;
 
 /// The record of permitted unsafe Rust, relative to the dense crate.
