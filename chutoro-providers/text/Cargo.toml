@@ -9,6 +9,12 @@ description = "UTF-8 text data source with Levenshtein distance for chutoro clus
 keywords = ["clustering", "levenshtein", "text", "strings", "fishdbc"]
 categories = ["algorithms", "text-processing"]
 
+# What a fresh consumer of the published crate is checked with: see
+# "Consumer check" in docs/developers-guide.md.
+[package.metadata.df12.consumer]
+canary = "consumer/canary.rs"
+no-default-features = true
+
 [dependencies]
 [dependencies.strsim]
 version = "0.11.1"
