@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Facade for chutoro FISHDBC clustering: the core API and the optional data-source providers."
-readme = "README.md"
+readme = "../README.md"
 keywords = ["clustering", "fishdbc", "hdbscan", "hnsw", "density"]
 categories = ["algorithms", "science"]
 

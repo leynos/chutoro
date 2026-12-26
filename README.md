@@ -4,8 +4,8 @@
 
 [dw]: https://deepwiki.com/badge.svg
 [deepwiki]: https://deepwiki.com/leynos/chutoro
-[crates]: https://img.shields.io/crates/v/chutoro-core "crates.io package"
-[package]: https://crates.io/crates/chutoro-core
+[crates]: https://img.shields.io/crates/v/chutoro "crates.io package"
+[package]: https://crates.io/crates/chutoro
 
 *High-performance FISHDBC clustering in Rust.*
 

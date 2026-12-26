@@ -92,7 +92,8 @@ pub use chutoro_providers_dense as dense;
 #[cfg(feature = "text")]
 pub use chutoro_providers_text as text;
 
-/// Compiles and runs the Rust examples in the crates.io README.
+/// Compiles and runs the Rust examples in the repository README, which is
+/// this crate's crates.io page.
 #[cfg(doctest)]
-#[doc = include_str!("../README.md")]
+#[doc = include_str!("../../README.md")]
 struct ReadmeDoctests;
