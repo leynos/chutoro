@@ -3660,6 +3660,26 @@ archives the report under a step inside itself, which no scan of this file's
 steps can see, so a caller that reaches the action without the opt-out has
 published the report whether or not the workflow declares an artefact step.
 
+Stacked branches lag the trunk, so a branch's whole-tree measurement can sit
+below the trunk baseline before its own work lands. Both the pull-request lane
+and the publisher carry the same `ratchet-floor` expression. It resolves to
+`85` only for a pull request into a base other than `main`. Pull requests into
+`main`, pushes and `workflow_dispatch` runs resolve to `0`. GitHub ignores case
+when it compares strings, so a base named `Main` also takes the strict `0`. The
+floor is conditional, not a hard minimum: while the stored baseline is above 85
+the gate only requires the run to reach 85, and a drop of more than one point
+warns; once the baseline is at or below 85 the one-point dead-band applies
+again, so a run within one point of the baseline still passes. Trunk and
+main-targeted pull requests keep the strict dead-band throughout. cv005's
+selection-parity rule compares the expression text, so the two workflows must
+keep it identical. The stored baseline therefore advances only on a genuine
+trunk improvement.
+
+`ci.yml` also runs on `edited`, so retargeting a stacked pull request to `main`
+repeats the coverage comparison without the floor. GitHub sends the same
+activity type for title and body edits, so each of those costs a full CI run
+and cancels one already in progress for the pull request.
+
 `make test-workflow-contracts` holds all of this by running
 `cv005-contracts check`, the shared contract library in `leynos/shared-actions`
 (`packages/cv005-contracts`), from a full commit named by `CV005_CONTRACTS_REF`
@@ -5448,16 +5468,17 @@ cannot be relied on either. All three are therefore defined by a job that
 reports on every pull request to `main` with no path filter, no display-name
 override, no matrix and no job-level condition, and
 `tests/workflow_contracts/required_checks_test.py` holds that shape for the
-whole list. A pull request retargeted to `main` from another base does not fire
-`opened`, `synchronize` or `reopened`, so it can carry no result for the new
-base; that fails closed once the context is required, because an absent
-required context blocks the merge until a push or a re-run produces one.
-Absence is never read as success.
+whole list. Retargeting a pull request to `main` fires `edited`, not `opened`,
+`synchronize` or `reopened`. `ci.yml` lists `edited`, so `build-test` and
+`verus-proofs` run again for the new base. `kani-pr.yml` does not, so a
+retargeted pull request can carry no `kani` result; that fails closed once the
+context is required, because an absent required context blocks the merge until
+a push or a re-run produces one. Absence is never read as success.
 
 Verus runs on every pull request. The `verus-proofs` job in `ci.yml` has no
-path filter, so an opened, synchronized or reopened pull request pays its
-runtime whether or not the change touches a proof. Each selected root adds to
-that job's runtime for the lifetime of the proof. Whether that extends the
+path filter, so an opened, synchronized, reopened or edited pull request pays
+its runtime whether or not the change touches a proof. Each selected root adds
+to that job's runtime for the lifetime of the proof. Whether that extends the
 elapsed pull-request time depends on the critical path: the job is short
 compared with `build-test`, so added runtime first matters when the job grows
 past the longest parallel job. The `.verus` cache reduces the installation cost
