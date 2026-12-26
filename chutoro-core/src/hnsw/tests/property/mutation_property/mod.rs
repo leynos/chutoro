@@ -22,12 +22,15 @@ use tracing::debug;
 mod case_input;
 mod case_log;
 pub(super) mod case_record;
+mod case_recovery;
+mod case_replay;
 mod case_store;
 mod checks;
 mod mutation_pools;
 #[cfg(test)]
 mod mutation_property_invariant;
 mod phase;
+mod probes;
 
 use super::{
     support::DenseVectorSource,

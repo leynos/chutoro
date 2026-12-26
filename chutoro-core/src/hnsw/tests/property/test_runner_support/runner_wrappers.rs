@@ -226,7 +226,7 @@ fn run_mutation_proptest(mut config: Config) -> TestCaseResult {
         config.rng_seed = RngSeed::Fixed(seed);
     }
     // Forked children inherit the environment, so each one records its cases.
-    let recorder = CaseRecorder::from_env(&DefaultEnv).with_limit(config.timeout());
+    let recorder = CaseRecorder::from_env(&DefaultEnv, &config);
     run_proptest(
         config,
         (hnsw_fixture_strategy(), mutation_plan_strategy()),

@@ -25,13 +25,15 @@ use std::{
 
 use cap_std::fs_utf8::camino::Utf8PathBuf;
 use mockable::Env;
-use proptest::test_runner::{TestCaseError, TestCaseResult};
+use proptest::test_runner::{Config, TestCaseError, TestCaseResult};
 
 use super::{
     case_input::encode,
     case_log::Outcome,
-    case_store::{CaseStore, PreviousCase, Probes},
+    case_recovery::{PreviousCase, settle_previous},
+    case_store::CaseStore,
     phase::{Phase, PhaseObserver},
+    probes::Probes,
 };
 use crate::hnsw::tests::property::types::{HnswFixture, MutationPlan};
 
@@ -52,13 +54,14 @@ pub(in crate::hnsw::tests::property) struct CaseRecorder {
 }
 
 impl CaseRecorder {
-    /// Reads the record directory from `env`; an empty value disables it.
-    pub(in crate::hnsw::tests::property) fn from_env(env: &dyn Env) -> Self {
+    /// Reads the record directory from `env`; an empty value disables it. The time
+    /// limit comes from `config`, which must be the one that runs the cases.
+    pub(in crate::hnsw::tests::property) fn from_env(env: &dyn Env, config: &Config) -> Self {
         let directory = env
             .string(CASE_RECORD_DIR_ENV_KEY)
             .filter(|value| !value.is_empty())
             .map(Utf8PathBuf::from);
-        Self::new(directory, Probes::SYSTEM)
+        Self::new(directory, Probes::SYSTEM).with_limit(config.timeout())
     }
 
     /// Creates a recorder without a time limit.
@@ -77,7 +80,7 @@ impl CaseRecorder {
     /// This must be proptest's own limit. proptest fails a case that passes too
     /// late, and the recorder cannot see that verdict, so it applies the same
     /// rule to label the case and to know which one to keep.
-    pub(in crate::hnsw::tests::property) fn with_limit(self, millis: u32) -> Self {
+    fn with_limit(self, millis: u32) -> Self {
         let limit = (millis > 0).then(|| Duration::from_millis(millis.into()));
         Self { limit, ..self }
     }
@@ -155,7 +158,7 @@ impl CaseRecorder {
         self.last_case_after.set(Some(self.idle_since.get()));
         self.write("start a case", |store| {
             let input = encode(fixture, plan)?;
-            store.settle_previous(previous)?;
+            settle_previous(store, previous)?;
             let after_failure = store.has_failure()?;
             store.start_case(&input)?;
             Ok(after_failure)

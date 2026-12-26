@@ -7,7 +7,7 @@ use std::process::{Command, Output};
 use std::time::Duration;
 
 use mockable::DefaultEnv;
-use proptest::test_runner::{Config, RngSeed, TestRunner};
+use proptest::test_runner::{RngSeed, TestRunner};
 use rstest::rstest;
 
 use super::super::{
@@ -87,7 +87,7 @@ fn timed_out_case_survives_shrinking(#[case] helper: &str, #[case] recorded: &st
     assert!(candidate.contains("\"after_failure\":true"), "{outcomes}");
 
     let stalled = scratch.read(STALLED_VALUE_FILE).expect("stalled value");
-    let (replayed, _) = load(&scratch.0).expect("load");
+    let (replayed, _) = load(&scratch.open().expect("open")).expect("load");
     let expected: u32 = stalled.parse().expect("value");
     assert_eq!(bits(&replayed.vectors), [[expected]]);
     let read = |file| scratch.read(file).expect("record file");
@@ -118,9 +118,8 @@ enum StallPoint {
 }
 
 fn run_with_a_stall(path: &'static str, point: StallPoint) -> TestCaseResult {
-    let recorder = CaseRecorder::from_env(&DefaultEnv);
     let (base, plan) = case();
-    let mut runner = TestRunner::new(Config {
+    let config = Config {
         cases: 1,
         fork: true,
         // Long enough for a busy host to start the child, whose start counts.
@@ -129,7 +128,9 @@ fn run_with_a_stall(path: &'static str, point: StallPoint) -> TestCaseResult {
         failure_persistence: None,
         rng_seed: RngSeed::Fixed(1),
         ..Config::default()
-    });
+    };
+    let recorder = CaseRecorder::from_env(&DefaultEnv, &config);
+    let mut runner = TestRunner::new(config);
     let run = runner.run(&(1_u32..1_000), |value| {
         let mut fixture = base.clone();
         fixture.vectors = vec![vec![f32::from_bits(value)]];

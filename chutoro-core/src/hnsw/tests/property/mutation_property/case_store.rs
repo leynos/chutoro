@@ -1,14 +1,15 @@
-//! Files of the per-case record, and the readings written into them.
+//! Files of the per-case record.
 //!
-//! `case_record` decides what to record and `case_log` formats and reads the
-//! lines. This module owns the files, the order of the writes and the rule for
-//! spotting an interrupted case. Each fact is appended as soon as it is known.
-//! Nothing is synced, but completed writes survive `SIGKILL`. The files are:
+//! `case_record` decides what to record, `case_log` formats and reads the lines,
+//! and `case_recovery` settles the last case before the next one starts. This
+//! module owns the files and how each is written. Each fact is appended as soon as it is
+//! known. Nothing is synced, but completed writes survive `SIGKILL`. The files are:
 //!
 //! - `last-case.json`: input of the last case started (see `case_input`).
 //! - `phases.log`: progress of that case. The first line, `outcomes N`, gives the
-//!   length of `cases.jsonl` when the case began. Each later line holds the time in milliseconds since the epoch, the peak memory
-//!   of the process so far in KiB (or `unknown`), and the phase entered.
+//!   length of `cases.jsonl` when the case began. Each later line holds the time
+//!   in milliseconds since the epoch, the peak memory of the process so far in KiB
+//!   (or `unknown`), and the phase entered.
 //! - `cases.jsonl`: one line for each case that completed or was interrupted. A
 //!   case is over once a whole outcome follows the length that its log gives, so
 //!   one write both ends the case and records it, and a kill cannot separate the
@@ -21,7 +22,7 @@
 use std::{
     fmt,
     io::{self, Write as _},
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::UNIX_EPOCH,
 };
 
 use cap_std::{
@@ -30,8 +31,9 @@ use cap_std::{
 };
 
 use super::{
-    case_input::{FIRST_FAILURE_FILE, LAST_CASE_FILE},
-    case_log::{LoggedCase, Outcome, Reading, has_outcome, header},
+    case_input::LAST_CASE_FILE,
+    case_log::{Outcome, Reading, header},
+    probes::Probes,
 };
 
 pub(super) const PHASE_FILE: &str = "phases.log";
@@ -39,30 +41,6 @@ pub(super) const OUTCOME_FILE: &str = "cases.jsonl";
 pub(super) const FIRST_FAILURE_PHASE_FILE: &str = "first-failure-phases.log";
 const FAILURE_FILE: &str = "failure-seen";
 const SAVING_INPUT: &str = "saving input";
-
-/// Where a record's clock and memory readings come from.
-#[derive(Clone, Copy)]
-pub(super) struct Probes {
-    pub(super) now: fn() -> SystemTime,
-    pub(super) process_peak_kib: fn() -> Option<u64>,
-}
-
-impl Probes {
-    /// The system clock, and Linux's high-water mark for this process.
-    pub(super) const SYSTEM: Self = Self {
-        now: SystemTime::now,
-        process_peak_kib: linux_process_peak_kib,
-    };
-}
-
-/// What the process starting a case knows about the case before it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum PreviousCase {
-    /// proptest judged it as its outcome says.
-    AsRecorded,
-    /// proptest may have failed it whatever its outcome says.
-    MayHaveFailed,
-}
 
 /// An open record directory.
 pub(super) struct CaseStore {
@@ -78,37 +56,12 @@ impl CaseStore {
         Ok(Self { dir, probes })
     }
 
-    /// Settles the case before the next one, if there was one. Call this before
-    /// [`Self::start_case`], which replaces that case's input and progress.
-    ///
-    /// It appends an `interrupted` outcome if the case never ended. It marks a
-    /// failure if the case was interrupted or `previous` leaves it in doubt. Once
-    /// a failure is marked, it sets the first such case aside. Stopping part way
-    /// is safe: the next call finishes the work and counts nothing twice.
-    ///
-    /// A record that contradicts itself is an error, and is left as it was.
-    pub(super) fn settle_previous(&self, previous: PreviousCase) -> io::Result<()> {
-        let Some(log) = self.read_if_present(PHASE_FILE)? else {
-            return Ok(());
-        };
-        let case = LoggedCase::parse(&log)
-            .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, err))?;
-        self.record_if_interrupted(&case)?;
-        if previous == PreviousCase::MayHaveFailed {
-            self.mark_failure()?;
-        }
-        if self.has_failure()? && !self.dir.try_exists(FIRST_FAILURE_PHASE_FILE)? {
-            self.keep_first_failure(&log)?;
-        }
-        Ok(())
-    }
-
     /// Reports whether a settled case failed, may have failed or was interrupted.
     pub(super) fn has_failure(&self) -> io::Result<bool> {
-        self.dir.try_exists(FAILURE_FILE)
+        self.exists(FAILURE_FILE)
     }
 
-    /// Restarts the phase log and replaces the last-case input.
+    /// Restarts the phase log, replaces the last-case input and enters `started`.
     ///
     /// The log restarts first. A run killed before the input is replaced then
     /// reports `saving input`, never the previous case's phase beside a new input.
@@ -134,35 +87,12 @@ impl CaseStore {
     }
 
     /// Has the next case set the last one aside and count itself as shrinking.
-    fn mark_failure(&self) -> io::Result<()> {
+    pub(super) fn mark_failure(&self) -> io::Result<()> {
         self.dir.write(FAILURE_FILE, "")
     }
 
-    /// Records `case` if it never ended. Its time runs until now, so it includes
-    /// starting the process that found it.
-    fn record_if_interrupted(&self, case: &LoggedCase) -> io::Result<()> {
-        let since = self.outcomes_since(case.outcomes_before)?;
-        if !since.is_empty() && !since.ends_with('\n') {
-            // End a line cut short, so that it spoils no other.
-            self.append(OUTCOME_FILE, "\n")?;
-        }
-        if has_outcome(&since) {
-            return Ok(());
-        }
-        let elapsed = self.reading().millis.saturating_sub(case.began);
-        let after_failure = self.has_failure()?;
-        self.mark_failure()?;
-        let interrupted = Outcome {
-            label: "interrupted",
-            elapsed: Duration::from_millis(elapsed),
-            after_failure,
-            process_peak_kib: case.process_peak_kib,
-        };
-        self.append(OUTCOME_FILE, &interrupted.line())
-    }
-
     /// Reads what `cases.jsonl` holds past `length` bytes.
-    fn outcomes_since(&self, length: usize) -> io::Result<String> {
+    pub(super) fn outcomes_since(&self, length: usize) -> io::Result<String> {
         let outcomes = self.read_if_present(OUTCOME_FILE)?.unwrap_or_default();
         outcomes.get(length..).map(str::to_owned).ok_or_else(|| {
             io::Error::new(
@@ -174,16 +104,7 @@ impl CaseStore {
         })
     }
 
-    /// Sets the case described by `log` aside. The log is written last, so its
-    /// presence means that both files are in place.
-    fn keep_first_failure(&self, log: &str) -> io::Result<()> {
-        if let Some(input) = self.read_if_present(LAST_CASE_FILE)? {
-            self.replace(FIRST_FAILURE_FILE, input.as_bytes())?;
-        }
-        self.replace(FIRST_FAILURE_PHASE_FILE, log.as_bytes())
-    }
-
-    fn reading(&self) -> Reading {
+    pub(super) fn reading(&self) -> Reading {
         let since_epoch = (self.probes.now)().duration_since(UNIX_EPOCH);
         Reading {
             // A clock before the epoch reads as zero.
@@ -192,7 +113,7 @@ impl CaseStore {
         }
     }
 
-    fn append(&self, name: &str, text: &str) -> io::Result<()> {
+    pub(super) fn append(&self, name: &str, text: &str) -> io::Result<()> {
         let mut options = OpenOptions::new();
         options.append(true).create(true);
         self.dir
@@ -204,33 +125,23 @@ impl CaseStore {
     ///
     /// Truncating a file just written can wait for the disk: on a busy XFS volume
     /// that took up to 0.8 s a case, all of it charged to the case's time limit.
-    fn replace(&self, name: &str, content: &[u8]) -> io::Result<()> {
+    pub(super) fn replace(&self, name: &str, content: &[u8]) -> io::Result<()> {
         let temporary = format!("{name}.tmp");
         self.dir.write(&temporary, content)?;
         self.dir.rename(&temporary, &self.dir, name)
     }
 
-    fn read_if_present(&self, name: &str) -> io::Result<Option<String>> {
-        if self.dir.try_exists(name)? {
+    pub(super) fn exists(&self, name: &str) -> io::Result<bool> {
+        self.dir.try_exists(name)
+    }
+
+    pub(super) fn read_if_present(&self, name: &str) -> io::Result<Option<String>> {
+        if self.exists(name)? {
             self.dir.read_to_string(name).map(Some)
         } else {
             Ok(None)
         }
     }
-}
-
-/// Peak resident memory of this process so far, where Linux reports it.
-fn linux_process_peak_kib() -> Option<u64> {
-    let status = Dir::open_ambient_dir("/proc/self", ambient_authority())
-        .and_then(|dir| dir.read_to_string("status"))
-        .ok()?;
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("VmHWM:"))?
-        .split_whitespace()
-        .next()?
-        .parse()
-        .ok()
 }
 
 #[cfg(test)]

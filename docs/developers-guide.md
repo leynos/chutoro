@@ -3543,13 +3543,19 @@ attempt is rejected, or if the attempts take longer than 200 seconds in total.
 The property writes a record only when `CHUTORO_HNSW_CASE_RECORD_DIR` is set.
 The record's format may change without notice.
 
-Three modules share the work. `case_record` decides what to record,
-`case_store` owns the files and the order of writes, and `case_log` formats and
-reads the lines without file access. Each new case first settles the last one,
-which may append an `interrupted` outcome and set that case aside, and only
-then replaces its input and progress. A line cut short by a kill is expected.
-Any other malformed line, or a `cases.jsonl` shorter than the phase log says,
-fails the new case and leaves the files as they were.
+The code is in `chutoro-core/src/hnsw/tests/property/mutation_property/`:
+
+- `case_record` decides what to record, and takes its time limit from the
+  configuration that runs the cases.
+- `case_store` writes the files, and `case_log` formats and parses their lines.
+- `case_recovery` settles the last case before the next one replaces its input
+  and progress. It may append an `interrupted` outcome and set the case aside.
+- `case_input` holds the saved form of a case, and `case_replay` runs it.
+- `probes` reads the clock and the process's peak memory.
+
+A line cut short by a kill is expected. Any other malformed line, or a
+`cases.jsonl` shorter than the phase log says, fails the new case and leaves
+the files as they were.
 
 `sequential_insertions_preserve_base_layer_invariants` also runs in this leg.
 The 60-second default stopped its 25,000 cases, so the `ci` profile allows it

@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use mockable::MockEnv;
 use rstest::rstest;
 
 use super::super::{
@@ -12,13 +13,21 @@ use super::tests::{Scratch, case};
 use super::*;
 
 /// proptest fails a case that passes too late, then shrinks it. The recorder
-/// must keep that case, although nothing interrupted it.
+/// must keep that case, although nothing interrupted it. It is built as the
+/// property builds it, so this also checks that proptest's limit reaches it.
 #[rstest]
 #[case::late(1, "failed")]
 #[case::unlimited(0, "passed")]
 fn case_that_passes_too_late_is_a_failure(#[case] limit_millis: u32, #[case] expected: &str) {
     let scratch = Scratch::new().expect("scratch");
-    let recorder = scratch.recorder().with_limit(limit_millis);
+    let directory = scratch.0.to_string();
+    let mut env = MockEnv::new();
+    env.expect_string().return_once(move |_| Some(directory));
+    let config = Config {
+        timeout: limit_millis,
+        ..Config::default()
+    };
+    let recorder = CaseRecorder::from_env(&env, &config);
     let (fixture, plan) = case();
     let result = recorder.evaluate(&fixture, &plan, || {
         thread::sleep(Duration::from_millis(5));
@@ -27,8 +36,12 @@ fn case_that_passes_too_late_is_a_failure(#[case] limit_millis: u32, #[case] exp
     assert!(result.is_ok(), "{result:?}");
     let outcomes = scratch.read(OUTCOME_FILE).expect("outcomes");
     assert!(outcomes.contains(&format!("\"{expected}\"")), "{outcomes}");
+    let evidence = scratch.read(LAST_CASE_FILE).expect("input");
     let after_failure = recorder.begin(&fixture, &plan).expect("next case");
-    assert_eq!(after_failure, expected == "failed");
+    let is_late = expected == "failed";
+    assert_eq!(after_failure, is_late);
+    let kept = scratch.read(FIRST_FAILURE_FILE).ok();
+    assert_eq!(kept, is_late.then_some(evidence));
 }
 
 thread_local! {

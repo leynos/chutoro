@@ -12,9 +12,8 @@ use cap_std::{ambient_authority, fs_utf8::Dir, fs_utf8::camino::Utf8Path};
 use mockable::{DefaultEnv, MockEnv};
 use rstest::rstest;
 
-use super::super::case_input::{
-    LAST_CASE_FILE, REPLAY_ATTEMPTS, REPLAY_LIMIT, ReplayReport, load, replay, replayed_file,
-};
+use super::super::case_input::{LAST_CASE_FILE, load, replayed_file};
+use super::super::case_replay::{REPLAY_ATTEMPTS, REPLAY_LIMIT, replay};
 use super::super::case_store::{OUTCOME_FILE, PHASE_FILE};
 use super::super::run_mutation_property;
 use super::*;
@@ -152,7 +151,7 @@ fn recorded_input_reloads_bit_for_bit() {
     let scratch = Scratch::new().expect("scratch");
     let (fixture, plan) = case();
     scratch.recorder().begin(&fixture, &plan).expect("record");
-    let (loaded, loaded_plan) = load(&scratch.0).expect("reload");
+    let (loaded, loaded_plan) = load(&scratch.open().expect("open")).expect("reload");
     assert_eq!(bits(&loaded.vectors), bits(&fixture.vectors));
     assert_eq!(loaded.params, fixture.params);
     assert_eq!(format!("{loaded_plan:?}"), format!("{plan:?}"));
@@ -182,29 +181,13 @@ fn case_after_a_failure_is_recorded_as_shrinking() {
 }
 
 #[test]
-fn interrupted_case_replays_and_marks_later_cases() {
+fn interrupted_case_is_logged_and_marks_later_cases() {
     let scratch = Scratch::new().expect("scratch");
-    let (mut fixture, plan) = case();
-    fixture.vectors = vec![vec![0.0], vec![1.0], vec![2.0]];
+    let (fixture, plan) = case();
     let recorder = scratch.recorder();
     recorder.begin(&fixture, &plan).expect("record");
     recorder.enter(Phase::Operation(2)).expect("phase");
     assert_eq!(scratch.phases(), ["saving input", "started", "operation 2"]);
-    let evidence = scratch.read(LAST_CASE_FILE).expect("input");
-
-    assert_eq!(
-        replay(&scratch.0, REPLAY_LIMIT),
-        Ok(ReplayReport {
-            passed: REPLAY_ATTEMPTS,
-            rejected: 0
-        })
-    );
-    assert_eq!(scratch.read(LAST_CASE_FILE).expect("input"), evidence);
-    assert!(
-        scratch.read(OUTCOME_FILE).is_err(),
-        "replay must not record"
-    );
-
     assert!(recorder.begin(&fixture, &plan).expect("next case"));
 }
 
@@ -309,7 +292,7 @@ fn directory_comes_from_the_environment(
     env.expect_string()
         .withf(|key| key == CASE_RECORD_DIR_ENV_KEY)
         .return_once(move |_| value.map(str::to_owned));
-    let recorder = CaseRecorder::from_env(&env);
+    let recorder = CaseRecorder::from_env(&env, &Config::default());
     assert_eq!(
         recorder.directory.as_deref().map(Utf8Path::as_str),
         expected
@@ -337,36 +320,22 @@ fn write_failure_fails_the_case(#[case] file: &str, #[case] subdirectory: &str) 
     assert!(message.contains("case record: cannot"), "{message}");
 }
 
-#[rstest]
-#[case::missing(None, "cannot read")]
-#[case::malformed(Some("{\"vectors\": ["), "malformed")]
-fn unreadable_record_fails_the_replay(#[case] content: Option<&str>, #[case] expected: &str) {
-    let scratch = Scratch::new().expect("scratch");
-    if let Some(text) = content {
-        scratch
-            .open()
-            .and_then(|dir| dir.write(LAST_CASE_FILE, text))
-            .expect("write");
-    }
-    let message = replay(&scratch.0, REPLAY_LIMIT).expect_err("replay must fail");
-    assert!(message.contains(expected), "{message}");
-}
-
 #[test]
 #[ignore = "manual replay of a recorded case; needs CHUTORO_HNSW_CASE_RECORD_DIR"]
 fn replay_last_recorded_case() {
-    let recorder = CaseRecorder::from_env(&DefaultEnv);
+    let recorder = CaseRecorder::from_env(&DefaultEnv, &Config::default());
     let directory = recorder
         .directory
         .expect("set CHUTORO_HNSW_CASE_RECORD_DIR to the directory holding last-case.json");
-    let file = replayed_file(&directory).expect("read the record directory");
+    let dir = Dir::open_ambient_dir(&directory, ambient_authority()).expect("open the directory");
+    let file = replayed_file(&dir).expect("read the record directory");
     writeln!(
         io::stderr(),
         "replaying {directory}/{file} {REPLAY_ATTEMPTS} times. The graph may differ from the recorded \
          run (#570), so a pass does not clear the case."
     )
     .expect("stderr");
-    let report = replay(&directory, REPLAY_LIMIT).expect("replayed case failed");
+    let report = replay(&dir, REPLAY_LIMIT).expect("replayed case failed");
     writeln!(
         io::stderr(),
         "{} attempts passed, {} rejected",
