@@ -98,43 +98,59 @@ def miri_problems(step: dict[str, typ.Any], label: str) -> list[str]:
 def test_the_safe_kernels_are_built_and_tested(lane: tuple[str, str]) -> None:
     """Both portable-SIMD states must compile and run without native kernels."""
     step = named_step(job(*lane), SAFE_STEP)
-    assert command_problems(step, SAFE_COMMANDS, "safe-kernel") == []
+    problems = command_problems(step, SAFE_COMMANDS, "safe-kernel")
+    assert not problems, f"{lane[0]} does not run the safe kernels: {problems}"
 
 
 def test_the_cache_writer_builds_the_safe_kernels_the_same_way() -> None:
     """sccache keys whole commands, so writer and reader must not diverge."""
     reader = named_step(job(*CI), SAFE_STEP)
     writer = named_step(job(*WRITER), SAFE_STEP)
-    assert run_script(reader) == run_script(writer)
-    assert reader.get("env") == writer.get("env")
+    assert run_script(reader) == run_script(writer), (
+        f"{CI[0]} and {WRITER[0]} must run the same safe-kernel commands"
+    )
+    assert reader.get("env") == writer.get("env"), (
+        f"{CI[0]} and {WRITER[0]} must build the safe kernels in the same env"
+    )
 
 
 @pytest.mark.parametrize("label", MIRI_LANES)
 def test_each_backend_runs_under_miri(label: str) -> None:
     """Every interpretable backend has its own flag, name and command."""
     step = named_step(job(*MIRI), f"Miri {label} dense SIMD tests")
-    assert miri_problems(step, label) == []
+    problems = miri_problems(step, label)
+    assert not problems, f"the Miri {label} lane is wrong: {problems}"
 
 
 def test_the_miri_job_always_runs_with_miri_installed() -> None:
     """A conditional job, or a late component install, would test nothing."""
     definition = job(*MIRI)
-    assert "if" not in definition
-    assert definition.get("continue-on-error") in (None, False)
+    assert "if" not in definition, "the Miri job must have no skip condition"
+    assert definition.get("continue-on-error") in (None, False), (
+        "a Miri failure must fail the job"
+    )
     names = [step.get("name") for step in steps(definition)]
     install = named_step(definition, "Install Miri")
-    assert run_script(install).strip() == "rustup component add miri rust-src"
+    assert run_script(install).strip() == "rustup component add miri rust-src", (
+        "the install step must add Miri and the standard library source"
+    )
     first = min(i for i, name in enumerate(names) if str(name).startswith("Miri "))
-    assert names.index("Install Miri") < first
+    assert names.index("Install Miri") < first, (
+        f"Miri must be installed before the first lane runs: {names}"
+    )
 
 
 def test_the_skipped_test_and_the_named_assertion_exist() -> None:
     """A rename would silently skip nothing, or assert nothing."""
     tests = ROOT / "chutoro-providers/dense/src/simd/tests"
     skipped = SKIPPED_TEST.rsplit("::", 1)[1]
-    assert f"fn {skipped}(" in (tests / "config_tests.rs").read_text("utf-8")
+    assert f"fn {skipped}(" in (tests / "config_tests.rs").read_text("utf-8"), (
+        f"the skipped test {skipped} no longer exists"
+    )
     named = (tests / "named_backend.rs").read_text("utf-8")
-    assert 'env!(\n    "CHUTORO_EXPECTED_SIMD_BACKEND"' in named
+    assert 'env!(\n    "CHUTORO_EXPECTED_SIMD_BACKEND"' in named, (
+        "the dense test no longer reads the backend each lane names"
+    )
 
 
 @pytest.mark.parametrize(
@@ -149,4 +165,4 @@ def test_the_skipped_test_and_the_named_assertion_exist() -> None:
 def test_a_weakened_miri_step_is_refused(mutation: dict[str, typ.Any]) -> None:
     """Each mutation would report success without covering AVX-512."""
     step = named_step(job(*MIRI), "Miri AVX-512 dense SIMD tests") | mutation
-    assert miri_problems(step, "AVX-512")
+    assert miri_problems(step, "AVX-512"), f"accepted the mutation {mutation}"
