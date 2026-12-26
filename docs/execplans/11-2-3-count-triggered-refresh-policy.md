@@ -6,8 +6,9 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (design review applied; composition contract with roadmap 11.2.4
-recorded in `D13`–`D15`; awaiting user approval)
+Status: DRAFT (owner decisions 1–7 accepted and ADR 0023 ratified by the
+maintainer on 2026-12-26, `D16`; implementation not started and awaits an
+explicit go-ahead)
 
 Branch: `11-2-3-count-triggered-refresh-policy`
 
@@ -87,7 +88,7 @@ It authorizes:
 - removing the private, never-read field `last_refresh_len`;
 - one metrics counter and one new label value on an existing counter;
 - one abstract-model Verus proof file (decision `D8`), if the owner keeps it;
-- one new ADR (the count-trigger ADR, numbered when `EP-M4` runs; see `D14`)
+- one new ADR (ADR 0023, written and ratified during planning; see `D16`)
   and the documentation updates listed in `EP-M4`.
 
 It does not authorize:
@@ -110,8 +111,8 @@ It does not authorize:
 
 ### Decisions the owner alone must make at approval
 
-Each has a recommendation, and the plan is written to the recommendation.
-Approving the plan approves these; say so if any should change.
+Each has a recommendation, and the plan is written to the recommendation. The
+maintainer accepted all seven recommendations on 2026-12-26 (`D16`).
 
 1. Trigger reading (`D2`): one refresh at the end of an `append` call, however
    large the batch, rather than one refresh at every N-th point inside a batch.
@@ -130,13 +131,14 @@ Approving the plan approves these; say so if any should change.
    composition matrix and the model extension.
 
 Three decisions that shape this item's behaviour are owned by the roadmap
-11.2.4 plan and are listed there, not settled here: whether a failed automatic
-full refresh returns its error (that plan's current proposal, with which `D4`
-holds for both modes) or falls back to publishing the incremental result;
-whether to add the predictive query
-`full_refresh_due_after(additional_points)`; and that plan's quality-agreement
-acceptance question, which is not part of the composition contract. See
-`Composition with roadmap 11.2.4`.
+11.2.4 plan and are listed there. ADR 0023, which the maintainer ratified,
+fixes the first two as recommended (the error is returned; the predictive query
+is added by 11.2.4); the third stays open: whether a failed automatic full
+refresh returns its error (that plan's current proposal, with which `D4` holds
+for both modes) or falls back to publishing the incremental result; whether to
+add the predictive query `full_refresh_due_after(additional_points)`; and that
+plan's quality-agreement acceptance question, which is not part of the
+composition contract. See `Composition with roadmap 11.2.4`.
 
 ## Constraints
 
@@ -322,12 +324,15 @@ test.
   and initial draft completed.
 - [x] (2026-12-26) Composition contract with roadmap 11.2.4 (PR #559)
   recorded; plan revised. No implementation.
-- [ ] Plan approved by the user.
+- [x] (2026-12-26) Maintainer accepted owner decisions 1–7 and ratified
+  ADR 0023, which this branch now contains. `origin/main` (`9630dfff`) merged
+  into the branch so the ADR index does not conflict.
+- [ ] Go-ahead to implement given by the user.
 - [ ] `EP-M1` Count-triggered refresh in `append`, with unit and behavioural
   tests.
 - [ ] `EP-M2` Model test, negative controls and parity evidence.
 - [ ] `EP-M3` Verus model proof of the amortization bound.
-- [ ] `EP-M4` Documentation, the count-trigger ADR, changelog, roadmap tick and
+- [ ] `EP-M4` Documentation, ADR 0023, changelog, roadmap tick and
       final gates.
 
 ## Surprises & discoveries
@@ -492,16 +497,34 @@ test.
   guarantees are only true if the other honours them. Amends: `D3` (ownership of
   `RefreshDecision`) and `D4` (precision on what a failed refresh keeps).
   Date/Author: 2026-12-26, planning agents for 11.2.3 and 11.2.4.
-- D14. Decision: do not reserve an ADR number. The count-trigger ADR takes
-  the next free number when `EP-M4` runs, and cites the 11.2.4 ADR if that
-  exists. Rationale: ADR-0019 to ADR-0021 were taken on `main` after this plan
-  was drafted. Provisional numbers, for orientation only: 0022 for this item
-  and 0023 for 11.2.4. Date/Author: 2026-12-26, both planning agents.
-- D15. Decision: either landing order is implementable and neither item
-  requires the other, so no `Requires` edge is added between them in the
-  roadmap. The recommendation to the maintainer is 11.2.3 first: it is smaller,
-  removes the dead field and fixes the failure contract that 11.2.4 then
-  inherits. Whichever lands second owns the shared matrix
+- D14. Decision (superseded by `D16`): do not reserve an ADR number. The ADR
+  for this item takes the next free number when `EP-M4` runs, and cites the
+  11.2.4 ADR if that exists. Rationale: ADR-0019 to ADR-0021 were taken on
+  `main` after this plan was drafted. Provisional numbers, for orientation
+  only: 0022 for this item and 0023 for 11.2.4. Date/Author: 2026-12-26, both
+  planning agents.
+- D16. Decision: on 2026-12-26 the maintainer accepted the recommendations
+  (owner decisions 1–7, including 11.2.3 landing first), directed that this
+  pull request take the lead on ADRs, and ratified them. The ADR is therefore
+  written now, as `docs/adrs/adr-0023-count-triggered-session-refresh.md` with
+  status Accepted, and it records both this item's decisions (`D1`–`D6`) and
+  the composition contract (`D13`), so that the 11.2.4 ADR builds on it and
+  need not restate it. Number: 0022 is claimed by open pull request #574, so
+  this ADR is 0023 and the 11.2.4 ADR takes the next free number after it. The
+  11.2.4 branch is being rebased onto this one as a GitHub stack. Consequence
+  for `EP-M4`: it no longer creates the ADR; it checks the delivered behaviour
+  against ADR 0023 and amends the record only through the amendment procedure
+  of the documentation style guide. Scope of the ratification as read here: it
+  covers ADR 0023's content, which includes the single failure rule and the
+  predictive-query requirement; recording those in the 11.2.4 plan is that
+  plan's task, and its quality-agreement question stays open. Date/Author:
+  2026-12-26, maintainer; recorded by the planning agent.
+- D15. Decision (order accepted by the maintainer on 2026-12-26; see `D16`):
+  either landing order is implementable and neither item requires the other, so
+  no `Requires` edge is added between them in the roadmap. The recommendation
+  to the maintainer is 11.2.3 first: it is smaller, removes the dead field and
+  fixes the failure contract that 11.2.4 then inherits. Whichever lands second
+  owns the shared matrix
   `chutoro-core/src/session/tests/refresh_trigger_composition.rs`, the
   extension of `count_refresh_model`, and re-checking that the first item's
   proof header and ledger row still describe production. The order itself is
@@ -1367,16 +1390,17 @@ control recorded and reverted; `make test-workflow-contracts`, `make lint` (for
 
 Requirement: `REQ-DOCS`; gap `GAP-DOCS`. Decisions `D7`, `D10`.
 
-- `docs/adrs/adr-NNNN-count-triggered-session-refresh.md`: context, the
-  decision (`D1`–`D6`), the alternatives considered (per-boundary refresh, a
-  `refresh_due()` query leaving the call to the caller, a wrapper error
-  variant, an outcome return type), consequences (cost model, what is not
-  bounded, the skipped-index loop), and the proof's role. Follow
-  `docs/documentation-style-guide.md`.
+- `docs/adrs/adr-0023-count-triggered-session-refresh.md` already exists and
+  is Accepted (`D16`); confirm that the delivered behaviour matches it. Its
+  content: context, the decision (`D1`–`D6`), the alternatives considered
+  (per-boundary refresh, a `refresh_due()` query leaving the call to the
+  caller, a wrapper error variant, an outcome return type), consequences (cost
+  model, what is not bounded, the skipped-index loop), and the proof's role.
+  Follow `docs/documentation-style-guide.md`.
 - `docs/chutoro-design.md`: §12.6 "Refresh scheduling" states the contract and
-  cites the count-trigger ADR; §12.3 drops `last_refresh_len` from the
-  structure sketch and from the `append` description adds the automatic step.
-  Do not state where 11.2.4's thresholds will live.
+  cites ADR 0023; §12.3 drops `last_refresh_len` from the structure sketch and
+  from the `append` description adds the automatic step. Do not state where
+  11.2.4's thresholds will live.
 - `docs/users-guide.md`, "Use incremental sessions": replace the "nothing
   triggers a refresh from it yet" bullet; update the append error list, the
   retry guidance ("call `refresh()` again, or the next `append` retries"), the
@@ -1392,7 +1416,7 @@ Requirement: `REQ-DOCS`; gap `GAP-DOCS`. Decisions `D7`, `D10`.
   the Verus section; a line in the verification-tool guidance recording why no
   Kani harness exists for the kernel.
 - `docs/repository-layout.md`: new test modules, feature file and proof file.
-- `docs/contents.md`: index this ExecPlan and the count-trigger ADR.
+- `docs/contents.md`: index this ExecPlan (ADR 0023 is already indexed).
 - `CHANGELOG.md`: `## [Unreleased]`, `### Changed` (`D10`).
 - `docs/roadmap.md`: tick 11.2.3. Leave 11.4.5 and 11.2.4 unticked.
 - Open the follow-up issue from `D7` and reference it from the count-trigger
@@ -1457,7 +1481,7 @@ Markdown files changed.
   Acceptance evidence: every gate in `Concrete steps` exits 0; the stale
   phrases are gone from live documents; the roadmap box is ticked; the
   follow-up issue exists. Conformance check:
-  - design §12.6, the count-trigger ADR, users' guide and Rustdoc state the
+  - design §12.6, ADR 0023, users' guide and Rustdoc state the
     same contract;
   - no completed ExecPlan was edited;
   - final counts are within `Tolerances`;
@@ -1695,3 +1719,8 @@ two-call form and records the limitation.
   model-extension wording with it. What remains to do is unchanged except that
   the item landing second also writes the shared matrix and extends the model
   test. No implementation has started; the plan awaits approval.
+- 2026-12-26: The maintainer accepted owner decisions 1–7 and ratified the
+  ADR, with this pull request leading on ADRs. Added ADR 0023 and its index
+  entry, decision `D16` (superseding `D14`), and merged `origin/main` at
+  `9630dfff`. `EP-M4` now checks the ADR against delivery and no longer creates
+  it. Implementation has not started.

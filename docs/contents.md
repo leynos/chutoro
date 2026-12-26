@@ -116,6 +116,10 @@ open each document.
 - [ADR 0021: dense SIMD safety boundary](adrs/adr-0021-dense-unsafe-boundary.md):
   accepted exception for audited unsafe operations in the dense provider, with
   seven conditions.
+- [ADR 0023: count-triggered session
+  refresh](adrs/adr-0023-count-triggered-session-refresh.md): accepted
+  once-per-call count trigger in `append`, its failure contract, and how it
+  composes with refresh-mode selection.
 
 - [ADR 0019: root selection](adrs/adr-0019-root-selection.md) records the
   accepted policy that the whole dataset is one cluster only on request.
