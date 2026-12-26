@@ -6,7 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (design review applied; awaiting user approval)
+Status: DRAFT (design review applied; composition contract with roadmap 11.2.4
+recorded in `D13`–`D15`; awaiting user approval)
 
 Branch: `11-2-3-count-triggered-refresh-policy`
 
@@ -86,7 +87,8 @@ It authorizes:
 - removing the private, never-read field `last_refresh_len`;
 - one metrics counter and one new label value on an existing counter;
 - one abstract-model Verus proof file (decision `D8`), if the owner keeps it;
-- one new ADR (ADR-0019) and the documentation updates listed in `EP-M4`.
+- one new ADR (the count-trigger ADR, numbered when `EP-M4` runs; see `D14`)
+  and the documentation updates listed in `EP-M4`.
 
 It does not authorize:
 
@@ -94,7 +96,10 @@ It does not authorize:
   change;
 - `refresh_full`, fraction-of-dataset or ARI/NMI triggers, or new
   `SessionConfig` fields (roadmap 11.2.4);
-- the `RefreshDecision` enum of design §12.5 (roadmap 11.2.6);
+- the `RefreshDecision` enum of design §12.5, which roadmap 11.2.4 introduces
+  and whose proofs roadmap 11.2.6 owns (`D13`);
+- any call to `refresh_full()` from `append`; refresh-mode selection belongs
+  to `refresh()` and to roadmap 11.2.4;
 - historical-edge retention (11.2.5);
 - the full session state-machine suite (11.4.5), which will absorb the small
   model test introduced here;
@@ -120,6 +125,18 @@ Approving the plan approves these; say so if any should change.
 5. Changelog (`D10`): create an `Unreleased` section in `CHANGELOG.md`, which
    has none today.
 6. The budgets in `Tolerances`.
+7. Landing order relative to roadmap 11.2.4 (`D15`). Both planning agents
+   recommend 11.2.3 first. The order decides which item owns the shared
+   composition matrix and the model extension.
+
+Three decisions that shape this item's behaviour are owned by the roadmap
+11.2.4 plan and are listed there, not settled here: whether a failed automatic
+full refresh returns its error (that plan's current proposal, with which `D4`
+holds for both modes) or falls back to publishing the incremental result;
+whether to add the predictive query
+`full_refresh_due_after(additional_points)`; and that plan's quality-agreement
+acceptance question, which is not part of the composition contract. See
+`Composition with roadmap 11.2.4`.
 
 ## Constraints
 
@@ -140,8 +157,12 @@ Approving the plan approves these; say so if any should change.
 - With `refresh_every_n == None`, `append` must perform no additional distance
   evaluation, allocation or lock acquisition compared with the base revision.
 - The backlog is derived from `point_count()` and the published snapshot
-  length. No second counter may be introduced (a counter would be a second
-  source of truth that every refresh path must remember to reset).
+  length. No second counter of unpublished points may be introduced (a counter
+  would be a second source of truth that every refresh path must remember to
+  reset). Roadmap 11.2.4's `appended_since_full` measures a different quantity,
+  points appended since the last full pass, and is that item's to own (`D13`).
+- `append` calls `refresh()` and nothing else to publish. It must never call
+  `refresh_full()` or choose a refresh mode.
 - No new production or development dependency. `googletest` 0.14.4,
   `pretty_assertions` 1.4.1, `insta` 1.49.0, `proptest` 1.8.0, `rstest` 0.28,
   `rstest-bdd` and `rstest-bdd-macros` 0.6.0-beta1 are already development
@@ -191,7 +212,10 @@ Limits, each measured as net lines (additions minus deletions) and enforced
 independently; spare capacity in one category does not offset another:
 
 - Files: if more than 30 non-ExecPlan files change, stop and escalate.
-- Code: if code exceeds +2,200 net lines, stop and escalate.
+- Code: if code exceeds +2,200 net lines, stop and escalate. If roadmap 11.2.4
+  has already merged when this item is implemented, this item also owns the
+  shared composition matrix and the model extension (`D15`), and the limit is
+  +2,500.
 - Configuration: if configuration changes by more than +8 net lines, or
   changes anything other than one `[[test]]` block for
   `session_refresh_policy_bdd` with `required-features = ["cpu"]` in
@@ -214,7 +238,8 @@ independently; spare capacity in one category does not offset another:
   escalate.
 - Ambiguity: if a roadmap 11.2.4 or 11.2.6 design question (where the new
   thresholds live, the shape of `RefreshDecision`) has to be settled to finish
-  this item, stop and escalate.
+  this item, or if the code that has landed contradicts a clause of
+  `Composition with roadmap 11.2.4`, stop and escalate.
 
 Budget evidence. Earlier session plans set limits that proved too small. Plan
 11.2.1 set 14 files and +1,000 lines and finished at 43 files and +6,710
@@ -235,8 +260,8 @@ and its wiring 200. Documentation is estimated at +300. The limits carry about
 overran by a factor of two or more. If the code limit is approached, cut in
 this order and record each cut in `Decision log`: the differential example in
 `EP-M2`; behavioural scenarios down to three; `EP-M3` entirely, moving the
-amortization argument into Rustdoc and keeping the `N × a ≤ s` assertion in the
-model test. Never cut the kernel table, the session unit tests or the model
+amortization argument into Rustdoc and keeping the `N × auto ≤ s` assertion in
+the model test. Never cut the kernel table, the session unit tests or the model
 test.
 
 ## Risks
@@ -259,7 +284,15 @@ test.
   because each refresh reprocesses the whole edge set. Severity: medium.
   Likelihood: medium. Mitigation: Rustdoc and users' guide state the cost
   model; the amortization bound (`L-AMORTIZED`) is the most the policy can
-  promise.
+  promise, and it bounds how often a refresh succeeds, not what the refreshes
+  cost.
+- Risk: once roadmap 11.2.4 exists, an automatic refresh may be a full
+  refresh, so an `append` that crosses the threshold can take much longer than
+  an incremental refresh. Severity: medium. Likelihood: medium. Mitigation: the
+  documentation defines the cost of a triggering `append` by reference to
+  `refresh()`, whatever mode that selects; the composition contract limits one
+  `append` to one refresh, one full pass and one publication; the predictive
+  query is an explicit requirement on 11.2.4.
 - Risk: readers of the roadmap expect a refresh at every N-th point inside a
   batch. Severity: medium. Likelihood: medium. Mitigation: `D2` is an explicit
   owner decision; the contract is stated as a postcondition; callers who want
@@ -272,7 +305,10 @@ test.
   example. The coverage classifier names both.
 - Risk: the Verus model drifts from production when 11.2.4 adds triggers.
   Severity: low. Likelihood: medium. Mitigation: the proof header and ledger
-  row state the gap; the developers' guide obliges 11.2.4 to extend the model.
+  row state the gap; the developers' guide records that whichever of 11.2.3 and
+  11.2.4 lands second extends the model test and confirms the proof header
+  still describes production (`D15`). The proof itself is mode-independent
+  (`LINK-publish`).
 - Risk: the model test exceeds nextest's 60-second slow-test limit, because
   every refresh rebuilds the tree. Severity: low. Likelihood: low. Mitigation:
   bound source length and case count; record the measured runtime.
@@ -284,12 +320,15 @@ test.
 
 - [x] (2026-12-24 03:48Z) Reconnaissance, draft design, expert design review
   and initial draft completed.
+- [x] (2026-12-26) Composition contract with roadmap 11.2.4 (PR #559)
+  recorded; plan revised. No implementation.
 - [ ] Plan approved by the user.
 - [ ] `EP-M1` Count-triggered refresh in `append`, with unit and behavioural
   tests.
 - [ ] `EP-M2` Model test, negative controls and parity evidence.
 - [ ] `EP-M3` Verus model proof of the amortization bound.
-- [ ] `EP-M4` Documentation, ADR-0019, changelog, roadmap tick and final gates.
+- [ ] `EP-M4` Documentation, the count-trigger ADR, changelog, roadmap tick and
+      final gates.
 
 ## Surprises & discoveries
 
@@ -303,9 +342,10 @@ test.
   `chutoro-core/src/session/refresh_impl.rs` line 172 is the only write; plan
   11.2.2 decision `D9` left it for this item. Impact: `D1` removes it.
 - Observation: design §12.5 already specifies a three-variant
-  `RefreshDecision` enum and roadmap 11.2.6 owns it. Evidence:
-  `docs/chutoro-design.md` lines 3794–3800; `docs/roadmap.md` lines 1052–1055.
-  Impact: `D3` keeps the kernel a boolean predicate.
+  `RefreshDecision` enum; roadmap 11.2.6 owns its proofs, and the roadmap
+  11.2.4 plan introduces the type. Evidence: `docs/chutoro-design.md` lines
+  3794–3800; `docs/roadmap.md` lines 1052–1055; PR #559. Impact: `D3` keeps the
+  kernel a boolean predicate.
 - Observation: design §12.6 describes count-triggered refresh in the present
   tense, although nothing implements it. Evidence: lines 3932–3934. Impact: the
   text becomes true and gains the precise contract in `EP-M4`.
@@ -315,6 +355,16 @@ test.
   are listed. The developers' guide lists the policy methods as `pub fn`
   although they are `pub const fn`. Impact: corrected in passing where this
   plan already edits the same paragraph.
+- Observation (2026-12-26): `main` has moved from `682f4444` to `9630dfff`
+  and now contains ADR-0019, ADR-0020 and ADR-0021, so the number this plan
+  first reserved is taken. The session changes on `main` (`hierarchy_config`,
+  `allow_single_cluster`) do not touch `append` or the refresh policy. Evidence:
+  `git log 682f4444..origin/main`; `docs/adrs/`. Impact: `D14`; re-run the
+  base check in `Concrete steps` before implementing.
+- Observation (2026-12-26): the roadmap 11.2.4 plan (PR #559) adds a second
+  refresh mode chosen inside `refresh()`, so the automatic refresh this item
+  adds may become a full refresh. Impact: `D13`, `D15` and the section
+  `Composition with roadmap 11.2.4`.
 
 ## Decision log
 
@@ -348,23 +398,25 @@ test.
 - D3. Decision: the decision kernel is a boolean predicate on the policy value,
   `SessionRefreshPolicy::is_refresh_due(&self, backlog: usize) -> bool`, with
   `pub(super)` visibility in `session/config.rs`. No decision enum is added.
-  Rationale: `RefreshDecision` is specified in design §12.5 with three variants
-  and belongs to roadmap 11.2.6; a two-variant enum now would occupy that name
-  with the wrong shape. The repository's abstraction policy was applied: the
-  sweep found no existing equivalent (the only readers of `refresh_policy()`
-  are tests and compile-contract fixtures). Scope and re-use: the kernel is the
-  only place the count trigger is decided; only
-  `ClusteringSession::refresh_if_due` may call it; 11.2.6 absorbs it into
-  `RefreshDecision`. This is recorded in the developers' guide in `EP-M4`.
+  Rationale: `RefreshDecision` is specified in design §12.5, is introduced by
+  roadmap 11.2.4 and is proved by roadmap 11.2.6; an enum here would occupy
+  that name with the wrong shape. Whether to refresh (this kernel) and which
+  mode to run (11.2.4) are separate questions and stay separate. The
+  repository's abstraction policy was applied: the sweep found no existing
+  equivalent (the only readers of `refresh_policy()` are tests and
+  compile-contract fixtures). Scope and re-use: the kernel is the only place
+  the count trigger is decided; only `ClusteringSession::refresh_if_due` may
+  call it; roadmap 11.2.6 may co-locate it with the mode-selection helpers, but
+  it stays a boolean. This is recorded in the developers' guide in `EP-M4`.
   Date/Author: 2026-12-24, planning agent, after review.
 - D4. Decision: when the automatic refresh fails, `append` returns the refresh
-  error unchanged. Every index of that call stays inserted, the published
-  snapshot, version, backbone and pending edges are unchanged, and the backlog
-  stays at or above `N`, so the next `append` whose insertions succeed
-  (including `append(&[])`) or an explicit `refresh()` retries. The documented
-  witness for which phase failed is `point_count()`: if it grew by
-  `indices.len()`, every index was inserted and the refresh failed. The
-  documented retry idiom is
+  error unchanged, whichever refresh mode ran (`D13`). Every index of that call
+  stays inserted, the published snapshot, version, backbone and pending edges
+  are unchanged, and the backlog stays at or above `N`, so the next `append`
+  whose insertions succeed (including `append(&[])`) or an explicit `refresh()`
+  retries. The documented witness for which phase failed is `point_count()`: if
+  it grew by `indices.len()`, every index was inserted and the refresh failed.
+  The documented retry idiom is
   `let inserted = after - before; session.append(&indices[inserted..])`.
   Rationale: `CpuHnsw` increments its length only after a fully successful
   insertion, so the witness is exact. The idiom is uniform: after an insertion
@@ -423,6 +475,36 @@ test.
   `session/tests/snapshot_reader_model`. Rationale: that module is 376 lines
   against the 400-line cap, and its coverage classifier treats an append as
   never publishing. Date/Author: 2026-12-24, after review.
+- D13. Decision: adopt the composition contract with roadmap 11.2.4 set out
+  in `Composition with roadmap 11.2.4`. Counterpart: PR #559,
+  <https://github.com/leynos/chutoro/pull/559>, plan
+  `docs/execplans/11-2-4-full-refresh-triggers-and-gating.md` on branch
+  `11-2-4-full-refresh-triggers-and-gating`, planning session
+  <https://lody.ai/leynos/sessions/1f1a9cb8-ed65-4e5e-b7b1-3aaa5643f32c>, which
+  leads the coordination and records the reciprocal entry. Status: that session
+  proposed clauses C1–C6 on 2026-12-26 and this plan accepts all six. Two
+  points added here go beyond what that session proposed and are marked as such
+  in the section until it confirms them. The contract is an agreement between
+  two planning agents; it approves neither plan and settles no decision
+  reserved for the maintainer. Rationale: the two items change the same call
+  path (`append` → `refresh()` → publication), and each plan's guarantees are
+  only true if the other honours them. Amends: `D3` (ownership of
+  `RefreshDecision`) and `D4` (precision on what a failed refresh keeps).
+  Date/Author: 2026-12-26, planning agents for 11.2.3 and 11.2.4.
+- D14. Decision: do not reserve an ADR number. The count-trigger ADR takes
+  the next free number when `EP-M4` runs, and cites the 11.2.4 ADR if that
+  exists. Rationale: ADR-0019 to ADR-0021 were taken on `main` after this plan
+  was drafted. Provisional numbers, for orientation only: 0022 for this item
+  and 0023 for 11.2.4. Date/Author: 2026-12-26, both planning agents.
+- D15. Decision: either landing order is implementable and neither item
+  requires the other, so no `Requires` edge is added between them in the
+  roadmap. The recommendation to the maintainer is 11.2.3 first: it is smaller,
+  removes the dead field and fixes the failure contract that 11.2.4 then
+  inherits. Whichever lands second owns the shared matrix
+  `chutoro-core/src/session/tests/refresh_trigger_composition.rs`, the
+  extension of `count_refresh_model`, and re-checking that the first item's
+  proof header and ledger row still describe production. The order itself is
+  owner decision 7. Date/Author: 2026-12-26, both planning agents.
 
 ## Outcomes & retrospective
 
@@ -573,6 +655,188 @@ session module. This plan treats design §12 as the architecture description and
 the developers' guide "Session internal architecture" as the home for internal
 interfaces.
 
+## Composition with roadmap 11.2.4
+
+Roadmap 11.2.4 (full-refresh triggers and gating) is planned in PR #559,
+<https://github.com/leynos/chutoro/pull/559>, in
+`docs/execplans/11-2-4-full-refresh-triggers-and-gating.md`. That plan adds a
+second refresh mode, a full pass that recomputes every core distance, and
+chooses the mode inside `refresh()`. This section records what the two planning
+agents agreed (`D13`). The clause labels are those of the 11.2.4 plan, which
+leads the coordination. Terms from that plan: `n` is the point count, `af` is
+its counter of points appended since the last successful full pass, `fa` is its
+appended-fraction threshold, _phase 1_ is the fraction test and _phase 2_ is
+the drift test against an accepted baseline.
+
+Nothing here approves either plan, ratifies an ADR or settles a decision
+reserved for the maintainer. Where the maintainer must choose, the clause says
+so.
+
+### C1. Trigger composition
+
+- This item answers one question, whether `append` refreshes. Roadmap 11.2.4
+  answers another, which mode a refresh runs. The count kernel never sees the
+  mode and the mode selector never sees the threshold.
+- When the count trigger is due, `append` calls `refresh()` once, after every
+  insertion of the call has succeeded. `refresh()` selects the mode from the
+  state after those insertions: phase 1, then phase 2.
+- One `append` therefore performs at most one refresh, at most one full pass
+  and one publication, however many multiples of the threshold and however many
+  full-refresh conditions its points cross. If the count trigger and a
+  full-refresh condition are both satisfied, the result is one full refresh,
+  not an incremental refresh followed by a full one.
+- `append` never calls `refresh_full()`.
+
+### C2. Ownership
+
+- This item owns: the kernel `is_refresh_due`, `refresh_if_due`, the derived
+  backlog, the removal of `last_refresh_len`, and the automatic-refresh metric.
+  `last_refresh_len` is deleted, not repurposed.
+- Roadmap 11.2.4 owns: mode selection, `refresh_full()`, `FullRefreshPolicy`,
+  the baseline, `RefreshDecision` and `appended_since_full`.
+- The two quantities are different and neither duplicates the other: the
+  backlog counts points not yet covered by the published snapshot and falls to
+  zero on any successful refresh; `af` counts points since the last full pass
+  and falls to zero only on a successful full pass.
+- Accounting: every successfully inserted point counts towards the backlog,
+  whatever label it later receives; a noise point is covered once published.
+  This rests on `AXIOM-REFRESH`. A later item that lets a published snapshot
+  hold fewer labels than `point_count()` must revisit the backlog.
+- With no published points the backlog equals `point_count()` and `af = n`,
+  so with `fa` below 1 the first refresh is a full one by phase 1. It costs the
+  same searches as an incremental pass, because every point is dirty.
+- Neither plan hard-codes an ADR number (`D14`); each ADR cites the other.
+
+### C3. Failure semantics
+
+- The 11.2.4 plan withdrew its earlier fallback (a failed automatic full pass
+  publishing the incremental result). Its proposal is now that a full pass is
+  staged and commits all of its values or none, and that any failed refresh, of
+  either mode, automatic or manual, returns its error, publishes nothing, and
+  leaves the version, labels, backbone, pending edges, `af` and the baseline
+  unchanged. The fallback remains an owner decision in that plan.
+- With that rule `D4` holds for both modes without change: `append` returns
+  the refresh error, every index of the call stays inserted, `point_count()` is
+  the witness, and `append(&indices[inserted..])` or `refresh()` retries
+  without re-inserting anything. Precision added to `D4`: core distances
+  committed by the incremental stage before a later step fails are kept, as
+  they are today; a failed full pass writes none.
+- This item is compatible with either answer to the fallback question. With
+  the fallback, `append` would return `Ok` after a failed full pass and
+  `INV-BOUND` would still hold, because a snapshot is published.
+- The retry mode is not sticky. No "full refresh owed" flag exists; the mode
+  is a function of current state.
+  - Retry with no intervening append (empty `append`, or `refresh()`): the
+    state is the same, so the same mode is selected.
+  - Retry after an intervening append: the backlog only grows, so the count
+    trigger stays due. Phase 1 stays due, because
+    `(af + k) × 10⁶ − fa × (n + k) ≥ af × 10⁶ − fa × n` when `fa ≤ 10⁶`.
+    Phase 2 is scored afresh and may pass. If the intervening `append`
+    itself fails during insertion, no refresh is attempted and the trigger
+    stays due.
+  - Manual `refresh()` after a failed automatic refresh: the same decision as
+    the automatic retry; on success the backlog is zero.
+  - Manual `refresh_full()`: a full pass by explicit request; on success the
+    backlog and `af` are zero. A forced full refresh changes the mode of that
+    one call only, and leaves no state that changes later decisions except
+    through `af`.
+  - No published points: a failure leaves the empty snapshot at version zero
+    and the same rules apply.
+- Added by this plan, not yet confirmed by the 11.2.4 session: without the
+  fallback, a full pass that fails persistently (for example on a stored row
+  that can no longer be read) makes every later `append` on a count-triggered
+  session return `Err` while still inserting its points, because the trigger
+  stays due and the policy cannot be changed after construction. The
+  incremental mode has the same exposure today only for dirty rows. The
+  maintainer's fallback decision should weigh this; this plan's documentation
+  states the behaviour either way.
+
+### C4. Latency and predictability
+
+- With `refresh_every_n == None`, `append` never refreshes, in either plan.
+- With a threshold, the C1 limit holds: one refresh, one full pass, one
+  publication per `append`.
+- `full_refresh_due()` reads current state, so it cannot say whether an
+  `append` will run a full pass when that call's own points cross the fraction
+  threshold, and `af` is not public. It is not sufficient. The additional API
+  requirement, owned by 11.2.4 and subject to the maintainer's approval, is
+  `full_refresh_due_after(additional_points: usize) -> bool`, with
+  `full_refresh_due()` equal to `full_refresh_due_after(0)`. It predicts phase
+  1 only. Drift escalation cannot be predicted cheaply and is bounded at one
+  per accepted baseline. This item adds no public API.
+- A caller that needs bounded `append` latency uses the manual policy and
+  schedules `refresh()` itself, or disables the fraction trigger.
+- Documentation wording. If this item lands first, its Rustdoc and users'
+  guide say that a triggering `append` "may take as long as a `refresh()`", and
+  11.2.4 updates that text when it adds the full mode. If 11.2.4 has landed,
+  this item says an automatic refresh may be a full refresh and points to
+  `full_refresh_due_after`, without restating 11.2.4's defaults. The first of
+  these two sentences was added by this plan and awaits the 11.2.4 session's
+  confirmation.
+
+### C5. Verification
+
+Linking invariants between this plan's model (`p`, `s`, `auto`, `m`) and the
+11.2.4 model (which adds `af`, the version `v` and the baseline `B`):
+
+- `LINK-publish`: every successful refresh, of either mode, publishes exactly
+  `n` labels and advances the version by one. This is `AXIOM-REFRESH` for both
+  modes, so `L-AMORTIZED` does not depend on the mode.
+- `LINK-backlog`: `p − s ≤ af ≤ n` in every reachable state.
+- `LINK-one`: one `Append` transition of this model contains at most one
+  refresh transition of the 11.2.4 model.
+- `LINK-fail`: a failed refresh transition changes none of `s`, `v`, `auto`,
+  `m`, `af` and `B`.
+
+Frequency is not cost. `L-AMORTIZED` bounds how often an automatic refresh
+succeeds: at most one per `N` appended points. It says nothing about cost and
+neither plan may cite it as a cost bound. Every refresh rebuilds the whole
+candidate set, a full refresh adds `n` searches, and failed attempts are
+outside the lemma altogether. The 11.2.4 plan carries a separate argument,
+which is its own and is not derived from `L-AMORTIZED`: for the fraction
+trigger alone, consecutive successful fraction-triggered full passes satisfy
+`n_prev < (1 − fa) × n`, so their total search count is at most `n / fa`,
+independent of `N`. That argument excludes failed attempts, drift-triggered
+passes and explicit `refresh_full()` calls, and it bounds searches, not the
+tree rebuild.
+
+Shared integration matrix, in
+`chutoro-core/src/session/tests/refresh_trigger_composition.rs`, owned by
+whichever item lands second (`D15`):
+
+1. Neither trigger fires.
+2. Only the count trigger fires; the refresh is incremental.
+3. The count trigger fires and phase 1 selects a full refresh.
+4. The count trigger fires and phase 2 (drift) selects a full refresh.
+5. One `append` crosses several multiples of `N` and the fraction threshold:
+   one refresh, one full pass, version plus one.
+6. An automatic full refresh fails after insertion: the error is returned,
+   the points are kept, nothing is published, `af` and the backlog are kept.
+7. Retry by empty `append`, by manual `refresh()`, and after an intervening
+   `append`: it succeeds, no point is inserted twice, and the mode is as C3
+   states.
+8. Manual `refresh_full()` after a failed automatic refresh.
+9. A stale or too-small baseline: no drift escalation; the fraction trigger
+   still fires.
+10. Manual policy with a full-refresh policy set: `append` never refreshes.
+    Full-refresh policy disabled with a threshold: behaviour equals this item
+    alone.
+11. No published points.
+
+Model-based testing: this plan's `count_refresh_model` oracle is mode-agnostic
+and stays valid unchanged. The item that lands second extends it with `af`, a
+`RefreshFull` operation, a failing full pass, and assertions of `LINK-backlog`
+and `LINK-fail`.
+
+This item's own obligations from the contract, in either order: a unit test
+that an `append` crossing several multiples of the threshold publishes once
+(already in `EP-M1`), and the wording rules of C4.
+
+### C6. Sequencing
+
+See `D15`. The 11.2.4 plan's quality-agreement acceptance question is separate
+from this contract.
+
 ## Conformance basis
 
 Upstream artefacts, all inspected at `682f4444`:
@@ -640,9 +904,9 @@ points (so the backlog, not a per-call count, must be compared).
 ### Abstract model
 
 State: natural numbers `p` (points inserted), `s` (points covered by the
-published snapshot), `a` (successful automatic refreshes) and `m` (successful
-manual refreshes), with `s ≤ p`. The initial state is all zeros. The policy is
-a constant `T`, either `None` or `Some(N)` with `N ≥ 1`.
+published snapshot), `auto` (successful automatic refreshes) and `m`
+(successful manual refreshes), with `s ≤ p`. The initial state is all zeros.
+The policy is a constant `T`, either `None` or `Some(N)` with `N ≥ 1`.
 
 Transitions:
 
@@ -650,16 +914,16 @@ Transitions:
   insertions that succeed, and `r` says whether a refresh attempted now would
   succeed. `p` becomes `p + j`. If `j < k` the call returns `Err` (insertion)
   and nothing else changes. If `j = k`, and `T = Some(N)`, and `p + j − s ≥ N`,
-  a refresh is attempted: if `r`, then `s` becomes `p + j`, `a` becomes
-  `a + 1`, and the call returns `Ok`; otherwise the call returns `Err`
+  a refresh is attempted: if `r`, then `s` becomes `p + j`, `auto` becomes
+  `auto + 1`, and the call returns `Ok`; otherwise the call returns `Err`
   (refresh) with `s` unchanged. In every other case the call returns `Ok`.
 - `Refresh(r)`: if `r`, then `s` becomes `p` and `m` becomes `m + 1`.
 
 Representation relation to production: `p = point_count()`,
-`s = labels().len()`, and `snapshot_version() = a + m` while the version is
-below `u64::MAX`. `a` and `m` are ghost counters; production exposes only their
-sum. The model assumes contiguous point ids, because a successful refresh then
-publishes exactly `p` labels. It omits version saturation and the
+`s = labels().len()`, and `snapshot_version() = auto + m` while the version is
+below `u64::MAX`. `auto` and `m` are ghost counters; production exposes only
+their sum. The model assumes contiguous point ids, because a successful refresh
+then publishes exactly `p` labels. It omits version saturation and the
 non-contiguous state in which `r` is always false; examples cover those.
 Malformed input needs no model: the threshold is a `NonZeroUsize`, so `N = 0`
 cannot be constructed.
@@ -667,19 +931,19 @@ cannot be constructed.
 ### Invariants and lemmas
 
 - `INV-MANUAL-INERT` (`REQ-MANUAL`): if `T = None`, no `Append` changes `s` or
-  `a`.
+  `auto`.
 - `INV-BOUND` (`REQ-TRIGGER`): if `T = Some(N)` and an `Append` returns `Ok`,
   then afterwards `p − s < N`.
-- `INV-ONE` (`REQ-TRIGGER`): an `Append` raises `a` by at most one, and never
+- `INV-ONE` (`REQ-TRIGGER`): an `Append` raises `auto` by at most one, and never
   raises `m`.
 - `INV-NO-LOST-TRIGGER` (`REQ-FAILURE`): in any state with `p − s ≥ N`, an
   `Append` with `j = k` attempts a refresh, including when `k = 0`.
 - `INV-FAIL-KEEPS` (`REQ-FAILURE`): an `Append` that returns `Err` leaves `s`,
-  `a` and `m` unchanged and keeps the `j` inserted points.
+  `auto` and `m` unchanged and keeps the `j` inserted points.
 - `INV-WITNESS` (`REQ-FAILURE`): an `Append` returns `Err` with `j = k` exactly
   when the refresh failed; so `p' − p = k` identifies a refresh failure.
 - `L-AMORTIZED` (`REQ-TRIGGER`): in every state reachable from the initial
-  state, `N × a ≤ s ≤ p`. The policy never performs more than one successful
+  state, `N × auto ≤ s ≤ p`. The policy never performs more than one successful
   automatic refresh per `N` appended points.
 - `INV-PARITY` (`REQ-PARITY`): an automatic refresh leaves the session in the
   same observable state as a manual `refresh()` issued at the same point.
@@ -687,8 +951,8 @@ cannot be constructed.
 `INV-MANUAL-INERT`, `INV-BOUND`, `INV-ONE`, `INV-NO-LOST-TRIGGER`,
 `INV-FAIL-KEEPS` and `INV-WITNESS` each follow from a case split on one
 transition. `L-AMORTIZED` is the only claim about all traces: it needs the
-inductive invariant `N × a ≤ s ∧ s ≤ p`, whose automatic-refresh step is
-`N × (a + 1) = N × a + N ≤ s + N ≤ p' = s'`, using the trigger condition
+inductive invariant `N × auto ≤ s ∧ s ≤ p`, whose automatic-refresh step is
+`N × (auto + 1) = N × auto + N ≤ s + N ≤ p' = s'`, using the trigger condition
 `p' − s ≥ N`; the manual-refresh step uses `s ≤ p` to show `s` does not fall.
 These are hypotheses about the eventual proof structure; implementation may
 show that a supporting lemma is needed.
@@ -745,16 +1009,16 @@ show that a supporting lemma is needed.
   `chutoro-core/src/session/tests/count_refresh_model/mod.rs` and
   `coverage.rs`. Oracle: the transition rules above, written directly as
   integer arithmetic in the test. The oracle must not call `is_refresh_due`,
-  `SessionRefreshPolicy` or any session method. The harness tracks `a` itself:
-  a version increase during an `append` call is automatic, one during
+  `SessionRefreshPolicy` or any session method. The harness tracks `auto`
+  itself: a version increase during an `append` call is automatic, one during
   `refresh()` is manual. After every step it asserts `point_count() == p`,
-  `labels().len() == s`, `snapshot_version() == a + m`, the `Ok`/`Err` outcome,
-  `INV-BOUND` after an `Ok` append, and `N × a ≤ s`. Healthy-source rule: when
-  the source is not armed and ids are valid, the operation must return `Ok`;
-  only the outcome of an armed operation is read from the result (as
-  `snapshot_reader_model` does for `FailingRefresh`), and then the oracle still
-  fixes the state it must leave behind. Limits, stated honestly: the oracle
-  shares this plan's reading of the contract, so it cannot detect a
+  `labels().len() == s`, `snapshot_version() == auto + m`, the `Ok`/`Err`
+  outcome, `INV-BOUND` after an `Ok` append, and `N × auto ≤ s`. Healthy-source
+  rule: when the source is not armed and ids are valid, the operation must
+  return `Ok`; only the outcome of an armed operation is read from the result
+  (as `snapshot_reader_model` does for `FailingRefresh`), and then the oracle
+  still fixes the state it must leave behind. Limits, stated honestly: the
+  oracle shares this plan's reading of the contract, so it cannot detect a
   specification error; it observes only `point_count`, published length,
   version and results; it excludes `refresh_full`, `pending_edges`, clustering
   quality and readers, which roadmap 11.4.5 owns. 11.4.5 absorbs this module's
@@ -780,7 +1044,7 @@ show that a supporting lemma is needed.
   `make verus` reports the new root verified with zero errors; before the proof
   body exists the same command reports the lemma unproved. Non-vacuity: a
   proved witness lemma exhibits a concrete trace (`N = 2`: append 2, append 2)
-  reaching `a = 2, s = 4`, so the antecedents are inhabited and the bound is
+  reaching `auto = 2, s = 4`, so the antecedents are inhabited and the bound is
   tight; a temporary mutation of the model that attempts the refresh when
   `p' − s ≥ 1` must make the proof fail; the file contains no `assume`, `admit`
   or `external_body`, checked by reading and by `--no-cheating` if the pinned
@@ -809,12 +1073,12 @@ proof needs it. Tests cover these on the real session.
 
 What the proof does not establish, and how the plan says so: it is a model
 proof, not a refinement of `append`. The proof header and the ledger row must
-state, in the style of `verus/session_refresh.rs`, that `a` and `m` are ghost
-counters with production exposing only `snapshot_version = a + m`; that
-`s := p` assumes contiguous ids; that version saturation and the non-contiguous
-failure state are omitted; that the bound concerns successful refreshes, not
-attempts; and that the connection to production is the model test, evidence
-class "sampled".
+state, in the style of `verus/session_refresh.rs`, that `auto` and `m` are
+ghost counters with production exposing only `snapshot_version = auto + m`; that
+`s := p` assumes contiguous ids; that version saturation and the
+non-contiguous failure state are omitted; that the bound concerns successful
+refreshes, not attempts; and that the connection to production is the model
+test, evidence class "sampled".
 
 Kani is declined. The kernel is one comparison, so a harness would check
 `backlog >= n` against `backlog >= n`; the trace properties are unbounded,
@@ -823,7 +1087,7 @@ backlog subtraction, is removed by `saturating_sub`. Diagnostics, tracing,
 metrics and the `append` control flow receive no proof obligation.
 
 If the owner drops `EP-M3`, `L-AMORTIZED` is carried by the model test's
-`N × a ≤ s` assertion and a short argument in the `SessionRefreshPolicy`
+`N × auto ≤ s` assertion and a short argument in the `SessionRefreshPolicy`
 Rustdoc, and the plan records the residual gap (sampled, not proved).
 
 ### Performance and parity evidence
@@ -1027,9 +1291,12 @@ threshold firing). State: the postcondition (`INV-BOUND`); once per call
 (`D4`); that a backlog at or above the threshold on entry arises only after an
 earlier error; the skipped-index case and its recovery (append the missing
 index, or rebuild the session); that poisoned-lock failures are terminal for
-the session; and the cost model (each refresh reprocesses the whole edge set,
-so small thresholds are expensive, and `append` now also runs searches on the
-Rayon pool). Correct the stale "roadmap item 11.1.4" sentence in `mod.rs`.
+the session; and the cost model (a triggering `append` may take as long as a
+`refresh()`; each refresh reprocesses the whole edge set, so small thresholds
+are expensive; `append` now also runs searches on the Rayon pool; and the
+amortization bound limits how often refreshes happen, not what they cost),
+worded as clause C4 of `Composition with roadmap 11.2.4` requires. Correct the
+stale "roadmap item 11.1.4" sentence in `mod.rs`.
 
 Refactor, as a separate commit after the functional one (`AGENTS.md` "Separate
 Atomic Refactors"): extract the loop body of `append` into a private
@@ -1071,14 +1338,15 @@ Read the `verus` skill and `verus/session_refresh.rs` first. Create
 statement, a spec state struct, a spec step function for the two transitions, a
 spec predicate for the inductive invariant, a lemma that one step preserves it,
 the trace lemma by induction on trace length with a `decreases` clause, and the
-witness lemma. Expect to need `by(nonlinear_arith)` for the `N × (a + 1)` step;
-solver plumbing beyond that is decided when the verification conditions are
-seen. Add the root to `VERUS_PROOF_FILES` in `Makefile` (and correct the
+witness lemma. Expect to need `by(nonlinear_arith)` for the `N × (auto + 1)`
+step; solver plumbing beyond that is decided when the verification conditions
+are seen. Add the root to `VERUS_PROOF_FILES` in `Makefile` (and correct the
 comment above it), to `DEFAULT_PROOFS` in
 `tests/workflow_contracts/prover_make_targets_test.py`, to
 `docs/formal-verification-ledger.md` with evidence class and stated gaps, and
 to the Verus file list in `docs/developers-guide.md`, with one sentence
-obliging roadmap 11.2.4 to extend the model when it adds triggers.
+recording that whichever of roadmap 11.2.3 and 11.2.4 lands second extends the
+model test and re-checks this header (`D15`).
 
 Validation: `make verus` green with the new root; the model-mutation negative
 control recorded and reverted; `make test-workflow-contracts`, `make lint` (for
@@ -1088,16 +1356,16 @@ control recorded and reverted; `make test-workflow-contracts`, `make lint` (for
 
 Requirement: `REQ-DOCS`; gap `GAP-DOCS`. Decisions `D7`, `D10`.
 
-- `docs/adrs/adr-0019-count-triggered-session-refresh.md`: context, the
+- `docs/adrs/adr-NNNN-count-triggered-session-refresh.md`: context, the
   decision (`D1`–`D6`), the alternatives considered (per-boundary refresh, a
   `refresh_due()` query leaving the call to the caller, a wrapper error
   variant, an outcome return type), consequences (cost model, what is not
   bounded, the skipped-index loop), and the proof's role. Follow
   `docs/documentation-style-guide.md`.
 - `docs/chutoro-design.md`: §12.6 "Refresh scheduling" states the contract and
-  cites ADR-0019; §12.3 drops `last_refresh_len` from the structure sketch and
-  from the `append` description adds the automatic step. Do not state where
-  11.2.4's thresholds will live.
+  cites the count-trigger ADR; §12.3 drops `last_refresh_len` from the
+  structure sketch and from the `append` description adds the automatic step.
+  Do not state where 11.2.4's thresholds will live.
 - `docs/users-guide.md`, "Use incremental sessions": replace the "nothing
   triggers a refresh from it yet" bullet; update the append error list, the
   retry guidance ("call `refresh()` again, or the next `append` retries"), the
@@ -1108,15 +1376,16 @@ Requirement: `REQ-DOCS`; gap `GAP-DOCS`. Decisions `D7`, `D10`.
 - `docs/developers-guide.md`: "Session public APIs" (correct `const fn`, state
   the append contract); "Snapshot publication" (count-triggered refresh now
   exists and publishes through `refresh()`); "Session internal architecture"
-  (the kernel, its single caller, the re-use rule and the 11.2.6 hand-off from
-  `D3`, the derived backlog, and the metric); the Verus section; a line in the
-  verification-tool guidance recording why no Kani harness exists for the
-  kernel.
+  (the kernel, its single caller, the re-use rule from `D3`, the division of
+  labour with roadmap 11.2.4 from `D13`, the derived backlog, and the metric);
+  the Verus section; a line in the verification-tool guidance recording why no
+  Kani harness exists for the kernel.
 - `docs/repository-layout.md`: new test modules, feature file and proof file.
-- `docs/contents.md`: index this ExecPlan and ADR-0019.
+- `docs/contents.md`: index this ExecPlan and the count-trigger ADR.
 - `CHANGELOG.md`: `## [Unreleased]`, `### Changed` (`D10`).
 - `docs/roadmap.md`: tick 11.2.3. Leave 11.4.5 and 11.2.4 unticked.
-- Open the follow-up issue from `D7` and reference it from ADR-0019.
+- Open the follow-up issue from `D7` and reference it from the count-trigger
+  ADR.
 
 Search for stale claims with CodeGraph's document search or by reading the
 sections named above for "nothing triggers", "later roadmap work",
@@ -1177,7 +1446,8 @@ Markdown files changed.
   Acceptance evidence: every gate in `Concrete steps` exits 0; the stale
   phrases are gone from live documents; the roadmap box is ticked; the
   follow-up issue exists. Conformance check:
-  - design §12.6, ADR-0019, users' guide and Rustdoc state the same contract;
+  - design §12.6, the count-trigger ADR, users' guide and Rustdoc state the
+    same contract;
   - no completed ExecPlan was edited;
   - final counts are within `Tolerances`;
   - discoveries are reconciled in `Outcomes & retrospective`.
@@ -1374,9 +1644,10 @@ and its kernel are pure domain logic in `config.rs`, with no I/O and no
 knowledge of the session; `refresh_if_due` is the imperative shell that reads
 state, asks the kernel, and invokes the existing refresh command. Only
 `refresh_if_due` calls the kernel, and only `append` calls `refresh_if_due`.
-Any future automatic trigger must extend this one decision point (or its 11.2.6
-successor, `RefreshDecision`) rather than add a second check elsewhere in
-`append`, and must publish through `refresh()` or `publish_refresh`.
+Any future trigger that decides whether `append` refreshes must extend this one
+decision point rather than add a second check elsewhere in `append`, and must
+publish through `refresh()`. Which mode a refresh runs is decided inside
+`refresh()` by roadmap 11.2.4's `RefreshDecision`, not here.
 
 Metrics (feature `metrics`): new counter
 `chutoro.session.append.auto_refreshes_total` (successful automatic
@@ -1398,3 +1669,13 @@ mode to `FailableSource`; the empty-append route makes it unnecessary.
   injection changed route; the differential suite became one example; and the
   budgets rose to the reviewers' estimate. No implementation has started; the
   plan awaits approval.
+- 2026-12-26: Cross-plan coordination with roadmap 11.2.4 (PR #559). Added
+  `Composition with roadmap 11.2.4` and decisions `D13`–`D15`; amended `D3` and
+  `D4`; renamed the model's automatic-refresh counter from `a` to `auto` to
+  match the linking invariants; scoped the no-second-counter constraint to the
+  backlog; removed the hard-coded ADR number, which `main` has since used;
+  reworded the cost model so that the frequency bound is not read as a cost
+  bound; and added owner decision 7 and a conditional code budget. What remains
+  to do is unchanged except that the item landing second also writes the shared
+  matrix and extends the model test. No implementation has started; the plan
+  awaits approval.
