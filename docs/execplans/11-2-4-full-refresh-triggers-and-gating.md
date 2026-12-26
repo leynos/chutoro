@@ -348,7 +348,8 @@ another.
   `e5e22e4a` and its follow-up `5843e999` reviewed for consistency.
 - [x] (2026-12-26 22:40Z) Owner chose 11.2.3 first; branch rebased onto
   `11-2-3-count-triggered-refresh-policy` at `47cb7456` and stacked on #558
-  (D16).
+  (D16); restacked onto `a9b1f7c5` after that branch merged `main` and added
+  ADR 0023 (D17).
 - [ ] Plan approved by the user, including owner decisions O1 to O9.
 - [ ] `EP-M0` acceptance fixture characterized and benchmark target added.
 - [ ] `EP-M1` explicit `refresh_full()` delivered and accepted.
@@ -581,7 +582,7 @@ another.
   statement that a persistently failing full pass makes every later `append` on
   a count-triggered session return an error (already in `Risks`). The agreement
   is between planning agents only. It approves neither plan and ratifies no
-  ADR. The contract does not settle O7, O8 or O9, which stay with the owner.
+  ADR. The contract itself does not settle O7, O8 or O9; see D17 for O8 and O9.
   Date/Author: 2026-12-26, 11.2.4 planning agent (lead) with the 11.2.3
   planning agent.
 - D14. Decision: `RefreshDecision::Incremental` loses its
@@ -603,6 +604,23 @@ another.
   plan still waits for its own approval and does not start before 11.2.3's
   implementation has landed on the parent branch. Date/Author: 2026-12-26,
   owner; recorded by the planning agent.
+- D17. Decision: this plan builds on
+  `docs/adrs/adr-0023-count-triggered-session-refresh.md`, which the 11.2.3
+  branch added with status Accepted on 2026-12-26 after the owner, in the
+  11.2.3 session, accepted that plan's recommendations, directed that #558 lead
+  on ADRs, and ratified them. ADR 0023 records the composition contract (its
+  section "Composition with refresh-mode selection"), including two things this
+  plan had left to the owner: the single failure rule with an all-or-nothing
+  full pass (O8), and that this item adds
+  `full_refresh_due_after(additional_points)` (O9). This plan therefore treats
+  both as fixed by ADR 0023 and implements them; changing either now means
+  amending that ADR. The owner gave the ratification in the other session,
+  before the ADR text existed, so this plan's approval step asks the owner to
+  confirm that reading. Consequences: the 11.2.4 ADR cites ADR 0023 and does
+  not restate the composition clauses (this replaces "whichever is written
+  second" in D15 and `EP-M4`); its number is the next free one after 0023,
+  noting that 0022 is claimed by open pull request #574. O7 is untouched.
+  Date/Author: 2026-12-26, planning agent.
 - D15. Decision: the ADR for this item takes the next free number when `EP-M4`
   runs and is referred to here as "the 11.2.4 ADR", with the file name
   `adr-NNNN-full-refresh-triggers-and-baseline-contract.md`. Rationale: the
@@ -1553,8 +1571,8 @@ Documentation, each following `docs/documentation-style-guide.md`:
   the proof sketch shaped the kernel. Its scope is mode selection, the baseline
   contract and the failure rule. It cites the 11.2.3 ADR for the count trigger
   and the `append` contract and does not restate them; the composition clauses
-  `C1` to `C6` are recorded once, in whichever of the two ADRs is written
-  second, and cited from the other by amendment. Add it to `docs/contents.md`.
+  `C1` to `C6` are already recorded in ADR 0023 (D17) and are cited, not
+  restated. Add it to `docs/contents.md`.
 - `docs/chutoro-design.md` §12.4: correct the `manual_only` sentence (D1);
   state that baselines are caller-supplied and spent after one escalation (D2);
   mark `baseline_mode`, `periodic_sampled` and `baseline_refresh_every_n`
@@ -2018,12 +2036,14 @@ The owner alone decides the following. Recommendations are stated.
   same evidence bears on O3: the default trigger buys exact core distances, not
   demonstrated label quality.
 
-- O8. Failure rule for an automatic full pass (D11). Recommended: fail the
-  refresh, publish nothing, retry later, with a staged pass. Alternative: the
-  earlier fallback, which publishes the incremental result and returns `Ok`; it
-  would need the staged pass as well, a second failure contract in the 11.2.3
-  documentation, and the `abandoned_escalation` field restored.
-- O9. Add `full_refresh_due_after(additional_points)` so that a caller of an
+- O8. Failure rule for an automatic full pass (D11). Fixed by ADR 0023 (D17);
+  listed for confirmation only. Recommended: fail the refresh, publish nothing,
+  retry later, with a staged pass. Alternative: the earlier fallback, which
+  publishes the incremental result and returns `Ok`; it would need the staged
+  pass as well, a second failure contract in the 11.2.3 documentation, and the
+  `abandoned_escalation` field restored.
+- O9. Fixed by ADR 0023 (D17); listed for confirmation only. Add
+  `full_refresh_due_after(additional_points)` so that a caller of an
   automatically refreshing `append` can predict a fraction-triggered full
   refresh? Recommended: yes. Without it the only guarantees are those in
   `Cost model and caller guarantees`, and a caller who needs bounded `append`
@@ -2087,3 +2107,8 @@ Actions only the owner can take:
   the 11.2.3 planning branch and stacked pull request #559 on #558 (D16). This
   plan now owns the shared matrix and the model extension. No other content
   changed; no implementation has started.
+- 2026-12-26: restacked onto the 11.2.3 branch at `a9b1f7c5`, which merged
+  `main` and added ADR 0023 (Accepted). Recorded that ADR 0023 fixes the
+  failure rule and the predictive query (D17), so O8 and O9 are now for
+  confirmation only, and that the 11.2.4 ADR cites it. No implementation has
+  started.
