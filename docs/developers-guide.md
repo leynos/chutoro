@@ -3068,8 +3068,10 @@ property phases do not consume the full budget. The weekly job retains a
 Pull-request property runs use the `nextest` CI profile (`--profile ci`). The
 weekly and manual lane keeps `ci` for its HNSW, edge-harvest and MST legs and
 selects `property-heavy` for the dense SIMD leg only; see
-[Dense parity timeouts](#dense-parity-timeouts). Benchmark targets require
-`threads-required = 8`; see `.config/nextest.toml`.
+[Dense parity timeouts](#dense-parity-timeouts). The HNSW leg splits its
+mutation property into batches; see
+[Weekly HNSW mutation batches](#weekly-hnsw-mutation-batches). Benchmark
+targets require `threads-required = 8`; see `.config/nextest.toml`.
 
 Compile-contract tests belong in the `chutoro-compile-contracts` package. Its
 package-level `nextest` override shares the `nested-cargo` serial group with
@@ -3469,6 +3471,97 @@ When adding a new dense SIMD backend or Euclidean kernel:
 If proptest records a regression, keep the generated file under the relevant
 `proptest-regressions/` directory. That file is the shrunk counterexample and
 should be treated as a regression guard, not as disposable local output.
+
+### Weekly HNSW mutation batches
+
+The weekly HNSW leg runs its mutation property through
+`scripts/run-hnsw-mutation-batches.sh` instead of one nextest call. The step
+wraps the script in `timeout --kill-after=15s 1800s`. The script runs 25
+batches of 1,000 forked cases and stops at the first failure. It gives each
+batch its own seed and sets `PROPTEST_TIMEOUT=10000` and
+`PROPTEST_MAX_SHRINK_TIME=30000`. The second value limits the search for a
+smaller failing case, but does not interrupt a case that is already running.
+
+The job uploads the `hnsw-mutation-batches` artefact when it passes or fails,
+but not when it is cancelled. The artefact holds the log and one record
+directory per batch. Each `summary` line in the log counts the passed,
+rejected, failed and interrupted cases, and gives the slowest case and the last
+phase reached. Rejected cases are those the property rejected; inputs discarded
+during generation are not counted. An interrupted case is one that a later case
+found unfinished, usually because proptest killed its process for making no
+progress in ten seconds. A case that passes after that limit counts as failed,
+as it does for proptest.
+
+proptest judges a case only after its outcome has been written, so a line that
+says `passed` does not settle the matter. The next case looks back, and treats
+the last one as a possible failure if it was recorded by another process, or if
+the time around it exceeded the limit. proptest starts a new process only when
+the last one crashed or was killed. If that happened between two cases, the
+case set aside is the last one recorded, which may not be the cause.
+
+After a failure, proptest tries smaller inputs. The record sets the first
+failure, interruption or possible failure aside in `first-failure.json` and
+`first-failure-phases.log`, so those candidates do not replace it.
+`first_failure_phase` names the last phase it entered.
+
+`seen_process_peak_kib` is the highest memory peak that the process had reached
+whenever a phase began or a case ended. It is not the peak of one case, and it
+misses memory that a stalled phase took after it began.
+
+A stopped batch also reports `active_s`, the time already spent in the case
+that had not finished, so a stalled case does not look like overhead.
+`overhead_s` covers everything outside the cases. When `last_phase` is
+`between_cases`, no case was running: proptest was generating input, choosing a
+smaller failing case or forking. When it is `saving_input`, the next case had
+not begun, and the saved input may still be that of the case before it.
+
+To investigate a stopped or failed batch, replay it from the record directory,
+given as an absolute path. This runs the case that was set aside, if there is
+one, and otherwise the last case:
+
+```bash
+CHUTORO_HNSW_CASE_RECORD_DIR=/path/to/batch-N cargo test -p chutoro-core \
+  --lib -- --ignored --exact --nocapture \
+  hnsw::tests::property::mutation_property::case_record::tests::replay_last_recorded_case
+```
+
+To repeat the whole batch, use its logged seed:
+
+```bash
+CHUTORO_PBT_FORK=true PROPTEST_FORK=true PROPTEST_CASES=1000 \
+  PROPTEST_TIMEOUT=10000 PROPTEST_MAX_SHRINK_TIME=30000 \
+  PROPTEST_RNG_SEED=<logged seed> \
+  cargo nextest run --profile ci -p chutoro-core \
+  -E 'test(=hnsw::tests::property::tests::hnsw_mutations_preserve_invariants_proptest)'
+```
+
+Both repeat the generated input, but not necessarily the same graph, as issue
+570 explains. The first command therefore runs the case 20 times, and a pass
+does not clear the case. It fails if an attempt fails or panics, if every
+attempt is rejected, or if the attempts take longer than 200 seconds in total.
+
+The property writes a record only when `CHUTORO_HNSW_CASE_RECORD_DIR` is set.
+The record's format may change without notice.
+
+The code is in `chutoro-core/src/hnsw/tests/property/mutation_property/`:
+
+- `case_record` decides what to record, and takes its time limit from the
+  configuration that runs the cases.
+- `case_store` writes the files, and `case_log` formats and parses their lines.
+- `case_recovery` settles the last case before the next one replaces its input
+  and progress. It may append an `interrupted` outcome and set the case aside.
+- `case_input` holds the saved form of a case, and `case_replay` runs it.
+- `probes` reads the clock and the process's peak memory.
+
+A line cut short by a kill is expected. Any other malformed line, or a
+`cases.jsonl` shorter than the phase log says, fails the new case and leaves
+the files as they were.
+
+`sequential_insertions_preserve_base_layer_invariants` also runs in this leg.
+The 60-second default stopped its 25,000 cases, so the `ci` profile allows it
+600 seconds. `chutoro-core/tests/nextest_config/weekly_hnsw_overrides.rs` pins
+that limit. The [property testing design](property-testing-design.md) records
+the reasons for these limits.
 
 ### Dense parity timeouts
 
