@@ -1,13 +1,24 @@
 # Migrating to v0.1.0
 
 This guide covers the changes in the v0.1.0 release series, up to and including
-v0.1.0-alpha1, the first release published to crates.io.
+v0.1.0-alpha2. v0.1.0-alpha1 was the first release published to crates.io.
 
 New users can skip it and start with the [users' guide](users-guide.md)
 instead. The guide applies to applications that depended on Chutoro through a
-Git or path dependency before v0.1.0-alpha1. Most applications need only the
-dependency change below; the remaining sections apply only when the API or
-behaviour they name is used.
+Git or path dependency before v0.1.0-alpha1, and to applications that upgrade
+from v0.1.0-alpha1 to v0.1.0-alpha2. Most applications need only the dependency
+change below; the remaining sections apply only when the API or behaviour they
+name is used.
+
+Applications that already depend on v0.1.0-alpha1 need only the sections that
+alpha2 changed:
+
+- [Depend on the published prerelease](#depend-on-the-published-prerelease);
+- [Optionally depend on the `chutoro` facade](#optionally-depend-on-the-chutoro-facade);
+- [Opt in to a single cluster](#opt-in-to-a-single-cluster), which changes
+  default labels; and
+- [Expect edge equality to follow distance bits](#expect-edge-equality-to-follow-distance-bits),
+  which changes `==` on edges.
 
 ## Depend on the published prerelease
 
