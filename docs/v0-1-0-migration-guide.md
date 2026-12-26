@@ -180,6 +180,18 @@ fn main() {
 are invalid it always reports the first. The users' guide lists
 [every subsystem code](users-guide.md#subsystem-error-codes).
 
+## Handle Euclidean distance overflow
+
+`euclidean_distance` now returns `DistanceError::DistanceOverflow` when finite
+inputs are so far apart that the result does not fit in `f32`. Earlier
+snapshots returned an infinite distance in that case. Code that checked the
+result for infinity should handle the error instead.
+
+`DistanceError` is also `#[non_exhaustive]` now, so a `match` on it outside
+`chutoro-core` needs a wildcard arm. See the
+[users' guide](users-guide.md#compute-distances-directly) for the errors each
+helper returns.
+
 ## Expect HNSW parameters to apply to batch runs
 
 `ChutoroBuilder::with_hnsw_params` now configures one-shot `run` calls as well

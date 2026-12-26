@@ -235,3 +235,84 @@ fn cosine_is_bounded_zero_to_two(#[case] a: &[f32], #[case] b: &[f32]) {
         d.value()
     );
 }
+
+/// One vector component at a boundary of the `f32` domain.
+struct Coordinate(f32);
+
+#[rstest]
+#[case::underflow(Coordinate(f32::from_bits(1)))]
+#[case::large(Coordinate(f32::MAX))]
+#[case::normal(Coordinate(f32::MIN_POSITIVE))]
+fn cached_cosine_matches_at_scale_boundaries(#[case] Coordinate(magnitude): Coordinate) {
+    let a = [magnitude, -0.0];
+    let b = [0.0, magnitude];
+    let norms = CosineNorms::from_vectors(&a, &b).expect("representable norms");
+    let direct = cosine_distance(&a, &b, None).expect("nonzero vectors");
+    let cached = cosine_distance(&a, &b, Some(norms)).expect("matching norms");
+    assert_same_float(direct.value(), 1.0);
+    assert_same_float(cached.value(), direct.value());
+    let distance = euclidean_distance(&[magnitude], &[-0.0]).expect("representable difference");
+    assert_same_float(distance.value(), magnitude);
+}
+
+/// Rounding both norms to `f32` hides the 45 degree angle between these
+/// vectors, whose exact distance is about 0.293. This pins the documented
+/// result; it is not an accuracy claim.
+#[test]
+fn subnormal_norm_rounding_can_hide_an_angle() {
+    let smallest = f32::from_bits(1);
+    let a = [smallest, smallest];
+    let b = [smallest, 0.0];
+    let norms = CosineNorms::from_vectors(&a, &b).expect("nonzero norms");
+    for cached in [None, Some(norms)] {
+        let distance = cosine_distance(&a, &b, cached).expect("nonzero vectors");
+        assert_same_float(distance.value(), 0.0);
+    }
+}
+
+#[rstest]
+#[case::rounds_down_to_max(Coordinate(2.0_f32.powi(115)), Some(f32::MAX))]
+#[case::rounds_up_to_infinity(Coordinate(2.0_f32.powi(116)), None)]
+fn distances_just_above_max_round_to_nearest(
+    #[case] Coordinate(offset): Coordinate,
+    #[case] expected: Option<f32>,
+) {
+    let result = euclidean_distance(&[f32::MAX, offset], &[0.0, 0.0]);
+    match expected {
+        Some(value) => assert_same_float(result.expect("rounds to a finite value").value(), value),
+        None => assert_eq!(result, Err(DistanceError::DistanceOverflow)),
+    }
+}
+
+#[rstest]
+fn unrepresentable_distances_and_norms_are_errors() {
+    assert_eq!(
+        euclidean_distance(&[f32::MAX], &[-f32::MAX]),
+        Err(DistanceError::DistanceOverflow)
+    );
+    let large = [f32::MAX; 2];
+    assert!(matches!(
+        cosine_distance(&large, &large, None),
+        Err(DistanceError::InvalidNorm { .. })
+    ));
+}
+
+#[rstest]
+#[case::nan(Coordinate(f32::NAN))]
+#[case::positive(Coordinate(f32::INFINITY))]
+#[case::negative(Coordinate(f32::NEG_INFINITY))]
+fn non_finite_coordinates_are_rejected(#[case] Coordinate(value): Coordinate) {
+    for result in [
+        euclidean_distance(&[value], &[1.0]),
+        cosine_distance(&[value], &[1.0], None),
+    ] {
+        assert!(matches!(
+            result,
+            Err(DistanceError::NonFinite {
+                which: VectorKind::Left,
+                index: 0,
+                ..
+            })
+        ));
+    }
+}

@@ -30,7 +30,12 @@ impl fmt::Display for VectorKind {
 }
 
 /// Errors emitted while computing distances.
+///
+/// The enum is `#[non_exhaustive]` so that new failure modes can be added
+/// without a breaking change. Callers outside this crate must include a
+/// wildcard arm when matching on it.
 #[derive(Clone, Debug, Error, PartialEq)]
+#[non_exhaustive]
 pub enum DistanceError {
     /// Either input vector had zero length.
     #[error("vectors must have positive dimension")]
@@ -59,12 +64,20 @@ pub enum DistanceError {
         /// Identifies the vector whose magnitude collapsed to zero.
         which: VectorKind,
     },
-    /// Provided norms must be finite.
-    #[error("provided {which} norm must be finite (got {value})")]
+    /// The computed Euclidean distance rounds to infinity as an `f32`.
+    #[error("Euclidean distance exceeds the finite f32 range")]
+    DistanceOverflow,
+    /// A norm is not usable for cosine distance. This is raised when a
+    /// caller-supplied norm is NaN, infinite or negative (see
+    /// [`Norm::new`] and [`CosineNorms::new`]), or when a norm computed from
+    /// a vector rounds to infinity as an `f32` (see [`Norm::from_vector`] and
+    /// [`CosineNorms::from_vectors`]), in which case `value` is infinity.
+    #[error("{which} norm must be finite and non-negative (got {value})")]
     InvalidNorm {
         /// Identifies the vector whose norm was invalid.
         which: VectorKind,
-        /// The invalid norm value supplied by the caller.
+        /// The invalid norm: the caller's value, or infinity for an overflowed
+        /// computed norm.
         value: f32,
     },
 }
@@ -156,8 +169,9 @@ impl Norm {
     ///
     /// # Errors
     ///
-    /// Propagates [`DistanceError::ZeroMagnitude`] when the vector has zero
-    /// length in terms of magnitude.
+    /// Returns [`DistanceError::ZeroMagnitude`] when the vector has zero
+    /// magnitude and [`DistanceError::InvalidNorm`] when its norm rounds to
+    /// infinity as an `f32`.
     pub fn from_vector(vector: &Vector<'_>, which: VectorKind) -> Result<Self> {
         let mut sum = 0.0f64;
         for value in vector.iter() {

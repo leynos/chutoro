@@ -22,8 +22,9 @@ pub use self::types::{CosineNorms, Distance, DistanceError, Norm, Result, Vector
 mod kani_proofs {
     //! Kani proof harnesses for distance kernel invariants.
     //!
-    //! These harnesses verify symmetry, identity, non-negativity, and
-    //! boundedness properties of the Euclidean and cosine distance functions.
+    //! The six harnesses range over three coordinates in {-1, ±0, 1}.
+    //! Cosine inputs have non-zero magnitude. Successful evaluation is
+    //! required throughout this domain. Comparisons use a 1e-5 tolerance.
 
     use super::{cosine_distance, euclidean_distance};
 
@@ -82,7 +83,6 @@ mod kani_proofs {
                     false
                 }
             }
-            (Err(_), Err(_)) => true, // Both error is acceptable
             _ => false,
         }
     }
@@ -93,12 +93,12 @@ mod kani_proofs {
     }
 
     /// Asserts symmetry of a distance function over two nondeterministic 3-D vectors.
-    fn assert_symmetry_3d<F>(distance_fn: F)
+    fn assert_symmetry_3d<F>(generate: fn() -> [f32; 3], distance_fn: F)
     where
         F: Fn(&[f32; 3], &[f32; 3]) -> super::Result<super::Distance>,
     {
-        let a = make_finite_3d_vector();
-        let b = make_finite_3d_vector();
+        let a = generate();
+        let b = generate();
         let ab = distance_fn(&a, &b);
         let ba = distance_fn(&b, &a);
         kani::assert(is_symmetric_result(ab, ba), "distance symmetry violated");
@@ -115,7 +115,7 @@ mod kani_proofs {
     #[kani::proof]
     #[kani::unwind(6)]
     fn verify_euclidean_symmetry_3d() {
-        assert_symmetry_3d(|a, b| euclidean_distance(a, b));
+        assert_symmetry_3d(make_finite_3d_vector, |a, b| euclidean_distance(a, b));
     }
 
     /// Verifies Euclidean distance is zero on identical inputs: d(v, v) = 0.
@@ -144,7 +144,9 @@ mod kani_proofs {
         let a = make_finite_3d_vector();
         let b = make_finite_3d_vector();
 
-        if let Ok(d) = euclidean_distance(&a, &b) {
+        let d = euclidean_distance(&a, &b);
+        kani::assert(d.is_ok(), "bounded inputs must succeed");
+        if let Ok(d) = d {
             kani::assert(d.value() >= 0.0, "euclidean distance must be non-negative");
         }
     }
@@ -156,7 +158,9 @@ mod kani_proofs {
     #[kani::proof]
     #[kani::unwind(6)]
     fn verify_cosine_symmetry_3d() {
-        assert_symmetry_3d(|a, b| cosine_distance(a, b, None));
+        assert_symmetry_3d(make_finite_nonzero_3d_vector, |a, b| {
+            cosine_distance(a, b, None)
+        });
     }
 
     /// Verifies cosine distance is zero on identical non-zero inputs: d(v, v) = 0.
@@ -182,10 +186,12 @@ mod kani_proofs {
     #[kani::proof]
     #[kani::unwind(6)]
     fn verify_cosine_bounded_3d() {
-        let a = make_finite_3d_vector();
-        let b = make_finite_3d_vector();
+        let a = make_finite_nonzero_3d_vector();
+        let b = make_finite_nonzero_3d_vector();
 
-        if let Ok(d) = cosine_distance(&a, &b, None) {
+        let d = cosine_distance(&a, &b, None);
+        kani::assert(d.is_ok(), "nonzero bounded inputs must succeed");
+        if let Ok(d) = d {
             kani::assert(
                 d.value() >= 0.0 && d.value() <= 2.0,
                 "cosine distance must be in [0, 2]",
