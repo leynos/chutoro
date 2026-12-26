@@ -1920,7 +1920,7 @@ insertion. A companion discoverability test queries the first node with a full
 search width and requires the exact indexed identifier set. The fixed uniform
 bootstrap test covers its own fixture.
 `sequential_insertions_preserve_base_layer_invariants` extends that to small
-uniform fixtures with generous fan-out, and its generator bounds its scope.
+uniform fixtures with fan-out from 3 to 16, and its generator bounds its scope.
 Focused unit and commit-level tests cover the bounded cut check, the full
 component repair, the spare-degree and non-bridge eviction paths, saturated
 degree-two cycles, the upper-layer exclusion, and the minimum-width public
