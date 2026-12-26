@@ -66,14 +66,14 @@ fn the_record_stays_within_what_the_adr_permits() {
     );
 }
 
-/// A change to one source that the check must report.
-struct Defect {
+/// A change to one source.
+struct Change {
     file: &'static str,
     from: &'static str,
     to: &'static str,
 }
 
-impl Defect {
+impl Change {
     /// Replace `from` with `to`, and report whether `from` was there.
     fn plant(&self, sources: &mut Sources) -> bool {
         let Some(source) = sources.get_mut(self.file) else {
@@ -86,69 +86,99 @@ impl Defect {
 }
 
 #[rstest]
-#[case::second_block(Defect {
+#[case::second_block(Change {
     file: KERNELS,
     from: AVX2_CALL,
     to: "unsafe { x86_simd::euclidean_distance_avx2(left, right) };\n    \
      unsafe { x86_simd::euclidean_distance_avx2(left, right) }",
 })]
-#[case::wider_block(Defect {
+#[case::wider_block(Change {
     file: KERNELS,
     from: AVX2_CALL,
     to: "unsafe { core::hint::unreachable_unchecked(); \
      x86_simd::euclidean_distance_avx2(left, right) }",
 })]
-#[case::new_function(Defect {
+#[case::new_function(Change {
     file: "src/simd/mod.rs",
     from: "mod dispatch;",
     to: "mod dispatch;\nfn planted() { unsafe {} }",
 })]
-#[case::module_exception(Defect {
+#[case::module_exception(Change {
     file: X86,
     from: "mod avx2_io {\n",
     to: "mod avx2_io {\n    #![allow(unsafe_code)]\n",
 })]
-#[case::crate_exception(Defect {
+#[case::crate_exception(Change {
     file: "src/lib.rs",
     from: "mod errors;",
     to: "#[allow(unsafe_code)]\nmod errors;",
 })]
-#[case::conditional_exception(Defect {
+#[case::conditional_exception(Change {
     file: "src/lib.rs",
     from: "mod errors;",
     to: "#[cfg_attr(unix, allow(unsafe_code))]\nmod errors;",
 })]
-#[case::weaker_attribute(Defect {
+#[case::weaker_attribute(Change {
     file: X86,
     from: "#[expect(\n        unsafe_code",
     to: "#[allow(\n        unsafe_code",
 })]
-#[case::removed_opt_out(Defect {
+#[case::removed_opt_out(Change {
     file: "src/lib.rs",
     from: "forbid(unsafe_code)",
     to: "deny(unsafe_code)",
 })]
-#[case::unsafe_function(Defect {
+#[case::unsafe_function(Change {
     file: KERNELS,
     from: "fn finalize_distance",
     to: "unsafe fn finalize_distance",
 })]
-#[case::inside_a_macro(Defect {
+#[case::inside_a_macro(Change {
     file: X86,
     from: "let left_blocks =",
     to: "unsafe { core::hint::unreachable_unchecked() };\n            let left_blocks =",
 })]
-#[case::foreign_block(Defect {
+#[case::foreign_block(Change {
     file: "src/simd/mod.rs",
     from: "mod dispatch;",
     to: "mod dispatch;\nextern \"C\" {}",
 })]
-#[case::included_source(Defect {
+#[case::included_source(Change {
     file: "src/simd/mod.rs",
     from: "mod dispatch;",
     to: "mod dispatch;\ninclude!(\"x.rs\");",
 })]
-fn a_planted_defect_is_reported(#[case] defect: Defect) {
+#[case::included_through_std(Change {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\nstd::include!(\"x.inc\");",
+})]
+#[case::included_through_core(Change {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\n::core::include!(\"x.inc\");",
+})]
+#[case::include_renamed(Change {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\nuse core::include as bring_in;",
+})]
+#[case::include_inside_a_macro(Change {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\nmacro_rules! m { () => { include!(\"x.inc\"); } }",
+})]
+#[case::function_parameter(Change {
+    file: KERNELS,
+    from: "finalize_distance(value: f32)",
+    to: "finalize_distance(#[allow(unsafe_code)] value: f32)",
+})]
+#[case::method_receiver(Change {
+    file: "src/simd/lanes.rs",
+    from: "fn as_array(self)",
+    to: "fn as_array(#[allow(unsafe_code)] self)",
+})]
+fn a_planted_defect_is_reported(#[case] defect: Change) {
     let mut sources = dense_sources().expect("the dense sources should load");
     let record = recorded_inventory().expect("the record should load");
     assert!(defect.plant(&mut sources), "nothing to plant on");
@@ -156,6 +186,27 @@ fn a_planted_defect_is_reported(#[case] defect: Defect) {
     let report = differences(&record, &scan_crate(&sources));
 
     assert!(!report.is_empty(), "the check missed the planted defect");
+}
+
+#[rstest]
+#[case::included_text(Change {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\nconst X: &str = include_str!(\"x.txt\");",
+})]
+#[case::other_parameter_lint(Change {
+    file: KERNELS,
+    from: "finalize_distance(value: f32)",
+    to: "finalize_distance(#[allow(unused_variables)] value: f32)",
+})]
+fn a_harmless_change_is_not_reported(#[case] change: Change) {
+    let mut sources = dense_sources().expect("the dense sources should load");
+    let record = recorded_inventory().expect("the record should load");
+    assert!(change.plant(&mut sources), "nothing to plant on");
+
+    let report = differences(&record, &scan_crate(&sources));
+
+    assert!(report.is_empty(), "{}", report.join("\n"));
 }
 
 #[test]

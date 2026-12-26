@@ -13,6 +13,9 @@ use super::{AttributeRecord, FunctionRecord, Inventory};
 /// Attributes that are unsafe to apply.
 const FORBIDDEN_ATTRIBUTES: [&str; 4] = ["export_name", "link_section", "no_mangle", "unsafe"];
 
+/// Why `include!` is refused, however it is named.
+const INCLUDE: &str = "`include!` brings in source this check cannot read";
+
 /// A module declared in one file and written in another.
 pub struct ChildModule {
     /// Module names leading to it, relative to the declaring file.
@@ -205,6 +208,8 @@ impl Scanner<'_> {
         for attribute in attributes {
             self.read_attribute(attribute);
         }
+        // Parameters carry attributes of their own.
+        self.visit_signature(signature);
         walk(self);
         let finished = std::mem::replace(&mut self.function, outer);
         let relevant =
@@ -279,6 +284,13 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
         });
     }
 
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if mentions(item.tree.to_token_stream(), &["include"]) {
+            self.problem(INCLUDE);
+        }
+        visit::visit_item_use(self, item);
+    }
+
     fn visit_expr_unsafe(&mut self, expression: &'ast syn::ExprUnsafe) {
         let body: Vec<String> = expression
             .block
@@ -295,8 +307,13 @@ impl<'ast> Visit<'ast> for Scanner<'_> {
 
     fn visit_macro(&mut self, invocation: &'ast syn::Macro) {
         let name = invocation.path.to_token_stream().to_string();
-        if invocation.path.is_ident("include") {
-            self.problem("`include!` brings in source this check cannot read");
+        let is_include = invocation
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "include");
+        if is_include || mentions(invocation.tokens.clone(), &["include"]) {
+            self.problem(INCLUDE);
         }
         if mentions(invocation.tokens.clone(), &["unsafe", "unsafe_code"]) {
             self.problem(&format!("unsafe Rust inside `{name}!`"));

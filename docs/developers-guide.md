@@ -3604,10 +3604,11 @@ The rules for changing that code are:
   unsafe Rust. A change to `[workspace.lints]` must be repeated in the dense
   manifest.
 
-Run the inventory check with:
+Run the inventory check, and the test that the compiler enforces the lint
+rules, with:
 
 ```sh
-cargo nextest run -p chutoro-compile-contracts --test unsafe_inventory
+cargo nextest run -p chutoro-compile-contracts --test unsafe_inventory --test unsafe_lint_gates
 ```
 
 `build-test` also lints and tests the provider with its native SIMD features
