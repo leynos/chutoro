@@ -106,6 +106,15 @@ mod kani_proofs {
         };
 
         let mst_edges = forest.edges();
+        kani::assert(
+            super::spanning::preserves_components(
+                node_count,
+                &edges,
+                mst_edges,
+                forest.component_count(),
+            ),
+            "forest must span the input components using original edges",
+        );
         let component_count = forest.component_count();
 
         kani::assert(
@@ -155,6 +164,15 @@ mod kani_proofs {
         };
 
         let mst_edges = forest.edges();
+        kani::assert(
+            super::spanning::preserves_components(
+                node_count,
+                &edges,
+                mst_edges,
+                forest.component_count(),
+            ),
+            "forest must span the input components using original edges",
+        );
 
         // Verify structural invariants hold
         kani::assert(

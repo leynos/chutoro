@@ -4015,6 +4015,15 @@ the full tier. The full tier remains the package-wide sweep across every
 declared harness, including the distance, HNSW invariant, and entry-transition
 proofs that are not in the fast list.
 
+Both MST harnesses assert `mst::spanning::preserves_components`, an oracle that
+shares no code with the union-find under test. The module is compiled only under
+`cfg(any(kani, test))`. For canonical inputs of one to four nodes, it compares
+the connectivity of the input and the forest by transitive closure over bit
+rows, checks the reported component count, and matches each forest edge to an
+input edge by endpoints, exact weight bits, and sequence. When changing the
+oracle, add a unit test in `chutoro-core/src/mst/spanning.rs` with a forest
+that only the changed check rejects.
+
 What the HNSW harnesses prove is bounded. The graph-structure obligations FV04
 and FV08 model graph state — adjacency, reciprocity, level membership, and the
 commit invariants over those — on concrete or two-node configurations. They do
