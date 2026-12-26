@@ -1153,7 +1153,8 @@ ______________________________________________________________________
     integers of `extract_labels_from_mst`. Tests cover a selected root covering
     all points, a batch with no eligible cluster and a warm-up refresh, which
     share the integer label zero. Snapshot version is monotonic;
-    `labels.len()` equals the session's total point count.
+    `labels.len()` equals the session's live point count, which is its total
+    point count until task 14.1.1 adds deletion.
 - [ ] 12.1.2. Extend the hierarchy extraction pass (§6.2) to emit
   per-point stability-weighted membership scores when the `probabilities`
   feature is enabled. Propagate scores into `ClusteringSnapshot`. Requires

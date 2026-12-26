@@ -20,12 +20,14 @@ publishes assignments and cluster statistics together under
 ## Decision outcome
 
 At selection time, assign each live point either `ClusterLabel::Noise` or
-`ClusterLabel::Cluster(ClusterId)`. Allocate contiguous zero-based identifiers
-only to selected clusters. These identifiers belong to one snapshot; the
-persistent identity in design section 13.3 is a separate `StableClusterId`. No
-selected cluster means all live points are noise. A selected root that covers
-the dataset is one cluster with identifier zero. Any points that left it early,
-under ADR 0019, are noise. Never infer either result from legacy labels alone.
+`ClusterLabel::Cluster(ClusterId)`. A tombstoned point has no entry in a
+snapshot's labels, so it needs no third variant. Allocate contiguous zero-based
+identifiers only to selected clusters. These identifiers belong to one
+snapshot; the persistent identity in design section 13.3 is a separate
+`StableClusterId`. No selected cluster means all live points are noise. A
+selected root that covers the dataset is one cluster with identifier zero. Any
+points that left it early, under ADR 0019, are noise. Never infer either result
+from legacy labels alone.
 
 `extract_labels_from_mst` returns `Vec<usize>`, which has already lost this
 information. Hierarchy extraction must therefore also offer an output of typed
@@ -37,11 +39,11 @@ one. A warm-up refresh, which selects no cluster, publishes every point as
 Count distinct selected identifiers with `cluster_count()`. Count live noise
 points with `noise_count()`. Empty input has two zero counts. A mixed
 assignment of cluster zero, noise and cluster zero has counts one and one.
-Exclude tombstones from both counts. Noise has no statistics row and cannot be
-a nearest cluster. A lone cluster has no nearest neighbour, so both its
-`nearest_cluster` and its `separation` are absent. Zero would claim coincident
-clusters, and infinity would break the rule that a reported separation is
-finite.
+Tombstoned points have no label, so neither count includes them. Noise has no
+statistics row and cannot be a nearest cluster. A lone cluster has no nearest
+neighbour, so both its `nearest_cluster` and its `separation` are absent. Zero
+would claim coincident clusters, and infinity would break the rule that a
+reported separation is finite.
 
 For textual snapshot interchange, serialize noise as JSON null and clusters as
 non-negative integers. In the binary checkpoint of design section 13.2, encode

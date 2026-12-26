@@ -4035,9 +4035,10 @@ literature.[^32]
 its snapshot; §13.3 maps it to a persistent `StableClusterId`. Preserve
 selection when building labels: hierarchy extraction supplies typed labels,
 because the integer output of `extract_labels_from_mst` cannot tell a selected
-root from an all-noise result. Count live noise points separately from genuine
-clusters. The existing batch-compatible snapshot retains its integer
-representation until migration.
+root from an all-noise result. Label live points only: a tombstoned point has
+no entry, and §15.2 maps the remaining entries to the original indices. Count
+noise points separately from genuine clusters. The existing batch-compatible
+snapshot retains its integer representation until migration.
 
 The `ClusteringSnapshot` replaces the raw `Arc<Vec<usize>>` label vector as the
 primary output of `ClusteringSession::refresh`. It is an immutable,
@@ -4049,11 +4050,12 @@ pub struct ClusteringSnapshot {
     /// Monotonically increasing version, set by the session on publish.
     version: SnapshotVersion,
 
-    /// Flat cluster labels, one per point (length == total point count).
+    /// Flat cluster labels, one per live point. A tombstoned point has no
+    /// entry, so without deletions the length is the total point count.
     labels: Arc<Vec<ClusterLabel>>,
 
-    /// Per-point outlier/membership scores in [0, 1], derived from
-    /// hierarchy stability during extraction. Points closer to 0 are
+    /// Outlier/membership scores in [0, 1], one per entry of `labels`,
+    /// derived from hierarchy stability during extraction. Points closer to 0 are
     /// more likely outliers; points closer to 1 are strongly assigned.
     /// Populated when the `probabilities` feature is enabled.
     probabilities: Option<Arc<Vec<f32>>>,
