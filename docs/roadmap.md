@@ -1141,13 +1141,20 @@ ______________________________________________________________________
   `ClusterStats`, a `SnapshotVersion` newtype, and `SnapshotLineage` linking it
   to its predecessor. Gate the probabilities field behind a non-default
   `probabilities` Cargo feature. (See `docs/chutoro-design.md` §13.1)
-  - Requires 11.2.1 and 11.2.2, and the noise-representation ADR tracked in
-    [#462](https://github.com/leynos/chutoro/issues/462). Align with the
-    root-selection decision in
-    [#460](https://github.com/leynos/chutoro/issues/460).
-  - Acceptance criteria: `ClusteringSnapshot` is constructible from the
-    output of `extract_labels_from_mst`; snapshot version is monotonic;
-    `labels.len()` equals the session's total point count.
+  - Requires 11.2.1 and 11.2.2. Follow
+    [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) and
+    [ADR 0019](adrs/adr-0019-root-selection.md).
+  - Acceptance criteria include explicit `ClusterLabel::Noise` for unassigned
+    points, zero clusters for all noise and one cluster for a selected root.
+    Points that leave a whole-dataset root early are noise. Noise has no
+    statistics row.
+  - Acceptance criteria: hierarchy extraction supplies typed labels from which
+    `ClusteringSnapshot` is constructed, without inferring noise from the
+    integers of `extract_labels_from_mst`. Tests cover a selected root covering
+    all points, a batch with no eligible cluster and a warm-up refresh, which
+    share the integer label zero. Snapshot version is monotonic;
+    `labels.len()` equals the session's live point count, which is its total
+    point count until task 14.1.1 adds deletion.
 - [ ] 12.1.2. Extend the hierarchy extraction pass (§6.2) to emit
   per-point stability-weighted membership scores when the `probabilities`
   feature is enabled. Propagate scores into `ClusteringSnapshot`. Requires
@@ -1159,8 +1166,10 @@ ______________________________________________________________________
   `probabilities`), and nearest-cluster identifier. Requires 12.1.1. (See
   `docs/chutoro-design.md` §14.1)
   - Acceptance criteria: medoid is the point minimizing average
-    intra-cluster distance; cohesion and separation are finite and
-    non-negative for all non-singleton clusters.
+    intra-cluster distance; cohesion is finite and non-negative for all
+    non-singleton clusters; separation is finite and non-negative when another
+    cluster exists, and absent, with the nearest-cluster identifier, for a lone
+    cluster.
 - [ ] 12.1.4. Define a `VectorClusterStats` extension trait providing
   centroid computation for `DataSource` implementations that expose raw vectors
   via `row_slice()`. Keep the generic `ClusterStats` path medoid-only, avoiding
@@ -1169,9 +1178,9 @@ ______________________________________________________________________
 - [ ] 12.1.5. Add a property-based suite for `ClusteringSnapshot` and
   `ClusterStats`: generate small partitions and symmetric distance matrices,
   then verify medoid minimality, exemplar membership, finite and non-negative
-  cohesion and separation, probability bounds, and noise-ratio consistency.
-  Requires 12.1.1, 12.1.2, 12.1.3, 12.1.4. (See `docs/chutoro-design.md` §13.1,
-  §14.1)
+  cohesion and separation, separation absent for a lone cluster, probability
+  bounds, and noise-ratio consistency. Requires 12.1.1, 12.1.2, 12.1.3, 12.1.4.
+  (See `docs/chutoro-design.md` §13.1, §14.1)
 
 ### 12.2. Checkpoint and restore
 
@@ -1181,6 +1190,8 @@ ______________________________________________________________________
   core distances, current `ClusteringSnapshot`, and `SessionConfig`. (See
   `docs/chutoro-design.md` §13.2)
   - Requires 11.2.1 and 12.1.1.
+  - Acceptance criteria: labels use the tagged encoding of
+    [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md).
 - [ ] 12.2.2. Implement `ClusteringSession::checkpoint` serializing
   session state to the binary format. Requires 12.2.1. (See
   `docs/chutoro-design.md` §13.2)
@@ -1189,7 +1200,9 @@ ______________________________________________________________________
   count, metric descriptor). Return `SessionRestorationError` on mismatch.
   Requires 12.2.1. (See `docs/chutoro-design.md` §13.2)
   - Acceptance criteria: checkpoint → restore round-trip yields a session
-    whose `labels()` output is identical to the pre-checkpoint state.
+    whose `labels()` output is identical to the pre-checkpoint state. Tests
+    round-trip noise and cluster labels, including identifier zero and the
+    greatest identifier, and reject an unknown label tag.
 - [ ] 12.2.4. Add checkpoint integrity tests: corrupt each section of
   the binary format and verify that `restore` returns a specific error variant
   rather than panicking or producing silent corruption. Requires 12.2.3.
@@ -1207,13 +1220,13 @@ ______________________________________________________________________
 
 - [ ] 12.3.1. Implement bipartite Jaccard assignment between consecutive
   snapshots' cluster memberships. Clusters above a configurable overlap
-  threshold (default 0.5) are matched and retain a persistent `ClusterId`.
-  Unmatched new clusters receive fresh identifiers; unmatched old clusters are
-  recorded as extinct. Gate behind an opt-in `SessionConfig` flag. (See
-  `docs/chutoro-design.md` §13.3)
+  threshold (default 0.5) are matched and retain a persistent
+  `StableClusterId`. Unmatched new clusters receive fresh identifiers;
+  unmatched old clusters are recorded as extinct. Gate behind an opt-in
+  `SessionConfig` flag. (See `docs/chutoro-design.md` §13.3)
   - Requires 11.2.1 and 12.1.1.
   - Acceptance criteria: on a no-change refresh (no new points), every
-    cluster retains its previous `ClusterId`. On a small append (1%),
+    cluster retains its previous `StableClusterId`. On a small append (1%),
     ≥ 90% of clusters retain identity.
 - [ ] 12.3.2. Add property-based tests verifying that identity matching
   is deterministic, that unmatched clusters receive monotonically increasing

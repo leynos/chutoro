@@ -4118,6 +4118,17 @@ literature.[^32]
 
 #### 13.1. `ClusteringSnapshot`
 
+[ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) defines
+`enum ClusterLabel { Cluster(ClusterId), Noise }` for this extension.
+`ClusterId` wraps a contiguous zero-based index that is meaningful only within
+its snapshot; §13.3 maps it to a persistent `StableClusterId`. Preserve
+selection when building labels: hierarchy extraction supplies typed labels,
+because the integer output of `extract_labels_from_mst` cannot tell a selected
+root from an all-noise result. Label live points only: a tombstoned point has
+no entry, and §15.2 maps the remaining entries to the original indices. Count
+noise points separately from genuine clusters. The existing batch-compatible
+snapshot retains its integer representation until migration.
+
 The `ClusteringSnapshot` replaces the raw `Arc<Vec<usize>>` label vector as the
 primary output of `ClusteringSession::refresh`. It is an immutable,
 self-describing record of one clustering state:
@@ -4128,11 +4139,12 @@ pub struct ClusteringSnapshot {
     /// Monotonically increasing version, set by the session on publish.
     version: SnapshotVersion,
 
-    /// Flat cluster labels, one per point (length == total point count).
+    /// Flat cluster labels, one per live point. A tombstoned point has no
+    /// entry, so without deletions the length is the total point count.
     labels: Arc<Vec<ClusterLabel>>,
 
-    /// Per-point outlier/membership scores in [0, 1], derived from
-    /// hierarchy stability during extraction. Points closer to 0 are
+    /// Outlier/membership scores in [0, 1], one per entry of `labels`,
+    /// derived from hierarchy stability during extraction. Points closer to 0 are
     /// more likely outliers; points closer to 1 are strongly assigned.
     /// Populated when the `probabilities` feature is enabled.
     probabilities: Option<Arc<Vec<f32>>>,
@@ -4175,7 +4187,9 @@ The checkpoint captures:
 - Accumulated MST edges.
 - Pending delta edges.
 - Per-point core distances.
-- Current `ClusteringSnapshot` (labels, probabilities, stats, lineage).
+- Current `ClusteringSnapshot` (labels, probabilities, stats, lineage). Each
+  label carries an explicit noise or cluster tag, as
+  [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md) specifies.
 - Session configuration (`SessionConfig`).
 
 The serialization format uses a self-describing binary envelope with a version
@@ -4198,15 +4212,15 @@ preventing silent use of stale or incompatible state.
 #### 13.3. Stable cluster-identity matching
 
 Cluster label integers are not semantically stable across refreshes (§12.2).
-The stable-identity layer assigns each cluster a persistent `ClusterId` and
-maintains a mapping from the raw extraction labels in each snapshot to these
-persistent identifiers.
+The stable-identity layer assigns each cluster a persistent `StableClusterId`
+and maintains a mapping from the raw extraction labels in each snapshot to
+these persistent identifiers.
 
 Matching uses a bipartite assignment between the previous snapshot's clusters
 and the new snapshot's clusters, scored by Jaccard overlap of point membership.
 Clusters above a configurable overlap threshold (default 0.5) are matched and
-retain their `ClusterId`. Unmatched new clusters receive fresh identifiers.
-Unmatched old clusters are recorded as extinct.
+retain their `StableClusterId`. Unmatched new clusters receive fresh
+identifiers. Unmatched old clusters are recorded as extinct.
 
 To keep matching deterministic, cluster memberships should be materialized in a
 canonical ordered form before scoring, and the algorithm should return an
@@ -4226,7 +4240,7 @@ The diff API compares two `ClusteringSnapshot` values (typically consecutive)
 and emits a stream of `ClusterEvent` values describing structural changes:
 
 - **`Survive { id, size_delta }`**: a cluster persists across snapshots with
-  the same `ClusterId`.
+  the same `StableClusterId`.
 - **`Split { parent_id, child_ids }`**: a cluster from the old snapshot maps
   to two or more clusters in the new snapshot.
 - **`Merge { parent_ids, child_id }`**: two or more old clusters merge into a
@@ -4262,15 +4276,17 @@ inspection and restructuring.[^32]
 
 #### 14.1. `ClusterStats`
 
-Each cluster in a `ClusteringSnapshot` carries a `ClusterStats` summary:
+Under [ADR 0020](adrs/adr-0020-snapshot-noise-labels.md), only
+`ClusterLabel::Cluster(id)` has a statistics row. A noise point has none. Each
+cluster in a `ClusteringSnapshot` carries a `ClusterStats` summary:
 
 ```rust,no_run
 /// Per-cluster summary statistics, computed during snapshot
 /// construction.
 pub struct ClusterStats {
-    /// Persistent cluster identifier (if stable-identity matching is
-    /// enabled; otherwise mirrors the raw label).
-    id: ClusterLabel,
+    /// Cluster identifier within this snapshot. Stable-identity matching
+    /// (§13.3) maps it to a persistent `StableClusterId` when enabled.
+    id: ClusterId,
 
     /// Number of points assigned to this cluster.
     size: usize,
@@ -4291,16 +4307,16 @@ pub struct ClusterStats {
 
     /// Inter-cluster separation: distance from medoid to the nearest
     /// neighbouring cluster's medoid. Higher values indicate more
-    /// distinct clusters.
-    separation: f32,
+    /// distinct clusters. `None` for a lone cluster.
+    separation: Option<f32>,
 
     /// Fraction of points whose outlier probability (§13.1) falls below
     /// a configurable threshold. Requires the `probabilities` feature.
     noise_ratio: Option<f32>,
 
     /// Identifier of the nearest neighbouring cluster by medoid
-    /// distance.
-    nearest_cluster: ClusterLabel,
+    /// distance. `None` for a lone cluster.
+    nearest_cluster: Option<ClusterId>,
 }
 ```
 
@@ -4320,7 +4336,8 @@ behind an opt-in surface.
 
 Verification for this layer should be data-source agnostic: generate tiny
 partitions and symmetric distance matrices, then assert medoid minimality,
-exemplar membership, finite and non-negative cohesion and separation, and
+exemplar membership, finite and non-negative cohesion and separation,
+separation absent exactly when the snapshot has one cluster, and
 probability-bound or noise-ratio consistency when the optional probability
 surface is enabled.
 

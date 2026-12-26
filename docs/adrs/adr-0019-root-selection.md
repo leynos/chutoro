@@ -64,6 +64,13 @@ the total of its selected descendants.
   single cluster. Typed noise labels, tracked in
   [issue #462](https://github.com/leynos/chutoro/issues/462), keep them apart.
 
+## Addendum — 2026-12-25
+
+[ADR 0020](adr-0020-snapshot-noise-labels.md) resolves issue #462. It defines
+the typed noise labels that will keep an all-noise result apart from a single
+cluster in planned snapshots. The batch API still returns the shared label
+zero. The decision above is unchanged.
+
 [^1]: [`FISHDBC.cluster`](https://github.com/matteodellamico/flexible-clustering/blob/master/flexible_clustering/fishdbc.py)
 
 [^2]: [Allowing a single cluster](https://hdbscan.readthedocs.io/en/latest/parameter_selection.html#allowing-a-single-cluster)
