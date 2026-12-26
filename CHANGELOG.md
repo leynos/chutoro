@@ -1,6 +1,6 @@
 # Changelog
 
-## [0.1.0-alpha2] - 2026-12-25
+## [0.1.0-alpha2] - 2026-12-26
 
 _The `0.1.0-alpha1` crates remain on crates.io, but that release failed its
 post-publication consumer check and has no GitHub release. This release
@@ -27,12 +27,20 @@ supersedes it._
 - Add the `chutoro` facade crate, which re-exports `chutoro-core` and exposes
   the dense and text providers as `chutoro::dense` and `chutoro::text` behind
   optional `dense` and `text` features ([#574], [#571])
+- Report a dense batch whose layout the platform cannot address as
+  `DataSourceError::BatchTooLarge` (`DATA_SOURCE_BATCH_TOO_LARGE`) before
+  allocating ([#537], [#400])
 
 ### Fixed
 
 - State the `rayon` dependency that the memory-limit example in the users'
   guide needs ([#573])
 - Link the README's FISHDBC citation to its arXiv DOI ([#572])
+- Give a cluster that is born and leaves at the same level zero stability,
+  including when zero or subnormal edge weights make both levels infinite; such
+  inputs previously scored a NaN stability ([#540], [#399])
+- Resolve the README's links on the `chutoro-core` and `chutoro` crates.io
+  pages, which pointed into each crate's own directory ([#575])
 
 ## [0.1.0-alpha1] - 2026-12-24
 
@@ -94,6 +102,8 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#269]: https://github.com/leynos/chutoro/issues/269
 [#362]: https://github.com/leynos/chutoro/issues/362
 [#390]: https://github.com/leynos/chutoro/issues/390
+[#399]: https://github.com/leynos/chutoro/issues/399
+[#400]: https://github.com/leynos/chutoro/issues/400
 [#407]: https://github.com/leynos/chutoro/pull/407
 [#408]: https://github.com/leynos/chutoro/pull/408
 [#427]: https://github.com/leynos/chutoro/pull/427
@@ -110,8 +120,11 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#509]: https://github.com/leynos/chutoro/pull/509
 [#518]: https://github.com/leynos/chutoro/pull/518
 [#536]: https://github.com/leynos/chutoro/pull/536
+[#537]: https://github.com/leynos/chutoro/pull/537
+[#540]: https://github.com/leynos/chutoro/pull/540
 [#544]: https://github.com/leynos/chutoro/pull/544
 [#571]: https://github.com/leynos/chutoro/issues/571
 [#572]: https://github.com/leynos/chutoro/pull/572
 [#573]: https://github.com/leynos/chutoro/pull/573
 [#574]: https://github.com/leynos/chutoro/pull/574
+[#575]: https://github.com/leynos/chutoro/pull/575
