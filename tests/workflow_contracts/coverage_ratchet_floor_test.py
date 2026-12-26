@@ -285,14 +285,19 @@ def test_the_floor_is_strict_on_trunk_and_main_targets(
     """A non-main pull request gets the floor; every other run is strict."""
     documents = all_workflow_documents()
     expression = ratchet_floor_expression(documents["ci.yml"])
-    assert evaluate(expression, context) == expected
+    actual = evaluate(expression, context)
+    assert actual == expected, (
+        f"ci.yml gives a floor of {actual!r} for {context}, not {expected!r}"
+    )
 
 
 def test_the_publisher_carries_the_same_expression() -> None:
     """cv005 compares the raw text, so a divergence must fail here too."""
     documents = all_workflow_documents()
-    assert ratchet_floor_expression(documents["coverage-main.yml"]) == (
-        ratchet_floor_expression(documents["ci.yml"])
+    publisher = ratchet_floor_expression(documents["coverage-main.yml"])
+    gate = ratchet_floor_expression(documents["ci.yml"])
+    assert publisher == gate, (
+        f"coverage-main.yml has the floor {publisher!r}, but ci.yml has {gate!r}"
     )
 
 
@@ -300,7 +305,10 @@ def test_a_retarget_reruns_ci() -> None:
     """``edited`` covers a base-branch change, so a retarget re-runs the gate."""
     pull_request = triggers(all_workflow_documents()["ci.yml"])["pull_request"]
     assert isinstance(pull_request, dict), "pull_request must declare types"
-    assert "edited" in pull_request.get("types", [])
+    types = pull_request.get("types", [])
+    assert "edited" in types, (
+        f"ci.yml must run when a pull request is retargeted, but has types {types}"
+    )
 
 
 @pytest.fixture(scope="module")
@@ -322,4 +330,7 @@ def test_floor_for_arbitrary_event_and_base(
     is_pull_request = re.fullmatch("pull_request", event, flags) is not None
     is_trunk = re.fullmatch("main", base, flags) is not None
     expected = "85" if is_pull_request and not is_trunk else "0"
-    assert evaluate(floor_expression, context) == expected
+    actual = evaluate(floor_expression, context)
+    assert actual == expected, (
+        f"ci.yml gives a floor of {actual!r} for {context}, not {expected!r}"
+    )
