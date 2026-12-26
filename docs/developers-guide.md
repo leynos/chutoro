@@ -1530,6 +1530,22 @@ each release workflow installs uv through the pinned setup action before
 invoking either. A host without that interpreter cannot run the release driver,
 so provision it with `uv` rather than a distribution package.
 
+### Building the consumer before publication
+
+`release_consumer.py materialize` writes the consumer crate, and refuses an
+example that names a crate the consumer manifest does not declare.
+`external_crate_roots()` in `release_consumer_crate_roots.py` finds those names
+with a lexical reading of the example. It is intended only for that check, and
+does not recognize a grouped root such as `use {a::b, c::d};`. A new
+third-party dependency of an example needs a requirement in
+`consumer_manifest()`, a `toml` snippet in the users' guide, and an entry in
+`THIRD_PARTY_DEPENDENCIES` in the documentation-example contracts.
+
+`release-package.yml` then runs `consumer-smoke.sh` with the candidate
+directory, which builds the examples against the packaged libraries. The
+[release guide](releasing-crates.md#the-consumer-against-the-packaged-candidate)
+describes what that run covers.
+
 ### Checking the Rust floor after publication
 
 The consumer smoke test also checks the published crates on the minimum Rust
@@ -1572,11 +1588,12 @@ failure there stops the script before any floor check runs.
 A floor failure can be found only after upload. The consumer resolves its
 dependencies from crates.io without this repository's lockfile, so the result
 depends on the newest compatible releases in the registry at the time. The
-consumer also pins the chutoro crates from the registry, so it cannot be built
-until they exist. The `verify-crates-io` job in `.github/workflows/release.yml`
-runs the script after `publish-crates-io`, and `github-release` waits for that
-job's success. A floor failure therefore withholds the announcement but not the
-upload. The [release guide](releasing-crates.md) gives the operator procedure.
+floor checks also take the chutoro crates from the registry, so they cannot run
+until those exist. The `verify-crates-io` job in
+`.github/workflows/release.yml` runs the script after `publish-crates-io`, and
+`github-release` waits for that job's success. A floor failure therefore
+withholds the announcement but not the upload. The
+[release guide](releasing-crates.md) gives the operator procedure.
 
 The weekly `.github/workflows/fresh-consumer.yml` run, which is not a required
 check, re-runs the newest published release's `consumer-smoke.sh` from its tag.
@@ -1608,10 +1625,11 @@ reads the published text so that no test keeps a copy that could drift.
 - **Every other fence** is checked by a semantic contract in
   `tests/documentation_examples_tests.rs`. Dependency snippets, in
   `[dependencies]` or `[dev-dependencies]`, must name a published crate at the
-  workspace version and may enable only features that crate declares. Install
-  commands must fetch that version of `chutoro-cli`. Each documented CLI run is
-  parsed by the real `clap` definition, executed against its documented input,
-  and compared with its documented output, byte for byte.
+  workspace version and may enable only features that crate declares. A listed
+  third-party crate must repeat the requirement a published crate declares.
+  Install commands must fetch that version of `chutoro-cli`. Each documented
+  CLI run is parsed by the real `clap` definition, executed against its
+  documented input, and compared with its documented output, byte for byte.
 
 `EXPECTED_EXAMPLE_IDS` in that test is the exact set of markers. To add an
 example, add its marker and its identifier, and give any non-Rust fence a

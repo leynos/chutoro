@@ -55,6 +55,25 @@ Record the run link for the proposed release in the pull request; the tag run
 records its own candidate at the tagged commit, because Cargo writes that
 commit into every archive.
 
+### The consumer against the packaged candidate
+
+On every run, rehearsal or not, `release-package.yml` also runs
+`consumer-smoke.sh <version> <candidate-directory>`. The script materializes
+the consumer as it does for a published release, unpacks the core and provider
+archives that the candidate retains, and points Cargo at them with `--config`
+patches, refusing an archive that does not unpack to its own crate and version
+directory. It then builds and runs every complete README and users'-guide Rust
+example. The consumer manifest itself still holds no path or patch entry.
+Materialization refuses an example that names a crate the manifest does not
+declare, and `make test-release-scripts` checks the same rule on every pull
+request without building anything.
+
+This check needs nothing published, so an example that cannot build fails
+before the upload. It does not install the CLI, replay the text runs, or check
+the minimum Rust version; those wait for the registry release. Dependencies
+outside the workspace resolve from crates.io, without this repository's
+lockfile.
+
 ## The two packaging checks
 
 `make package-crates` and `make publish-check` package the same four crates,
@@ -235,7 +254,8 @@ git merge-base --is-ancestor "$release_commit" origin/main &&
 
 `release.yml` then runs these jobs in order:
 
-1. `package` records the candidate for the tag and retains it.
+1. `package` records the candidate for the tag, builds the documented examples
+   [against it](#the-consumer-against-the-packaged-candidate), and retains it.
 2. `require-main` proves the tag resolves to `GITHUB_SHA`, the commit is an
    ancestor of `origin/main`, and releases are enabled.
 3. `prepare-crates-io` holds only `contents: read`. It downloads the

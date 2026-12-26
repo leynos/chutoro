@@ -835,7 +835,17 @@ Chutoro estimates the run's peak memory and returns
 `ChutoroError::MemoryLimitExceeded` when the estimate exceeds the limit. Without
 `with_max_bytes`, no limit applies.
 `estimate_peak_bytes_for_hnsw_params_with_concurrency` returns the same
-estimate that `run` checks, so a limit can be checked or sized in advance:
+estimate that `run` checks, so a limit can be checked or sized in advance.
+
+The estimate takes the width of the Rayon pool, so the example below also needs
+`rayon` as a direct dependency. Add it to the `[dependencies]` in `Cargo.toml`:
+
+<!-- tested-example: guide-memory-limit-dependency -->
+
+```toml
+[dependencies]
+rayon = "1.10.0"
+```
 
 <!-- tested-example: guide-memory-limit -->
 
