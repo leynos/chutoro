@@ -625,8 +625,9 @@ another.
   runs and is referred to here as "the 11.2.4 ADR", with the file name
   `adr-NNNN-full-refresh-triggers-and-baseline-contract.md`. Rationale: the
   number first proposed, 0019, was taken on `main` and was also proposed by
-  #558. Provisional allocation agreed with #558, to be rechecked: 0022 for
-  11.2.3 and 0023 for 11.2.4. Date/Author: 2026-12-26, planning agent.
+  #558. The provisional allocation first agreed with #558 (0022 and 0023) is
+  superseded by D17: 11.2.3 took 0023, and this item takes the next free number
+  after it (0024 at present). Date/Author: 2026-12-26, planning agent.
 
 ## Outcomes & retrospective
 
