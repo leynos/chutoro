@@ -7,15 +7,19 @@ keeps operational guidance in one place.
 ## Rust toolchain and build routing
 
 The workspace pins the dated nightly `nightly-2026-12-03` in
-`rust-toolchain.toml`, so local builds and CI share one compiler. The four
+`rust-toolchain.toml`, so local builds and CI share one compiler. The five
 published crates inherit `rust-version = "1.89.0"` from `[workspace.package]`:
 the OrthoConfig v0.12.0 floor, as recorded in
 [the CLI configuration boundary](#cli-configuration-boundary), and the version
 the AVX-512 kernels need. The nightly would never notice code that adopts a
 newer feature, so the `MSRV` workflow (`.github/workflows/msrv.yml`, also
-`make test-msrv`) runs `cargo check` of those crates' libraries and binaries on
-exactly that stable release, with `RUSTFLAGS` blanked because a stable compiler
-rejects `-Zthreads`. Every other Cargo gate runs on the pinned nightly and reads
+`make test-msrv`) runs `cargo check` of those crates' libraries, and of the
+binaries of those that have them, on exactly that stable release. It then
+checks the `chutoro` facade, a library only, by itself with `--lib` under its
+default features, no default features, `dense`, `text` and all features,
+because the combined run unifies features and would hide a selection that fails
+alone. `RUSTFLAGS` is blanked throughout because a stable compiler rejects
+`-Zthreads`. Every other Cargo gate runs on the pinned nightly and reads
 `.cargo/config.toml`, which supplies the parallel frontend, the
 documentation-warning flags and, on Linux, the `mold` linker.
 [The build standard](#the-build-standard) describes those recipes and the
@@ -139,6 +143,11 @@ import it. It reads source text rather than the Makefile, so it does not
 duplicate the dry-run reading. The lexer itself stays in `rust_source_reading`:
 a second Rust scanner here would eventually disagree with the first about where
 a raw string or a nested block comment ends.
+
+Its `function_body` reads the named declaration that starts a line, indented
+ones nested in a module or another function included, but not one that follows
+other code on the same line; it skips function-shaped text inside literals, and
+passes over a bodyless declaration to a later one with a body.
 
 Those three development targets declare themselves `.PHONY` beside their
 recipes rather than in the file-wide list at the top of the `Makefile`. The
@@ -1487,17 +1496,28 @@ architectural rationale and boundary details.
 
 ## Publishing crates
 
-Four crates are published to crates.io: `chutoro-core`,
-`chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`. Every
-other workspace member sets `publish = false`. Each published crate inherits
-`version`, `edition`, `license`, and `repository` from `[workspace.package]`
-and declares its own `description`, `keywords`, and `categories`. Each
-published crate inherits `rust-version` too, which the `MSRV` workflow tests
-(see [Rust toolchain and build routing](#rust-toolchain-and-build-routing)).
-The floor is `1.89.0`: the AVX-512 kernels need it, and `chutoro-cli` needs it
-for its OrthoConfig dependency, as
+Five crates are published to crates.io: `chutoro-core`,
+`chutoro-providers-dense`, `chutoro-providers-text`, `chutoro`, and
+`chutoro-cli`. Every other workspace member sets `publish = false`. Each
+published crate inherits `version`, `edition`, `license`, and `repository` from
+`[workspace.package]` and declares its own `description`, `keywords`, and
+`categories`. Each published crate inherits `rust-version` too, which the
+`MSRV` workflow tests (see
+[Rust toolchain and build routing](#rust-toolchain-and-build-routing)). The
+floor is `1.89.0`: the AVX-512 kernels need it, and `chutoro-cli` needs it for
+its OrthoConfig dependency, as
 [the CLI configuration boundary](#cli-configuration-boundary) records.
 `chutoro-core` ships the repository `README.md` as its crates.io page.
+
+`chutoro` is a facade and must stay one: it holds only re-exports and feature
+forwarding, so that a type is the same whichever crate imports it. New
+behaviour belongs in `chutoro-core` or a provider. Its `cpu`, `metrics`, and
+`gpu` features mirror `chutoro-core`'s, including the default, so a new core
+feature needs a matching forward; `dense` and `text` enable the providers. The
+`facade_features` compile contract holds these rules.
+[ADR 0022](adrs/adr-0022-chutoro-facade-crate.md) records why the facade exists
+and why `chutoro-core` was not renamed. Its crates.io page is
+`chutoro/README.md`, whose Rust example runs as a doctest of the crate.
 
 The workspace carries a single version. During a prerelease series it is a
 prerelease such as `0.1.0-alpha1`. A plain `0.1.0` requirement does not match a
@@ -1510,7 +1530,7 @@ of the published manifests.
 Packaging, publication, registry verification, and the announcement are owned
 by the release workflows; do not tag or publish from a development checkout. The
 [release guide](releasing-crates.md) gives the operator procedure.
-`make package-crates` builds all four archives together, and
+`make package-crates` builds all five archives together, and
 `make publish-check` rehearses them with the pinned lading tool.
 `release_workspace_cli.py record` then checks the allowlist against the
 workspace, the dependency order, and every packaged manifest before retaining
@@ -1540,6 +1560,11 @@ does not recognize a grouped root such as `use {a::b, c::d};`. A new
 third-party dependency of an example needs a requirement in
 `consumer_manifest()`, a `toml` snippet in the users' guide, and an entry in
 `THIRD_PARTY_DEPENDENCIES` in the documentation-example contracts.
+
+`_requirement()` in `release_consumer_crate.py` adds the `dense` feature to the
+`chutoro` requirement and to no other, because the users' guide's facade
+example imports `chutoro::dense`, which the facade offers only with that
+feature.
 
 `release-package.yml` then runs `consumer-smoke.sh` with the candidate
 directory, which builds the examples against the packaged libraries. The
@@ -1640,8 +1665,8 @@ two lists disagree.
 
 ## Workspace lint and check-cfg policy
 
-The seven workspace crates inherit the root `[workspace.lints]` policy through
-`[lints] workspace = true`: `chutoro-core`, `chutoro-cli`,
+The eight workspace crates inherit the root `[workspace.lints]` policy through
+`[lints] workspace = true`: `chutoro`, `chutoro-core`, `chutoro-cli`,
 `chutoro-providers-dense`, `chutoro-providers-text`, `chutoro-test-support`,
 `chutoro-benches`, and `chutoro-bench-datasets`. Keep that inheritance rather
 than duplicating lint tables in individual manifests. The root policy denies
@@ -1724,7 +1749,7 @@ rather than changing the process's own.
 
 `chutoro-cli` is the only crate that depends on `ortho_config`. The reusable
 `chutoro-core`, provider, benchmark, and test-support crates do not load
-application configuration. All four published crates inherit the workspace
+application configuration. All five published crates inherit the workspace
 `rust-version = "1.89.0"`, which is the OrthoConfig v0.12.0 floor, rather than
 relying on the pinned nightly.
 
@@ -2760,6 +2785,19 @@ tree instead. Three details of its shape are deliberate:
 - It reads the cost, not the crate. A constructed `trybuild::TestCases`
   compiles a scratch crate; a spawned `cargo` builds a fixture workspace. The
   test that was lost constructs no `TestCases` at all.
+- It follows local helpers. A test that calls a function which pays the cost
+  pays it too, however many calls deep. Only bare calls to free functions
+  declared in the same file are followed: a method, a path such as
+  `other::check()` and a helper in another file are not. A function declared
+  inside another costs its parent nothing unless it is called. A call resolves
+  to a declaration in the caller's own body, falling back through the enclosing
+  functions and `mod` blocks; `use` and `super::` paths are not followed, so a
+  helper imported from a child or sibling module is missed. So is a helper
+  whose signature puts a braced constant expression in angle brackets, such as
+  `-> Grid<{ N + 1 }>`; one inside the parameter list is read. A test whose
+  nested build sits behind one of those goes undiscovered and needs its
+  allowance added by hand. `tests/workflow_contracts/rust_call_graph.py` owns
+  this resolution.
 - It requires coverage in every profile rather than in any of them. `ci`
   declares no base allowance and so inherits `default`'s, which terminates, and
   pooling the filters would let a name written under one profile satisfy the
@@ -2769,6 +2807,52 @@ The set this repository has is pinned as well as discovered. A rule that only
 asks whether the discovered set is covered is satisfied by discovering nothing,
 so a reading narrowed by accident would read as a repository with no such tests
 rather than failing.
+
+A discovered test belongs in `chutoro-compile-contracts`, whose package
+override gives it an allowance. The exception is a build-spawning test that has
+to live elsewhere, currently only
+`benchmark_binaries_cover_discovery_and_exact_smoke_paths`. Such a test is
+listed in `OWN_ALLOWANCE`, which
+`tests/workflow_contracts/trybuild_override_test.py` owns. Each name in the
+list must be matched by the filter of a `default` profile override that extends
+the base allowance, in an intersection whose every other conjunct is either
+another `test(...)` carrying the name or a `package(...)` naming the test's own
+package; `ci` inherits it. A newly discovered test goes into the pinned set,
+`COMPILE_CONTRACT_TESTS`, as well.
+[How the filter is read](#how-an-overrides-filter-is-read) limits what such a
+filter may say.
+
+#### How an override's filter is read
+
+`tests/workflow_contracts/nextest_filter_reading.py` reads only a small subset
+of nextest filtersets: `name(matcher)` predicates joined by unions (`|`, `+` or
+`or`) and intersections (`&` or `and`), where a matcher is a `/regex/` or plain
+text without parentheses or slashes. A `test(...)` predicate counts only when
+its matcher selects the test's bare function name:
+
+- plain text or `~text` must occur within the name;
+- `=text` must equal the name;
+- `#glob` must match the whole name, with `*` and `?` as its only wildcards;
+- `/regex/` must be found in the name by Python's `re.search`.
+
+Plain text may hold only ASCII letters, digits, `_`, `:`, `-`, `*` and `?`. A
+regex may hold only letters, digits, `_`, `:`, `-`, the escapes `\d`, `\w`,
+`\s` and `\b` (and their capitals), `\/`, `\.` and `\-`, `.`, `^`, `$`, `|`,
+plain and `(?:...)` groups, optionally negated classes of letters, digits,
+ranges, `_` and `:`, and single greedy or lazy quantifiers. Anything else,
+including lookaround, backreferences and a regex Python cannot compile, selects
+nothing here, because Rust's `regex` may read it differently. The bare function
+name is the whole name nextest matches only for a test outside every module;
+for a test inside one, the reader can wrongly count an `=`, `#`, `^` or `$`
+matcher.
+
+A `package(...)` predicate counts when it names the package exactly, with or
+without a leading `=`. The reader fails closed: negation, difference, grouping
+or any other syntax joining predicates makes the whole filter name nothing, and
+any other predicate rules out its own branch of the union. The package comes
+from `[package].name` in the `Cargo.toml` nearest above the test's source file.
+Only `trybuild_override_test.py` may import the module, apart from its own
+tests in `nextest_filter_reading_test.py`.
 
 The declaration matcher accepts every shape a test may take, for the same
 reason. `async fn` is the only way a `#[tokio::test]` or `#[async_std::test]`
@@ -2797,11 +2881,14 @@ for their shared artefact directories. It reserves four test slots and allows
 final Arrow and Parquet check at 1,500 seconds but timed out before trybuild
 returned. See the Nextest test-group documentation[^1]. The benchmark smoke
 test runs nested release-mode `cargo bench` commands, so it also reserves eight
-slots and 1,800 seconds. Tests in `chutoro-core/tests/nextest_config.rs` pin
-the compile-contract and benchmark smoke allowances to the authoritative
-overrides in `.config/nextest.toml`.
+slots and 1,800 seconds. The `benchmark_baseline_end_to_end` test binary in
+`chutoro-test-support` has a `nested-cargo` allowance of the same size, also
+with eight slots. Its Cargo invocations sit in a helper file, so discovery does
+not find them and `OWN_ALLOWANCE` does not list them. Tests in
+`chutoro-core/tests/nextest_config.rs` pin the compile-contract and benchmark
+smoke allowances to the authoritative overrides in `.config/nextest.toml`.
 
-Those two groups no longer pay for their nested builds inside a timed test, or
+Those groups no longer pay for their nested builds inside a timed test, or
 inside a kill timer of any kind. `make prepare-nested-builds` runs
 `cargo bench --no-run` for the benchmark crate, then the compile-contract tests
 once and serially with all features (as `make test` does), then the same suite
@@ -3365,7 +3452,7 @@ or feature-starved crate, not to ship.
   includes dev-dependencies because the only current `digest` path is dev-only.
   Registry wildcards are denied. The path-dependency exemption is narrow: path
   dev-dependencies are exempt in every crate, and path dependencies are exempt
-  in a `publish = false` crate. The four published crates give every ordinary
+  in a `publish = false` crate. The five published crates give every ordinary
   path dependency the workspace version, as
   [publishing crates](#publishing-crates) requires, so no exemption is needed
   for them; the unpublished members' path entries are covered by the exemption.
@@ -3859,8 +3946,11 @@ reads the source behind them. The reader itself is split by responsibility:
 `kani_cfg_reading.py` evaluates a guard against the gate's configuration,
 `kani_module_paths.py` resolves rustc's child-file rules, `kani_module_walk.py`
 owns the traversal, and `kani_source_sweep.py` finds sources no declaration
-reaches; `rust_scanning.py` and `rust_test_discovery.py` hold the shared Rust
-lexing and the compile-contract test sweep.
+reaches; `rust_scanning.py` holds the shared Rust lexing, and
+`rust_test_discovery.py` the compile-contract test sweep, with its helper-call
+resolution in `rust_call_graph.py`. Every sweep that walks the tree takes its
+ignored directories, and a listing that tolerates a directory removed by a
+concurrent test worker, from `tree_walking.py`.
 `tests/workflow_contracts/kani_fast_tier_test.py` compares the exact fast
 selectors and package-scoped full sweeps in `tools/kani/kani.mk` with the
 manifest.

@@ -36,7 +36,16 @@ echo "==> Checking the published crates on Rust $msrv from the lock file"
     env -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS=" " \
         cargo "+$msrv" check --locked --lib --bins \
         -p chutoro-core -p chutoro-providers-dense -p chutoro-providers-text \
-        -p chutoro-cli
+        -p chutoro -p chutoro-cli \
+        --features chutoro/dense,chutoro/text
+    # Features unify across the packages of one command, so the facade's own
+    # combinations are checked alone: its defaults, none, and each provider.
+    for selection in "" --no-default-features "--features dense" \
+        "--features text" --all-features; do
+        read -ra flags <<<"$selection"
+        env -u CARGO_ENCODED_RUSTFLAGS RUSTFLAGS=" " \
+            cargo "+$msrv" check --locked --lib -p chutoro "${flags[@]}"
+    done
 )
 
 echo "==> Rust $msrv compiles the published crates"

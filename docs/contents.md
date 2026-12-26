@@ -120,6 +120,10 @@ open each document.
 - [ADR 0019: root selection](adrs/adr-0019-root-selection.md) records the
   accepted policy that the whole dataset is one cluster only on request.
 
+- [ADR 0022: a chutoro facade crate](adrs/adr-0022-chutoro-facade-crate.md):
+  accepted decision to publish a `chutoro` facade over the core and provider
+  crates instead of renaming `chutoro-core`.
+
 ## Requests for comments
 
 - [RFC 0001: bounded Fearless SIMD query-to-points

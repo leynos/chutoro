@@ -90,13 +90,13 @@ clusters: 2
 
 ### Use it as a library
 
-Add `chutoro-core` to your `Cargo.toml`:
+Add `chutoro` to your `Cargo.toml`:
 
 <!-- tested-example: readme-library-dependency -->
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-alpha1"
+chutoro = "0.1.0-alpha1"
 ```
 
 Tell Chutoro how far apart your items are, then run it:
@@ -104,7 +104,7 @@ Tell Chutoro how far apart your items are, then run it:
 <!-- tested-example: readme-library-usage -->
 
 ```rust
-use chutoro_core::{ChutoroBuilder, ChutoroError, DataSource, DataSourceError};
+use chutoro::{ChutoroBuilder, ChutoroError, DataSource, DataSourceError};
 
 /// Each row is one point in 2-D space.
 struct Points(Vec<[f32; 2]>);
@@ -133,6 +133,10 @@ fn main() -> Result<(), ChutoroError> {
     Ok(())
 }
 ```
+
+The `dense` and `text` features add the bundled data sources as
+`chutoro::dense` and `chutoro::text`. The `chutoro-core` and provider crates
+that `chutoro` re-exports can still be used directly.
 
 The [users' guide](docs/users-guide.md) explains what `min_cluster_size` means,
 how to read the result, and how to tune larger runs.

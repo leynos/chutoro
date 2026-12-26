@@ -9,7 +9,6 @@ from hypothesis import strategies as st
 from release_consumer import (
     CLI_CASES,
     LIBRARY_CRATES,
-    PUBLISHED_CRATES,
     RUST_EXAMPLES,
     ConsumerError,
     ConsumerFloor,
@@ -117,8 +116,13 @@ def test_materialize_pins_the_libraries_exactly_and_detaches_the_workspace(
     assert "path =" not in manifest
     assert "[patch" not in manifest
     assert "[workspace]" in manifest
-    for name in PUBLISHED_CRATES[:3]:
-        assert f'{name} = "={VERSION}"' in manifest
+    dependencies = tomllib.loads(manifest)["dependencies"]
+    for name in LIBRARY_CRATES:
+        requirement = dependencies[name]
+        if isinstance(requirement, dict):
+            requirement = requirement["version"]
+        assert requirement == f"={VERSION}"
+    assert dependencies["chutoro"]["features"] == ["dense"]
     assert "chutoro-cli" not in manifest, "the CLI is installed, not linked"
 
 

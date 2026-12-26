@@ -63,8 +63,7 @@ _SPACED_SYNTAX = re.compile(r"\s*(::)\s*|\s+(\()")
 #: tests the tree holds today, so the missing override passed.
 #:
 #: The trailing `\(` stays: the body scan starts from the match's end.
-_FUNCTION = re.compile(
-    r"^[ \t]*"
+_SIGNATURE: typ.Final[str] = (
     r"(?:pub(?:\s*\([^)]*\))?[ \t]+)?"
     # `const fn` is a declaration shape in its own right. The maintenance
     # counter counts const helpers such as `finalize_distance`, and a reader
@@ -77,9 +76,14 @@ _FUNCTION = re.compile(
     # An `#[rstest]` function may be generic or carry a lifetime, and the list
     # nests (`<T: Into<String>>`), so it is consumed up to the last `>` before
     # the parameter list rather than by a bracket-counting pattern.
-    r"(?:\s*<[^{;]*?>)?\s*\(",
-    re.MULTILINE,
+    r"(?:\s*<[^{;]*?>)?\s*\("
 )
+
+_FUNCTION = re.compile(r"^[ \t]*" + _SIGNATURE, re.MULTILINE)
+
+#: The same declaration wherever it sits, for a reading that must also find a
+#: function declared part way along a line, inside another function's body.
+_ANY_FUNCTION = re.compile(r"(?<![\w.])" + _SIGNATURE)
 
 
 def _normalised(text: str) -> str:
@@ -100,6 +104,38 @@ def _normalised(text: str) -> str:
     return _SPACED_SYNTAX.sub(lambda found: found.group(1) or found.group(2), text)
 
 
+#: How a character of a signature moves its bracket depth.
+_BRACKET_DELTA: typ.Final[dict[str, int]] = {"(": 1, "[": 1, ")": -1, "]": -1}
+
+
+def _body_opening(
+    text: str, literals: list[tuple[int, int]], start: int
+) -> int | None:
+    """Return where a function's body opens, or None when it declares none.
+
+    ``start`` lies just inside the parameter list's parenthesis, where a match
+    of the declaration pattern ends. A `;` outside every bracket ends a
+    bodyless declaration, such as a trait method or an `extern` item; one
+    inside brackets belongs to an array type such as `[u8; 4]`. A `{` inside
+    brackets likewise opens a constant expression, not the body.
+
+    Examples
+    --------
+    >>> _body_opening("fn a(x: [u8; 2]) {}", [], 5)
+    17
+    >>> _body_opening("fn b(); fn c() {}", [], 5) is None
+    True
+    """
+    depth = 1
+    for index in range(start, len(text)):
+        if not _outside(index, literals):
+            continue
+        if depth == 0 and text[index] in "{;":
+            return index if text[index] == "{" else None
+        depth += _BRACKET_DELTA.get(text[index], 0)
+    return None
+
+
 def _body_span(
     text: str, literals: list[tuple[int, int]], start: int
 ) -> tuple[int, int] | None:
@@ -117,18 +153,11 @@ def _body_span(
     Returns
     -------
     tuple[int, int] or None
-        The half-open extent of the body, or None when no brace in code
-        follows the signature. Unbalanced braces yield the rest of the source,
+        The half-open extent of the body, or None when the declaration has no
+        body. Unbalanced braces yield the rest of the source,
         which reads as a larger body and so can only over-report.
     """
-    opening = next(
-        (
-            index
-            for index in range(start, len(text))
-            if text[index] == "{" and _outside(index, literals)
-        ),
-        None,
-    )
+    opening = _body_opening(text, literals, start)
     if opening is None:
         return None
     depth = 0
@@ -139,6 +168,22 @@ def _body_span(
         if depth == 0:
             return opening, index + 1
     return opening, len(text)
+
+
+def _declarations(
+    source: str,
+    literals: list[tuple[int, int]],
+    pattern: re.Pattern[str] = _FUNCTION,
+) -> cabc.Iterator[re.Match[str]]:
+    """Yield each function declaration that is not quoted in a literal.
+
+    ``source`` is comment-free with its literals kept. A declaration quoted in
+    a literal declares nothing, and reading it would lend it the body of the
+    next real function.
+    """
+    for match in pattern.finditer(source):
+        if _outside(match.start("name"), literals):
+            yield match
 
 
 def function_body(text: str, name: str) -> str | None:
@@ -179,11 +224,14 @@ def function_body(text: str, name: str) -> str | None:
     False
     >>> function_body("pub(crate) const fn a() -> usize { 8 }", "a")
     '{ 8 }'
+    >>> quoted = 'const D: &str = r#"\\nfn a() {}\\n"#;\\n'
+    >>> function_body(quoted + "fn b() { other(); }\\nfn a() { real(); }", "a")
+    '{ real(); }'
 
     Returns
     -------
     str or None
-        The body as code, or None when no function of that name is declared.
+        The body as code, or None when no function of that name has a body.
     """
     regions = _regions(text)
     # The declaration is found on the comment-blanked source, whose positions
@@ -193,12 +241,13 @@ def function_body(text: str, name: str) -> str | None:
     declarations = _blank(text, comments)
     code = _blank(text, regions)
     literals = _literal_spans(regions)
-    for match in _FUNCTION.finditer(declarations):
+    for match in _declarations(declarations, literals):
         if match["name"] != name:
             continue
         span = _body_span(declarations, literals, match.end())
+        # A trait's bodyless declaration may precede the implementation.
         if span is None:
-            return None
+            continue
         return _normalised(code[span[0] : span[1]]).strip()
     return None
 
