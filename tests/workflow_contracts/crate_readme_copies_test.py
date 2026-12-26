@@ -11,10 +11,13 @@ workspace README: `cargo publish` sends the text of the file the local manifest
 names, so an inherited `../README.md` would reach crates.io with the original
 links even though the archive holds the copy.
 
-These tests pin that arrangement: each crate names its own copy, each copy says what the
-repository README says, and every relative link in a copy names a file that
-exists. A copy is compared with its whitespace and link targets set aside,
-because `make fmt` rewraps the copy after the prefixed links lengthen its lines.
+These tests pin that arrangement: each crate names its own copy, each copy says
+what the repository README says, each link in a copy leads where the matching
+link in the repository README leads, and every relative link in a copy names a
+file that exists. The prose is compared with its whitespace and link targets set
+aside, because `make fmt` rewraps the copy after the prefixed links lengthen its
+lines; the targets are compared separately, after resolving relative ones from
+each README's own directory.
 
 Run via ``make test-workflow-contracts``.
 """
@@ -44,6 +47,28 @@ def prose(text: str) -> str:
     True
     """
     return " ".join(_LINK_TARGET.sub(r"\1\3", text).split())
+
+
+def destinations(text: str, directory: Path) -> list[str]:
+    """Return where each inline link in ``text`` leads, read from ``directory``.
+
+    A relative target is resolved from ``directory`` and given relative to the
+    repository root, keeping its fragment. Anchors, absolute paths and URLs are
+    kept as written, so a stale URL is still noticed.
+
+    >>> destinations("[g](../docs/g.md#top) [s](https://e.org)", ROOT / "chutoro")
+    ['docs/g.md#top', 'https://e.org']
+    """
+    return [_destination(match.group(2), directory) for match in _LINK_TARGET.finditer(text)]
+
+
+def _destination(target: str, directory: Path) -> str:
+    """Return ``target`` resolved from ``directory``, or as written if absolute."""
+    if _SAFE.match(target):
+        return target
+    path, hash_mark, fragment = target.partition("#")
+    resolved = (directory / path).resolve().relative_to(ROOT).as_posix()
+    return f"{resolved}{hash_mark}{fragment}"
 
 
 def relative_targets(text: str) -> list[str]:
@@ -90,6 +115,21 @@ def test_the_copy_matches_the_repository_readme(crate: str) -> None:
     """The copy says what the repository README says, apart from its links."""
     copy = (ROOT / crate / "README.md").read_text(encoding="utf-8")
     assert prose(copy) == prose(README.read_text(encoding="utf-8"))
+
+
+def test_destinations_notice_a_redirected_link() -> None:
+    """A copied link that leads to another existing file differs."""
+    readme = destinations("[guide](docs/users-guide.md)", ROOT)
+    copy = destinations("[guide](../docs/v0-1-0-migration-guide.md)", ROOT / "chutoro")
+    assert copy != readme
+
+
+@pytest.mark.parametrize("crate", README_CRATES)
+def test_the_copy_links_where_the_repository_readme_links(crate: str) -> None:
+    """Each link in the copy leads where the matching README link leads."""
+    copy = (ROOT / crate / "README.md").read_text(encoding="utf-8")
+    readme = README.read_text(encoding="utf-8")
+    assert destinations(copy, ROOT / crate) == destinations(readme, ROOT)
 
 
 @pytest.mark.parametrize("crate", README_CRATES)
