@@ -254,7 +254,7 @@ dependencies = [
 
 [[package]]
 name = "chutoro"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 dependencies = [
  "chutoro-core",
  "chutoro-providers-dense",
@@ -263,7 +263,7 @@ dependencies = [
 
 [[package]]
 name = "chutoro-core"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 dependencies = [
  "camino",
  "cap-std",
@@ -280,7 +280,7 @@ dependencies = [
 
 [[package]]
 name = "chutoro-providers-dense"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 dependencies = [
  "arrow-array",
  "arrow-schema",
@@ -292,7 +292,7 @@ dependencies = [
 
 [[package]]
 name = "chutoro-providers-text"
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 dependencies = [
  "chutoro-core",
  "strsim",

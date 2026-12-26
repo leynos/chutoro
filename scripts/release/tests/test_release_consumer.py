@@ -24,7 +24,7 @@ from release_consumer import (
 from release_consumer_crate import RAYON_VERSION
 
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[3]
-VERSION = "0.1.0-alpha1"
+VERSION = "0.1.0-alpha2"
 SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
 

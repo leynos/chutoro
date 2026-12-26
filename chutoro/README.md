@@ -11,7 +11,7 @@ data sources behind features.
 
 ```toml
 [dependencies]
-chutoro = "0.1.0-alpha1"
+chutoro = "0.1.0-alpha2"
 ```
 
 Tell Chutoro how far apart the items are, then run it:
@@ -49,7 +49,7 @@ Enable a feature to use a ready-made data source:
 
 ```toml
 [dependencies]
-chutoro = { version = "0.1.0-alpha1", features = ["dense", "text"] }
+chutoro = { version = "0.1.0-alpha2", features = ["dense", "text"] }
 ```
 
 - `dense` adds `chutoro::dense`, for `f32` vectors from Parquet or Arrow.

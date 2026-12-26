@@ -34,9 +34,9 @@ ______________________________________________________________________
 
 ## Quick start
 
-Chutoro v0.1.0-alpha1 is the first public preview. Interfaces may still change
-before v0.1.0; the [migration guide](docs/v0-1-0-migration-guide.md) records
-every change.
+Chutoro v0.1.0-alpha2 is a public preview. Interfaces may still change before
+v0.1.0; the [migration guide](docs/v0-1-0-migration-guide.md) records every
+change.
 
 ### Try it from the command line
 
@@ -45,7 +45,7 @@ Install the command-line tool:
 <!-- tested-example: readme-cli-install -->
 
 ```sh
-cargo install chutoro-cli@0.1.0-alpha1
+cargo install chutoro-cli@0.1.0-alpha2
 ```
 
 Save a few words, one per line, as `words.txt`:
@@ -96,7 +96,7 @@ Add `chutoro` to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-chutoro = "0.1.0-alpha1"
+chutoro = "0.1.0-alpha2"
 ```
 
 Tell Chutoro how far apart your items are, then run it:

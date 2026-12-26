@@ -1,5 +1,39 @@
 # Changelog
 
+## [0.1.0-alpha2] - 2026-12-25
+
+_The `0.1.0-alpha1` crates remain on crates.io, but that release failed its
+post-publication consumer check and has no GitHub release. This release
+supersedes it._
+
+### Changed
+
+- Compare `CandidateEdge`, `Neighbour`, and `MstEdge` consistently with their
+  total ordering: signed zeros are now distinct, and NaN distances are equal
+  only when their bit patterns match (**breaking** for code relying on `==`)
+  ([#544], [#390])
+- Leave the whole-dataset root out of cluster selection by default, so a small
+  input no longer collapses into one cluster; opt back in with
+  `with_allow_single_cluster(true)` or `--allow-single-cluster` (**breaking**:
+  default labels change; see the
+  [migration guide](docs/v0-1-0-migration-guide.md#opt-in-to-a-single-cluster))
+  ([#536], [#460])
+- Build and run the documented examples against the packaged release candidate
+  before publication, and refuse an example that names a crate the consumer
+  does not declare ([#573])
+
+### Added
+
+- Add the `chutoro` facade crate, which re-exports `chutoro-core` and exposes
+  the dense and text providers as `chutoro::dense` and `chutoro::text` behind
+  optional `dense` and `text` features ([#574], [#571])
+
+### Fixed
+
+- State the `rayon` dependency that the memory-limit example in the users'
+  guide needs ([#573])
+- Link the README's FISHDBC citation to its arXiv DOI ([#572])
+
 ## [0.1.0-alpha1] - 2026-12-24
 
 _Initial release. If you depended on Chutoro through a Git or path dependency,
@@ -43,6 +77,7 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 - Emit `chutoro::poison_recovery` WARN events and the `hnsw.constructor` span
   and histogram ([#507], [#166])
 
+[0.1.0-alpha2]: https://github.com/leynos/chutoro/releases/tag/v0.1.0-alpha2
 [0.1.0-alpha1]: https://github.com/leynos/chutoro/releases/tag/v0.1.0-alpha1
 [#12]: https://github.com/leynos/chutoro/pull/12
 [#17]: https://github.com/leynos/chutoro/pull/17
@@ -58,12 +93,14 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#166]: https://github.com/leynos/chutoro/issues/166
 [#269]: https://github.com/leynos/chutoro/issues/269
 [#362]: https://github.com/leynos/chutoro/issues/362
+[#390]: https://github.com/leynos/chutoro/issues/390
 [#407]: https://github.com/leynos/chutoro/pull/407
 [#408]: https://github.com/leynos/chutoro/pull/408
 [#427]: https://github.com/leynos/chutoro/pull/427
 [#430]: https://github.com/leynos/chutoro/issues/430
 [#431]: https://github.com/leynos/chutoro/pull/431
 [#434]: https://github.com/leynos/chutoro/pull/434
+[#460]: https://github.com/leynos/chutoro/issues/460
 [#473]: https://github.com/leynos/chutoro/pull/473
 [#482]: https://github.com/leynos/chutoro/pull/482
 [#489]: https://github.com/leynos/chutoro/pull/489
@@ -72,3 +109,9 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#507]: https://github.com/leynos/chutoro/pull/507
 [#509]: https://github.com/leynos/chutoro/pull/509
 [#518]: https://github.com/leynos/chutoro/pull/518
+[#536]: https://github.com/leynos/chutoro/pull/536
+[#544]: https://github.com/leynos/chutoro/pull/544
+[#571]: https://github.com/leynos/chutoro/issues/571
+[#572]: https://github.com/leynos/chutoro/pull/572
+[#573]: https://github.com/leynos/chutoro/pull/573
+[#574]: https://github.com/leynos/chutoro/pull/574
