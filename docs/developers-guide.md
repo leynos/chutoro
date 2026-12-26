@@ -1681,20 +1681,25 @@ two lists disagree.
 
 ## Workspace lint and check-cfg policy
 
-The eight workspace crates inherit the root `[workspace.lints]` policy through
-`[lints] workspace = true`: `chutoro`, `chutoro-core`, `chutoro-cli`,
-`chutoro-providers-dense`, `chutoro-providers-text`, `chutoro-test-support`,
-`chutoro-benches`, and `chutoro-bench-datasets`. Keep that inheritance rather
-than duplicating lint tables in individual manifests. The root policy denies
-private-item documentation debt through Clippy's
+Every workspace member except `chutoro-providers-dense` inherits the root
+`[workspace.lints]` policy through `[lints] workspace = true`. Keep that
+inheritance rather than duplicating lint tables in individual manifests. The
+root policy denies private-item documentation debt through Clippy's
 `missing_docs_in_private_items` lint, in addition to the Rustdoc `missing_docs`
 policy.
+
+`chutoro-providers-dense` holds the workspace's only unsafe Rust, so it cannot
+inherit a policy that forbids it. Its manifest restates the root tables with
+one difference, `unsafe_code = "deny"`. See
+[ADR 0021](adrs/adr-0021-dense-unsafe-boundary.md). The `unsafe_inventory` test
+fails if the two sets of tables drift apart, or if another member stops
+inheriting the root policy.
 
 The workspace also declares the configuration names used by supported builds
 and verification tools: `kani`, `coverage`, `nightly`, and `dylint_lib` (with
 arbitrary values for the latter). Add a new `cfg` name to the root `check-cfg`
-list when introducing a supported build mode so local Rustc diagnostics and the
-commit gates agree.
+list, and to the copy in the dense manifest, when introducing a supported build
+mode so local Rustc diagnostics and the commit gates agree.
 
 Whitaker filesystem exceptions are boundary-specific entries in `dylint.toml`.
 The `excluded_paths` entries stay module-scoped: they cover the CLI's ambient
