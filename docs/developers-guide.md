@@ -1507,8 +1507,17 @@ published crate inherits `version`, `edition`, `license`, and `repository` from
 floor is `1.89.0`: the AVX-512 kernels need it, and `chutoro-cli` needs it for
 its OrthoConfig dependency, as
 [the CLI configuration boundary](#cli-configuration-boundary) records.
-`chutoro` and `chutoro-core` both ship the repository `README.md` as their
-crates.io page.
+`chutoro` and `chutoro-core` both publish the repository `README.md` as their
+crates.io page. crates.io resolves a relative link from the crate's own
+directory, so each crate sets `readme.workspace = true` and carries a copy of
+the README in its directory whose relative links `lading bump` has rewritten to
+resolve from there: `docs/users-guide.md` becomes `../docs/users-guide.md`.
+Edit only the repository `README.md`, then refresh the copies with
+`lading bump <workspace version>` and `make fmt`, and commit both. Cargo warns
+when packaging that the inherited `../README.md` is shadowed by the crate's own
+`README.md`; that is the copy it is meant to archive. The
+`crate_readme_copies_test` contract fails when a copy is stale or one of its
+links does not resolve.
 
 `chutoro` is a facade and must stay one: it holds only re-exports and feature
 forwarding, so that a type is the same whichever crate imports it. New
@@ -1517,8 +1526,8 @@ behaviour belongs in `chutoro-core` or a provider. Its `cpu`, `metrics`, and
 feature needs a matching forward; `dense` and `text` enable the providers. The
 `facade_features` compile contract holds these rules.
 [ADR 0022](adrs/adr-0022-chutoro-facade-crate.md) records why the facade exists
-and why `chutoro-core` was not renamed. The repository `README.md` is its
-crates.io page, and the README's Rust example runs as a doctest of the facade.
+and why `chutoro-core` was not renamed. Its README's Rust example runs as a
+doctest of the crate.
 
 The workspace carries a single version. During a prerelease series it is a
 prerelease such as `0.1.0-alpha1`. A plain `0.1.0` requirement does not match a

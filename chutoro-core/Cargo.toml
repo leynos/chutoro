@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "FISHDBC density-based clustering over pluggable distance sources, with a parallel CPU backend."
-readme = "../README.md"
+readme.workspace = true
 keywords = ["clustering", "fishdbc", "hdbscan", "hnsw", "density"]
 categories = ["algorithms", "science"]
 

@@ -13,12 +13,17 @@ name is used.
 Applications that already depend on v0.1.0-alpha1 need only the sections that
 alpha2 changed:
 
-- [Depend on the published prerelease](#depend-on-the-published-prerelease);
-- [Optionally depend on the `chutoro` facade](#optionally-depend-on-the-chutoro-facade);
-- [Opt in to a single cluster](#opt-in-to-a-single-cluster), which changes
-  default labels; and
-- [Expect edge equality to follow distance bits](#expect-edge-equality-to-follow-distance-bits),
-  which changes `==` on edges.
+- [Depend on the published prerelease][alpha2-dependency];
+- [Optionally depend on the `chutoro` facade][alpha2-facade];
+- [Opt in to a single cluster][alpha2-single-cluster], which changes default
+  labels; and
+- [Expect edge equality to follow distance bits][alpha2-edge-equality], which
+  changes `==` on edges.
+
+[alpha2-dependency]: #depend-on-the-published-prerelease
+[alpha2-facade]: #optionally-depend-on-the-chutoro-facade
+[alpha2-single-cluster]: #opt-in-to-a-single-cluster
+[alpha2-edge-equality]: #expect-edge-equality-to-follow-distance-bits
 
 ## Depend on the published prerelease
 

@@ -18,6 +18,10 @@ edition = "2024"
 rust-version = "1.89.0"
 license = "ISC"
 repository = "https://github.com/leynos/chutoro"
+# `lading bump` copies this README into each crate that sets
+# `readme.workspace = true`, rewriting its relative links for the crate's
+# directory, so the crates.io page links resolve.
+readme = "README.md"
 
 [workspace.dependencies]
 arrow-array = "60.2.0"
