@@ -4,10 +4,19 @@
 //! the recorder writes each fact as soon as it is known. `case_store` describes
 //! the files. With no directory configured the recorder does nothing.
 //!
-//! Scope: the HNSW mutation property only. One directory serves one process at
-//! a time.
+//! proptest judges a case after the recorder has written its outcome, so a case
+//! recorded as passed can still fail. The next case therefore looks back and sets
+//! the last one aside if proptest may have failed it:
+//!
+//! - in a new process, because proptest starts another only once a child has
+//!   crashed or been killed for exceeding its limit; and
+//! - in the same process, if the time around the last case exceeded the limit.
+//!
+//! Scope: the HNSW mutation property only. One directory serves one run, and one
+//! process at a time.
 
 use std::{
+    cell::Cell,
     io,
     panic::{AssertUnwindSafe, catch_unwind, resume_unwind},
     thread,
@@ -20,7 +29,7 @@ use proptest::test_runner::{TestCaseError, TestCaseResult};
 
 use super::{
     case_input::encode,
-    case_store::{CaseStore, Outcome, Probes},
+    case_store::{CaseStore, Outcome, PreviousCase, Probes},
     phase::{Phase, PhaseObserver},
 };
 use crate::hnsw::tests::property::types::{HnswFixture, MutationPlan};
@@ -34,6 +43,11 @@ pub(in crate::hnsw::tests::property) struct CaseRecorder {
     directory: Option<Utf8PathBuf>,
     probes: Probes,
     limit: Option<Duration>,
+    /// When this process last left a case, or else created the recorder.
+    idle_since: Cell<SystemTime>,
+    /// `idle_since` as it was when the last case began. proptest's own timing of
+    /// that case cannot have started earlier.
+    last_case_after: Cell<Option<SystemTime>>,
 }
 
 impl CaseRecorder {
@@ -43,10 +57,17 @@ impl CaseRecorder {
             .string(CASE_RECORD_DIR_ENV_KEY)
             .filter(|value| !value.is_empty())
             .map(Utf8PathBuf::from);
+        Self::new(directory, Probes::SYSTEM)
+    }
+
+    /// Creates a recorder without a time limit.
+    fn new(directory: Option<Utf8PathBuf>, probes: Probes) -> Self {
         Self {
             directory,
-            probes: Probes::SYSTEM,
+            probes,
             limit: None,
+            idle_since: Cell::new((probes.now)()),
+            last_case_after: Cell::new(None),
         }
     }
 
@@ -54,7 +75,7 @@ impl CaseRecorder {
     ///
     /// This must be proptest's own limit. proptest fails a case that passes too
     /// late, and the recorder cannot see that verdict, so it applies the same
-    /// rule to know which case to keep.
+    /// rule to label the case and to know which one to keep.
     pub(in crate::hnsw::tests::property) fn with_limit(self, millis: u32) -> Self {
         let limit = (millis > 0).then(|| Duration::from_millis(millis.into()));
         Self { limit, ..self }
@@ -78,14 +99,13 @@ impl CaseRecorder {
         // A panic is a failure to proptest, so record it as one and re-raise.
         let outcome: thread::Result<TestCaseResult> = catch_unwind(AssertUnwindSafe(evaluate));
         let elapsed = self.elapsed_since(started);
-        let recorded = self
-            .complete(&Outcome {
-                label: label(&outcome, self.is_late(elapsed)),
-                elapsed,
-                after_failure,
-                process_peak_kib: (self.probes.process_peak_kib)(),
-            })
-            .and_then(|()| self.keep_if_now_late(&outcome, started));
+        let recorded = self.complete(&Outcome {
+            label: label(&outcome, self.is_late(elapsed)),
+            elapsed,
+            after_failure,
+            process_peak_kib: (self.probes.process_peak_kib)(),
+        });
+        self.idle_since.set((self.probes.now)());
         match outcome {
             Ok(result) => match recorded {
                 Ok(()) => result,
@@ -112,32 +132,28 @@ impl CaseRecorder {
         self.limit.is_some_and(|limit| elapsed > limit)
     }
 
-    /// Keeps a case that passed in time but whose outcome took too long to write.
+    /// Decides whether proptest may have failed the last case unseen.
     ///
-    /// proptest's clock is still running then, so it fails the case. Nothing is
-    /// written between this check and proptest's own.
-    fn keep_if_now_late(
-        &self,
-        outcome: &thread::Result<TestCaseResult>,
-        started: SystemTime,
-    ) -> Result<(), TestCaseError> {
-        let has_passed = matches!(outcome, Ok(Ok(())));
-        if !has_passed || !self.is_late(self.elapsed_since(started)) {
-            return Ok(());
+    /// proptest times a case from after the one before it returned until before the
+    /// next begins. That wider span is measured here, so no late case is missed.
+    fn judge_previous(&self) -> PreviousCase {
+        match self.last_case_after.get() {
+            Some(after) if !self.is_late(self.elapsed_since(after)) => PreviousCase::AsRecorded,
+            _ => PreviousCase::MayHaveFailed,
         }
-        self.write("mark a late case", CaseStore::mark_failure)
-            .map(drop)
     }
 
-    /// Records the start of a case. Returns whether an earlier case failed or
-    /// was interrupted.
+    /// Records the start of a case. Returns whether an earlier case failed, may
+    /// have failed or was interrupted.
     pub(super) fn begin(
         &self,
         fixture: &HnswFixture,
         plan: &MutationPlan,
     ) -> Result<bool, TestCaseError> {
+        let previous = self.judge_previous();
+        self.last_case_after.set(Some(self.idle_since.get()));
         self.write("start a case", |store| {
-            store.start_case(&encode(fixture, plan)?)
+            store.start_case(&encode(fixture, plan)?, previous)
         })
         .map(Option::unwrap_or_default)
     }

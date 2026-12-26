@@ -36,14 +36,22 @@ fn interrupted_case_is_recorded_and_set_aside() {
     let scratch = Scratch::new().expect("scratch");
     let store = CaseStore::open(&scratch.0, FIXED).expect("store");
     reading(1_000, 10);
-    assert!(!store.start_case(b"stalled").expect("first case"));
+    assert!(
+        !store
+            .start_case(b"stalled", PreviousCase::AsRecorded)
+            .expect("first case")
+    );
     reading(1_200, 30);
     store.enter(&"operation 3").expect("phase");
     let log = "outcomes 0\n1000 10 saving input\n1000 10 started\n1200 30 operation 3\n";
     assert_eq!(scratch.read(PHASE_FILE).expect("log"), log);
 
     reading(11_000, 900);
-    assert!(store.start_case(b"candidate").expect("second case"));
+    assert!(
+        store
+            .start_case(b"candidate", PreviousCase::AsRecorded)
+            .expect("second case")
+    );
     reading(11_004, 900);
     store
         .finish_case(&Outcome {
@@ -53,7 +61,11 @@ fn interrupted_case_is_recorded_and_set_aside() {
             process_peak_kib: Some(900),
         })
         .expect("finish");
-    assert!(store.start_case(b"another candidate").expect("third case"));
+    assert!(
+        store
+            .start_case(b"another candidate", PreviousCase::AsRecorded)
+            .expect("third case")
+    );
 
     let interrupted = serde_json::json!({
         "outcome": "interrupted",
@@ -70,13 +82,43 @@ fn interrupted_case_is_recorded_and_set_aside() {
     assert_eq!(read(LAST_CASE_FILE), "another candidate");
 }
 
+/// An outcome is written before proptest judges the case, so it does not settle
+/// whether the case failed. Setting it aside must not count it again.
+#[rstest]
+#[case::judged(PreviousCase::AsRecorded, false)]
+#[case::in_doubt(PreviousCase::MayHaveFailed, true)]
+fn passed_case_in_doubt_is_set_aside_and_counted_once(
+    #[case] previous: PreviousCase,
+    #[case] is_kept: bool,
+) {
+    let scratch = Scratch::new().expect("scratch");
+    let store = CaseStore::open(&scratch.0, FIXED).expect("store");
+    let first = store.start_case(b"first", PreviousCase::MayHaveFailed);
+    assert!(!first.expect("first case"), "no case came before the first");
+    store
+        .finish_case(&Outcome {
+            label: "passed",
+            elapsed: Duration::ZERO,
+            after_failure: false,
+            process_peak_kib: None,
+        })
+        .expect("finish");
+    let is_shrinking = store.start_case(b"next", previous).expect("next case");
+    assert_eq!(is_shrinking, is_kept);
+    let kept = scratch.read(FIRST_FAILURE_FILE).ok();
+    assert_eq!(kept.as_deref(), is_kept.then_some("first"));
+    assert_eq!(outcomes(&scratch).len(), 1);
+}
+
 /// A later failure is a smaller form of the first, so it replaces nothing.
 #[test]
 fn only_the_first_failed_case_is_set_aside() {
     let scratch = Scratch::new().expect("scratch");
     let store = CaseStore::open(&scratch.0, FIXED).expect("store");
     for (label, input) in [("passed", "a"), ("failed", "b"), ("failed", "c")] {
-        store.start_case(input.as_bytes()).expect("start");
+        store
+            .start_case(input.as_bytes(), PreviousCase::AsRecorded)
+            .expect("start");
         assert!(scratch.read(FIRST_FAILURE_FILE).is_err() || input == "c");
         let outcome = Outcome {
             label,
@@ -86,7 +128,9 @@ fn only_the_first_failed_case_is_set_aside() {
         };
         store.finish_case(&outcome).expect("finish");
     }
-    store.start_case(b"d").expect("start");
+    store
+        .start_case(b"d", PreviousCase::AsRecorded)
+        .expect("start");
     assert_eq!(scratch.read(FIRST_FAILURE_FILE).expect("kept"), "b");
 }
 
@@ -106,9 +150,13 @@ fn case_stopped_while_ending_counts_once(#[case] cut: usize, #[case] expected: &
         after_failure: false,
         process_peak_kib: None,
     };
-    store.start_case(b"earlier").expect("earlier case");
+    store
+        .start_case(b"earlier", PreviousCase::AsRecorded)
+        .expect("earlier case");
     store.finish_case(&passed()).expect("earlier outcome");
-    store.start_case(b"stopped").expect("stopped case");
+    store
+        .start_case(b"stopped", PreviousCase::AsRecorded)
+        .expect("stopped case");
     let earlier = scratch.read(OUTCOME_FILE).expect("earlier outcomes").len();
     store.finish_case(&passed()).expect("outcome");
     let mut text = scratch.read(OUTCOME_FILE).expect("outcomes");
@@ -119,7 +167,9 @@ fn case_stopped_while_ending_counts_once(#[case] cut: usize, #[case] expected: &
         .expect("cut the outcome");
 
     for input in ["next", "last"] {
-        store.start_case(input.as_bytes()).expect("later case");
+        store
+            .start_case(input.as_bytes(), PreviousCase::AsRecorded)
+            .expect("later case");
         store.finish_case(&passed()).expect("later outcome");
     }
     let recorded = scratch.read(OUTCOME_FILE).expect("outcomes");
@@ -155,11 +205,15 @@ fn restarting_the_phase_log_does_not_truncate_the_old_one() {
     let scratch = Scratch::new().expect("scratch");
     let store = CaseStore::open(&scratch.0, FIXED).expect("store");
     reading(1, 10);
-    store.start_case(b"first").expect("first case");
+    store
+        .start_case(b"first", PreviousCase::AsRecorded)
+        .expect("first case");
     let written = scratch.read(PHASE_FILE).expect("first log");
     let mut old = store.dir.open(PHASE_FILE).expect("old log");
     reading(2, 20);
-    store.start_case(b"second").expect("second case");
+    store
+        .start_case(b"second", PreviousCase::AsRecorded)
+        .expect("second case");
     let mut text = String::new();
     io::Read::read_to_string(&mut old, &mut text).expect("read the old log");
     assert_eq!(text, written);

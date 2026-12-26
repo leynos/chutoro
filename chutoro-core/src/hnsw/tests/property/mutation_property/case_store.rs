@@ -12,8 +12,8 @@
 //! - `cases.jsonl`: one line for each case that completed or was interrupted. A
 //!   case is over once a whole line follows the length that its log gives, so one
 //!   write both ends the case and records it, and a kill cannot separate the two.
-//! - `failure-seen`: present once a case failed or was interrupted, so later
-//!   cases are marked as shrinking.
+//! - `failure-seen`: present once a case failed, may have failed or was
+//!   interrupted, so later cases are marked as shrinking.
 //! - `first-failure.json` and `first-failure-phases.log`: the input and progress
 //!   of the first such case, set aside before a shrinking candidate replaces them.
 
@@ -61,6 +61,15 @@ pub(super) struct Outcome {
     pub(super) process_peak_kib: Option<u64>,
 }
 
+/// What the process starting a case knows about the case before it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PreviousCase {
+    /// proptest judged it as its outcome says.
+    AsRecorded,
+    /// proptest may have failed it whatever its outcome says.
+    MayHaveFailed,
+}
+
 /// An open record directory.
 pub(super) struct CaseStore {
     dir: Dir,
@@ -76,14 +85,17 @@ impl CaseStore {
     }
 
     /// Restarts the phase log and replaces the last-case input. Returns whether
-    /// an earlier case failed or was interrupted.
+    /// an earlier case failed, may have failed or was interrupted.
     ///
     /// The log restarts first. A run killed before the input is replaced then
     /// reports `saving input`, never the previous case's phase beside a new input.
-    pub(super) fn start_case(&self, input: &[u8]) -> io::Result<bool> {
+    pub(super) fn start_case(&self, input: &[u8], previous: PreviousCase) -> io::Result<bool> {
         let log = self.read_if_present(PHASE_FILE)?;
         if let Some(case) = log.as_deref().map(LoggedCase::read) {
             self.record_if_interrupted(&case)?;
+            if previous == PreviousCase::MayHaveFailed {
+                self.mark_failure()?;
+            }
         }
         let after_failure = self.dir.try_exists(FAILURE_FILE)?;
         if after_failure && !self.dir.try_exists(FIRST_FAILURE_PHASE_FILE)? {
@@ -112,7 +124,7 @@ impl CaseStore {
     }
 
     /// Has the next case set the last one aside and count itself as shrinking.
-    pub(super) fn mark_failure(&self) -> io::Result<()> {
+    fn mark_failure(&self) -> io::Result<()> {
         self.dir.write(FAILURE_FILE, "")
     }
 

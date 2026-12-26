@@ -40,11 +40,7 @@ impl Scratch {
     }
 
     pub(in super::super) fn recorder(&self) -> CaseRecorder {
-        CaseRecorder {
-            directory: Some(self.0.clone()),
-            probes: Probes::SYSTEM,
-            limit: None,
-        }
+        CaseRecorder::new(Some(self.0.clone()), Probes::SYSTEM)
     }
 
     pub(in super::super) fn open(&self) -> io::Result<Dir> {
@@ -307,11 +303,7 @@ fn write_failure_fails_the_case(#[case] file: &str, #[case] subdirectory: &str) 
     if !subdirectory.is_empty() {
         dir.create_dir(subdirectory).expect("blocking directory");
     }
-    let recorder = CaseRecorder {
-        directory: Some(path),
-        probes: Probes::SYSTEM,
-        limit: None,
-    };
+    let recorder = CaseRecorder::new(Some(path), Probes::SYSTEM);
     let (fixture, plan) = case();
     let result = recorder.evaluate(&fixture, &plan, || Ok(()));
     let message = format!("{result:?}");

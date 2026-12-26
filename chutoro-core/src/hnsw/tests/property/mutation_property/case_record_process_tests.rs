@@ -56,6 +56,8 @@ fn weekly_property_records_cases_from_its_batch_seed(#[case] fork: &str, #[case]
             let outcomes = scratch.read(OUTCOME_FILE).expect("outcomes");
             let passed = outcomes.matches("\"passed\"").count();
             assert_eq!(passed.to_string(), cases, "{outcomes}");
+            // proptest runs all of them in one process, so none is in doubt.
+            assert!(scratch.read(FIRST_FAILURE_FILE).is_err(), "{outcomes}");
             scratch.read(LAST_CASE_FILE).expect("last case")
         })
         .collect();
@@ -64,22 +66,25 @@ fn weekly_property_records_cases_from_its_batch_seed(#[case] fork: &str, #[case]
 }
 
 /// proptest kills the child of a case that exceeds its limit, then tries smaller
-/// inputs in new children. The stalled input must survive them.
-#[test]
-fn timed_out_case_survives_shrinking() {
+/// inputs in new children. The stalled input must survive them, even if the child
+/// stalled after recording that the case passed.
+#[rstest]
+#[case::while_evaluating("first_case_stalls", "interrupted")]
+#[case::after_its_outcome("first_case_stalls_after_its_outcome", "passed")]
+fn timed_out_case_survives_shrinking(#[case] helper: &str, #[case] recorded: &str) {
     let scratch = Scratch::new().expect("scratch");
-    let name = concat!(module_path!(), "::first_case_stalls");
-    let (_, path) = name.split_once("::").expect("crate prefix");
-    let output = run_test(path, &scratch, &[]);
+    let (_, module) = module_path!().split_once("::").expect("crate prefix");
+    let output = run_test(&format!("{module}::{helper}"), &scratch, &[]);
     assert!(!output.status.success(), "{output:?}");
 
     let outcomes = scratch.read(OUTCOME_FILE).expect("outcomes");
     let mut lines = outcomes.lines();
     let first = lines.next().expect("first outcome");
-    assert!(first.contains("\"interrupted\""), "{outcomes}");
+    assert!(first.contains(&format!("\"{recorded}\"")), "{outcomes}");
     assert!(first.contains("\"after_failure\":false"), "{outcomes}");
     // On a busy host a candidate can also run out of time, so accept any outcome.
-    assert!(lines.next().is_some(), "proptest did not shrink");
+    let candidate = lines.next().expect("proptest did not shrink");
+    assert!(candidate.contains("\"after_failure\":true"), "{outcomes}");
 
     let stalled = scratch.read(STALLED_VALUE_FILE).expect("stalled value");
     let (replayed, _) = load(&scratch.0).expect("load");
@@ -93,31 +98,57 @@ fn timed_out_case_survives_shrinking() {
 forked_proptest! {
     #[ignore = "run in its own process by timed_out_case_survives_shrinking"]
     fn first_case_stalls(path) {
-        let recorder = CaseRecorder::from_env(&DefaultEnv);
-        let (base, plan) = case();
-        let mut runner = TestRunner::new(Config {
-            cases: 1,
-            fork: true,
-            // Long enough for a busy host to start the child, whose start counts.
-            timeout: 5_000,
-            test_name: Some(path),
-            failure_persistence: None,
-            rng_seed: RngSeed::Fixed(1),
-            ..Config::default()
-        });
-        let run = runner.run(&(1_u32..1_000), |value| {
-            let mut fixture = base.clone();
-            fixture.vectors = vec![vec![f32::from_bits(value)]];
-            recorder.evaluate(&fixture, &plan, || {
-                recorder.enter(Phase::Operation(3))?;
-                if is_first_case(&recorder, value).map_err(|err| TestCaseError::fail(err.to_string()))? {
-                    thread::sleep(Duration::from_secs(60));
-                }
-                Ok(())
-            })
-        });
-        run.map_err(|err| TestCaseError::fail(err.to_string()))
+        run_with_a_stall(path, StallPoint::Evaluating)
     }
+}
+
+forked_proptest! {
+    #[ignore = "run in its own process by timed_out_case_survives_shrinking"]
+    fn first_case_stalls_after_its_outcome(path) {
+        run_with_a_stall(path, StallPoint::Recorded)
+    }
+}
+
+/// Where the first case stops until proptest kills its process.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StallPoint {
+    Evaluating,
+    /// After writing its outcome, before proptest sees the result.
+    Recorded,
+}
+
+fn run_with_a_stall(path: &'static str, point: StallPoint) -> TestCaseResult {
+    let recorder = CaseRecorder::from_env(&DefaultEnv);
+    let (base, plan) = case();
+    let mut runner = TestRunner::new(Config {
+        cases: 1,
+        fork: true,
+        // Long enough for a busy host to start the child, whose start counts.
+        timeout: 5_000,
+        test_name: Some(path),
+        failure_persistence: None,
+        rng_seed: RngSeed::Fixed(1),
+        ..Config::default()
+    });
+    let run = runner.run(&(1_u32..1_000), |value| {
+        let mut fixture = base.clone();
+        fixture.vectors = vec![vec![f32::from_bits(value)]];
+        let stalls =
+            is_first_case(&recorder, value).map_err(|err| TestCaseError::fail(err.to_string()))?;
+        let stall_at = |reached| {
+            if stalls && point == reached {
+                thread::sleep(Duration::from_secs(60));
+            }
+        };
+        let result = recorder.evaluate(&fixture, &plan, || {
+            recorder.enter(Phase::Operation(3))?;
+            stall_at(StallPoint::Evaluating);
+            Ok(())
+        });
+        stall_at(StallPoint::Recorded);
+        result
+    });
+    run.map_err(|err| TestCaseError::fail(err.to_string()))
 }
 
 /// Reports whether no case has stalled yet, and notes `value` if so.

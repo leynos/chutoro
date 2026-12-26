@@ -3489,12 +3489,17 @@ rejected, failed and interrupted cases, and gives the slowest case and the last
 phase reached. Rejected cases are those the property rejected; inputs discarded
 during generation are not counted. An interrupted case is one that a later case
 found unfinished, usually because it exceeded its ten seconds. A case that
-passes after that limit counts as failed, as it does for proptest. If only
-writing its outcome took it past the limit, its line still says `passed`, but
-the case is set aside all the same.
+passes after that limit counts as failed, as it does for proptest.
 
-After a failure or an interruption, proptest tries smaller inputs. The record
-sets the first such case aside in `first-failure.json` and
+proptest judges a case only after its outcome has been written, so a line that
+says `passed` does not settle the matter. The next case looks back, and treats
+the last one as a possible failure if it was recorded by another process, or if
+the time around it exceeded the limit. proptest starts a new process only when
+the last one crashed or was killed. If that happened between two cases, the
+case set aside is the last one recorded, which may not be the cause.
+
+After a failure, proptest tries smaller inputs. The record sets the first
+failure, interruption or possible failure aside in `first-failure.json` and
 `first-failure-phases.log`, so those candidates do not replace it.
 `first_failure_phase` names the last phase it entered.
 
@@ -3510,8 +3515,8 @@ smaller failing case or forking. When it is `saving_input`, the next case had
 not begun, and the saved input may still be that of the case before it.
 
 To investigate a stopped or failed batch, replay it from the record directory,
-given as an absolute path. This runs the first failed or interrupted case if
-one was set aside, and otherwise the last case:
+given as an absolute path. This runs the case that was set aside, if there is
+one, and otherwise the last case:
 
 ```bash
 CHUTORO_HNSW_CASE_RECORD_DIR=/path/to/batch-N cargo test -p chutoro-core \

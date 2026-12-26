@@ -32,40 +32,55 @@ fn case_that_passes_too_late_is_a_failure(#[case] limit_millis: u32, #[case] exp
 }
 
 thread_local! {
+    static ELAPSED: Cell<Duration> = const { Cell::new(Duration::ZERO) };
     static IS_ENDING: Cell<bool> = const { Cell::new(false) };
-    static LATENESS: Cell<Duration> = const { Cell::new(Duration::ZERO) };
 }
 
-/// The time limit can pass while the outcome is being written, after the
-/// recorder has judged the case to be in time. proptest then still fails it.
-#[test]
-fn case_made_late_by_its_own_outcome_is_kept() {
+/// Moves the clock past the limit used below.
+fn exceed_limit() {
+    ELAPSED.set(Duration::from_secs(1));
+}
+
+/// The limit can pass after the recorder has judged a case to be in time: while
+/// it writes the outcome, or before proptest checks its own clock. proptest then
+/// fails a case whose outcome says that it passed.
+#[rstest]
+#[case::in_time(false, false)]
+#[case::while_writing_the_outcome(true, false)]
+#[case::after_returning(false, true)]
+fn case_made_late_after_it_was_judged_is_kept(
+    #[case] is_late_writing: bool,
+    #[case] is_late_returning: bool,
+) {
     let scratch = Scratch::new().expect("scratch");
-    let recorder = CaseRecorder {
-        probes: Probes {
-            now: || SystemTime::UNIX_EPOCH + LATENESS.get(),
-            // The peak is read once the case has been judged, so advancing the
-            // clock here stands for a slow write.
-            process_peak_kib: || {
-                if IS_ENDING.get() {
-                    LATENESS.set(Duration::from_secs(1));
-                }
-                None
-            },
+    let probes = Probes {
+        now: || SystemTime::UNIX_EPOCH + ELAPSED.get(),
+        // The peak is read once the case has been judged, so moving the clock here
+        // stands for a slow write.
+        process_peak_kib: || {
+            if IS_ENDING.get() {
+                exceed_limit();
+            }
+            None
         },
-        ..scratch.recorder().with_limit(500)
     };
+    let recorder = CaseRecorder::new(Some(scratch.0.clone()), probes).with_limit(500);
     let (fixture, plan) = case();
     let result = recorder.evaluate(&fixture, &plan, || {
-        IS_ENDING.set(true);
+        IS_ENDING.set(is_late_writing);
         Ok(())
     });
     assert!(result.is_ok(), "{result:?}");
+    if is_late_returning {
+        exceed_limit();
+    }
     let outcomes = scratch.read(OUTCOME_FILE).expect("outcomes");
     assert!(outcomes.contains("\"passed\""), "{outcomes}");
     let evidence = scratch.read(LAST_CASE_FILE).expect("input");
 
+    let is_late = is_late_writing || is_late_returning;
     let is_shrinking = recorder.begin(&fixture, &plan).expect("next case");
-    assert!(is_shrinking, "the late case was not marked");
-    assert_eq!(scratch.read(FIRST_FAILURE_FILE).expect("kept"), evidence);
+    assert_eq!(is_shrinking, is_late);
+    let kept = scratch.read(FIRST_FAILURE_FILE).ok();
+    assert_eq!(kept, is_late.then_some(evidence));
 }
