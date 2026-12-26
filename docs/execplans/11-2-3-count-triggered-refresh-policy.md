@@ -214,10 +214,10 @@ Limits, each measured as net lines (additions minus deletions) and enforced
 independently; spare capacity in one category does not offset another:
 
 - Files: if more than 30 non-ExecPlan files change, stop and escalate.
-- Code: if code exceeds +2,200 net lines, stop and escalate. If roadmap 11.2.4
-  has already merged when this item is implemented, this item also owns the
-  shared composition matrix and the model extension (`D15`), and the limit is
-  +2,700 (the 11.2.4 plan estimates that work at two test files and 500 lines).
+- Code: if code exceeds +2,200 net lines, stop and escalate. The landing
+  order is decided (`D16`): this item lands first, so the shared composition
+  matrix and the model extension belong to roadmap 11.2.4 and are not in this
+  budget.
 - Configuration: if configuration changes by more than +8 net lines, or
   changes anything other than one `[[test]]` block for
   `session_refresh_policy_bdd` with `required-features = ["cpu"]` in
@@ -510,9 +510,10 @@ test.
   status Accepted, and it records both this item's decisions (`D1`–`D6`) and
   the composition contract (`D13`), so that the 11.2.4 ADR builds on it and
   need not restate it. Number: 0022 is claimed by open pull request #574, so
-  this ADR is 0023 and the 11.2.4 ADR takes the next free number after it. The
-  11.2.4 branch is being rebased onto this one as a GitHub stack. Consequence
-  for `EP-M4`: it no longer creates the ADR; it checks the delivered behaviour
+  this ADR is 0023 and the 11.2.4 ADR takes the next free number after it. Pull
+  request #559 is stacked on this one (GitHub stack #589), so this branch takes
+  new commits on top only and is not rebased or force-pushed. Consequence for
+  `EP-M4`: it no longer creates the ADR; it checks the delivered behaviour
   against ADR 0023 and amends the record only through the amendment procedure
   of the documentation style guide. Scope of the ratification as read here: it
   covers ADR 0023's content, which includes the single failure rule and the
@@ -1724,3 +1725,5 @@ two-call form and records the limitation.
   entry, decision `D16` (superseding `D14`), and merged `origin/main` at
   `9630dfff`. `EP-M4` now checks the ADR against delivery and no longer creates
   it. Implementation has not started.
+- 2026-12-26: Landing order decided (11.2.3 first) and #559 stacked on this
+  pull request; removed the conditional code budget for landing second.
