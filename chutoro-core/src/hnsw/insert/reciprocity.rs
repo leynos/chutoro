@@ -176,8 +176,8 @@ impl FallbackSelector<'_> {
     fn reciprocated(&self, level: usize) -> HashSet<usize> {
         self.final_updates
             .iter()
-            .filter_map(|(update, neighbours)| {
-                (update.ctx.level == level && neighbours.contains(&self.new_node))
+            .filter_map(|update| {
+                (update.ctx.level == level && update.neighbours.contains(&self.new_node))
                     .then_some(update.node)
             })
             .collect()
@@ -192,14 +192,15 @@ impl FallbackSelector<'_> {
         let limit = compute_connection_limit(level, self.max_connections);
 
         for &candidate in fallback_candidates {
-            let Some((_, neighbour_list)) = self
+            let Some(update) = self
                 .final_updates
                 .iter_mut()
-                .find(|(update, _)| update.node == candidate && update.ctx.level == level)
+                .find(|update| update.node == candidate && update.ctx.level == level)
             else {
                 continue;
             };
 
+            let neighbour_list = &mut update.neighbours;
             if neighbour_list.contains(&self.new_node) {
                 return Some(candidate);
             }

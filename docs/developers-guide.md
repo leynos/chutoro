@@ -5021,6 +5021,17 @@ entry node instead. A non-isolated cleanup may queue the entry as a sentinel;
 the entry-node check skips it. If the queue retries a target whose directed
 edges are both present, the duplicate insertions do not evict neighbours.
 
+`prepare_final_updates` consumes the staged updates before commit. For each one
+it moves the matching trim result, found by node and level, or the staged
+candidate buffer when no trim was needed. Do not clone either list here.
+`FinalizedUpdate` is an alias for `TrimResult`, so `CommitApplicator` and
+`FallbackSelector` see only the node, its `EdgeContext` and the final
+neighbours. Only the new node keeps separate original and filtered candidates,
+because the fallback needs both. Design section
+[6.1](./chutoro-design.md#61-concurrency-model-and-data-structures) describes
+this step, and [6.8](./chutoro-design.md#68-inline-reciprocity-enforcement) the
+reciprocity rules it feeds.
+
 `ConnectivityHealer` intentionally cleans only an origin-side eviction and
 ignores an eviction from the reciprocal insertion. This relies on the planner's
 owner limit, update multiplicity, and commit ordering; revisit it if any of

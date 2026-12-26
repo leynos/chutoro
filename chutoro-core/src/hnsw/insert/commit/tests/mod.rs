@@ -6,7 +6,7 @@ use super::CommitApplicator;
 use crate::hnsw::{
     error::HnswError,
     graph::{EdgeContext, Graph, NodeContext},
-    insert::types::{NewNodeContext, StagedUpdate},
+    insert::types::{FinalizedUpdate, NewNodeContext},
     params::HnswParams,
 };
 use rstest::{fixture, rstest};
@@ -36,23 +36,22 @@ fn insert_node(
     }
 }
 
-/// Builds a staged update paired with its finalized neighbour list.
+/// Builds a finalized neighbour list.
 fn build_update(
     node: usize,
     level: usize,
     neighbours: Vec<usize>,
     max_connections: usize,
-) -> (StagedUpdate, Vec<usize>) {
+) -> FinalizedUpdate {
     let ctx = EdgeContext {
         level,
         max_connections,
     };
-    let staged = StagedUpdate {
+    FinalizedUpdate {
         node,
         ctx,
-        candidates: neighbours.clone(),
-    };
-    (staged, neighbours)
+        neighbours,
+    }
 }
 
 #[rstest]
@@ -266,10 +265,7 @@ impl EvictionTestContext {
     }
 
     /// Applies the given updates and returns the graph for assertions.
-    fn apply_updates(
-        mut self,
-        updates: Vec<(StagedUpdate, Vec<usize>)>,
-    ) -> Result<Graph, HnswError> {
+    fn apply_updates(mut self, updates: Vec<FinalizedUpdate>) -> Result<Graph, HnswError> {
         let mut applicator = CommitApplicator::new(&mut self.graph);
         let (reciprocated, _, _) =
             applicator.apply_neighbour_updates(updates, self.max_connections, self.new_node)?;

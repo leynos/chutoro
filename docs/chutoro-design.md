@@ -823,6 +823,11 @@ nesting, and the evidence that checks the rule are recorded in
 rejected alternatives, and the limit that a `DataSource` callback which itself
 waits on the same pool remains outside the fix's guarantee.
 
+Insertion finalization consumes each staged candidate vector in staging order.
+The executor uses the matching trim result when present and otherwise moves the
+original vector. Both paths pass the same `TrimResult` layout to fallback
+selection and commit. Only the new node retains separate fallback candidates.
+
 [scheduling-contract]: ./developers-guide.md#hnsw-lock-and-scheduling-contract
 
 _Assurance update (2026-11-19)._ The contract is checked twice, in different
