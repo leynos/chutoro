@@ -285,7 +285,7 @@ nodes that level-0 links alone cannot reach. A graph that passed earlier
 snapshots can therefore fail. `HnswInvariant` gains the matching
 `NeighbourIntegrity`, `MaximalEntry` and `BaseReachability` variants, so
 `HnswInvariant::all` returns seven entries instead of four. To keep the earlier
-scope, pass the invariants you need to `check_many`.
+scope, pass the required invariants to `check_many`.
 
 `HnswInvariant` and `HnswInvariantViolation` are also `#[non_exhaustive]` now,
 so a `match` on either outside `chutoro-core` needs a wildcard arm. See
