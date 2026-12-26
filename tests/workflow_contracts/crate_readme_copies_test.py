@@ -95,33 +95,41 @@ def test_relative_targets_selects_what_resolves_against_the_crate(
     text: str, expected: list[str]
 ) -> None:
     """Only targets resolved against a directory are returned."""
-    assert relative_targets(text) == expected
+    assert relative_targets(text) == expected, (
+        f"{text!r} should yield the relative targets {expected}"
+    )
 
 
 def test_prose_notices_a_changed_word() -> None:
     """A stale copy differs from the README in its words, not just its links."""
-    assert prose("[guide](docs/a.md) explains") != prose("[guide](docs/a.md) describes")
+    assert prose("[guide](docs/a.md) explains") != prose("[guide](docs/a.md) describes"), (
+        "prose() must keep the words, so a changed word is noticed"
+    )
 
 
 @pytest.mark.parametrize("crate", README_CRATES)
 def test_the_crate_publishes_its_own_copy(crate: str) -> None:
     """Each crate names its own copy, which is what `cargo publish` sends."""
     manifest = tomllib.loads((ROOT / crate / "Cargo.toml").read_text(encoding="utf-8"))
-    assert manifest["package"]["readme"] == "README.md"
+    assert manifest["package"]["readme"] == "README.md", (
+        f"{crate}/Cargo.toml must name its own README copy, which cargo publish sends"
+    )
 
 
 @pytest.mark.parametrize("crate", README_CRATES)
 def test_the_copy_matches_the_repository_readme(crate: str) -> None:
     """The copy says what the repository README says, apart from its links."""
     copy = (ROOT / crate / "README.md").read_text(encoding="utf-8")
-    assert prose(copy) == prose(README.read_text(encoding="utf-8"))
+    assert prose(copy) == prose(README.read_text(encoding="utf-8")), (
+        f"{crate}/README.md no longer says what README.md says; refresh the copy"
+    )
 
 
 def test_destinations_notice_a_redirected_link() -> None:
     """A copied link that leads to another existing file differs."""
     readme = destinations("[guide](docs/users-guide.md)", ROOT)
     copy = destinations("[guide](../docs/v0-1-0-migration-guide.md)", ROOT / "chutoro")
-    assert copy != readme
+    assert copy != readme, "a link redirected to another existing file must differ"
 
 
 @pytest.mark.parametrize("crate", README_CRATES)
@@ -129,7 +137,9 @@ def test_the_copy_links_where_the_repository_readme_links(crate: str) -> None:
     """Each link in the copy leads where the matching README link leads."""
     copy = (ROOT / crate / "README.md").read_text(encoding="utf-8")
     readme = README.read_text(encoding="utf-8")
-    assert destinations(copy, ROOT / crate) == destinations(readme, ROOT)
+    assert destinations(copy, ROOT / crate) == destinations(readme, ROOT), (
+        f"a link in {crate}/README.md leads somewhere other than its README.md original"
+    )
 
 
 @pytest.mark.parametrize("crate", README_CRATES)
@@ -140,4 +150,4 @@ def test_every_relative_link_in_the_copy_resolves(crate: str) -> None:
     targets = relative_targets(copy)
     assert targets, "the copy should link into the repository"
     missing = [target for target in targets if not (directory / target).is_file()]
-    assert missing == []
+    assert missing == [], f"{crate}/README.md links to files that do not exist: {missing}"
