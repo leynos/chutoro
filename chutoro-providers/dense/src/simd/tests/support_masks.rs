@@ -26,7 +26,7 @@ fn compiled_support_matches_active_target_and_feature_gates() {
         CpuSimdSupport::new(
             cfg!(feature = "simd_avx2") && cfg!(any(target_arch = "x86", target_arch = "x86_64")),
             cfg!(feature = "simd_avx512") && cfg!(any(target_arch = "x86", target_arch = "x86_64")),
-            cfg!(feature = "simd_neon") && cfg!(any(target_arch = "arm", target_arch = "aarch64")),
+            cfg!(feature = "simd_neon") && cfg!(target_arch = "aarch64"),
         ),
         cfg!(all(feature = "nightly_portable_simd", nightly)),
     );
@@ -79,17 +79,12 @@ fn runtime_avx512_expectation() -> bool {
     false
 }
 
-#[cfg(target_arch = "arm")]
-fn runtime_neon_expectation() -> bool {
-    std::arch::is_arm_feature_detected!("neon")
-}
-
 #[cfg(target_arch = "aarch64")]
 fn runtime_neon_expectation() -> bool {
     true
 }
 
-#[cfg(not(any(target_arch = "arm", target_arch = "aarch64")))]
+#[cfg(not(target_arch = "aarch64"))]
 fn runtime_neon_expectation() -> bool {
     false
 }

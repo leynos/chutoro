@@ -1,0 +1,114 @@
+# The unsafe Rust permitted in chutoro-providers-dense (ADR 0021, condition 5).
+#
+# `chutoro-compile-contracts/tests/unsafe_inventory.rs` compares this record
+# with the crate's sources, for every `cfg` branch at once. Each operation is
+# the token text of one unsafe block. Adding an operation or a function needs an
+# amendment to the ADR first.
+
+[[function]]
+file = 'src/simd/kernels/mod.rs'
+name = 'euclidean_distance_avx2_entry'
+cfg = ['all (feature = "simd_avx2" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_simd :: euclidean_distance_avx2 (left , right)']
+
+[[function]]
+file = 'src/simd/kernels/mod.rs'
+name = 'euclidean_distance_query_points_avx2_entry'
+cfg = ['all (feature = "simd_avx2" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_simd :: euclidean_distance_query_points_avx2 (query , points , out)']
+
+[[function]]
+file = 'src/simd/kernels/mod.rs'
+name = 'euclidean_distance_avx512_entry'
+cfg = ['all (feature = "simd_avx512" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_simd :: euclidean_distance_avx512 (left , right)']
+
+[[function]]
+file = 'src/simd/kernels/mod.rs'
+name = 'euclidean_distance_query_points_avx512_entry'
+cfg = ['all (feature = "simd_avx512" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_simd :: euclidean_distance_query_points_avx512 (query , points , out)']
+
+[[function]]
+file = 'src/simd/kernels/mod.rs'
+name = 'euclidean_distance_neon_entry'
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
+exceptions = ["expect"]
+operations = ['neon_simd :: euclidean_distance_neon (left , right)']
+
+[[function]]
+file = 'src/simd/kernels/mod.rs'
+name = 'euclidean_distance_query_points_neon_entry'
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
+exceptions = ["expect"]
+operations = ['neon_simd :: euclidean_distance_query_points_neon (query , points , out)']
+
+[[function]]
+file = 'src/simd/kernels/x86_simd.rs'
+name = 'avx2_io::load'
+cfg = ['all (any (target_arch = "x86" , target_arch = "x86_64") , any (feature = "simd_avx2" , feature = "simd_avx512"))', 'all (feature = "simd_avx2" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_arch :: _mm256_loadu_ps (block . as_ptr ())']
+
+[[function]]
+file = 'src/simd/kernels/x86_simd.rs'
+name = 'avx2_io::load_aligned'
+cfg = ['all (any (target_arch = "x86" , target_arch = "x86_64") , any (feature = "simd_avx2" , feature = "simd_avx512"))', 'all (feature = "simd_avx2" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_arch :: _mm256_load_ps (block . as_array () . as_ptr ())']
+
+[[function]]
+file = 'src/simd/kernels/x86_simd.rs'
+name = 'avx2_io::store'
+cfg = ['all (any (target_arch = "x86" , target_arch = "x86_64") , any (feature = "simd_avx2" , feature = "simd_avx512"))', 'all (feature = "simd_avx2" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_arch :: _mm256_storeu_ps (lanes . as_mut_ptr () , vector)']
+
+[[function]]
+file = 'src/simd/kernels/x86_simd.rs'
+name = 'avx512_io::load'
+cfg = ['all (any (target_arch = "x86" , target_arch = "x86_64") , any (feature = "simd_avx2" , feature = "simd_avx512"))', 'all (feature = "simd_avx512" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_arch :: _mm512_loadu_ps (block . as_ptr ())']
+
+[[function]]
+file = 'src/simd/kernels/x86_simd.rs'
+name = 'avx512_io::load_aligned'
+cfg = ['all (any (target_arch = "x86" , target_arch = "x86_64") , any (feature = "simd_avx2" , feature = "simd_avx512"))', 'all (feature = "simd_avx512" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_arch :: _mm512_load_ps (block . as_array () . as_ptr ())']
+
+[[function]]
+file = 'src/simd/kernels/x86_simd.rs'
+name = 'avx512_io::store'
+cfg = ['all (any (target_arch = "x86" , target_arch = "x86_64") , any (feature = "simd_avx2" , feature = "simd_avx512"))', 'all (feature = "simd_avx512" , any (target_arch = "x86" , target_arch = "x86_64"))']
+exceptions = ["expect"]
+operations = ['x86_arch :: _mm512_storeu_ps (lanes . as_mut_ptr () , vector)']
+
+[[function]]
+file = 'src/simd/kernels/neon_simd.rs'
+name = 'load'
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
+exceptions = ["expect"]
+operations = ['arm_arch :: vld1q_f32 (block . as_ptr ())']
+
+[[function]]
+file = 'src/simd/kernels/neon_simd.rs'
+name = 'store'
+cfg = ['all (feature = "simd_neon" , target_arch = "aarch64")']
+exceptions = ["expect"]
+operations = ['arm_arch :: vst1q_f32 (lanes . as_mut_ptr () , vector)']
+
+[[attribute]]
+file = 'build.rs'
+item = ''
+attribute = '# ! [forbid (unsafe_code)]'
+
+[[attribute]]
+file = 'src/lib.rs'
+item = ''
+attribute = '# ! [cfg_attr (not (any (feature = "simd_avx2" , feature = "simd_avx512" , feature = "simd_neon")) , forbid (unsafe_code))]'

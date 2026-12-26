@@ -90,7 +90,14 @@ result_large_err                    = "deny"
 # 9. documentation coverage
 missing_docs_in_private_items       = "deny"
 
+# 10. unsafe Rust
+undocumented_unsafe_blocks          = "deny"
+
 [workspace.lints.rust]
+# ADR 0021: every member forbids unsafe Rust. `chutoro-providers-dense` cannot
+# relax `forbid`, so it restates these tables with `unsafe_code = "deny"`;
+# the unsafe inventory test keeps the two in step.
+unsafe_code                         = "forbid"
 unknown_lints                       = "deny"
 renamed_and_removed_lints           = "deny"
 missing_docs                        = "deny"
