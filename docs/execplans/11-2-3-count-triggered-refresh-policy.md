@@ -215,7 +215,7 @@ independently; spare capacity in one category does not offset another:
 - Code: if code exceeds +2,200 net lines, stop and escalate. If roadmap 11.2.4
   has already merged when this item is implemented, this item also owns the
   shared composition matrix and the model extension (`D15`), and the limit is
-  +2,500.
+  +2,700 (the 11.2.4 plan estimates that work at two test files and 500 lines).
 - Configuration: if configuration changes by more than +8 net lines, or
   changes anything other than one `[[test]]` block for
   `session_refresh_policy_bdd` with `required-features = ["cpu"]` in
@@ -482,10 +482,11 @@ test.
   `11-2-4-full-refresh-triggers-and-gating`, planning session
   <https://lody.ai/leynos/sessions/1f1a9cb8-ed65-4e5e-b7b1-3aaa5643f32c>, which
   leads the coordination and records the reciprocal entry. Status: that session
-  proposed clauses C1–C6 on 2026-12-26 and this plan accepts all six. Two
-  points added here go beyond what that session proposed and are marked as such
-  in the section until it confirms them. The contract is an agreement between
-  two planning agents; it approves neither plan and settles no decision
+  proposed clauses C1–C6 on 2026-12-26 and this plan accepts all six; its
+  revision `1c044993` was reviewed against this section and states the same
+  contract, including the twelve-row matrix. At that revision its own `D13`
+  still read "proposed", pending this entry. The contract is an agreement
+  between two planning agents; it approves neither plan and settles no decision
   reserved for the maintainer. Rationale: the two items change the same call
   path (`append` → `refresh()` → publication), and each plan's guarantees are
   only true if the other honours them. Amends: `D3` (ownership of
@@ -664,7 +665,8 @@ second refresh mode, a full pass that recomputes every core distance, and
 chooses the mode inside `refresh()`. This section records what the two planning
 agents agreed (`D13`). The clause labels are those of the 11.2.4 plan, which
 leads the coordination. Terms from that plan: `n` is the point count, `af` is
-its counter of points appended since the last successful full pass, `fa` is its
+its counter of points appended since the last successful full pass (that plan
+writes it `a`; this plan writes `af` because `auto` is close by), `fa` is its
 appended-fraction threshold, _phase 1_ is the fraction test and _phase 2_ is
 the drift test against an accepted baseline.
 
@@ -742,14 +744,14 @@ so.
     through `af`.
   - No published points: a failure leaves the empty snapshot at version zero
     and the same rules apply.
-- Added by this plan, not yet confirmed by the 11.2.4 session: without the
-  fallback, a full pass that fails persistently (for example on a stored row
-  that can no longer be read) makes every later `append` on a count-triggered
-  session return `Err` while still inserting its points, because the trigger
-  stays due and the policy cannot be changed after construction. The
-  incremental mode has the same exposure today only for dirty rows. The
-  maintainer's fallback decision should weigh this; this plan's documentation
-  states the behaviour either way.
+- A consequence both plans record (here, and in the 11.2.4 plan's `Risks`
+  and owner decision O8): without the fallback, a full pass that fails
+  persistently (for example on a stored row that can no longer be read) makes
+  every later `append` on a count-triggered session return `Err` while still
+  inserting its points, because the trigger stays due and the policy cannot be
+  changed after construction. The incremental mode has the same exposure today
+  only for dirty rows. The maintainer's fallback decision should weigh this;
+  this plan's documentation states the behaviour either way.
 
 ### C4. Latency and predictability
 
@@ -770,9 +772,9 @@ so.
   guide say that a triggering `append` "may take as long as a `refresh()`", and
   11.2.4 updates that text when it adds the full mode. If 11.2.4 has landed,
   this item says an automatic refresh may be a full refresh and points to
-  `full_refresh_due_after`, without restating 11.2.4's defaults. The first of
-  these two sentences was added by this plan and awaits the 11.2.4 session's
-  confirmation.
+  `full_refresh_due_after`, without restating 11.2.4's defaults. The 11.2.4
+  plan's clause C6 has the item that lands second re-read the first item's
+  cost-model text, which covers the first case.
 
 ### C5. Verification
 
@@ -819,14 +821,22 @@ whichever item lands second (`D15`):
 9. A stale or too-small baseline: no drift escalation; the fraction trigger
    still fires.
 10. Manual policy with a full-refresh policy set: `append` never refreshes.
-    Full-refresh policy disabled with a threshold: behaviour equals this item
-    alone.
-11. No published points.
+    A threshold with the appended fraction set to 1: behaviour equals this
+    item alone.
+11. No published points; the first automatic refresh, succeeding and
+    failing.
+12. Insertion fails part-way with the fraction due: the insertion error is
+    returned, no refresh is attempted, and the next successful `append`
+    starts one.
 
 Model-based testing: this plan's `count_refresh_model` oracle is mode-agnostic
-and stays valid unchanged. The item that lands second extends it with `af`, a
-`RefreshFull` operation, a failing full pass, and assertions of `LINK-backlog`
-and `LINK-fail`.
+and stays valid unchanged. The item that lands second extends one stateful
+property (this module if 11.2.3 landed first, otherwise the 11.2.4 plan's
+`full_refresh_properties.rs`) with `af`, a `RefreshFull` operation, a failing
+full pass and a baseline, and asserts `LINK-backlog`, `LINK-fail` and that
+plan's `INV-retry-stable` after every step. Its coverage classifier must see a
+count-triggered full refresh, a failed automatic full refresh and each kind of
+retry.
 
 This item's own obligations from the contract, in either order: a unit test
 that an `append` crossing several multiples of the threshold publishes once
@@ -1675,7 +1685,8 @@ mode to `FailableSource`; the empty-append route makes it unnecessary.
   match the linking invariants; scoped the no-second-counter constraint to the
   backlog; removed the hard-coded ADR number, which `main` has since used;
   reworded the cost model so that the frequency bound is not read as a cost
-  bound; and added owner decision 7 and a conditional code budget. What remains
-  to do is unchanged except that the item landing second also writes the shared
-  matrix and extends the model test. No implementation has started; the plan
-  awaits approval.
+  bound; and added owner decision 7 and a conditional code budget. Reviewed the
+  11.2.4 plan at `1c044993` and aligned the matrix (twelve rows) and the
+  model-extension wording with it. What remains to do is unchanged except that
+  the item landing second also writes the shared matrix and extends the model
+  test. No implementation has started; the plan awaits approval.
