@@ -7,10 +7,12 @@
 
 mod unsafe_inventory_support;
 
+use camino::Utf8Path;
+use cap_std::{ambient_authority, fs_utf8::Dir};
 use rstest::rstest;
 use unsafe_inventory_support::{
-    Inventory, RECORD, Sources, dense_sources, differences, read_repository_file,
-    recorded_inventory, scan_crate,
+    Inventory, RECORD, Sources, dense_sources, differences, members_without_workspace_lints,
+    read_repository_file, recorded_inventory, repository_root, scan_crate,
 };
 
 /// Files in which ADR 0021 permits unsafe Rust.
@@ -64,59 +66,92 @@ fn the_record_stays_within_what_the_adr_permits() {
     );
 }
 
-/// Replace `from` with `to` in one source, requiring `from` to be there.
-fn plant(sources: &mut Sources, file: &str, from: &str, to: &str) -> bool {
-    let Some(source) = sources.get_mut(file) else {
-        return false;
-    };
-    let planted = source.contains(from);
-    *source = source.replacen(from, to, 1);
-    planted
+/// A change to one source that the check must report.
+struct Defect {
+    file: &'static str,
+    from: &'static str,
+    to: &'static str,
+}
+
+impl Defect {
+    /// Replace `from` with `to`, and report whether `from` was there.
+    fn plant(&self, sources: &mut Sources) -> bool {
+        let Some(source) = sources.get_mut(self.file) else {
+            return false;
+        };
+        let planted = source.contains(self.from);
+        *source = source.replacen(self.from, self.to, 1);
+        planted
+    }
 }
 
 #[rstest]
-#[case::second_block(
-    KERNELS,
-    AVX2_CALL,
-    "unsafe { x86_simd::euclidean_distance_avx2(left, right) };\n    \
-     unsafe { x86_simd::euclidean_distance_avx2(left, right) }"
-)]
-#[case::wider_block(
-    KERNELS,
-    AVX2_CALL,
-    "unsafe { core::hint::unreachable_unchecked(); \
-     x86_simd::euclidean_distance_avx2(left, right) }"
-)]
-#[case::new_function(
-    "src/simd/mod.rs",
-    "mod dispatch;",
-    "mod dispatch;\nfn planted() { unsafe {} }"
-)]
-#[case::module_exception(X86, "mod avx2_io {\n", "mod avx2_io {\n    #![allow(unsafe_code)]\n")]
-#[case::crate_exception("src/lib.rs", "mod errors;", "#[allow(unsafe_code)]\nmod errors;")]
-#[case::conditional_exception(
-    "src/lib.rs",
-    "mod errors;",
-    "#[cfg_attr(unix, allow(unsafe_code))]\nmod errors;"
-)]
-#[case::weaker_attribute(X86, "#[expect(\n        unsafe_code", "#[allow(\n        unsafe_code")]
-#[case::removed_opt_out("src/lib.rs", "forbid(unsafe_code)", "deny(unsafe_code)")]
-#[case::unsafe_function(KERNELS, "fn finalize_distance", "unsafe fn finalize_distance")]
-#[case::inside_a_macro(
-    X86,
-    "let left_blocks =",
-    "unsafe { core::hint::unreachable_unchecked() };\n            let left_blocks ="
-)]
-#[case::foreign_block("src/simd/mod.rs", "mod dispatch;", "mod dispatch;\nextern \"C\" {}")]
-#[case::included_source(
-    "src/simd/mod.rs",
-    "mod dispatch;",
-    "mod dispatch;\ninclude!(\"x.rs\");"
-)]
-fn a_planted_defect_is_reported(#[case] file: &str, #[case] from: &str, #[case] to: &str) {
+#[case::second_block(Defect {
+    file: KERNELS,
+    from: AVX2_CALL,
+    to: "unsafe { x86_simd::euclidean_distance_avx2(left, right) };\n    \
+     unsafe { x86_simd::euclidean_distance_avx2(left, right) }",
+})]
+#[case::wider_block(Defect {
+    file: KERNELS,
+    from: AVX2_CALL,
+    to: "unsafe { core::hint::unreachable_unchecked(); \
+     x86_simd::euclidean_distance_avx2(left, right) }",
+})]
+#[case::new_function(Defect {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\nfn planted() { unsafe {} }",
+})]
+#[case::module_exception(Defect {
+    file: X86,
+    from: "mod avx2_io {\n",
+    to: "mod avx2_io {\n    #![allow(unsafe_code)]\n",
+})]
+#[case::crate_exception(Defect {
+    file: "src/lib.rs",
+    from: "mod errors;",
+    to: "#[allow(unsafe_code)]\nmod errors;",
+})]
+#[case::conditional_exception(Defect {
+    file: "src/lib.rs",
+    from: "mod errors;",
+    to: "#[cfg_attr(unix, allow(unsafe_code))]\nmod errors;",
+})]
+#[case::weaker_attribute(Defect {
+    file: X86,
+    from: "#[expect(\n        unsafe_code",
+    to: "#[allow(\n        unsafe_code",
+})]
+#[case::removed_opt_out(Defect {
+    file: "src/lib.rs",
+    from: "forbid(unsafe_code)",
+    to: "deny(unsafe_code)",
+})]
+#[case::unsafe_function(Defect {
+    file: KERNELS,
+    from: "fn finalize_distance",
+    to: "unsafe fn finalize_distance",
+})]
+#[case::inside_a_macro(Defect {
+    file: X86,
+    from: "let left_blocks =",
+    to: "unsafe { core::hint::unreachable_unchecked() };\n            let left_blocks =",
+})]
+#[case::foreign_block(Defect {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\nextern \"C\" {}",
+})]
+#[case::included_source(Defect {
+    file: "src/simd/mod.rs",
+    from: "mod dispatch;",
+    to: "mod dispatch;\ninclude!(\"x.rs\");",
+})]
+fn a_planted_defect_is_reported(#[case] defect: Defect) {
     let mut sources = dense_sources().expect("the dense sources should load");
     let record = recorded_inventory().expect("the record should load");
-    assert!(plant(&mut sources, file, from, to), "nothing to plant on");
+    assert!(defect.plant(&mut sources), "nothing to plant on");
 
     let report = differences(&record, &scan_crate(&sources));
 
@@ -160,22 +195,79 @@ fn lookup<'a>(table: &'a toml::Table, path: &[&str]) -> Option<&'a toml::Value> 
 #[test]
 fn every_other_member_inherits_the_forbidding_lints() {
     let root = manifest("Cargo.toml").expect("the workspace manifest parses");
-    let members = lookup(&root, &["workspace", "members"])
-        .and_then(toml::Value::as_array)
-        .expect("members are listed");
-    let inherit: toml::Value =
-        toml::Value::Table(toml::from_str("workspace = true").expect("the inherited table parses"));
-
     let level = lookup(&root, &["workspace", "lints", "rust", "unsafe_code"]);
     assert_eq!(level.and_then(toml::Value::as_str), Some("forbid"));
-    for member in members.iter().filter_map(toml::Value::as_str) {
-        if member == "chutoro-providers/dense" {
-            continue;
+
+    let exempt = members_without_workspace_lints(&repository_root()).expect("Cargo lists members");
+
+    assert_eq!(exempt, ["chutoro-providers/dense"]);
+}
+
+/// Lints in the manifest of a crate that no one listed as a member.
+#[derive(Clone, Copy, Debug)]
+enum UnlistedLints {
+    Inherited,
+    Absent,
+    Local,
+}
+
+impl UnlistedLints {
+    const fn table(self) -> &'static str {
+        match self {
+            Self::Inherited => "[lints]\nworkspace = true\n",
+            Self::Absent => "",
+            Self::Local => "[lints.rust]\nunsafe_code = \"allow\"\n",
         }
-        let member_manifest =
-            manifest(&format!("{member}/Cargo.toml")).expect("a member manifest parses");
-        assert_eq!(member_manifest.get("lints"), Some(&inherit), "{member}");
     }
+}
+
+/// Cargo makes a path dependency inside the workspace a member, although
+/// `workspace.members` does not list it. It must inherit the lints as well.
+#[rstest]
+#[case::inherits(UnlistedLints::Inherited, false)]
+#[case::has_no_lints(UnlistedLints::Absent, true)]
+#[case::declares_its_own(UnlistedLints::Local, true)]
+fn an_unlisted_member_is_checked(#[case] lints: UnlistedLints, #[case] is_reported: bool) {
+    let directory = tempfile::tempdir().expect("a temporary directory");
+    let root = Utf8Path::from_path(directory.path()).expect("a UTF-8 path");
+    let package = |name: &str| format!("[package]\nname = \"{name}\"\nedition = \"2024\"\n");
+    let files = [
+        (
+            "",
+            "[workspace]\nresolver = \"3\"\nmembers = [\"listed\"]\n\
+             [workspace.lints.rust]\nunsafe_code = \"forbid\"\n"
+                .to_owned(),
+        ),
+        (
+            "listed",
+            package("listed")
+                + "[dependencies]\nimplicit.path = \"../nested/implicit\"\n\
+                   [lints]\nworkspace = true\n",
+        ),
+        ("nested/implicit", package("implicit") + lints.table()),
+    ];
+    let workspace = Dir::open_ambient_dir(root, ambient_authority()).expect("open the workspace");
+    for (member, text) in files {
+        let sources = Utf8Path::new(member).join("src");
+        workspace
+            .create_dir_all(&sources)
+            .expect("a source directory");
+        workspace
+            .write(sources.join("lib.rs"), "")
+            .expect("a source file");
+        workspace
+            .write(Utf8Path::new(member).join("Cargo.toml"), text)
+            .expect("a manifest");
+    }
+
+    let found = members_without_workspace_lints(root).expect("Cargo lists members");
+
+    let expected: &[&str] = if is_reported {
+        &["nested/implicit"]
+    } else {
+        &[]
+    };
+    assert_eq!(found, expected);
 }
 
 #[test]
