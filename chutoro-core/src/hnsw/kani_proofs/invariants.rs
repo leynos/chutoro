@@ -3,7 +3,7 @@
 use crate::hnsw::{
     graph::{Graph, NodeContext},
     insert::{KaniUpdateContext, ensure_reverse_edge_for_kani, test_helpers::add_edge_if_missing},
-    invariants::has_no_self_loops,
+    invariants::{has_no_self_loops, is_above_entry, repeats_earlier_entry},
     params::HnswParams,
     types::EntryPoint,
 };
@@ -55,25 +55,12 @@ fn setup_two_node_graph(params: HnswParams) -> Option<Graph> {
     Some(graph)
 }
 
-/// Reports whether a neighbour list is free of duplicate entries.
-fn slice_has_no_duplicates(neighbours: &[usize]) -> bool {
-    // A linear scan keeps the assertion path free of `HashSet`'s symbolic
-    // SipHash state, which is intractable under Kani.
-    for idx in 0..neighbours.len() {
-        for candidate in (idx + 1)..neighbours.len() {
-            if neighbours[idx] == neighbours[candidate] {
-                return false;
-            }
-        }
-    }
-    true
-}
-
 /// Reports whether every neighbour list at every level is duplicate-free.
 fn graph_neighbours_are_unique(graph: &Graph) -> bool {
     for (_node_id, node) in graph.nodes_iter() {
         for level in 0..node.level_count() {
-            if !slice_has_no_duplicates(node.neighbours(level)) {
+            let neighbours = node.neighbours(level);
+            if (0..neighbours.len()).any(|offset| repeats_earlier_entry(neighbours, offset)) {
                 return false;
             }
         }
@@ -217,6 +204,7 @@ fn check_self_target_rejected(graph: &mut Graph, ctx: KaniUpdateContext, level: 
         "rejected self-target must not change the target's neighbours",
     );
     kani::assert(has_no_self_loops(graph), "no self-loops invariant violated");
+    kani::cover!(true, "self-target rejection completes");
 }
 
 /// Proves that a valid target gains its reverse edge without a self-loop.
@@ -234,6 +222,7 @@ fn check_valid_target_reconciled(graph: &mut Graph, ctx: KaniUpdateContext, leve
         "valid reconciliation must link the target back to the origin exactly once",
     );
     kani::assert(has_no_self_loops(graph), "no self-loops invariant violated");
+    kani::cover!(true, "valid-target reconciliation completes");
 }
 
 /// Verifies that neighbour lists contain no duplicates.
@@ -271,14 +260,40 @@ fn check_neighbour_uniqueness_at_level(level: usize) {
     let Some((mut graph, ctx)) = setup_reverse_edge_proof(level) else {
         return;
     };
+    let origin_before = selected_level_snapshot(&graph, 0, level);
+
     let first = ensure_reverse_edge_for_kani(&mut graph, ctx, 1);
     kani::assert(first, "first reconciliation must succeed");
+    // The wrapper assumes deduplicated lists, so assert that here: a duplicate
+    // left by the first call would otherwise make the second call vacuous.
+    assert_single_reverse_edge(&graph, level, origin_before);
+
     let second = ensure_reverse_edge_for_kani(&mut graph, ctx, 1);
     kani::assert(second, "repeated reconciliation must succeed");
+    assert_single_reverse_edge(&graph, level, origin_before);
+    kani::cover!(true, "repeated reconciliation completes");
+}
 
+/// Asserts that the target links back exactly once and nothing else changed.
+///
+/// The exact lists are written out, so the proof does not rest on the shared
+/// duplicate predicate alone.
+fn assert_single_reverse_edge(graph: &Graph, level: usize, origin_before: LevelSnapshot) {
     kani::assert(
-        graph_neighbours_are_unique(&graph),
+        graph_neighbours_are_unique(graph),
         "neighbour uniqueness invariant violated",
+    );
+    kani::assert(
+        selected_level_snapshot(graph, 1, level)
+            == LevelSnapshot::Present {
+                len: 1,
+                first: Some(0),
+            },
+        "the target must link back to the origin exactly once",
+    );
+    kani::assert(
+        selected_level_snapshot(graph, 0, level) == origin_before,
+        "reconciliation must not change the origin's neighbours",
     );
 }
 
@@ -346,11 +361,13 @@ fn promote_entry_model_for_kani(entry: &mut EntryPoint, node: usize, level: usiz
 }
 
 /// Reports whether the entry references a valid node at the maximum level.
+///
+/// Maximality uses the runtime checker's `is_above_entry`, not the promotion
+/// predicate that the model applies.
 fn entry_is_valid_for_kani(entry: EntryPoint, levels: &[usize; 4]) -> bool {
     entry.node < levels.len()
         && entry.level == levels[entry.node]
-        && entry.level >= levels[0]
-        && entry.level >= levels[1]
-        && entry.level >= levels[2]
-        && entry.level >= levels[3]
+        && !levels
+            .iter()
+            .any(|&level| is_above_entry(entry.level, level))
 }

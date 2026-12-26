@@ -234,27 +234,24 @@ difference is stated rather than implied.
     World" property and keep the graph sparse.
 
 - **Invariant 3: Entry Point Reachability:** Every node in the graph must be
-    reachable from the designated global entry point. The normative insertion
-    contract is stronger than the implemented checker: *base-layer*
-    reachability must hold through level-0 edges alone, because the level-0
-    best-first search produces the result set and upper layers only direct the
-    descent to it. The implemented `HnswInvariant::Reachability` check
-    traverses neighbours at every layer, so it is a cross-layer check, not the
-    base-layer requirement. A graph with base edges `0`–`1` and `2`–`3` joined
-    only by an upper-layer edge `0`–`2` passes the implemented check while its
-    base layer has two components. Greedy descent can cross that bridge, so
-    nodes in the second component may still be returned when descent lands
-    there, but level-0 search cannot leave the component it starts in, so
-    reachability from any given entry point is not guaranteed. Insertion commit
-    now detects and repairs this split through a bounded level-0 cut check and
-    component repair, described in `docs/chutoro-design.md` §6.5.1. The public
-    cross-layer checker still accepts the bridged split, so checker and oracle
-    work remains tracked by
-    [issue #393](https://github.com/leynos/chutoro/issues/393); broader
+    reachable from the designated global entry point. The insertion contract
+    requires *base-layer* reachability through level-0 edges alone, because the
+    level-0 best-first search produces the result set and upper layers only
+    direct the descent to it. A graph with base edges `0`–`1` and `2`–`3`
+    joined only by an upper-layer edge `0`–`2` satisfies cross-layer
+    reachability while its base layer has two components. Greedy descent can
+    cross that bridge, so nodes in the second component may still be returned
+    when descent lands there, but level-0 search cannot leave the component it
+    starts in. Insertion commit detects and repairs this split through a bounded
+    level-0 cut check and component repair, described in
+    `docs/chutoro-design.md` §6.5.1. The checker has two traversals:
+    `HnswInvariant::Reachability` follows neighbours at every layer and accepts
+    the bridged split, while `HnswInvariant::BaseReachability` follows level-0
+    edges only and rejects it, so `check_all()` rejects it too. Broader
     enforcement evidence remains
     [issue #495](https://github.com/leynos/chutoro/issues/495). The test-only
     oracle in `chutoro-core/src/hnsw/tests/base_layer_reachability.rs` performs
-    the base-layer-only breadth-first traversal. A node that becomes
+    an independent base-layer-only breadth-first traversal. A node that becomes
     disconnected is no longer reliably searchable, violating the core purpose
     of the index.
 
@@ -273,6 +270,16 @@ difference is stated rather than implied.
     [ADR 0012](adrs/adr-0012-upper-layer-isolation.md) for the policy and its
     search-quality trade-off.
 
+- **Invariant 5: Neighbour integrity:** No node links to itself, and no target
+    occurs twice in one neighbour list. A target may recur across layers.
+
+- **Invariant 6: Maximal entry:** The entry point occupies the highest
+    populated level. Ties at that level are permitted.
+
+The checker enumerates seven invariants: layer consistency, degree bounds,
+reachability, bidirectional links, neighbour integrity, maximal entry, and base
+reachability.
+
 The sequential-insertion property
 `sequential_insertions_preserve_base_layer_invariants` generates small uniform
 fixtures and asserts, after every public insert, that the base-layer oracle
@@ -288,14 +295,18 @@ isolation tests remain in place alongside it, including the exact issue #269
 manifold counterexample.
 
 The stateful mutation harness asserts the oracle after bootstrap before its
-cross-layer test healing, then observes it again after healing and records both
-results at debug level. It does not assert the post-mutation requirement there.
-The harness does not classify the graph between those later observations, so it
-cannot attribute a remaining split to a mutation or to healing; those
-observations remain diagnostic evidence rather than connectivity assertions.
-Enforcement lives in the insertion commit, the sequential-insertion property,
-the issue #269 regression, its discoverability companion, and the fixed
-bootstrap test, whose scopes are stated above.
+cross-layer test healing, and runs the complete suite after bootstrap. After
+each mutation step it runs the complete suite until a deletion has been
+applied, and from then on every invariant except `BaseReachability`. Test-only
+deletion reconnects former neighbours only where degree limits allow, and the
+healing helper follows every layer, so a deletion can leave a base-layer split
+bridged by an upper layer that nothing repairs. A later insertion inherits that
+split. The test `delete_then_healing_can_leave_a_bridged_base_split` pins a
+deterministic witness. The harness records the base-layer state before and
+after healing at debug level as diagnostic evidence rather than a connectivity
+assertion. Enforcement lives in the insertion commit, the sequential-insertion
+property, the issue #269 regression, its discoverability companion, and the
+fixed bootstrap test, whose scopes are stated above.
 
 ### 2.3. Property-based tests for HNSW
 
@@ -357,8 +368,9 @@ common source of subtle bugs like dangling pointers or inconsistent state.
     3. Iterate through the generated sequence of operations, applying each one
         to the index.
 
-    4. After *every* operation, re-verify that all structural invariants still
-        hold.
+    4. After *every* operation, re-verify that the structural invariants still
+        hold. Base reachability is excluded once a deletion has been applied,
+        because test-only deletion does not guarantee it (section 2.2).
 
 - **Justification:** This property targets bugs that arise from the complex
     state transitions involved in adding or removing nodes from the

@@ -6,6 +6,9 @@ Accepted - 2026-11-24: base-layer reachability is the normative connectivity
 requirement; upper-layer isolation after an eviction is permitted and is not
 healed by insertion reconciliation.
 
+Amended 2026-12-24 (issue #393): the public checker now rejects a bridged
+base-layer split. See [Amendments](#amendments).
+
 ## Date
 
 2026-11-24
@@ -255,3 +258,24 @@ turning it into an unverified production claim.
 - [Issue #495: enforce base-layer reachability in insertion reconciliation](https://github.com/leynos/chutoro/issues/495)
 - [Chutoro design §6.5.1](../chutoro-design.md#651-layer-specific-connectivity-policy)
 - [Property testing design §2.2](../property-testing-design.md#22-core-structural-invariants-of-a-valid-hnsw-graph)
+
+## Amendments
+
+### 2026-12-24: the public checker requires base-layer reachability
+
+The text above remains as accepted. The complete invariant suite now includes
+`BaseReachability`, so `check_all()` rejects a base-layer split bridged by an
+upper-layer edge. The dedicated `reachability()` method retains its cross-layer
+scope. Neither check requires upper-layer connectivity. The separate test
+oracle continues to provide independent evidence for the level-zero traversal.
+
+This supersedes the following statements:
+
+- **Implementation update (2026-12-05).** The public checker gap is closed. It
+  is no longer open under issue #393, and the public checker no longer accepts
+  the bridged split.
+- **Non-goals.** The checker and oracle gap is closed.
+- **Known risks and limitations.** A base-layer split bridged by an upper-layer
+  edge now fails `check_all()`.
+- **Consequences.** The bridged split is no longer a documented divergence of
+  the complete suite.

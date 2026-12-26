@@ -6,6 +6,7 @@ use thiserror::Error;
 
 /// Enumerates the structural invariants enforced by the CPU HNSW graph.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum HnswInvariant {
     /// Ensures nodes referenced at a layer are initialized for that layer and
     /// all lower layers.
@@ -16,21 +17,27 @@ pub enum HnswInvariant {
     /// through edges at any layer.
     ///
     /// This is weaker than the normative base-layer requirement: a level-0
-    /// split bridged by an upper-layer edge passes. See
-    /// `docs/chutoro-design.md` §6.5.1.
+    /// split bridged by an upper-layer edge passes, and is rejected only by
+    /// `BaseReachability`. See `docs/chutoro-design.md` §6.5.1.
     Reachability,
     /// Ensures edges are bidirectional at every layer.
     BidirectionalLinks,
+    /// Reject self-loops and repeated targets within a layer.
+    NeighbourIntegrity,
+    /// Require the entry to occupy the highest populated level.
+    MaximalEntry,
+    /// Require traversal from the entry using only level-zero links.
+    BaseReachability,
 }
 
 impl HnswInvariant {
     /// Returns all invariants in the order they should be evaluated.
     ///
     /// # Examples
-    /// ```rust,ignore
+    /// ```
     /// use chutoro_core::HnswInvariant;
     /// let invariants = HnswInvariant::all();
-    /// assert_eq!(invariants.len(), 4);
+    /// assert_eq!(invariants.len(), 7);
     /// assert!(matches!(invariants[0], HnswInvariant::LayerConsistency));
     /// assert!(matches!(
     ///     invariants[3],
@@ -38,12 +45,15 @@ impl HnswInvariant {
     /// ));
     /// ```
     #[must_use]
-    pub const fn all() -> [Self; 4] {
+    pub const fn all() -> [Self; 7] {
         [
             Self::LayerConsistency,
             Self::DegreeBounds,
             Self::Reachability,
             Self::BidirectionalLinks,
+            Self::NeighbourIntegrity,
+            Self::MaximalEntry,
+            Self::BaseReachability,
         ]
     }
 }
@@ -73,6 +83,7 @@ impl fmt::Display for LayerConsistencyDetail {
 
 /// Reports an invariant violation surfaced by [`super::HnswInvariantChecker`].
 #[derive(Clone, Debug, Error, Eq, PartialEq)]
+#[non_exhaustive]
 pub enum HnswInvariantViolation {
     /// A node references a neighbour at a level the neighbour does not expose.
     #[error("node {origin} references {target} at layer {layer}, but {detail}")]
@@ -111,6 +122,38 @@ pub enum HnswInvariantViolation {
     #[error("node {node} is unreachable from the entry point")]
     UnreachableNode {
         /// Identifier of the unreachable node.
+        node: usize,
+    },
+    /// A node links to itself.
+    #[error("node {node} links to itself at layer {layer}")]
+    SelfLoop {
+        /// Origin of the loop.
+        node: usize,
+        /// Affected layer.
+        layer: usize,
+    },
+    /// A target occurs more than once in an adjacency list.
+    #[error("node {node} repeats neighbour {target} at layer {layer}")]
+    DuplicateNeighbour {
+        /// List owner.
+        node: usize,
+        /// Repeated target.
+        target: usize,
+        /// Affected layer.
+        layer: usize,
+    },
+    /// The entry does not occupy the graph's highest layer.
+    #[error("entry level {level} is below the maximum {maximum}")]
+    NonMaximalEntry {
+        /// Recorded entry level.
+        level: usize,
+        /// Highest populated level.
+        maximum: usize,
+    },
+    /// No level-zero path exists from the entry.
+    #[error("node {node} is unreachable at level zero")]
+    BaseUnreachable {
+        /// Unreachable node.
         node: usize,
     },
     /// A directed edge is missing its counterpart at the same layer.

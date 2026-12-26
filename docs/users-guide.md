@@ -1256,11 +1256,12 @@ base-layer reachability: every indexed item stays reachable from the entry
 point through level-0 edges alone. This repair follows any level-0 edge the
 insert removes, through trimming, reciprocal-edge cleanup, or an eviction
 scrub, and it can add or evict level-0 edges to reconnect a split. Upper layers
-are left alone. The cross-layer reachability check can still pass when the base
-layer is split, so `index.invariants()` reports the checks it performs rather
-than a promise that every item is reachable from every entry point. Search is
-still approximate: a larger `ef` trades time for recall. Bounded Kani proofs
-check reciprocal links, self-loop rejection, neighbour uniqueness, entry-point
+are left alone. Use `index.invariants().check_all()` to detect base-layer
+splits, self-loops, repeated neighbours within a layer, and an entry below the
+highest level. The narrower `reachability()` method follows links at any layer
+and can still pass a split bridged above level zero. Search is still
+approximate: a larger `ef` trades time for recall. Bounded Kani proofs check
+reciprocal links, self-loop rejection, neighbour uniqueness, entry-point
 validity, and isolation healing on two-node graphs. Property tests check
 base-layer reachability after insertion.
 
