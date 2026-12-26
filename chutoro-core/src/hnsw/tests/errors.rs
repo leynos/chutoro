@@ -48,9 +48,70 @@ fn non_finite_distance_is_reported() {
     }
 }
 
-/// Reports an invariant error when a search edge has no insertion sequence.
+/// Search paths that look up a node's insertion sequence.
+#[derive(Clone, Copy, Debug)]
+enum SequenceLookupPath {
+    /// Greedy descent comparing the neighbours of the current node.
+    GreedySearch,
+    /// Best-first search seeding its queue from the entry node.
+    LayerSearchEntry,
+    /// Best-first search expanding a newly discovered neighbour.
+    LayerExpansion,
+}
+
+/// Runs one search path over the graph, returning only its error outcome.
+///
+/// Both search entry points are exercised so each lookup site is pinned to
+/// the diagnostic it emits.
+fn run_sequence_lookup_path(
+    path: SequenceLookupPath,
+    graph: &Graph,
+    source: &NumericTestSource,
+    ctx: SearchContext,
+) -> Result<(), HnswError> {
+    let searcher = graph.searcher();
+    match path {
+        SequenceLookupPath::GreedySearch => {
+            searcher.greedy_search_layer(None, source, ctx).map(|_| ())
+        }
+        SequenceLookupPath::LayerSearchEntry | SequenceLookupPath::LayerExpansion => searcher
+            .search_layer(None, source, ctx.with_ef(3))
+            .map(|_| ()),
+    }
+}
+
+/// Reports an invariant error naming the node and caller when a search path
+/// finds no insertion sequence for a node it needs.
+///
+/// Node 0 links to the missing node 1. The query and entry are chosen so that
+/// each path reaches its lookup: greedy search only looks up a sequence for a
+/// neighbour that is strictly closer than the entry, and the layer-search entry
+/// lookup happens before any graph node is consulted.
 #[rstest]
-fn reports_invariant_violation_when_search_node_missing() {
+#[case::greedy_search(
+    SequenceLookupPath::GreedySearch,
+    2,
+    0,
+    "sequence missing for node 1 during greedy search"
+)]
+#[case::layer_search_entry(
+    SequenceLookupPath::LayerSearchEntry,
+    0,
+    1,
+    "sequence missing for node 1 during layer search"
+)]
+#[case::layer_expansion(
+    SequenceLookupPath::LayerExpansion,
+    0,
+    0,
+    "sequence missing for node 1 during layer expansion"
+)]
+fn reports_invariant_violation_when_search_node_missing(
+    #[case] path: SequenceLookupPath,
+    #[case] query: usize,
+    #[case] entry: usize,
+    #[case] expected_message: &str,
+) {
     let source = NumericTestSource::new("dummy", vec![0.0, 1.0, 2.0]);
     let params = HnswParams::new(2, 4).expect("params must be valid");
     let mut graph = Graph::with_capacity(params, source.len());
@@ -68,24 +129,17 @@ fn reports_invariant_violation_when_search_node_missing() {
         .expect("entry must expose level 0")
         .push(1);
 
-    let searcher = graph.searcher();
     let ctx = SearchContext {
-        query: 0,
-        entry: 0,
+        query,
+        entry,
         level: 0,
-    }
-    .with_ef(3);
-
-    let err = searcher
-        .search_layer(None, &source, ctx)
-        .expect_err("missing node must surface an invariant violation");
+    };
+    let err = run_sequence_lookup_path(path, &graph, &source, ctx)
+        .expect_err("missing sequence must surface an invariant violation");
 
     match err {
         HnswError::GraphInvariantViolation { message } => {
-            assert_eq!(
-                message,
-                "sequence missing for node 1 during layer expansion"
-            );
+            assert_eq!(message, expected_message);
         }
         other => panic!("expected invariant violation, got {other:?}"),
     }
