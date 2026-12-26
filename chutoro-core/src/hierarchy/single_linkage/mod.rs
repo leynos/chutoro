@@ -217,10 +217,11 @@ impl CondensedForest {
 
 /// Select the maximum-stability cluster set from the eligible candidates.
 ///
-/// Excess of mass favours a root that covers the whole dataset, because its
-/// lifetime starts at zero. Such a root competes only when
-/// `allow_single_cluster` is set; otherwise selection starts at its children,
-/// and a root without children selects nothing.
+/// Excess of mass favours the root that stands for the whole dataset, because
+/// its lifetime starts at zero. That is the sole retained root, even when points
+/// in smaller components are noise. It competes only when `allow_single_cluster`
+/// is set; otherwise selection starts at its children, and a root without
+/// children selects nothing.
 fn select_stable_clusters(
     condensed: &CondensedForest,
     allow_single_cluster: bool,

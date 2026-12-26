@@ -5183,6 +5183,33 @@ pass. The oracle is test-only. The
 tracked separately from
 [production enforcement](https://github.com/leynos/chutoro/issues/495).
 
+### Single-linkage hierarchy oracle
+
+`chutoro-core/src/hierarchy/single_linkage/oracle/` checks hierarchy extraction
+on small forests. It is compiled for tests only, and production code must not
+use it. `expected.rs` derives the clusters, their scores, the level at which
+each point leaves, and the selection from the input edges alone. `mod.rs`
+compares them with production, along with the flat labels.
+
+Production merges edges upwards and selects with a recurrence. The oracle works
+downwards by removing the heaviest edge, and enumerates every cover of a
+cluster by its descendants. A mistake in one is therefore unlikely to be
+repeated in the other, but only while they stay separate: `expected.rs` must
+not call production hierarchy, score or selection code.
+
+The enumeration limits the forests to six points. Weights are zero, a subnormal
+or powers of two, so scores are exact and compare bit for bit. Each forest is
+checked with `allow_single_cluster` off and on. One test requires the forests
+to reach every kind of selection outcome, such as a tie that keeps the children.
+
+When the selection policy changes, update the oracle from
+[the design document](chutoro-design.md#62-algorithmic-implementation-sketch)
+rather than from the production code. Two neighbouring modules cover what it
+does not: `stability.rs` holds hand-calculated scores for zero, subnormal and
+infinite levels, and `property.rs` checks larger generated graphs. The
+[Verus proofs](#verus-proofs) section describes the model proof of the same
+recurrence.
+
 ## Benchmark dataset recipes
 
 The `chutoro-bench-datasets` crate defines the shared recipe surface for

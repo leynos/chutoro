@@ -993,9 +993,9 @@ and are assigned a dedicated label appended after the selected clusters so
 labels remain contiguous starting at zero. When no clusters are selected, all
 points are classified as noise and receive label `0`.
 
-A root that covers the whole dataset is not a candidate unless
-`allow_single_cluster` is set, because its lifetime starts at zero and the
-score favours it. When it is selected, points that leave it before its last
+The sole qualifying root stands for the whole dataset. It is not a candidate
+unless `allow_single_cluster` is set, because its lifetime starts at zero and
+the score favours it. When it is selected, points that leave it before its last
 event are noise. Several qualifying component roots compete like any other
 cluster. A component smaller than `min_cluster_size` is noise and does not
 qualify, so a sole remaining root still stands for the whole dataset. An
@@ -1046,8 +1046,9 @@ rounds. The proof is about a model of the recurrence, not the Rust function.
 The oracle and property tests connect the two on bounded forests.
 
 `select_stable_clusters` applies the recurrence to each candidate separately.
-The candidates are the component roots or, by default, the children of a root
-that covers the whole dataset. Applying the lemma at each addition again, the
+The candidates are the qualifying component roots. If there is only one, the
+default excludes it and uses its children instead, even when smaller components
+leave some points as noise. Applying the lemma at each addition again, the
 selections together attain the greatest score of any antichain built from the
 candidates' subtrees. With an excluded root, that is the greatest score of any
 antichain without the root. The same induction shows that each candidate's
