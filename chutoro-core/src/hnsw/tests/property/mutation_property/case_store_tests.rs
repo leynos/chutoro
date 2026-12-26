@@ -137,11 +137,16 @@ fn only_the_first_failed_case_is_set_aside() {
 /// The outcome is the only write that ends a case, so a kill straight after it
 /// must not count the case again, and one during it must still count it once.
 #[rstest]
-#[case::whole_outcome(0, "passed")]
-#[case::newline_missing(1, "passed")]
-#[case::half_an_outcome(40, "interrupted")]
-#[case::no_outcome(usize::MAX, "interrupted")]
-fn case_stopped_while_ending_counts_once(#[case] cut: usize, #[case] expected: &str) {
+#[case::whole_outcome(0, "", "passed")]
+#[case::newline_missing(1, "", "passed")]
+#[case::half_an_outcome(40, "", "interrupted")]
+#[case::half_an_outcome_ended_by_a_stopped_recovery(40, "\n", "interrupted")]
+#[case::no_outcome(usize::MAX, "", "interrupted")]
+fn case_stopped_while_ending_counts_once(
+    #[case] cut: usize,
+    #[case] separator: &str,
+    #[case] expected: &str,
+) {
     let scratch = Scratch::new().expect("scratch");
     let store = CaseStore::open(&scratch.0, FIXED).expect("store");
     let passed = || Outcome {
@@ -161,6 +166,7 @@ fn case_stopped_while_ending_counts_once(#[case] cut: usize, #[case] expected: &
     store.finish_case(&passed()).expect("outcome");
     let mut text = scratch.read(OUTCOME_FILE).expect("outcomes");
     text.truncate(text.len().saturating_sub(cut).max(earlier));
+    text.push_str(separator);
     store
         .dir
         .write(OUTCOME_FILE, &text)

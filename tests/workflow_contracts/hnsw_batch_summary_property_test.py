@@ -78,6 +78,9 @@ def test_stopped_case_is_active_or_counted_but_never_both(cases: list[dict]) -> 
         is_active = progress.active_seconds == 60
         assert counted + is_active == len(cases)
         assert is_active == (progress.phase == "started")
+        if 0 < cut < len(last) - 1:
+            # A recovery ended the line, then stopped before recording the case.
+            assert parse_progress(log, f"{outcomes}\n", 61.0) == progress
 
 
 @settings(deadline=None, max_examples=25)

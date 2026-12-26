@@ -10,8 +10,9 @@
 //!   length of `cases.jsonl` when the case began. Each later line holds the time in milliseconds since the epoch, the peak memory
 //!   of the process so far in KiB (or `unknown`), and the phase entered.
 //! - `cases.jsonl`: one line for each case that completed or was interrupted. A
-//!   case is over once a whole line follows the length that its log gives, so one
-//!   write both ends the case and records it, and a kill cannot separate the two.
+//!   case is over once a whole outcome follows the length that its log gives, so
+//!   one write both ends the case and records it, and a kill cannot separate the
+//!   two. An outcome cut short stays as a line of its own, which ends nothing.
 //! - `failure-seen`: present once a case failed, may have failed or was
 //!   interrupted, so later cases are marked as shrinking.
 //! - `first-failure.json` and `first-failure-phases.log`: the input and progress
@@ -132,15 +133,13 @@ impl CaseStore {
     /// starting the process that found it.
     fn record_if_interrupted(&self, case: &LoggedCase) -> io::Result<()> {
         let since = self.outcomes_since(case.outcomes_before)?;
-        if since.contains('\n') {
-            return Ok(());
-        }
-        if !since.is_empty() {
+        if !since.is_empty() && !since.ends_with('\n') {
             // End a line cut short, so that it spoils no other.
             self.append(OUTCOME_FILE, "\n")?;
         }
-        if serde_json::from_str::<serde_json::Value>(&since).is_ok() {
-            // Only the newline was missing, so the case did end.
+        // An outcome that lacked only its newline did end the case. A line cut
+        // short did not, even if an earlier recovery ended it and then stopped.
+        if since.lines().any(is_outcome) {
             return Ok(());
         }
         let now = millis((self.probes.now)());
@@ -243,6 +242,11 @@ impl LoggedCase {
         }
         case
     }
+}
+
+/// Reports whether `line` holds one whole outcome.
+fn is_outcome(line: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(line).is_ok_and(|value| value.is_object())
 }
 
 /// Milliseconds since the epoch. A clock before the epoch reads as zero.

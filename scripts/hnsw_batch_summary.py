@@ -75,8 +75,10 @@ def parse_log(text: str | None) -> CaseLog:
 def parse_progress(text: str | None, outcomes: str | None, now: float) -> Progress:
     """Read `phases.log`, the last case's progress, up to the time `now`.
 
-    The case is over once `cases.jsonl` holds a whole line past the length that
-    the log gives. Until then it has been active since its first phase line.
+    The case is over once `cases.jsonl` holds a whole outcome past the length
+    that the log gives. A line cut short is not one, even if a recovery ended it
+    and then stopped. Until then the case has been active since its first phase
+    line.
     Afterwards the batch was generating input, choosing a smaller failing case,
     or forking, which the record cannot tell apart.
     """
@@ -87,7 +89,7 @@ def parse_progress(text: str | None, outcomes: str | None, now: float) -> Progre
         return Progress("none" if text is None else "saving_input", 0.0, [])
     peaks = [int(peak) for _, peak, _ in lines if peak.isdigit()]
     phase = lines[-1][2]
-    if "\n" in (outcomes or "")[log.outcomes_before :]:
+    if parse_cases((outcomes or "")[log.outcomes_before :])[0]:
         return Progress("between_cases", 0.0, peaks)
     active = max(0.0, now - int(lines[0][0]) / 1e3)
     return Progress(phase.replace(" ", "_"), active, peaks)

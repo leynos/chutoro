@@ -28,15 +28,27 @@ pub(in super::super) struct Scratch(pub(in super::super) Utf8PathBuf);
 impl Scratch {
     pub(in super::super) fn new() -> io::Result<Self> {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let name = format!(
-            "chutoro-case-record-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        );
-        let path =
-            Utf8PathBuf::try_from(std::env::temp_dir().join(name)).map_err(io::Error::other)?;
-        Dir::create_ambient_dir_all(&path, ambient_authority())?;
-        Ok(Self(path))
+        let parent = Utf8PathBuf::try_from(std::env::temp_dir()).map_err(io::Error::other)?;
+        let process = std::process::id();
+        let names = std::iter::repeat_with(|| {
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            format!("chutoro-case-record-{process}-{number}")
+        });
+        Self::create(&parent, names)
+    }
+
+    /// Creates a directory under the first of `names` that is free. A killed test
+    /// leaves its directory behind, and a later process can have the same number.
+    fn create(parent: &Utf8Path, names: impl IntoIterator<Item = String>) -> io::Result<Self> {
+        let dir = Dir::open_ambient_dir(parent, ambient_authority())?;
+        for name in names {
+            match dir.create_dir(&name) {
+                Ok(()) => return Ok(Self(parent.join(name))),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Err(io::Error::other("no free scratch directory name"))
     }
 
     pub(in super::super) fn recorder(&self) -> CaseRecorder {
@@ -118,6 +130,21 @@ pub(in super::super) fn bits(vectors: &[Vec<f32>]) -> Vec<Vec<u32>> {
         .iter()
         .map(|row| row.iter().map(|value| value.to_bits()).collect())
         .collect()
+}
+
+#[test]
+fn abandoned_scratch_directory_is_left_alone() {
+    let outer = Scratch::new().expect("scratch");
+    let dir = outer.open().expect("open");
+    dir.create_dir("taken").expect("abandoned directory");
+    dir.write("taken/cases.jsonl", "stale")
+        .expect("stale record");
+    let names = ["taken", "free"].map(str::to_owned);
+    let inner = Scratch::create(&outer.0, names).expect("free name");
+    assert!(inner.0.ends_with("free"), "{}", inner.0);
+    assert!(inner.read(OUTCOME_FILE).is_err());
+    let stale = dir.read_to_string("taken/cases.jsonl");
+    assert_eq!(stale.expect("stale record"), "stale");
 }
 
 #[test]

@@ -838,20 +838,24 @@ A case record identifies the exact case within a batch. Before each case, the
 property stores the input in `last-case.json`, with every float as its bit
 pattern. It then logs the time and peak memory at each phase of the case, and
 on completion the outcome and duration. The summary can therefore separate a
-stalled case from time spent outside the cases. When a case exceeds its limit,
-proptest starts a new process and tries smaller inputs, so the record first
-sets the original case aside. A replay prefers that case. An ignored test
-replays the stored input; the script's header gives the command. Neither replay
-fixes the graph built from the input, because insertion staging visits its
-updates in hash-map order (issue #570). The replay test therefore repeats the
-case 20 times, and a pass does not clear the case. The replay stops after 200
-seconds, the weekly limit of ten seconds for each attempt, and fails if every
-attempt is rejected.
+stalled case from time spent outside the cases. After a case fails or exceeds
+its limit, proptest tries smaller inputs, so the record first sets the original
+case aside. A replay prefers that case. An ignored test replays the stored
+input; the script's header gives the command. Neither replay fixes the graph
+built from the input, because insertion staging visits its updates in hash-map
+order (issue #570). The replay test therefore repeats the case 20 times, and a
+pass does not clear the case. The replay stops after 200 seconds, the weekly
+limit of ten seconds for each attempt, and fails if every attempt is rejected.
 
-A batch allows ten seconds per case. `PROPTEST_MAX_SHRINK_TIME` stops the
-search for a smaller failing case after thirty seconds, but it does not
-interrupt a case that is already running; the ten-second limit does. The batch
-script stops after 1,800 seconds plus fifteen seconds for termination. On
+A batch allows ten seconds per case. proptest enforces that limit in two ways.
+A case that returns late is marked as failed, and its process carries on. For a
+case that does not return, the parent checks every ten seconds whether its
+child has made progress. It kills the child if there was none, and then starts
+another. A stalled case can therefore run for longer than ten seconds, and a
+timeout does not always mean that a process was killed.
+`PROPTEST_MAX_SHRINK_TIME` stops the search for a smaller failing case after
+thirty seconds, but it does not interrupt a case that is already running. The
+batch script stops after 1,800 seconds plus fifteen seconds for termination. On
 termination it prints the partial summary first, then waits for the test
 runner, so that a runner that ignores the signal is still killed. The other
 HNSW properties then run in the same step under their own limits. A timeout
