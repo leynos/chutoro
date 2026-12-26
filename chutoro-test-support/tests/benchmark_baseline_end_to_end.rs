@@ -7,32 +7,54 @@
 //! They are the acceptance evidence that the lane can execute a comparison end
 //! to end rather than failing before it starts.
 //!
+//! The fixture's Criterion measures completed work units instead of wall time,
+//! so every verdict here is the same on an idle host and on a loaded one.
+//!
 //! The shared fixture driver lives in `benchmark_baseline_end_to_end/support.rs`.
 
 #[path = "benchmark_baseline_end_to_end/support.rs"]
 mod support;
 
 use std::fs;
+use std::ops::RangeInclusive;
 
 use chutoro_test_support::ci::benchmark_baseline::args::StageArgs;
 use chutoro_test_support::ci::benchmark_baseline::compatibility;
 use chutoro_test_support::ci::benchmark_baseline::preflight::PreflightReport;
 use chutoro_test_support::ci::benchmark_baseline::runner::{PREFLIGHT_FILE, run_stage};
 use chutoro_test_support::ci::benchmark_baseline::transfer::{StageRequest, stage};
-use chutoro_test_support::ci::benchmark_baseline::{BaselineVerdict, CaseClass, Outcome};
+use chutoro_test_support::ci::benchmark_baseline::{
+    BaselineVerdict, CaseClass, DEFAULT_REGRESSION_THRESHOLD, Outcome,
+};
 use support::{
     classify, compare_baseline, inventory_tree, measure_pair, save_baseline,
     save_baseline_with_extra, stage_reference, temporary_root, write_manifests,
 };
 
-/// Threshold the fixture tests apply.
+/// Bounds for a case whose requested work did not change.
+const UNCHANGED: RangeInclusive<f64> = -1e-9..=1e-9;
+
+/// Bounds for the threefold slowdown, a relative change of 2.
+const TRIPLED: RangeInclusive<f64> = 1.999_999..=2.000_001;
+
+/// Bounds for 200 extra units on 2,000, a relative change of 0.1.
+const TENTH_SLOWER: RangeInclusive<f64> = 0.099_999..=0.100_001;
+
+/// Assert that every compared case's change interval sits on the requested one.
 ///
-/// The fixture is a synthetic busy loop measured on a shared, often heavily
-/// loaded host. A 5% bound is not stable there, and the acceptance these tests
-/// establish is that the comparison path runs end to end and distinguishes a
-/// benign result from a large, deliberate slowdown. The production default
-/// remains 0.05 and is exercised by the unit and CLI tests.
-const FIXTURE_THRESHOLD: f64 = 0.25;
+/// The fixture counts work, so the interval is exact apart from rounding. A
+/// wider interval would mean a clock had returned to the measurement.
+fn assert_exact_change(verdict: &BaselineVerdict, expected: &RangeInclusive<f64>) {
+    for case in &verdict.cases {
+        for bound in [case.lower_bound, case.upper_bound].into_iter().flatten() {
+            assert!(
+                expected.contains(&bound),
+                "{}: change bound {bound} is outside {expected:?}",
+                case.id
+            );
+        }
+    }
+}
 
 #[test]
 fn unchanged_fixture_passes_a_real_comparison() {
@@ -70,7 +92,8 @@ fn unchanged_fixture_passes_a_real_comparison() {
         );
     }
 
-    let verdict = classify(&evidence, FIXTURE_THRESHOLD).expect("classification must succeed");
+    let verdict =
+        classify(&evidence, DEFAULT_REGRESSION_THRESHOLD).expect("classification must succeed");
     assert_eq!(verdict.outcome, Outcome::Pass);
     assert_eq!(verdict.comparable_count, 3);
     assert!(
@@ -79,6 +102,7 @@ fn unchanged_fixture_passes_a_real_comparison() {
             .iter()
             .all(|case| { matches!(case.class, CaseClass::WithinNoise | CaseClass::Improved) })
     );
+    assert_exact_change(&verdict, &UNCHANGED);
     let summary = verdict.to_markdown();
     assert!(summary.contains("| Outcome | pass |"), "{summary}");
 }
@@ -98,7 +122,8 @@ fn controlled_slowdown_is_detected_as_a_regression() {
     let current_home = root.path().join("current-criterion");
     compare_baseline(&current_home, &filter, 3).expect("the comparison must run");
 
-    let verdict = classify(&evidence, FIXTURE_THRESHOLD).expect("classification must succeed");
+    let verdict =
+        classify(&evidence, DEFAULT_REGRESSION_THRESHOLD).expect("classification must succeed");
     assert_eq!(verdict.outcome, Outcome::Regression);
     assert_eq!(verdict.regressed_ids().len(), 3);
     assert!(
@@ -107,6 +132,7 @@ fn controlled_slowdown_is_detected_as_a_regression() {
             .iter()
             .all(|case| case.class == CaseClass::Regressed)
     );
+    assert_exact_change(&verdict, &TRIPLED);
 }
 
 #[test]
@@ -131,7 +157,8 @@ fn current_only_identifier_is_unverified_and_the_strict_filter_does_not_panic() 
     // current-only identifier, Criterion would panic on its missing baseline.
     compare_baseline(&current_home, &filter, 1).expect("the comparison must run");
 
-    let verdict = classify(&evidence, FIXTURE_THRESHOLD).expect("classification must succeed");
+    let verdict =
+        classify(&evidence, DEFAULT_REGRESSION_THRESHOLD).expect("classification must succeed");
     assert_eq!(verdict.outcome, Outcome::Pass);
     assert_eq!(verdict.comparable_count, 2);
     let unverified: Vec<&str> = verdict
@@ -141,6 +168,7 @@ fn current_only_identifier_is_unverified_and_the_strict_filter_does_not_panic() 
         .map(|case| case.id.as_str())
         .collect();
     assert_eq!(unverified, vec![removed.full_id.as_str()]);
+    assert_exact_change(&verdict, &UNCHANGED);
 }
 
 #[test]
@@ -234,9 +262,9 @@ fn a_small_real_slowdown_fails_through_the_cli() {
     let reference_home = root.path().join("reference-criterion");
     let current_home = root.path().join("current-criterion");
     save_baseline(&reference_home, "ci-reference", 1).expect("reference must be saved");
-    // A 50% larger workload keeps the small-slowdown intent while leaving
-    // enough margin for the run-to-run variance of two separate measurements.
-    save_baseline_with_extra(&current_home, "ci-current", 1, 1000).expect("current must be saved");
+    // 200 units on top of 2,000 is a 10% slowdown: small, but above the 5%
+    // production default, and exact because the fixture counts work.
+    save_baseline_with_extra(&current_home, "ci-current", 1, 200).expect("current must be saved");
     let reference = inventory_tree(&reference_home, "ci-reference", "reference-revision")
         .expect("reference must be inventoried");
     let current = inventory_tree(&current_home, "ci-current", "current-revision")
@@ -256,7 +284,7 @@ fn a_small_real_slowdown_fails_through_the_cli() {
         .arg("--verdict")
         .arg(evidence.join("verdict.json"))
         .arg("--threshold")
-        .arg("0.05")
+        .arg(DEFAULT_REGRESSION_THRESHOLD.to_string())
         .env_remove("GITHUB_OUTPUT")
         .env_remove("GITHUB_STEP_SUMMARY")
         .output()
@@ -272,5 +300,6 @@ fn a_small_real_slowdown_fails_through_the_cli() {
     let verdict = BaselineVerdict::read(&evidence.join("verdict.json"))
         .expect("the helper must write a verdict");
     assert_eq!(verdict.outcome, Outcome::Regression);
-    assert_ne!(verdict.regressed_ids(), [] as [&str; 0]);
+    assert_eq!(verdict.regressed_ids().len(), 3);
+    assert_exact_change(&verdict, &TENTH_SLOWER);
 }
