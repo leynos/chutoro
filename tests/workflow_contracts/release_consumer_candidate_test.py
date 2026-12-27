@@ -128,12 +128,22 @@ def test_the_candidate_is_exercised_before_it_is_retained() -> None:
         and step["with"]["name"] == "release-candidate"
     )
 
-    consumer_position = steps.index(_consumer_step(steps))
+    consumer = _consumer_step(steps)
+
+    consumer_position = steps.index(consumer)
     retain_position = steps.index(retain)
     assert consumer_position < retain_position, (
         f"the consumer step (position {consumer_position}) must come before the "
         f"candidate is retained (position {retain_position})"
     )
+    assert not consumer.get("continue-on-error", False), (
+        "a consumer failure must stop the job, so the step cannot tolerate errors"
+    )
+    for step in (consumer, retain):
+        assert "if" not in step, (
+            f"{step['name']!r} must run only on the default success path, "
+            f"not under `if: {step['if']}`"
+        )
 
 
 def test_an_incomplete_candidate_fails_before_cargo_runs(tmp_path: Path) -> None:
