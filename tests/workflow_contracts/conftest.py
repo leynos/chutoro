@@ -14,6 +14,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
+from hypothesis import settings
 
 from kani_recipe_reading import (
     KANI_FULL_TARGET_RE,
@@ -23,6 +24,14 @@ from kani_recipe_reading import (
 )
 from kani_reader_support import _write_package
 from resource_sampler_support import prepare, run_action
+
+# Hypothesis's default 200 ms deadline measures wall-clock time, so on a loaded
+# host it fails properties whose logic is correct. These suites check logic,
+# not latency. A per-test settings(...) still overrides this profile, so a test
+# that needs its own deadline keeps it. The profile is registered here, not in
+# each module, so a new property test inherits it without asking.
+settings.register_profile("chutoro-no-deadline", deadline=None)
+settings.load_profile("chutoro-no-deadline")
 
 
 @pytest.fixture(scope="module")
