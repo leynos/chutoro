@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 description = "Facade for chutoro FISHDBC clustering: the core API and the optional data-source providers."
+# The crate's own copy of the repository README, with its links rewritten to
+# resolve from this directory. `cargo publish` sends this file's text to
+# crates.io, so it must not be the inherited `../README.md`.
 readme = "README.md"
 keywords = ["clustering", "fishdbc", "hdbscan", "hnsw", "density"]
 categories = ["algorithms", "science"]
@@ -24,7 +27,7 @@ text = ["dep:chutoro-providers-text"]
 features = ["cpu", "gpu", "dense", "text"]
 
 [dependencies.chutoro-core]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-core"
 default-features = false
 
@@ -32,12 +35,12 @@ default-features = false
 # kernels. It already turns off `chutoro-core`'s defaults, as the text provider
 # does, so neither one can re-enable `cpu` behind the facade's back.
 [dependencies.chutoro-providers-dense]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-providers/dense"
 optional = true
 
 [dependencies.chutoro-providers-text]
-version = "0.1.0-alpha1"
+version = "0.1.0-alpha2"
 path = "../chutoro-providers/text"
 optional = true
 

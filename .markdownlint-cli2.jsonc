@@ -2,6 +2,9 @@
   "config": {
     "MD004": { "style": "dash" },
     "MD010": { "code_blocks": false },
+    // The changelog repeats Common Changelog's section headings in every
+    // release, so a heading need only be unique among its siblings.
+    "MD024": { "siblings_only": true },
     "MD013": {
       "line_length": 80,
       "code_block_line_length": 120,
