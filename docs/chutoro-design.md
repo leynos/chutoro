@@ -714,13 +714,17 @@ by the dense provider and early algorithm sketches. Both functions share a
 report dimension mismatches, non-finite inputs, or zero-length vectors with
 targeted messages. Internal accumulations use `f64` to reduce precision loss
 when working with larger coordinates while still returning the `f32` distances
-required by the public `DataSource` API. The explicit `num-traits` conversion
-boundary preserves Rust's narrowing semantics at that API boundary. Cosine
-distance accepts an optional `CosineNorms` handle, allowing HNSW search loops
-to pre-compute norms once per point and reuse them across many comparisons
-without re-computing square roots. Norms are validated eagerly (finite and
-strictly positive) so cached values cannot carry invalid state into later
-kernels.
+required by the public `DataSource` API. One `num-traits` conversion narrows
+each result with Rust's rounding, so a value too large for `f32` rounds to
+infinity. `euclidean_distance` never returns that infinity: it returns
+`DistanceError::DistanceOverflow` instead. A computed value slightly above
+`f32::MAX` can still round down to `f32::MAX` and succeed. A cosine norm that
+rounds to infinity returns `DistanceError::InvalidNorm`. `DistanceError` is
+`#[non_exhaustive]`, so later releases can add errors. Cosine distance accepts
+an optional `CosineNorms` handle, allowing HNSW search loops to pre-compute
+norms once per point and reuse them across many comparisons without
+re-computing square roots. Norms are validated eagerly (finite and strictly
+positive) so cached values cannot carry invalid state into later kernels.
 
 A subsequent refactor eliminated primitive obsession in these helpers. We now
 introduce domain newtypes for vectors, norms, and distances, shifting

@@ -211,9 +211,9 @@ are invalid it always reports the first. The users' guide lists
 
 From v0.1.0-alpha3, `euclidean_distance` returns
 `DistanceError::DistanceOverflow` when finite inputs are so far apart that the
-result does not fit in `f32`. Earlier releases returned an infinite distance in
-that case. Code that checked the result for infinity should handle the error
-instead.
+computed `f64` distance rounds to infinity as `f32`. Earlier releases returned
+an infinite distance in that case. Code that checked the result for infinity
+should handle the error instead.
 
 `DistanceError` is also `#[non_exhaustive]` from that release, so a `match` on
 it outside `chutoro-core` needs a wildcard arm. See the
