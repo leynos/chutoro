@@ -1,7 +1,9 @@
 # Migrating to v0.1.0
 
-This guide covers the changes in the v0.1.0 release series, up to and including
-v0.1.0-alpha2. v0.1.0-alpha1 was the first release published to crates.io.
+This guide covers the changes in the v0.1.0 release series. v0.1.0-alpha1 was
+the first release published to crates.io, and v0.1.0-alpha2 is the latest. A
+section that begins "From v0.1.0-alpha3" describes a change that v0.1.0-alpha2
+does not contain.
 
 New users can skip it and start with the [users' guide](users-guide.md)
 instead. The guide applies to applications that depended on Chutoro through a
@@ -204,6 +206,19 @@ fn main() {
 `parallel_kruskal` now validates edges in a fixed order, so when several edges
 are invalid it always reports the first. The users' guide lists
 [every subsystem code](users-guide.md#subsystem-error-codes).
+
+## Handle Euclidean distance overflow
+
+From v0.1.0-alpha3, `euclidean_distance` returns
+`DistanceError::DistanceOverflow` when finite inputs are so far apart that the
+computed `f64` distance rounds to infinity as `f32`. Earlier releases returned
+an infinite distance in that case. Code that checked the result for infinity
+should handle the error instead.
+
+`DistanceError` is also `#[non_exhaustive]` from that release, so a `match` on
+it outside `chutoro-core` needs a wildcard arm. See the
+[users' guide](users-guide.md#compute-distances-directly) for the errors each
+helper returns.
 
 ## Expect HNSW parameters to apply to batch runs
 
