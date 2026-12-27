@@ -115,7 +115,7 @@ CI_TELEMETRY_REF ?= refs/remotes/origin/ci-telemetry
 CI_TELEMETRY_WINDOW ?= 7d
 CI_TELEMETRY_SERIES_DIR ?= target/ci-telemetry-series
 
-CV005_CONTRACTS_REF ?= 3754876bc4e94dc65c83af3def37828934f8f65e
+CV005_CONTRACTS_REF ?= 56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
 CV005_CONTRACTS = $(UV_ENV) $(UV) tool run --python 3.13 \
 	--from 'git+https://github.com/leynos/shared-actions@$(CV005_CONTRACTS_REF)\#subdirectory=packages/cv005-contracts' \
 	cv005-contracts

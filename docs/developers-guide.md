@@ -691,7 +691,7 @@ version and digest are pinned.
 
 | Tool          | Installer                                                  | Pin                                                                                                                 |
 | ------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12, at action commit `46fdc6895e463f3b4eb6f015cdb983ba4b4e705f`                           |
+| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.2.12                                                                                        |
 | `mold`        | `leynos/shared-actions/.github/actions/setup-rust`         | Action input, currently 2.41.0                                                                                      |
 | mdtablefix    | `leynos/shared-actions/.github/actions/install-mdtablefix` | Action input, currently 0.6.1                                                                                       |
 | cargo-nextest | `scripts/install-nextest.sh`                               | `tools/nextest/VERSION` and `SHA256SUMS`                                                                            |
@@ -1910,8 +1910,7 @@ for the full agent-facing rule.
 
 Both `ci.yml` and `coverage-main.yml` run `make lint`, and each installs
 Whitaker first through the shared `install-whitaker` action. The action is
-pinned to the reviewed `leynos/shared-actions` commit
-`46fdc6895e463f3b4eb6f015cdb983ba4b4e705f`; at that commit its input defaults to
+pinned to a full `leynos/shared-actions` commit, and its input defaults to
 `whitaker-installer` 0.2.12. The action resolves the pinned prebuilt release,
 verifies the installer and Clippy-snapshot digests against its own manifest,
 and runs the installer with `--no-source-fallback`, so a source build is a
