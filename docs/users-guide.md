@@ -879,10 +879,9 @@ With `simd_avx2`, `simd_avx512` and `simd_neon` all disabled, the compiler
 forbids unsafe Rust in the whole provider and Chutoro uses its safe kernels.
 Distances then take longer to compute, and can differ from the native kernels'
 results in their last bits. Library users depend on the provider with
-`default-features = false`. `chutoro-cli` forwards the same three features, all
-on by default, so
-`cargo install chutoro-cli@0.1.0-alpha1 --no-default-features` builds the tool
-without them.
+`default-features = false`. From v0.1.0-alpha3, `chutoro-cli` forwards the same
+three features, all on by default, so installing it with
+`--no-default-features` builds the tool without them.
 
 This covers Chutoro's code, not its dependencies. Cargo combines features
 across a build, so any other package in the build that enables one of these
