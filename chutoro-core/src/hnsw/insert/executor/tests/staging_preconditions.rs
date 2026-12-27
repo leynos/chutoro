@@ -220,7 +220,9 @@ fn check_finalized(
     let holders = |finalized: &[types::FinalizedUpdate], level| {
         finalized
             .iter()
-            .filter(|(update, list)| update.ctx.level == level && list.contains(&case.new_node))
+            .filter(|update| {
+                update.ctx.level == level && update.neighbours.contains(&case.new_node)
+            })
             .count()
     };
     let needs_fallback = original
@@ -237,15 +239,16 @@ fn check_finalized(
         max_connections: case.max_connections,
     }
     .apply();
-    for (update, list) in &updates {
+    for update in &updates {
+        let list = &update.neighbours;
         let limit = compute_connection_limit(update.ctx.level, case.max_connections);
         prop_assert!(list.len() <= limit, "owner {} over capacity", update.node);
     }
     for &level in &needs_fallback {
         prop_assert_eq!(holders(&updates, level), 1);
-        let is_at_tail = updates
-            .iter()
-            .any(|(update, list)| update.ctx.level == level && list.last() == Some(&case.new_node));
+        let is_at_tail = updates.iter().any(|update| {
+            update.ctx.level == level && update.neighbours.last() == Some(&case.new_node)
+        });
         prop_assert!(is_at_tail, "fallback at level {} is not at the tail", level);
     }
     Ok(needs_fallback.len())
