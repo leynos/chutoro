@@ -23,7 +23,7 @@ import typing as typ
 from pathlib import Path
 
 import pytest
-from release_stand_ins import stand_in
+from release_stand_ins import RECORD_PATCHES, stand_in
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPOSITORY_ROOT / "scripts" / "release"))
@@ -54,6 +54,13 @@ class _Behaviour(typ.NamedTuple):
 
 
 _WELL_BEHAVED = _Behaviour()
+
+
+class _Step(typ.NamedTuple):
+    """A workflow step's ``run`` command and the environment it adds."""
+
+    run: str
+    env: dict[str, str]
 
 
 class _Smoke(typ.NamedTuple):
@@ -131,6 +138,7 @@ def _install_cargo_stand_in(bin_directory: Path, log: Path) -> None:
         "cargo",
         log,
         'argv=("$@"); if [[ ${argv[0]:-} == +* ]]; then argv=("${argv[@]:1}"); fi\n'
+        f"{RECORD_PATCHES}"
         'if [[ ${argv[0]:-} == check ]]; then\n'
         '  name=$(basename "$PWD")\n'
         '  cp Cargo.toml "$MANIFESTS/$name.toml"\n'
@@ -187,13 +195,15 @@ def _run_smoke(
     tmp_path: Path,
     *arguments: str,
     behaviour: _Behaviour = _WELL_BEHAVED,
+    step: _Step | None = None,
 ) -> _Smoke:
     """Run the smoke script with stand-ins for cargo, rustup, and the CLI.
 
     ``uv`` delegates to the real tool so the consumer helper runs, while
     ``cargo`` records its calls, serves synthetic metadata, and installs the
     stand-in CLI. The fake CLI prints the documented output for the input file
-    it is given.
+    it is given. A ``step`` replaces the direct script call with that command,
+    run from the repository root as the workflow runs it.
     """
     bin_directory = tmp_path / "bin"
     bin_directory.mkdir()
@@ -227,8 +237,9 @@ def _run_smoke(
         leaked_xdg_dirs=tmp_path / "leaked-xdg-dirs",
     )
     completed = subprocess.run(
-        [str(SMOKE), *arguments],
-        env=_smoke_environment(harness, behaviour),
+        ["bash", "-e", "-c", step.run] if step else [str(SMOKE), *arguments],
+        cwd=REPOSITORY_ROOT if step else None,
+        env={**_smoke_environment(harness, behaviour), **(step.env if step else {})},
         capture_output=True,
         text=True,
         check=False,

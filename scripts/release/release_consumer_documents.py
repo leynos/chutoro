@@ -234,5 +234,3 @@ def documented_example(examples: dict[str, Example], identifier: str, language: 
         message = f"{identifier} should be a {language} fence"
         raise ConsumerError(message)
     return example
-
-
