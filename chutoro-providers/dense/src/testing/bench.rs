@@ -7,7 +7,9 @@
 
 use super::FixtureError;
 use crate::DenseMatrixProvider;
-use crate::simd::{DensePointView, Dimension, MatrixValues, RowCount, RowIndex, RowMajorMatrix};
+use crate::simd::{
+    CountedKernel, DensePointView, Dimension, MatrixValues, RowCount, RowIndex, RowMajorMatrix,
+};
 
 /// Builds a dense provider from row-major values for benchmark fixtures.
 ///
@@ -133,6 +135,43 @@ impl PackedQueryBatch {
         crate::simd::query_points_kernel(query, &self.view, out);
         Ok(())
     }
+
+    /// Runs one forced packed kernel into `out`.
+    ///
+    /// Returns `false`, leaving `out` untouched, when the kernel is
+    /// unavailable or the query or output length disagrees with the batch.
+    ///
+    /// # Examples
+    /// ```ignore
+    /// assert!(batch.score_with(CountedKernel::Scalar, query, &mut out));
+    /// ```
+    #[must_use]
+    pub fn score_with(&self, kernel: CountedKernel, query: &[f32], out: &mut [f32]) -> bool {
+        if query.len() != self.dimension() || out.len() != self.point_count() {
+            return false;
+        }
+        let Some(kernels) = crate::simd::counted_kernels(kernel) else {
+            return false;
+        };
+        (kernels.query_points)(query, &self.view, out);
+        true
+    }
+}
+
+/// Computes one pairwise distance with a forced kernel.
+///
+/// Returns `None` when the kernel is unavailable or the rows differ in length.
+///
+/// # Examples
+/// ```ignore
+/// assert_eq!(kernel_distance(CountedKernel::Scalar, &[0.0], &[3.0]), Some(3.0));
+/// ```
+#[must_use]
+pub fn kernel_distance(kernel: CountedKernel, left: &[f32], right: &[f32]) -> Option<f32> {
+    if left.len() != right.len() {
+        return None;
+    }
+    crate::simd::counted_kernels(kernel).map(|kernels| (kernels.pairwise)(left, right))
 }
 
 /// Returns the selected Euclidean backend's stable name for benchmark reports.

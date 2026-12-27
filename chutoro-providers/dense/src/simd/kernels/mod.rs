@@ -99,13 +99,15 @@ pub(super) fn select_euclidean_kernel() -> EuclideanKernel {
 
 /// Holds both kernel function pointers for a single backend.
 ///
-/// Used by parity tests to resolve a specific backend's pairwise and
+/// Used by parity tests and counted benchmarks to resolve a specific backend's pairwise and
 /// query-to-points kernels in a single dispatch, avoiding the need to
 /// repeat the backend match in every test helper.
-#[cfg(test)]
-pub(super) struct BackendKernels {
-    pub(super) pairwise: EuclideanKernel,
-    pub(super) query_points: EuclideanQueryPointsKernel,
+#[cfg(any(test, feature = "testing"))]
+pub(crate) struct BackendKernels {
+    /// Kernel for one pair of rows.
+    pub(crate) pairwise: EuclideanKernel,
+    /// Kernel for one query against packed points.
+    pub(crate) query_points: EuclideanQueryPointsKernel,
 }
 
 /// Returns both kernel entry-points for `backend`, or `None` when the
@@ -113,7 +115,7 @@ pub(super) struct BackendKernels {
 ///
 /// This is the single source of truth for the backend-to-function-pointer
 /// mapping used by [`pairwise_entry`] and [`query_points_entry`].
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub(super) fn backend_kernels(backend: dispatch::EuclideanBackend) -> Option<BackendKernels> {
     match backend {
         dispatch::EuclideanBackend::Scalar => Some(BackendKernels {

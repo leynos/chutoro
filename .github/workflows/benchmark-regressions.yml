@@ -440,9 +440,10 @@ jobs:
               echo "benchmark baseline outcome=pass"
               ;;
             1)
+              # Wall time depends on the host, so it informs and does not
+              # gate; benchmark-instruction-counts is the pass or fail signal.
               regressed="$(sed -n 's/^regressed_ids=//p' "${evidence}/classify.log" | tail -1)"
-              echo "::error::performance regression detected in: ${regressed:-see ${evidence}/verdict.json}"
-              exit 1
+              echo "::warning::wall-time regression, for information only: ${regressed:-see ${evidence}/verdict.json}"
               ;;
             3)
               reason="$(jq -r '.reason // ""' "${evidence}/verdict.json" 2>/dev/null)"
@@ -553,6 +554,176 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # The benchmark gate's pass or fail signal (ADR 0022). Instruction counts
+  # do not depend on how busy the runner is, unlike the wall-time lane above.
+  benchmark-instruction-counts:
+    needs: benchmark-policy
+    if: ${{ needs.benchmark-policy.outputs.should_compare == 'true' }}
+    # Pinned, not `ubuntu-latest`: the Valgrind pin names this image's package.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    env:
+      CARGO_TERM_COLOR: always
+      GUNGRAUN_HOME: ${{ github.workspace }}/target/gungraun
+    steps:
+      - name: Create instruction-count evidence directory
+        run: |
+          evidence="${RUNNER_TEMP}/bench-evidence/instruction_counts"
+          mkdir -p "${evidence}"
+          echo "checkout" > "${evidence}/current-stage"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+      - name: Record setup stage
+        run: echo "setup" > "${RUNNER_TEMP}/bench-evidence/instruction_counts/current-stage"
+      - name: Setup Rust
+        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        with:
+          install-mold: 'true'
+          use-sccache: 'false'
+      - name: Install the pinned Valgrind and gungraun-runner
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends "valgrind=$(cat tools/valgrind/VERSION)"
+          scripts/install-gungraun-runner.sh
+          echo "GUNGRAUN_RUNNER=${HOME}/.local/bin/gungraun-runner" >> "${GITHUB_ENV}"
+      - name: Resolve the counted reference commit
+        id: reference
+        run: |
+          reason=""
+          if ! git rev-parse --verify HEAD^ >/dev/null 2>&1; then
+            reason="root-commit"
+            if [ "$(git rev-parse --is-shallow-repository)" = "true" ]; then
+              reason="shallow"
+            fi
+          elif ! git cat-file -e HEAD^:chutoro-benches/benches/instruction_counts.rs 2>/dev/null \
+            || ! git diff --quiet HEAD^ HEAD -- tools/gungraun-runner/VERSION; then
+            reason="no-counted-reference"
+          fi
+          echo "reason=${reason}" >> "$GITHUB_OUTPUT"
+      - name: Warn when no counted reference exists
+        if: ${{ steps.reference.outputs.reason != '' }}
+        run: |
+          set +e
+          set -o pipefail
+          evidence="${RUNNER_TEMP}/bench-evidence/instruction_counts"
+          echo "no-reference" > "${evidence}/current-stage"
+          cargo run -p chutoro-test-support --bin benchmark_baseline -- classify \
+            --bench instruction_counts \
+            --preflight "${evidence}/preflight.json" \
+            --verdict "${evidence}/verdict.json" \
+            --no-reference "${{ steps.reference.outputs.reason }}" \
+            2>&1 | tee "${evidence}/classify.log"
+          statuses=("${PIPESTATUS[@]}")
+          if [ "${statuses[0]}" -ne 4 ] || [ "${statuses[1]}" -ne 0 ]; then
+            echo "::error::instruction count lane defect, not a performance regression: classify exited ${statuses[0]}"
+            exit 2
+          fi
+          echo "::warning::instruction counts outcome=no_reference reason=${{ steps.reference.outputs.reason }}; no comparison was possible"
+      - name: Count the reference commit
+        if: ${{ steps.reference.outputs.reason == '' }}
+        run: |
+          set -o pipefail
+          evidence="${RUNNER_TEMP}/bench-evidence/instruction_counts"
+          echo "reference-count" > "${evidence}/current-stage"
+          reference_dir="${RUNNER_TEMP}/chutoro-reference-counts"
+          git worktree add "${reference_dir}" HEAD^
+          cd "${reference_dir}"
+          cargo bench --locked -p chutoro-benches --features instruction-counts \
+            --bench instruction_counts -- --save-baseline=ci_reference \
+            2>&1 | tee "${evidence}/reference-count.log"
+      - name: Count the current commit
+        if: ${{ steps.reference.outputs.reason == '' }}
+        run: |
+          set -o pipefail
+          evidence="${RUNNER_TEMP}/bench-evidence/instruction_counts"
+          echo "current-count" > "${evidence}/current-stage"
+          cargo bench --locked -p chutoro-benches --features instruction-counts \
+            --bench instruction_counts -- --baseline=ci_reference --save-summary=json \
+            2>&1 | tee "${evidence}/current-count.log"
+      - name: Judge the instruction counts
+        if: ${{ steps.reference.outputs.reason == '' }}
+        run: |
+          set +e
+          set -o pipefail
+          evidence="${RUNNER_TEMP}/bench-evidence/instruction_counts"
+          echo "classify" > "${evidence}/current-stage"
+          cargo run -p chutoro-test-support --bin benchmark_baseline -- counts \
+            --gungraun-home "${GUNGRAUN_HOME}" \
+            --tolerances chutoro-benches/instruction-tolerances.toml \
+            --verdict "${evidence}/verdict.json" \
+            --reference-revision "$(git rev-parse HEAD^)" \
+            --current-revision "$(git rev-parse HEAD)" \
+            2>&1 | tee "${evidence}/classify.log"
+          statuses=("${PIPESTATUS[@]}")
+          status=${statuses[0]}
+          if [ "${statuses[1]}" -ne 0 ]; then
+            echo "::error::could not write the stage log classify.log; the evidence is incomplete"
+            exit 2
+          fi
+          if [ -f "${evidence}/verdict.json" ]; then
+            jq -r '.cases[] | select(.class == "new_unverified" or .class == "removed")
+              | "::warning::instruction counts \(.class): \(.id)"' "${evidence}/verdict.json"
+          fi
+          case "${status}" in
+            0)
+              echo "instruction counts outcome=pass"
+              ;;
+            1)
+              touch "${evidence}/classified"
+              regressed="$(sed -n 's/^regressed_ids=//p' "${evidence}/classify.log" | tail -1)"
+              echo "::error::performance regression detected in: ${regressed:-see ${evidence}/verdict.json}"
+              exit 1
+              ;;
+            *)
+              echo "::error::instruction count lane defect, not a performance regression: counts exited ${status}"
+              exit 2
+              ;;
+          esac
+      - name: Record the failed stage in the verdict
+        if: failure()
+        run: |
+          evidence="${RUNNER_TEMP}/bench-evidence/instruction_counts"
+          if [ -f "${evidence}/classified" ] || [ -f "${evidence}/verdict.json" ]; then
+            # The helper already published what it found.
+            exit 1
+          fi
+          stage="$(cat "${evidence}/current-stage" 2>/dev/null || echo unknown)"
+          reason="stage ${stage} failed; see the uploaded evidence and the job log"
+          if ! command -v cargo >/dev/null 2>&1 \
+            || ! cargo run -p chutoro-test-support --bin benchmark_baseline -- classify \
+              --bench instruction_counts \
+              --preflight "${evidence}/preflight.json" \
+              --verdict "${evidence}/verdict.json" \
+              --failed-stage "${stage}" \
+              --failure-reason "${reason}" \
+              && [ ! -f "${evidence}/verdict.json" ]; then
+            printf '{"outcome":"incomplete","failed_stage":"%s","reason":"%s"}\n' \
+              "${stage}" "${reason}" > "${evidence}/verdict.json"
+          fi
+          echo "::error::instruction count lane defect, not a performance regression: stage=${stage}"
+          exit 1
+      - name: Remove the reference worktree
+        if: always()
+        continue-on-error: true
+        run: |
+          reference_dir="${RUNNER_TEMP}/chutoro-reference-counts"
+          if [ -e "${reference_dir}" ]; then
+            git worktree remove --force "${reference_dir}" \
+              || echo "::warning::could not remove ${reference_dir}"
+          fi
+      - name: Upload instruction-count evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: benchmark-instruction-counts
+          path: ${{ runner.temp }}/bench-evidence/instruction_counts
+          if-no-files-found: error
+          retention-days: 14
+
   # Raise an issue when a scheduled run fails, and comment on that issue while
   # it stays open. Only failed runs join the concurrency group: GitHub cancels
   # an older waiting job, so a passing run could displace the only report.
@@ -561,6 +732,7 @@ jobs:
       - benchmark-policy
       - benchmark-smoke
       - benchmark-baseline-compare
+      - benchmark-instruction-counts
     if: >-
       ${{ always() && github.event_name == 'schedule'
       && (contains(needs.*.result, 'failure')

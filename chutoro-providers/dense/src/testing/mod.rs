@@ -14,7 +14,8 @@ use parquet::{arrow::arrow_writer::ArrowWriter, errors::ParquetError};
 
 mod bench;
 
-pub use bench::{PackedQueryBatch, provider_from_rows, selected_backend_name};
+pub use crate::simd::CountedKernel;
+pub use bench::{PackedQueryBatch, kernel_distance, provider_from_rows, selected_backend_name};
 
 /// Applies the kernels' compile-time check on an aligned lane width.
 ///

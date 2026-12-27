@@ -77,5 +77,14 @@ pub use crate::session::{
     ClusteringSession, ClusteringSnapshot, SessionConfig, SessionRefreshPolicy, SnapshotReader,
 };
 
+#[doc(hidden)]
+#[cfg(all(feature = "bench-internals", not(kani)))]
+pub mod bench_internals {
+    //! Kernels for this workspace's instruction-count benchmarks: sequential
+    //! steps measured apart from Rayon work. Unsupported.
+
+    pub use crate::mst::bench_seam::{PreparedMstEdges, accept_mst_edges, prepare_mst_edges};
+}
+
 #[cfg(test)]
 pub(crate) mod test_utils;

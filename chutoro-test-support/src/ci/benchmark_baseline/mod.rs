@@ -28,6 +28,7 @@
 pub mod args;
 pub mod classification;
 pub mod compatibility;
+pub mod counts;
 pub mod error;
 pub mod manifest;
 pub mod output_root;

@@ -26,6 +26,8 @@ pub enum Command {
     Stage(Box<StageArgs>),
     /// Classify the comparison's change estimates.
     Classify(Box<ClassifyArgs>),
+    /// Judge the instruction counts Gungraun recorded.
+    Counts(Box<CountsArgs>),
     /// Print usage and succeed.
     Help,
 }
@@ -83,6 +85,21 @@ pub struct ClassifyArgs {
     pub failure_reason: Option<String>,
 }
 
+/// Arguments for `counts`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CountsArgs {
+    /// Gungraun output directory holding baselines and summaries.
+    pub gungraun_home: PathBuf,
+    /// Per-benchmark tolerance file.
+    pub tolerances: PathBuf,
+    /// Verdict path inside the evidence directory.
+    pub verdict: PathBuf,
+    /// Revision the reference baseline was measured from.
+    pub reference_revision: Option<String>,
+    /// Revision under test.
+    pub current_revision: Option<String>,
+}
+
 /// Why the lane had no previous revision to compare against.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NoReferenceReason {
@@ -90,6 +107,9 @@ pub enum NoReferenceReason {
     Shallow,
     /// The current commit is the repository's first.
     RootCommit,
+    /// The previous commit cannot be measured by the counted tier: it lacks
+    /// the benchmarks or pins a different `gungraun-runner`.
+    NoCountedReference,
 }
 
 impl NoReferenceReason {
@@ -111,6 +131,7 @@ impl NoReferenceReason {
         match self {
             Self::Shallow => "shallow",
             Self::RootCommit => "root-commit",
+            Self::NoCountedReference => "no-counted-reference",
         }
     }
 
@@ -139,6 +160,7 @@ impl NoReferenceReason {
         match value {
             "shallow" => Some(Self::Shallow),
             "root-commit" => Some(Self::RootCommit),
+            "no-counted-reference" => Some(Self::NoCountedReference),
             _ => None,
         }
     }
@@ -170,6 +192,7 @@ pub fn parse(arguments: &[String]) -> Result<Command, BaselineError> {
         "inventory" => parse_or_help(rest, parse_inventory),
         "stage" => parse_or_help(rest, parse_stage),
         "classify" => parse_or_help(rest, parse_classify),
+        "counts" => parse_or_help(rest, parse_counts),
         other => Err(usage(&format!("unknown subcommand `{other}`"))),
     }
 }
@@ -218,6 +241,19 @@ fn parse_stage(arguments: &[String]) -> Result<Command, BaselineError> {
     })))
 }
 
+/// Parse `counts` arguments.
+fn parse_counts(arguments: &[String]) -> Result<Command, BaselineError> {
+    let options = Options::parse(arguments)?;
+
+    Ok(Command::Counts(Box::new(CountsArgs {
+        gungraun_home: options.required_path("--gungraun-home")?,
+        tolerances: options.required_path("--tolerances")?,
+        verdict: options.required_path("--verdict")?,
+        reference_revision: options.get("--reference-revision").cloned(),
+        current_revision: options.get("--current-revision").cloned(),
+    })))
+}
+
 /// Parse `classify` arguments.
 fn parse_classify(arguments: &[String]) -> Result<Command, BaselineError> {
     let options = Options::parse(arguments)?;
@@ -236,7 +272,7 @@ fn parse_classify(arguments: &[String]) -> Result<Command, BaselineError> {
     let no_reference = match options.get("--no-reference") {
         Some(value) => Some(NoReferenceReason::parse(value).ok_or_else(|| {
             usage(&format!(
-                "`--no-reference {value}` must be `shallow` or `root-commit`"
+                "`--no-reference {value}` must be `shallow`, `root-commit` or `no-counted-reference`"
             ))
         })?),
         None => None,

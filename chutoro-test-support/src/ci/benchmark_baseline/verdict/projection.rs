@@ -58,7 +58,8 @@ pub const fn error_outcome(error: &BaselineError) -> Option<Outcome> {
         | BaselineError::MalformedChange { .. }
         | BaselineError::InvertedInterval { .. }
         | BaselineError::NonFiniteInterval { .. }
-        | BaselineError::InvalidThreshold { .. } => Some(Outcome::Incomplete),
+        | BaselineError::InvalidThreshold { .. }
+        | BaselineError::InstructionCounts { .. } => Some(Outcome::Incomplete),
     }
 }
 
@@ -120,7 +121,8 @@ fn diagnostic_location(error: &BaselineError) -> (Option<String>, Option<PathBuf
         | BaselineError::Remove { path, .. }
         | BaselineError::Parse { path, .. }
         | BaselineError::Serialize { path, .. }
-        | BaselineError::StaleBaseline { path, .. } => (None, Some(path.clone()), None),
+        | BaselineError::StaleBaseline { path, .. }
+        | BaselineError::InstructionCounts { path, .. } => (None, Some(path.clone()), None),
 
         BaselineError::MetadataCommand { workspace, .. }
         | BaselineError::MetadataMissingTarget { workspace, .. }
@@ -205,6 +207,7 @@ fn remedy(error: &BaselineError) -> &'static str {
         | BaselineError::NonFiniteInterval { remedy, .. }
         | BaselineError::InvalidThreshold { remedy, .. }
         | BaselineError::NoReference { remedy, .. }
+        | BaselineError::InstructionCounts { remedy, .. }
         | BaselineError::Usage { remedy, .. } => remedy,
         BaselineError::OverlappingPaths(detail) => detail.remedy,
     }

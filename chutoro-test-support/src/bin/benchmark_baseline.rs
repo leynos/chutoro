@@ -3,18 +3,22 @@
 //! The helper runs the three stages of the scheduled benchmark comparison
 //! lane: `inventory` records what a measurement wrote, `stage` transfers
 //! reference data into the current Criterion tree, and `classify` applies the
-//! regression policy. Each stage maps to a documented exit code so the
+//! regression policy. `counts` judges the instruction counts of the counted
+//! benchmarks, which is the gate's pass or fail signal. Each stage maps to a documented exit code so the
 //! workflow can tell a performance regression from a lane defect.
 
 use std::io::Write;
 use std::process::ExitCode;
 
 use chutoro_test_support::ci::benchmark_baseline::args::{Command, parse};
+use chutoro_test_support::ci::benchmark_baseline::counts::run_counts;
 use chutoro_test_support::ci::benchmark_baseline::runner::{
     emit_github_output, run_classify, run_inventory, run_stage,
 };
 use chutoro_test_support::ci::benchmark_baseline::verdict::error_exit_code;
-use chutoro_test_support::ci::benchmark_baseline::{BaselineError, EXIT_PASS, exit_code};
+use chutoro_test_support::ci::benchmark_baseline::{
+    BaselineError, BaselineVerdict, EXIT_PASS, exit_code,
+};
 
 fn main() -> ExitCode {
     init_tracing();
@@ -74,17 +78,20 @@ fn run(arguments: &[String]) -> Result<u8, BaselineError> {
             );
             Ok(to_exit_code(EXIT_PASS))
         }
-        Command::Classify(args) => {
-            let verdict = run_classify(&args)?;
-            emit_github_output(&verdict)?;
-            let _report = writeln!(std::io::stdout(), "classify {}", verdict.to_line());
-            let regressed = verdict.regressed_ids();
-            if !regressed.is_empty() {
-                let _ids = writeln!(std::io::stdout(), "regressed_ids={}", regressed.join(","));
-            }
-            Ok(to_exit_code(exit_code(verdict.outcome)))
-        }
+        Command::Classify(args) => report_verdict("classify", &run_classify(&args)?),
+        Command::Counts(args) => report_verdict("counts", &run_counts(&args)?),
     }
+}
+
+/// Publish a verdict and return the exit code its outcome maps to.
+fn report_verdict(stage: &str, verdict: &BaselineVerdict) -> Result<u8, BaselineError> {
+    emit_github_output(verdict)?;
+    let _report = writeln!(std::io::stdout(), "{stage} {}", verdict.to_line());
+    let regressed = verdict.regressed_ids();
+    if !regressed.is_empty() {
+        let _ids = writeln!(std::io::stdout(), "regressed_ids={}", regressed.join(","));
+    }
+    Ok(to_exit_code(exit_code(verdict.outcome)))
 }
 
 /// Narrow an exit code to the process return type.
@@ -108,6 +115,8 @@ Usage:
                            [--filter-output FILE]
   benchmark_baseline classify --bench NAME --preflight FILE --verdict FILE
                               [--threshold FRACTION] [--no-reference REASON]
+  benchmark_baseline counts --gungraun-home DIR --tolerances FILE --verdict FILE
+                            [--reference-revision SHA] [--current-revision SHA]
 
 Exit codes:
   0 pass            comparison produced comparable evidence and no regression

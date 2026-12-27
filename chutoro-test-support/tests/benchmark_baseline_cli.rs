@@ -311,3 +311,53 @@ fn classify_rejects_an_unreadable_preflight_report(
         stderr(&output)
     );
 }
+
+#[rstest]
+fn counts_exits_one_when_instructions_grow_past_the_tolerance(
+    binary: PathBuf,
+    sandbox: Result<Sandbox, std::io::Error>,
+) {
+    let workspace = sandbox.expect("sandbox must be created");
+    let home = workspace.evidence.join("gungraun");
+    let directory = home.join("crate/bench/group/kernel.a");
+    fs::create_dir_all(&directory).expect("benchmark directory");
+    let summary = concat!(
+        r#"{"version":"7","profiles":[{"tool":"Callgrind","data":{"total":"#,
+        r#"{"metrics":{"Ir":{"values":{"new":1100,"old":1000}}}}}}]}"#
+    );
+    fs::write(directory.join("summary.json"), summary).expect("summary");
+    let tolerances = workspace.evidence.join("tolerances.toml");
+    fs::write(
+        &tolerances,
+        "default = 0.01\n[benchmarks]\n\"group/kernel.a\" = 0.01\n",
+    )
+    .expect("tolerances");
+
+    let output = run(
+        &binary,
+        &[
+            "counts",
+            "--gungraun-home",
+            &home.display().to_string(),
+            "--tolerances",
+            &tolerances.display().to_string(),
+            "--verdict",
+            &workspace
+                .evidence
+                .join("verdict.json")
+                .display()
+                .to_string(),
+        ],
+        &[],
+    )
+    .expect("helper binary must run");
+
+    assert_eq!(
+        exit_code(&output),
+        Some(1),
+        "{}",
+        signal_description(&output)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(stdout.contains("regressed_ids=group/kernel.a"), "{stdout}");
+}

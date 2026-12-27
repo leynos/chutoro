@@ -7,6 +7,8 @@ publish = false
 
 [features]
 pipeline-profile = ["chutoro-core/metrics", "dep:metrics", "dep:metrics-util"]
+# Selects the counted benchmarks, which need Valgrind and gungraun-runner.
+instruction-counts = []
 
 [dependencies]
 arrow-array = { workspace = true }
@@ -26,6 +28,7 @@ thiserror = "2.0.17"
 ureq = "3.2.0"
 
 [dev-dependencies]
+gungraun = "0.20.2"
 mockable = { workspace = true, features = ["mock"] }
 proptest = "1.8.0"
 rstest = "0.28"
@@ -37,6 +40,11 @@ tempfile = "3.10"
 [dev-dependencies.chutoro-providers-dense]
 path = "../chutoro-providers/dense"
 features = ["testing"]
+
+# The instruction-count seam, enabled only for tests and benchmarks.
+[dev-dependencies.chutoro-core]
+path = "../chutoro-core"
+features = ["bench-internals"]
 
 [[bench]]
 name = "hnsw"
@@ -80,6 +88,13 @@ harness = false
 [[bench]]
 name = "dense_distance"
 harness = false
+
+# Counted under Valgrind by gungraun-runner: `make bench-instructions`. The
+# feature keeps a plain `cargo bench` from needing either tool.
+[[bench]]
+name = "instruction_counts"
+harness = false
+required-features = ["instruction-counts"]
 
 [lints]
 workspace = true
