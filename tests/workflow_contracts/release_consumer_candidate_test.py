@@ -24,7 +24,12 @@ from release_consumer_smoke_test import (
 )
 
 WORKFLOW = REPOSITORY_ROOT / ".github" / "workflows" / "release-package.yml"
-LIBRARIES = ("chutoro-core", "chutoro-providers-dense", "chutoro-providers-text")
+LIBRARIES = (
+    "chutoro-core",
+    "chutoro-providers-dense",
+    "chutoro-providers-text",
+    "chutoro",
+)
 
 
 def _candidate(directory: Path, crates: tuple[str, ...], misnamed: str = "") -> Path:

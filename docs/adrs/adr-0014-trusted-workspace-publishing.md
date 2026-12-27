@@ -121,3 +121,12 @@ retained as an artefact before the release is announced.
   Rust version checks after publication stands. The change follows the
   `0.1.0-alpha1` release run, where an example naming an undeclared crate
   failed only after the upload.
+- 2026-12-25: A fifth crate, the `chutoro` facade, joins the publication at
+  0.1.0-alpha2. It only re-exports `chutoro-core` and, behind features, the two
+  providers, so it follows the providers in `publish.order`. It is a new crate
+  name, so its first version needs the token-based bootstrap described above,
+  run after the crates before it in that order exist at that version. The
+  consumer links the facade beside core and the providers, so the candidate run
+  patches it too, and the registry assertion covers the facade as well as core
+  and both providers: each must resolve exactly once. References above to four
+  crates describe the first release.

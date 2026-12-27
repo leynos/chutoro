@@ -1,0 +1,45 @@
+[package]
+name = "chutoro"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Facade for chutoro FISHDBC clustering: the core API and the optional data-source providers."
+readme = "README.md"
+keywords = ["clustering", "fishdbc", "hdbscan", "hnsw", "density"]
+categories = ["algorithms", "science"]
+
+# The first four features mirror `chutoro-core`, so that `default-features =
+# false` behaves the same through the facade as it does on the core crate.
+[features]
+default = ["cpu"]
+cpu = ["chutoro-core/cpu"]
+metrics = ["chutoro-core/metrics"]
+gpu = ["chutoro-core/gpu"]
+dense = ["dep:chutoro-providers-dense"]
+text = ["dep:chutoro-providers-text"]
+
+[package.metadata.docs.rs]
+features = ["cpu", "gpu", "dense", "text"]
+
+[dependencies.chutoro-core]
+version = "0.1.0-alpha1"
+path = "../chutoro-core"
+default-features = false
+
+# The dense provider keeps its default features, which compile its SIMD
+# kernels. It already turns off `chutoro-core`'s defaults, as the text provider
+# does, so neither one can re-enable `cpu` behind the facade's back.
+[dependencies.chutoro-providers-dense]
+version = "0.1.0-alpha1"
+path = "../chutoro-providers/dense"
+optional = true
+
+[dependencies.chutoro-providers-text]
+version = "0.1.0-alpha1"
+path = "../chutoro-providers/text"
+optional = true
+
+[lints]
+workspace = true

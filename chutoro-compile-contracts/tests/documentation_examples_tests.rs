@@ -41,6 +41,8 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
     "guide-distance-batch",
     "guide-distance-helpers",
     "guide-error-codes",
+    "guide-facade-dense",
+    "guide-facade-dependency",
     "guide-first-run",
     "guide-memory-limit",
     "guide-memory-limit-dependency",
@@ -70,6 +72,7 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
 /// Crates a reader may install or depend on from crates.io, with the
 /// repository path of each crate's manifest.
 const PUBLISHED_CRATES: &[(&str, &str)] = &[
+    ("chutoro", "chutoro/Cargo.toml"),
     ("chutoro-cli", "chutoro-cli/Cargo.toml"),
     ("chutoro-core", "chutoro-core/Cargo.toml"),
     (

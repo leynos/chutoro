@@ -72,3 +72,11 @@ and packaging workflows (`release.yml`, `release-package.yml`) name the stable
 `1.100.1` explicitly: published artefacts build on a released compiler, and a
 stable compiler rejects the nightly-only flags. Every other workflow reads the
 pin from `rust-toolchain.toml` and restates no nightly date.
+
+## Addendum — 2026-12-25
+
+The `chutoro` facade is a fifth published crate, so references above to four
+crates describe the set at acceptance. The facade is a library only:
+`make test-msrv` checks it in the combined `--lib --bins` run, then again on
+its own with `cargo check --locked --lib -p chutoro` under its default
+features, no default features, `dense`, `text` and all features.

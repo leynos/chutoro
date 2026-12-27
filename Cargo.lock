@@ -471,6 +471,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "chutoro"
+version = "0.1.0-alpha1"
+dependencies = [
+ "chutoro-core",
+ "chutoro-providers-dense",
+ "chutoro-providers-text",
+]
+
+[[package]]
 name = "chutoro-bench-datasets"
 version = "0.1.0-alpha1"
 dependencies = [
@@ -554,6 +563,7 @@ dependencies = [
  "bytes",
  "camino",
  "cap-std",
+ "chutoro",
  "chutoro-bench-datasets",
  "chutoro-cli",
  "chutoro-core",

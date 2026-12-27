@@ -22,6 +22,7 @@ from kani_attribute_reading import _proof_attributes, _proof_kind
 from kani_module_paths import _Location, _child_file
 from kani_source_reading import _ModuleItem, _Source, _module_chain, _parse
 from rust_source_reading import _FUNCTION
+from tree_walking import listed
 
 
 def _declared_children(
@@ -119,7 +120,7 @@ def _source_files(directory: Path) -> typ.Iterator[Path]:
         if current.resolve() in seen:
             continue
         seen.add(current.resolve())
-        entries = sorted(current.iterdir())
+        entries = listed(current)
         pending.extend(
             entry
             for entry in entries
