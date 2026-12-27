@@ -213,6 +213,31 @@ pub(crate) fn query_points_kernel(query: &[f32], points: &DensePointView<'_>, ou
     kernels::euclidean_distance_query_points(query, points, out);
 }
 
+/// A kernel that instruction-count benchmarks force, bypassing runtime
+/// selection so that the counted path does not depend on the host.
+#[cfg(any(test, feature = "testing"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CountedKernel {
+    /// The portable scalar kernel.
+    Scalar,
+    /// The x86 AVX2 kernel.
+    Avx2,
+}
+
+/// Resolves a forced kernel, or `None` when this build or host lacks it.
+#[cfg(any(test, feature = "testing"))]
+pub(crate) fn counted_kernels(kernel: CountedKernel) -> Option<kernels::BackendKernels> {
+    let backend = match kernel {
+        CountedKernel::Scalar => EuclideanBackend::Scalar,
+        CountedKernel::Avx2 => EuclideanBackend::Avx2,
+    };
+    // The AVX2 entrypoints are unsafe calls that rely on this runtime check.
+    if !dispatch::is_backend_available(backend) {
+        return None;
+    }
+    kernels::backend_kernels(backend)
+}
+
 /// Decide whether the active backend benefits from packing query candidates.
 fn should_pack_query_points(dimension: usize, candidate_count: usize) -> bool {
     should_pack_query_points_for_backend(dispatch::euclidean_backend(), dimension, candidate_count)

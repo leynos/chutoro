@@ -36,6 +36,7 @@ mod artifacts;
 mod classify;
 mod output;
 
+pub(super) use classify::write_step_summary;
 pub use classify::{run_classify, run_classify_with_env};
 pub use output::{emit_github_output, emit_github_output_with_env};
 

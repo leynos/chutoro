@@ -472,24 +472,25 @@ carry it, and no job in `benchmark-regressions.yml` may.
 
 Table: Every workflow job, the runner it uses, and what it does.
 
-| Workflow                    | Job                          | Runner                                                                                      | Purpose                                       |
-| --------------------------- | ---------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
-| `benchmark-regressions.yml` | `benchmark-policy`           | `ubicloud-standard-2` on a non-fork, non-Dependabot pull request, `ubuntu-latest` otherwise | Resolve the benchmark mode and matrix         |
-| `benchmark-regressions.yml` | `benchmark-smoke`            | `ubuntu-latest`                                                                             | Criterion discovery smoke check               |
-| `benchmark-regressions.yml` | `benchmark-baseline-compare` | `ubuntu-latest`                                                                             | Compare against the previous commit           |
-| `ci.yml`                    | `build-test`                 | `ubicloud-standard-4`, `ubuntu-latest` for a fork or Dependabot                             | Format, lint, spelling, contracts, coverage   |
-| `ci.yml`                    | `cargo-deny`                 | `ubuntu-latest`                                                                             | Advisory, licence and duplicate-crate policy  |
-| `ci.yml`                    | `verus-proofs`               | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Verus edge-harvest proofs                     |
-| `coverage-main.yml`         | `coverage-upload`            | `ubicloud-standard-4`                                                                       | Upload trunk coverage and advance the ratchet |
-| `dependabot-automerge.yml`  | `automerge`                  | callee-selected                                                                             | Reusable workflow, API-bound                  |
-| `fresh-consumer.yml`        | `survey`                     | `ubuntu-latest`                                                                             | Find the newest published release             |
-| `fresh-consumer.yml`        | `fresh-consumer`             | `ubuntu-latest`                                                                             | Weekly check of the published release         |
-| `kani-pr.yml`               | `kani`                       | `ubuntu-latest`                                                                             | Kani practical harnesses                      |
-| `mutation-testing.yml`      | `mutation`                   | callee-selected                                                                             | Reusable workflow, scheduled                  |
-| `nightly-kani.yml`          | `kani-full`                  | `ubuntu-latest`                                                                             | Full Kani harness suite                       |
-| `nightly-portable-simd.yml` | `nightly-portable-simd`      | `ubuntu-latest`                                                                             | Nightly portable-SIMD backend                 |
-| `property-tests.yml`        | `property-tests-pr`          | `ubuntu-latest`                                                                             | Pull-request property suites                  |
-| `property-tests.yml`        | `property-tests-weekly`      | `ubuntu-latest`                                                                             | Weekly deep property suites                   |
+| Workflow                    | Job                            | Runner                                                                                      | Purpose                                       |
+| --------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `benchmark-regressions.yml` | `benchmark-policy`             | `ubicloud-standard-2` on a non-fork, non-Dependabot pull request, `ubuntu-latest` otherwise | Resolve the benchmark mode and matrix         |
+| `benchmark-regressions.yml` | `benchmark-smoke`              | `ubuntu-latest`                                                                             | Criterion discovery smoke check               |
+| `benchmark-regressions.yml` | `benchmark-baseline-compare`   | `ubuntu-latest`                                                                             | Compare against the previous commit           |
+| `benchmark-regressions.yml` | `benchmark-instruction-counts` | `ubuntu-24.04`                                                                              | Gate on instruction counts                    |
+| `ci.yml`                    | `build-test`                   | `ubicloud-standard-4`, `ubuntu-latest` for a fork or Dependabot                             | Format, lint, spelling, contracts, coverage   |
+| `ci.yml`                    | `cargo-deny`                   | `ubuntu-latest`                                                                             | Advisory, licence and duplicate-crate policy  |
+| `ci.yml`                    | `verus-proofs`                 | `ubicloud-standard-2`, `ubuntu-latest` for a fork or Dependabot                             | Verus edge-harvest proofs                     |
+| `coverage-main.yml`         | `coverage-upload`              | `ubicloud-standard-4`                                                                       | Upload trunk coverage and advance the ratchet |
+| `dependabot-automerge.yml`  | `automerge`                    | callee-selected                                                                             | Reusable workflow, API-bound                  |
+| `fresh-consumer.yml`        | `survey`                       | `ubuntu-latest`                                                                             | Find the newest published release             |
+| `fresh-consumer.yml`        | `fresh-consumer`               | `ubuntu-latest`                                                                             | Weekly check of the published release         |
+| `kani-pr.yml`               | `kani`                         | `ubuntu-latest`                                                                             | Kani practical harnesses                      |
+| `mutation-testing.yml`      | `mutation`                     | callee-selected                                                                             | Reusable workflow, scheduled                  |
+| `nightly-kani.yml`          | `kani-full`                    | `ubuntu-latest`                                                                             | Full Kani harness suite                       |
+| `nightly-portable-simd.yml` | `nightly-portable-simd`        | `ubuntu-latest`                                                                             | Nightly portable-SIMD backend                 |
+| `property-tests.yml`        | `property-tests-pr`            | `ubuntu-latest`                                                                             | Pull-request property suites                  |
+| `property-tests.yml`        | `property-tests-weekly`        | `ubuntu-latest`                                                                             | Weekly deep property suites                   |
 
 ### Runner-placement telemetry
 
@@ -4207,8 +4208,11 @@ Benchmark regression detection follows a two-tier strategy:
   discovery mode (`--list`) to confirm that benchmark binaries still compile
   and enumerate benchmark cases.
 - A scheduled weekly workflow (plus manual `workflow_dispatch`) measures the
-  previous commit and the current revision, transfers the reference data into
-  the current Criterion tree, compares the two, and classifies the result.
+  previous commit and the current revision twice over. The instruction counts
+  of the single-threaded hot paths are the pass or fail signal
+  ([ADR 0022](adrs/adr-0022-instruction-count-benchmark-gate.md)). The
+  Criterion wall-time comparison transfers the reference data into the current
+  Criterion tree, compares the two and classifies the result, for information.
 
 #### Criterion's output layout
 
@@ -4312,8 +4316,9 @@ The workflow's job-status policy:
 - `pass` succeeds.
 - `incompatible` and `no_reference` succeed with a `::warning::` naming the
   outcome and reason.
-- `regression` fails with an error stating "performance regression" and
-  listing the regressed identifiers.
+- A wall-time `regression` warns and lists the regressed identifiers. Wall
+  time depends on the host, so it does not fail the lane. An instruction-count
+  `regression` fails with an error stating "performance regression".
 - `incomplete`, and any subprocess failure, fails with an error stating "lane
   defect, not a performance regression" and naming the failed stage.
 - A warning always names any `new_unverified` or `removed` identifiers, so a
@@ -4371,6 +4376,40 @@ set -o pipefail
 cargo bench -p chutoro-benches --bench hnsw_ef_sweep -- --list \
   2>&1 | tee /tmp/bench-hnsw-ef-sweep-list.log
 ```
+
+#### Instruction-count gate
+
+The `benchmark-instruction-counts` job runs the `instruction_counts` target of
+`chutoro-benches` under [Gungraun](https://github.com/gungraun/gungraun), which
+counts instructions with Valgrind's Callgrind. It saves the previous commit's
+counts as the `ci_reference` baseline, counts the current commit against it,
+and runs `benchmark_baseline counts`, which writes `verdict.json` with the exit
+codes above. A benchmark that exists on one side only is named in a warning.
+The job reports `no_reference` when the previous commit has no counted tier or
+pins a different `gungraun-runner`.
+
+To count locally, install Valgrind and the pinned runner
+(`scripts/install-gungraun-runner.sh`), then:
+
+```sh
+make bench-instructions GUNGRAUN_ARGS=--save-baseline=before
+make bench-instructions GUNGRAUN_ARGS=--baseline=before
+```
+
+Baseline names may hold only letters, digits and underscores.
+
+When adding a counted benchmark:
+
+- keep it single-threaded, with input small enough to finish in seconds under
+  Valgrind, which runs 10 to 50 times slower than the host;
+- build inputs in the `#[bench]` arguments, which are not counted;
+- put loops with closures in a separate function, because Gungraun toggles
+  counting on symbols matching the benchmark function's name;
+- never call an AVX-512 kernel, and force the scalar or AVX2 one; and
+- list its tolerance in `chutoro-benches/instruction-tolerances.toml`.
+
+Keep the `gungraun` version in `Cargo.lock` equal to
+`tools/gungraun-runner/VERSION`; a workflow contract test checks this.
 
 #### Scope of the helper
 

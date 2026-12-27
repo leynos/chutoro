@@ -339,6 +339,16 @@ pub enum BaselineError {
         /// Remedy for the maintainer.
         remedy: &'static str,
     },
+    /// Instruction-count evidence or its tolerance file was unusable.
+    #[error("cannot judge instruction counts from {path}: {reason}; {remedy}")]
+    InstructionCounts {
+        /// File or directory holding the unusable evidence.
+        path: PathBuf,
+        /// What is wrong with it.
+        reason: String,
+        /// Remedy for the maintainer.
+        remedy: &'static str,
+    },
     /// No previous revision existed to compare against.
     #[error("no reference commit ({reason}); {remedy}")]
     NoReference {

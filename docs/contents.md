@@ -123,6 +123,10 @@ open each document.
 - [ADR 0020: snapshot noise labels](adrs/adr-0020-snapshot-noise-labels.md)
   keeps noise apart from clusters in snapshots.
 
+- [ADR 0022: instruction-count benchmark
+  gate](adrs/adr-0022-instruction-count-benchmark-gate.md) records why the gate
+  fails on instruction counts and reports wall time for information.
+
 ## Requests for comments
 
 - [RFC 0001: bounded Fearless SIMD query-to-points

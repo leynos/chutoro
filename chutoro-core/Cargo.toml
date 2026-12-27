@@ -14,6 +14,9 @@ categories = ["algorithms", "science"]
 default = ["cpu"]
 cpu = ["dep:rand", "dep:rayon", "dep:dashmap", "dep:lru"]
 metrics = ["dep:metrics"]
+# Exposes single-threaded kernels to this workspace's instruction-count
+# benchmarks. Not part of the supported API.
+bench-internals = ["cpu"]
 gpu = []
 
 [package.metadata.docs.rs]
@@ -25,6 +28,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [package.metadata.df12.consumer]
 canary = "consumer/canary.rs"
 no-default-features = true
+internal-features = [{ name = "bench-internals", reason = "kernel seam for this workspace's instruction-count benchmarks" }]
 
 [[package.metadata.df12.consumer.feature-sets]]
 name = "metrics"

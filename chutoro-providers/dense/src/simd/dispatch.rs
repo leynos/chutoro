@@ -180,6 +180,12 @@ fn select_backend(compiled: CompiledSimdSupport, runtime: RuntimeSimdSupport) ->
     EuclideanBackend::Scalar
 }
 
+/// Report whether this build and host can run `backend`.
+#[cfg(any(test, feature = "testing"))]
+pub(super) fn is_backend_available(backend: EuclideanBackend) -> bool {
+    backend_supported(compiled_simd_support(), runtime_simd_support(), backend)
+}
+
 /// Determine whether a backend is enabled in both support masks.
 const fn backend_supported(
     compiled: CompiledSimdSupport,

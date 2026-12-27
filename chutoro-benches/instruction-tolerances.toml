@@ -1,0 +1,20 @@
+# Instruction-count tolerances for the benchmark gate (ADR 0022).
+#
+# Each value is the fraction by which a benchmark's instruction count may grow
+# against the reference revision before the gate fails. Counts do not depend on
+# host load, but they are not perfectly repeatable: `std` hash maps are seeded
+# at random, which moved hierarchy extraction by up to 0.12% between runs.
+# Every counted benchmark must be listed, and nothing else may be.
+
+default = 0.01
+
+[benchmarks]
+# Fixed-shape kernels: identical counts from run to run.
+"distance/pairwise_distance.scalar" = 0.01
+"distance/pairwise_distance.avx2" = 0.01
+"distance/packed_query_distance.scalar" = 0.01
+"distance/packed_query_distance.avx2" = 0.01
+"graph/mst_acceptance.ring" = 0.01
+# Hash-map iteration order varies these slightly.
+"graph/hierarchy_extraction.size_5" = 0.01
+"graph/hierarchy_extraction.size_25" = 0.01

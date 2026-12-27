@@ -62,6 +62,10 @@ impl Options {
                 | "--no-reference"
                 | "--failed-stage"
                 | "--failure-reason"
+                | "--gungraun-home"
+                | "--tolerances"
+                | "--reference-revision"
+                | "--current-revision"
                 | "--help"
         )
     }

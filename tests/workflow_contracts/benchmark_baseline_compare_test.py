@@ -349,8 +349,8 @@ def _classify_case_arms(script: str) -> dict[str, str]:
     return arms
 
 
-def test_a_regression_fails_with_a_performance_message() -> None:
-    """A regression is the only red the policy attributes to performance."""
+def test_a_wall_time_regression_only_warns() -> None:
+    """Wall time depends on the host, so it informs rather than gates."""
     classify = [
         step.get("run", "")
         for step in _steps()
@@ -359,8 +359,8 @@ def test_a_regression_fails_with_a_performance_message() -> None:
     assert len(classify) == 1
     arms = _classify_case_arms(classify[0])
 
-    assert "::error::performance regression" in arms.get("1", ""), arms
-    assert "exit 1" in arms.get("1", ""), "a regression must fail the step"
+    assert "::warning::wall-time regression" in arms.get("1", ""), arms
+    assert "exit" not in arms.get("1", ""), "a wall-time regression must not fail"
 
 
 def test_the_job_status_policy_maps_every_helper_outcome() -> None:
@@ -377,7 +377,7 @@ def test_the_job_status_policy_maps_every_helper_outcome() -> None:
         assert label in arms, f"the classifier has no arm for exit {label}"
 
     assert "outcome=pass" in arms["0"], arms["0"]
-    assert "exit 1" in arms["1"], "a regression must fail the step"
+    assert "::warning::" in arms["1"], "a wall-time regression must warn"
     assert "::warning::" in arms["3"], "incompatible must warn"
     assert "::warning::" in arms["4"], "no_reference must warn"
     # Resolve incomplete status through its explicit arm when one exists,
@@ -387,7 +387,7 @@ def test_the_job_status_policy_maps_every_helper_outcome() -> None:
     assert "exit 2" in incomplete, "incomplete evidence must fail the step"
     # A warning-only arm may omit an exit or exit zero, but a non-zero exit
     # there would fail the job despite the policy.
-    for label in ("0", "3", "4"):
+    for label in ("0", "1", "3", "4"):
         exits = re.findall(r"\bexit\s+(\d+)", arms[label])
         assert all(code == "0" for code in exits), (label, arms[label])
 

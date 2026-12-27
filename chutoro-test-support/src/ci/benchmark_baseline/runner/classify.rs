@@ -114,7 +114,10 @@ fn record_lane_defect(verdict: &mut BaselineVerdict, stage: &str, reason: Option
 }
 
 /// Append the verdict's Markdown table to `GITHUB_STEP_SUMMARY` when set.
-fn write_step_summary(verdict: &BaselineVerdict, env: &dyn Env) -> Result<(), BaselineError> {
+pub(in crate::ci::benchmark_baseline) fn write_step_summary(
+    verdict: &BaselineVerdict,
+    env: &dyn Env,
+) -> Result<(), BaselineError> {
     use std::io::Write as _;
 
     let Some(path) = env.string("GITHUB_STEP_SUMMARY") else {
@@ -145,6 +148,9 @@ fn no_reference_verdict(args: &ClassifyArgs, reason: NoReferenceReason) -> Basel
         }
         NoReferenceReason::RootCommit => {
             "the first commit has no parent; the lane starts comparing from the next revision"
+        }
+        NoReferenceReason::NoCountedReference => {
+            "the lane compares again once the previous commit has the same counted tier"
         }
     };
     let description = format!("no reference commit exists ({})", reason.as_str());
