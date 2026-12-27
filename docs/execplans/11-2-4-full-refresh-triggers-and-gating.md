@@ -6,8 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (design review and the 11.2.3 composition contract applied;
-awaiting user approval). No implementation has started.
+Status: APPROVED (2026-12-27). Implementation awaits the 11.2.3 code on the
+parent branch under D16.
 
 Branch: `11-2-4-full-refresh-triggers-and-gating`
 
@@ -350,7 +350,10 @@ another.
   `11-2-3-count-triggered-refresh-policy` at `47cb7456` and stacked on #558
   (D16); restacked onto `a9b1f7c5` after that branch merged `main` and added
   ADR 0023 (D17).
-- [ ] Plan approved by the user, including owner decisions O1 to O9.
+- [x] (2026-12-27) User approved the plan. Follow the recommended defaults
+  and O7 option A. O5 remains a separate product decision.
+- [ ] D16 prerequisite. Parent #558 at `cba14ddb` still has
+  `last_refresh_len` and lacks `refresh_if_due`.
 - [ ] `EP-M0` acceptance fixture characterized and benchmark target added.
 - [ ] `EP-M1` explicit `refresh_full()` delivered and accepted.
 - [ ] `EP-M2` appended-fraction policy and trigger delivered.
@@ -2113,3 +2116,6 @@ Actions only the owner can take:
   failure rule and the predictive query (D17), so O8 and O9 are now for
   confirmation only, and that the 11.2.4 ADR cites it. No implementation has
   started.
+
+- 2026-12-27. Recorded user approval and checked the D16 dependency before
+  starting EP-M0.
