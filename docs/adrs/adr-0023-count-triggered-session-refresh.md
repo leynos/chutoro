@@ -12,7 +12,9 @@ that work.
 
 **Implementation update (2026-12-28).** [Roadmap](../roadmap.md) item 11.2.3
 now implements count-triggered refresh. Full refresh remains pending under item
-11.2.4. The accepted decision is unchanged.
+11.2.4. The retry idiom below assumes a usable session. Rebuild if a structural
+failure may have partially updated the graph. The accepted decision is
+unchanged.
 
 ## Date
 

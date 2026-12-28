@@ -1195,13 +1195,18 @@ new points since the previous publication. This limits frequency only.
 Save `before = session.point_count()` before calling `session.append(indices)`.
 On error, compute `inserted = session.point_count() - before`. If this equals
 `indices.len()`, insertion completed and refresh failed. Otherwise insertion
-stopped at the first rejected index and skipped refresh. After correcting the
-cause, use `session.append(&indices[inserted..])`. An empty suffix retries a
+stopped at the first rejected index and skipped refresh. For an input rejected
+before graph mutation, such as an out-of-range index, correct the input and
+resume with `session.append(&indices[inserted..])`. An empty suffix retries a
 due refresh without duplicating any points.
+
+The count records completed insertions. It cannot establish that the graph
+rolled back a failed insertion. Rebuild the session after lock poisoning, a
+graph invariant violation, or any suspected partial graph update.
 
 A gap can make `append` return `INVALID_NODE_ID` on every automatic refresh
 while it keeps inserting points. Append the missing index or rebuild the
-session. Rebuild after a poisoned lock.
+session.
 
 #### Session limits and metrics
 

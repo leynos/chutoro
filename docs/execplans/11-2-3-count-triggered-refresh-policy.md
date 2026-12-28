@@ -353,7 +353,7 @@ test.
   125 focused tests and doctests. Fresh CLI review covered 16 files with no
   findings. Pushed `5c5a1ac1`.
 - [x] (2026-12-28) EP-M2 model test, negative controls and parity evidence.
-  The three restored runs passed in 0.652, 0.742 and 1.014 seconds. Both
+  The three restored runs passed in 0.652, 0.742 and 0.613 seconds. Both
   distance comparisons and the exact snapshot comparison passed.
 - [x] (2026-12-28) EP-M2 passed 2,703 workspace and 129 focused tests.
   Fresh review covered six files with zero findings. Pushed `bfba3f8d`.
@@ -381,6 +381,13 @@ test.
 - [x] (2026-12-28) The post-merge CLI review identified stale delivery
   status in ADR 0023. Added a dated implementation update while preserving the
   original decision and its context.
+
+- [x] (2026-12-28) Reconciled the hosted assessment. The original EP-M1
+  prediction that every test would fail was incorrect. Before wiring, 18 of 28
+  focused cases failed. The five pure predicate cases, below-threshold and
+  manual controls and three existing metrics cases passed. Three of five
+  behavioural scenarios failed. The other two exercised existing behaviour. No
+  test was weakened. Clarified when a structural error requires rebuilding.
 
 ## Surprises & discoveries
 
@@ -475,10 +482,11 @@ test.
   whose insertions succeed (including `append(&[])`) or an explicit `refresh()`
   retries. The documented witness for which phase failed is `point_count()`: if
   it grew by `indices.len()`, every index was inserted and the refresh failed.
-  The documented retry idiom is
+  The documented retry idiom for a still-usable session is
   `let inserted = after - before; session.append(&indices[inserted..])`.
   Rationale: `CpuHnsw` increments its length only after a fully successful
-  insertion, so the witness is exact. The idiom is uniform: after an insertion
+  insertion, so the phase witness is exact. It cannot prove rollback after
+  partial graph mutation. Rebuild in that case. After a recoverable insertion
   failure it resumes at the failing index, and after a refresh failure the
   suffix is empty and the call retries the owed refresh. This mirrors
   `std::io::BufWriter`, whose `write` surfaces an implicit flush failure
@@ -594,8 +602,8 @@ generated histories connect the implementation to the abstract publication
 bound. The proof covers successful publications, leaving actual refresh cost
 and failure frequency unbounded. Mode selection remains with 11.2.4.
 
-Against `dd9f7307`, excluding ExecPlans, the delivery changes 27 files, +1,389
-net code lines, +4 configuration lines and +271 documentation lines. The only
+Against `dd9f7307`, excluding ExecPlans, the delivery changes 27 files, +1,392
+net code lines, +4 configuration lines and +281 documentation lines. The only
 configuration change registers the CPU behavioural suite. There is no
 dependency or public signature change. The first local timeout required no gate
 exception. The original command completed under lighter contention.
@@ -686,8 +694,8 @@ Nothing outside tests and compile-contract fixtures reads `refresh_policy()`.
   `docs/formal-verification-ledger.md`
   (`tests/workflow_contracts/formal_verification_ledger_test.py` requires every
   default root to be listed), and to the file list in the developers' guide
-  Verus section. `verus-proofs` and `kani` are required merge checks alongside
-  `build-test`.
+  Verus section. GitHub enforces `build-test` and `verus-proofs` on main. This
+  plan also requires a passing `kani` run before merge.
 
 ### Gates
 
@@ -1491,8 +1499,9 @@ Markdown files changed.
 - `EP-M1`. Outcome: sessions with a threshold refresh from `append`; default
   sessions are unchanged. Requirements and gaps: `REQ-TRIGGER`, `REQ-MANUAL`,
   `REQ-FAILURE`, `REQ-SINGLE-PATH`, `REQ-OBSERVE`; `GAP-INERT`,
-  `GAP-DEAD-FIELD`. Acceptance evidence: every `count_refresh` test and the
-  five behavioural scenarios fail before and pass after; `make check-fmt`,
+  `GAP-DEAD-FIELD`. Acceptance evidence: tests requiring the missing trigger
+  fail before wiring and pass after. Manual and explicit controls remain green.
+  All five behavioural scenarios pass after implementation. `make check-fmt`,
   `make lint` and `make test` exit 0. Conformance check:
   - the trigger calls `self.refresh()` and nothing else publishes;
   - `append` and `refresh` signatures are unchanged and the compile-contract
@@ -1613,8 +1622,8 @@ Checks that are not ordinary repository gates:
 - Proof: `make verus` (downloads the pinned prover through `uv` on first use).
 - Host-only: `make lint` needs the `whitaker` wrapper on `PATH`; if absent,
   ask the user and use `make lint-clippy` only as an interim check.
-- Continuous integration only: the required checks `build-test`,
-  `verus-proofs` and `kani` on the pull request. Push every commit; end
+- Continuous integration only: verify the enforced checks `build-test` and
+  `verus-proofs` plus the plan check `kani`. Push every commit and end
   checkpoint commit messages with `[skip ci]` and omit it on the commit that
   completes each milestone.
 - Human-only: approving this plan; marking the pull request ready; merging.
@@ -1683,6 +1692,31 @@ mutation seed before each passing rerun. The model checks eight coverage
 classes over generated sequences and deterministic witnesses. The manual policy
 matched direct harvest call counts. Automatic publication matched manual append
 plus refresh in calls, labels, version, backbone and core distance bits.
+
+The following excerpts pair each mutation with its restored test run. All three
+failures reported `Test failed: published label length 0, expected 1.`
+
+```plaintext
+strict comparison   FAIL [1.744s]  exit 100    restored PASS [0.652s]  exit 0
+batch length        FAIL [1.339s]  exit 100    restored PASS [0.742s]  exit 0
+early check         FAIL [0.851s]  exit 100    restored PASS [0.613s]  exit 0
+```
+
+A diagnostic run recorded the class set before each merge into the coverage
+union. The counts below include 64 generated histories and five witnesses. Each
+history contributes at most once per class. Generated counts vary. The
+temporary diagnostic was removed before validation.
+
+```plaintext
+Automatic                41
+BelowThreshold           16
+DeferredByInsertion      40
+FailedEmptyRetry         22
+LargeBatch               22
+LargeManualBatch         12
+ManualReset              41
+SuccessfulRetry          9
+```
 
 Reconnaissance observations at `682f4444` (obtained, not expected):
 

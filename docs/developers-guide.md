@@ -1234,7 +1234,10 @@ harvested edges remain pending.
 With a threshold of `n`, a successful `append` leaves fewer than `n` points
 unpublished. Insertion errors skip refresh. Refresh errors propagate unchanged
 after all insertions, so the change in `point_count()` identifies the retry
-suffix. An empty append can retry an outstanding refresh.
+suffix. An empty append can retry an outstanding refresh. Only resume a failed
+insertion in place when the rejected point left the graph intact. HNSW commit
+attaches a node before fallible neighbour updates. Rebuild if the graph may be
+partially updated, even if its length did not change.
 
 `recompute_core_distances` computes core distances for dirty newly inserted
 source indices and for existing points that appear in those new points'

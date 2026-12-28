@@ -252,9 +252,12 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     ///
     /// Save `before = session.point_count()` before calling this method. On
     /// error, `inserted = session.point_count() - before` equals `indices.len()`
-    /// for a refresh failure and is smaller for an insertion failure. After
-    /// correcting the cause, retry with `session.append(&indices[inserted..])`.
-    /// An empty suffix retries a due refresh without reinserting points.
+    /// for a refresh failure and is smaller for an insertion failure.
+    /// Correct an input rejected before graph mutation and resume with
+    /// `session.append(&indices[inserted..])`. An empty suffix retries a due
+    /// refresh without reinserting points. The count cannot prove rollback.
+    /// Rebuild after lock poisoning, a graph invariant violation, or any
+    /// insertion error that may have left the graph partially updated.
     ///
     /// # Examples
     ///
