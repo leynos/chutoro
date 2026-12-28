@@ -80,7 +80,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
+        uses: leynos/shared-actions/.github/actions/setup-rust@e4193921e37f79a246609f55f0c8eff17a81c23f
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
@@ -160,7 +160,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
+        uses: leynos/shared-actions/.github/actions/setup-rust@e4193921e37f79a246609f55f0c8eff17a81c23f
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
@@ -229,7 +229,7 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
+        uses: leynos/shared-actions/.github/actions/setup-rust@e4193921e37f79a246609f55f0c8eff17a81c23f
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
