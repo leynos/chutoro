@@ -110,7 +110,7 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
                         distinct_label_count(&outcome.labels),
                     );
                 }
-                self.publish_refresh(node_count, outcome);
+                self.publish_refresh(outcome);
                 debug!(
                     node_count,
                     merged_edges, "refresh: snapshot published and pending edges cleared"
@@ -165,11 +165,10 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// refreshes, and the alternative — a new error variant for an unreachable
     /// state — is forbidden by the plan's interface tolerance, so the boundary
     /// is documented rather than rejected.
-    fn publish_refresh(&mut self, node_count: usize, outcome: RefreshOutcome) {
+    fn publish_refresh(&mut self, outcome: RefreshOutcome) {
         self.published.publish_next(outcome.labels);
         self.mst_backbone = outcome.mst_backbone;
         self.pending_edges.clear();
-        self.last_refresh_len = node_count;
     }
 
     /// Counts the candidate edges a refresh would merge.

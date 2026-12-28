@@ -20,6 +20,7 @@ mod core_distance_parallel;
 mod core_distance_parallel_support;
 mod core_distance_search_width;
 mod core_distance_support;
+mod count_refresh;
 // The failure-injecting source is shared by the core-distance and refresh
 // error suites. It is declared once here; per-suite declarations would load
 // the same file as several modules, which Clippy rejects.

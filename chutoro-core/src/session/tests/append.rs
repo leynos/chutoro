@@ -139,7 +139,7 @@ fn append_failure_preserves_prior_successes(session_builder: ChutoroBuilder) {
 }
 
 #[rstest]
-fn append_does_not_publish_label_snapshot(session_builder: ChutoroBuilder) {
+fn append_does_not_publish_label_snapshot_under_manual_policy(session_builder: ChutoroBuilder) {
     let (mut session, _) = make_session(session_builder, 4).expect("session must build");
 
     session.append(&[0, 1, 2]).expect("append must succeed");

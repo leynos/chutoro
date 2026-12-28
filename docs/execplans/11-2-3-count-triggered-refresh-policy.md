@@ -6,9 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: DRAFT (owner decisions 1–7 accepted and ADR 0023 ratified by the
-maintainer on 2026-12-26, `D16`; implementation not started and awaits an
-explicit go-ahead)
+Status: APPROVED (2026-12-27). The maintainer authorized implementation under
+D16 and ADR 0023.
 
 Branch: `11-2-3-count-triggered-refresh-policy`
 
@@ -320,6 +319,12 @@ test.
 
 ## Progress
 
+- [ ] (2026-12-28) EP-M1 gate pending. After the Clippy repairs, 120 focused
+  tests passed. Formatting, lint, Markdown, Mermaid and spelling passed. The
+  80-minute nextest global timeout stopped `dataset_recipe_phase_order` after
+  1,228 passes, leaving 1,465 unrun. The full gate and doctests remain
+  outstanding. Escalated elapsed time and hosted gate options before commit.
+
 - [x] (2026-12-24 03:48Z) Reconnaissance, draft design, expert design review
   and initial draft completed.
 - [x] (2026-12-26) Composition contract with roadmap 11.2.4 (PR #559)
@@ -327,7 +332,13 @@ test.
 - [x] (2026-12-26) Maintainer accepted owner decisions 1–7 and ratified
   ADR 0023, which this branch now contains. `origin/main` (`9630dfff`) merged
   into the branch so the ADR index does not conflict.
-- [ ] Go-ahead to implement given by the user.
+- [x] (2026-12-27) Go-ahead to implement given by the user.
+- [x] (2026-12-27) Baseline passed 104 session tests. The kernel test failed
+  with E0599. After correcting the range step matcher, three scenarios exposed
+  missing automatic refresh. Manual and explicit refresh controls passed.
+- [x] (2026-12-27) Wired the post-batch check to the existing refresh path.
+  All 119 focused tests passed after narrowing the injected fault. The
+  insertion refactor follows the gated functional commit.
 - [ ] `EP-M1` Count-triggered refresh in `append`, with unit and behavioural
   tests.
 - [ ] `EP-M2` Model test, negative controls and parity evidence.
@@ -336,6 +347,10 @@ test.
       final gates.
 
 ## Surprises & discoveries
+
+- (2026-12-27) Failing every distance query prevented even the first
+  insertion in the retry test (118 of 119 focused tests passed). Inject the
+  failure only for the pair (0, 1) to exercise a partially inserted batch.
 
 - Observation: the configuration half of the roadmap item already exists.
   Evidence: `chutoro-core/src/session/config.rs` defines
@@ -372,6 +387,9 @@ test.
   `Composition with roadmap 11.2.4`.
 
 ## Decision log
+
+- (2026-12-27) Pass the private policy receiver by value. Clippy rejected
+  borrowing this eight-byte Copy type. Public signatures stay unchanged.
 
 - D1. Decision: derive the backlog as
   `point_count().saturating_sub(self.published.latest().label_slice().len())`
@@ -1727,3 +1745,5 @@ two-call form and records the limitation.
   it. Implementation has not started.
 - 2026-12-26: Landing order decided (11.2.3 first) and #559 stacked on this
   pull request; removed the conditional code budget for landing second.
+
+2026-12-27. Recorded explicit implementation approval before starting EP-M1.
