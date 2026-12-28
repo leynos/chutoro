@@ -359,7 +359,14 @@ test.
 - [x] (2026-12-28) EP-M2 model test, negative controls and parity evidence.
   The three restored runs passed in 0.652, 0.742 and 1.014 seconds. Both
   distance comparisons and the exact snapshot comparison passed.
-- [ ] `EP-M3` Verus model proof of the amortization bound.
+- [x] (2026-12-28) EP-M2 passed 2,703 workspace and 129 focused tests.
+  Fresh review covered six files with zero findings. Pushed `bfba3f8d`.
+- [x] (2026-12-28) EP-M3 Verus model proof of the amortization bound.
+  The empty `trace_bound` failed its postcondition. Induction over the prefix
+  proved the bound. The new root verified five obligations with no errors,
+  including with `--extra-arg=--no-cheating`. Weakening the guard to one point
+  failed the `preserve_bound` postcondition. Restored the guard for the final
+  gate.
 - [ ] `EP-M4` Documentation, ADR 0023, changelog, roadmap tick and
       final gates.
 

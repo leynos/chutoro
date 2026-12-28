@@ -39,6 +39,7 @@ DEFAULT_PROOFS = (
     "verus/edge_harvest_proofs.rs",
     "verus/session_core_distance.rs",
     "verus/session_refresh.rs",
+    "verus/session_refresh_policy.rs",
     "verus/insertion_commit.rs",
     "verus/cluster_selection.rs",
 )

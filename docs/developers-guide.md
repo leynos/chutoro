@@ -5457,11 +5457,19 @@ pipeline is described in
 ## Verus proofs
 
 Verus is used for formal verification of edge harvest primitives, session
-core-distance logic, the incremental refresh model, insertion fallback
-retention, and cluster selection, in `verus/edge_harvest_proofs.rs`,
+core-distance logic, incremental and count-triggered refresh, insertion
+fallback retention, and cluster selection, in `verus/edge_harvest_proofs.rs`,
 `verus/session_core_distance.rs`, `verus/session_refresh.rs`,
-`verus/insertion_commit.rs`, and `verus/cluster_selection.rs`. The selection
-file proves the maximality claim in the
+`verus/session_refresh_policy.rs`, `verus/insertion_commit.rs`, and
+`verus/cluster_selection.rs`.
+
+The count-trigger proof bounds successful automatic publications over every
+finite sequence with a fixed positive threshold. The `count_refresh_model` test
+samples the link between this model and production. Whichever of roadmap items
+11.2.3 and 11.2.4 lands second must extend that test for mode selection and
+check the proof header against the resulting implementation.
+
+The selection file proves the maximality claim in the
 [design document](chutoro-design.md#62-algorithmic-implementation-sketch) for
 any monotone addition. The refresh file discharges two obligations from the
 11.2.1 plan: OBL-1 reweight faithfulness (the weight is the pointwise maximum
