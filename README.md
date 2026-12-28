@@ -4,12 +4,12 @@
 
 [dw]: https://deepwiki.com/badge.svg
 [deepwiki]: https://deepwiki.com/leynos/chutoro
-[crates]: https://img.shields.io/crates/v/chutoro-core "crates.io package"
-[package]: https://crates.io/crates/chutoro-core
+[crates]: https://img.shields.io/crates/v/chutoro "crates.io package"
+[package]: https://crates.io/crates/chutoro
 
 *High-performance FISHDBC clustering in Rust.*
 
-Chutoro implements [FISHDBC](https://doi.org/10.1016/j.ins.2019.06.065), a
+Chutoro implements [FISHDBC](https://doi.org/10.48550/arXiv.1910.07283), a
 density-based clustering method that finds clusters of arbitrary shape without
 being told how many to look for. It follows DBSCAN and HDBSCAN\*, but replaces
 their expensive all-pairs distance matrix with an approximate Hierarchical
@@ -34,9 +34,9 @@ ______________________________________________________________________
 
 ## Quick start
 
-Chutoro v0.1.0-alpha1 is the first public preview. Interfaces may still change
-before v0.1.0; the [migration guide](docs/v0-1-0-migration-guide.md) records
-every change.
+Chutoro v0.1.0-alpha2 is a public preview. Interfaces may still change before
+v0.1.0; the [migration guide](docs/v0-1-0-migration-guide.md) records every
+change.
 
 ### Try it from the command line
 
@@ -45,7 +45,7 @@ Install the command-line tool:
 <!-- tested-example: readme-cli-install -->
 
 ```sh
-cargo install chutoro-cli@0.1.0-alpha1
+cargo install chutoro-cli@0.1.0-alpha2
 ```
 
 Save a few words, one per line, as `words.txt`:
@@ -90,13 +90,13 @@ clusters: 2
 
 ### Use it as a library
 
-Add `chutoro-core` to your `Cargo.toml`:
+Add `chutoro` to your `Cargo.toml`:
 
 <!-- tested-example: readme-library-dependency -->
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-alpha1"
+chutoro = "0.1.0-alpha2"
 ```
 
 Tell Chutoro how far apart your items are, then run it:
@@ -104,7 +104,7 @@ Tell Chutoro how far apart your items are, then run it:
 <!-- tested-example: readme-library-usage -->
 
 ```rust
-use chutoro_core::{ChutoroBuilder, ChutoroError, DataSource, DataSourceError};
+use chutoro::{ChutoroBuilder, ChutoroError, DataSource, DataSourceError};
 
 /// Each row is one point in 2-D space.
 struct Points(Vec<[f32; 2]>);
@@ -133,6 +133,10 @@ fn main() -> Result<(), ChutoroError> {
     Ok(())
 }
 ```
+
+The `dense` and `text` features add the bundled data sources as
+`chutoro::dense` and `chutoro::text`. The `chutoro-core` and provider crates
+that `chutoro` re-exports can still be used directly.
 
 The [users' guide](docs/users-guide.md) explains what `min_cluster_size` means,
 how to read the result, and how to tune larger runs.

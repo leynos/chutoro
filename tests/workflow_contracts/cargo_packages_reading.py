@@ -20,7 +20,7 @@ from cargo_targets_reading import (
     _declared_roots,
     _library_root,
 )
-from kani_source_reading import IGNORED_DIRECTORIES
+from tree_walking import IGNORED_DIRECTORIES, listed
 
 def _manifests(root: Path) -> list[Path]:
     """Return every package manifest under `root`, never entering an ignored tree.
@@ -41,7 +41,7 @@ def _manifests(root: Path) -> list[Path]:
         if resolved in seen:
             continue
         seen.add(resolved)
-        entries = sorted(directory.iterdir())
+        entries = listed(directory)
         found.extend(entry for entry in entries if _is_manifest(entry))
         pending.extend(entry for entry in entries if _is_package_tree(entry))
     return sorted(found)

@@ -213,6 +213,125 @@ def test_a_root_below_a_target_directory_is_still_swept(tmp_path: pathlib.Path) 
             id="a-costly-helper-below-a-test",
         ),
         pytest.param(
+            'fn check() { Command::new(env!("CARGO")); }\n'
+            "#[test]\nfn delegates() { check(); }",
+            ["delegates"],
+            id="a-spawn-through-a-local-helper",
+        ),
+        pytest.param(
+            "#[test]\nfn delegates_twice() { outer(); }\n"
+            "fn outer() { inner(); }\n"
+            'fn inner() { Command::new("cargo"); }',
+            ["delegates_twice"],
+            id="a-spawn-two-helpers-deep",
+        ),
+        pytest.param(
+            'fn check() { Command::new(env!("CARGO")); }\n'
+            '#[test]\nfn only_mentions() { value.check(); other::check(); "check()"; }',
+            [],
+            id="a-method-a-path-and-a-literal-are-not-the-helper",
+        ),
+        pytest.param(
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn only_mentions() { value.check(); }",
+            [],
+            id="a-method-call-is-not-the-helper",
+        ),
+        pytest.param(
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn only_mentions() { value. check(); other.\n    check(); }",
+            [],
+            id="a-spaced-method-call-is-not-the-helper",
+        ),
+        pytest.param(
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn calls_bare() { check(); }",
+            ["calls_bare"],
+            id="a-bare-call-is-the-helper",
+        ),
+        pytest.param(
+            'fn check<T>() { Command::new("cargo"); }\n'
+            "#[test]\nfn passes_a_unit() { check::<()>(); }",
+            ["passes_a_unit"],
+            id="a-turbofish-unit-argument",
+        ),
+        pytest.param(
+            'fn check<T>() { Command::new("cargo"); }\n'
+            "#[test]\nfn passes_a_tuple() { check :: <Vec<(u8,)>, fn() -> u8> (); }",
+            ["passes_a_tuple"],
+            id="a-turbofish-nested-tuple-argument",
+        ),
+        pytest.param(
+            'fn check<T>() { Command::new("cargo"); }\n'
+            "#[test]\nfn only_mentions() "
+            "{ value.check::<()>(); other::check::<(u8,)>(); }",
+            [],
+            id="a-turbofish-method-and-path-are-not-the-helper",
+        ),
+        pytest.param(
+            'const DOC: &str = r#"\nfn check() {}\n"#;\n'
+            'fn build() { std::process::Command::new("cargo"); }\n'
+            "#[test]\nfn ordinary() { check(); }",
+            [],
+            id="a-declaration-quoted-in-a-raw-string-borrows-no-body",
+        ),
+        pytest.param(
+            "struct Runner;\n"
+            "impl Runner {\n"
+            '    fn check(&self) { Command::new("cargo"); }\n'
+            "}\n"
+            "#[test]\nfn check() { assert!(true); }",
+            [],
+            id="a-costly-method-does-not-taint-a-test-of-its-name",
+        ),
+        pytest.param(
+            "struct Runner;\n"
+            "impl Runner {\n"
+            '    fn check(&self) { Command::new("cargo"); }\n'
+            "}\n"
+            "fn check() {}\n"
+            "#[test]\nfn caller() { check(); }",
+            [],
+            id="a-cheap-helper-sharing-a-costly-methods-name",
+        ),
+        pytest.param(
+            "trait Build {\n"
+            '    fn check() { Command::new("cargo"); }\n'
+            "}\n"
+            "#[test]\nfn calls_bare() { check(); }",
+            [],
+            id="a-bare-call-cannot-reach-a-trait-function",
+        ),
+        pytest.param(
+            "impl<T> Runner<T> {\n    fn other(&self) {}\n}\n"
+            'fn check() { Command::new("cargo"); }\n'
+            "#[test]\nfn after_a_block(x: impl Debug) { check(); }",
+            ["after_a_block"],
+            id="a-free-helper-after-a-block-still-counts",
+        ),
+        pytest.param(
+            'extern "C" {\n    fn check();\n}\n'
+            'fn other() { Command::new("cargo"); }\n'
+            "#[test]\nfn calls_extern() { unsafe { check(); } }",
+            [],
+            id="an-extern-declaration-borrows-no-body",
+        ),
+        pytest.param(
+            "trait Build {\n    fn check() -> u8;\n}\n"
+            'fn other() { Command::new("cargo"); }\n'
+            "#[test]\nfn calls_bare() { check(); }",
+            [],
+            id="a-trait-declaration-borrows-no-body",
+        ),
+        pytest.param(
+            "fn check<T>(sep: [u8; 2]) -> [u8; 2]\n"
+            "where\n    T: Into<[u8; 1]>,\n"
+            '{ let end = ";"; Command::new("cargo"); }\n'
+            "#[test]\nfn calls_it() { check::<u8>([0; 2]); }",
+            ["calls_it"],
+            id="semicolons-inside-a-signature-do-not-end-it",
+        ),
+        pytest.param(
             SPLIT_ATTRIBUTE,
             ["builds_under_a_split_attribute"],
             id="an-attribute-spanning-lines",

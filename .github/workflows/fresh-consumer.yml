@@ -29,7 +29,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: "3.14"
           enable-cache: false
@@ -54,13 +54,13 @@ jobs:
           ref: refs/tags/v${{ needs.survey.outputs.version }}
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/setup-rust@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
         with:
           # The compiler the release was verified on.
           toolchain: "1.100.1"
           use-sccache: "false"
       - name: Setup uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: "3.14"
           enable-cache: false
@@ -86,7 +86,7 @@ jobs:
       group: report-failure-fresh-consumer
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@ca8551858ad49a5c974eba543d11ca154061d4c0
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
         with:
           lane: fresh-consumer
           needs: ${{ toJSON(needs) }}

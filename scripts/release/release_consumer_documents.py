@@ -21,6 +21,7 @@ DOCUMENTS: typ.Final[tuple[str, ...]] = ("README.md", "docs/users-guide.md")
 RUST_EXAMPLES: typ.Final[tuple[str, ...]] = (
     "readme-library-usage",
     "guide-first-run",
+    "guide-facade-dense",
     "guide-min-cluster-size",
     "guide-allow-single-cluster",
     "guide-text-provider",
@@ -234,5 +235,3 @@ def documented_example(examples: dict[str, Example], identifier: str, language: 
         message = f"{identifier} should be a {language} fence"
         raise ConsumerError(message)
     return example
-
-

@@ -7,10 +7,10 @@
 //! has a non-empty level-0 list, and level-0 edges are reciprocal. Empty
 //! upper-layer lists are permitted, so they are deliberately not asserted.
 //!
-//! The generator stays inside the reachable regime this property covers:
-//! small uniform fixtures with generous fan-out and construction width. That
-//! restriction is documented in `docs/property-testing-design.md` §2.2 so a
-//! future widening does not mistake the scope for universal coverage.
+//! The generator is bounded to small uniform fixtures, fan-out from 3 to 16
+//! and construction width twice the fan-out. Those bounds are documented in
+//! `docs/property-testing-design.md` §2.2 so that a passing run is not mistaken
+//! for universal coverage.
 
 use proptest::{
     prelude::{Strategy, any},
@@ -29,13 +29,13 @@ use crate::{
     test_utils::suite_proptest_config,
 };
 
-/// Builds small uniform fixtures with parameters that keep the base layer
-/// well connected.
+/// Builds small uniform fixtures, including narrow fan-out where insertion
+/// trims and evicts edges.
 fn sequential_insertion_strategy() -> impl Strategy<Value = (Vec<Vec<f32>>, HnswParamsSeed)> {
     (
         2_usize..=20,
         1_usize..=4,
-        8_usize..=16,
+        3_usize..=16,
         0.2_f64..=0.6,
         any::<u64>(),
     )
@@ -119,6 +119,9 @@ proptest! {
             index
                 .insert(node, &source)
                 .map_err(|err| TestCaseError::fail(format!("insert {node}: {err}")))?;
+            index.invariants().check_all().map_err(|err| {
+                TestCaseError::fail(format!("invariants after insert {node}: {err}"))
+            })?;
             let report = index
                 .inspect_graph(inspect_base_layer)
                 .map_err(|err| TestCaseError::fail(format!("inspect after {node}: {err}")))?

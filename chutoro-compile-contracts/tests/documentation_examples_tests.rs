@@ -8,6 +8,8 @@
 mod documentation_examples;
 #[path = "documentation_examples/cli.rs"]
 mod documented_cli;
+#[path = "documentation_examples/dependencies.rs"]
+mod documented_dependencies;
 
 use std::collections::BTreeSet;
 
@@ -39,8 +41,11 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
     "guide-distance-batch",
     "guide-distance-helpers",
     "guide-error-codes",
+    "guide-facade-dense",
+    "guide-facade-dependency",
     "guide-first-run",
     "guide-memory-limit",
+    "guide-memory-limit-dependency",
     "guide-min-cluster-size",
     "guide-mst-hierarchy",
     "guide-quality-score",
@@ -67,6 +72,7 @@ const EXPECTED_EXAMPLE_IDS: &[&str] = &[
 /// Crates a reader may install or depend on from crates.io, with the
 /// repository path of each crate's manifest.
 const PUBLISHED_CRATES: &[(&str, &str)] = &[
+    ("chutoro", "chutoro/Cargo.toml"),
     ("chutoro-cli", "chutoro-cli/Cargo.toml"),
     ("chutoro-core", "chutoro-core/Cargo.toml"),
     (
@@ -166,9 +172,10 @@ fn examples_use_known_fence_languages() -> Result<()> {
     Ok(())
 }
 
-/// Dependency snippets must name published crates at the released version.
+/// Dependency snippets must name published crates at the released version, or
+/// a listed third-party crate at the requirement a published crate declares.
 ///
-/// A plain `0.1.0` requirement does not match a `0.1.0-alpha1` prerelease, so
+/// A plain `0.1.0` requirement does not match a `0.1.0-alpha2` prerelease, so
 /// a stale version here would fail to resolve for every reader. A detailed
 /// requirement may also enable features, which must exist in that crate.
 ///
@@ -187,27 +194,12 @@ fn dependency_snippets_name_published_crates_at_the_workspace_version() -> Resul
     for snippet in snippets {
         let manifest: toml::Table = toml::from_str(&snippet.body)
             .with_context(|| format!("{} should parse", snippet.id))?;
-        if CONFIGURATION_EXAMPLE_IDS.contains(&snippet.id.as_str()) {
-            continue;
-        }
-        let sections: Vec<&toml::Table> = DEPENDENCY_SECTIONS
-            .iter()
-            .filter_map(|section| manifest.get(*section).and_then(toml::Value::as_table))
-            .collect();
-        ensure!(
-            !sections.is_empty() && sections.len() == manifest.len(),
-            "{} should declare only dependency sections",
-            snippet.id
-        );
-        for (name, requirement) in sections.into_iter().flatten() {
-            check_requirement(&snippet.id, name, requirement)?;
+        if !CONFIGURATION_EXAMPLE_IDS.contains(&snippet.id.as_str()) {
+            documented_dependencies::check_dependency_snippet(&snippet, &manifest)?;
         }
     }
     Ok(())
 }
-
-/// Manifest sections a dependency snippet may declare.
-const DEPENDENCY_SECTIONS: &[&str] = &["dependencies", "dev-dependencies"];
 
 /// TOML fences that configure the CLI instead of declaring dependencies.
 ///
@@ -215,37 +207,6 @@ const DEPENDENCY_SECTIONS: &[&str] = &["dependencies", "dev-dependencies"];
 /// configuration example must be named here. The TOML parse check still
 /// applies to it.
 const CONFIGURATION_EXAMPLE_IDS: &[&str] = &["guide-cli-config-file"];
-
-fn check_requirement(id: &str, name: &str, requirement: &toml::Value) -> Result<()> {
-    let manifest_path = PUBLISHED_CRATES
-        .iter()
-        .find(|(crate_name, _)| *crate_name == name)
-        .map(|(_, path)| *path)
-        .with_context(|| format!("{id} names unpublished `{name}`"))?;
-    let (version, features) = match requirement {
-        toml::Value::Table(detail) => (
-            detail.get("version").and_then(toml::Value::as_str),
-            detail.get("features").and_then(toml::Value::as_array),
-        ),
-        other => (other.as_str(), None),
-    };
-    ensure!(
-        version == Some(WORKSPACE_VERSION),
-        "{id} should require `{name}` at \"{WORKSPACE_VERSION}\", found {requirement}"
-    );
-    let crate_manifest: toml::Table = toml::from_str(&read_repository_file(manifest_path)?)?;
-    let declared = crate_manifest
-        .get("features")
-        .and_then(toml::Value::as_table);
-    for value in features.into_iter().flatten() {
-        let feature = value.as_str().context("a feature should be a string")?;
-        ensure!(
-            declared.is_some_and(|table| table.contains_key(feature)),
-            "{id} enables `{feature}`, which `{name}` does not declare"
-        );
-    }
-    Ok(())
-}
 
 /// The install commands must fetch the released version of a crate that
 /// publishes the `chutoro-cli` binary.

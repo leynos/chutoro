@@ -15,6 +15,7 @@ import re
 import tomllib
 import typing as typ
 
+from release_consumer_crate_roots import external_crate_roots
 from release_consumer_documents import (
     RUST_EXAMPLES,
     ConsumerError,
@@ -31,6 +32,7 @@ LIBRARY_CRATES: typ.Final[tuple[str, ...]] = (
     "chutoro-core",
     "chutoro-providers-dense",
     "chutoro-providers-text",
+    "chutoro",
 )
 
 #: Every crate a release publishes; the CLI is installed, not linked.
@@ -38,6 +40,10 @@ PUBLISHED_CRATES: typ.Final[tuple[str, ...]] = (*LIBRARY_CRATES, "chutoro-cli")
 
 #: Arrow crates the dense provider example names directly.
 ARROW_VERSION: typ.Final[str] = "60.2.0"
+
+#: The users' guide example ``guide-memory-limit`` names Rayon directly, to pass
+#: the width of the pool that ``run`` executes on to the memory estimate.
+RAYON_VERSION: typ.Final[str] = "1.10.0"
 
 _TOOLCHAIN: typ.Final[re.Pattern[str]] = re.compile(r"[0-9]+\.[0-9]+(\.[0-9]+)?")
 
@@ -85,6 +91,15 @@ def declared_floor(repository_root: pathlib.Path) -> str:
     return floor
 
 
+def _requirement(name: str, version: str) -> str:
+    """Pin one library crate, with the features the examples need of it."""
+    # The users' guide imports `chutoro::dense`, which the facade offers only
+    # with its `dense` feature.
+    if name == "chutoro":
+        return f'{name} = {{ version = "={version}", features = ["dense"] }}'
+    return f'{name} = "={version}"'
+
+
 def consumer_manifest(version: str, floor: ConsumerFloor | None = None) -> str:
     """Render the consumer manifest with exact registry requirements.
 
@@ -102,7 +117,7 @@ def consumer_manifest(version: str, floor: ConsumerFloor | None = None) -> str:
         A standalone consumer manifest with no path or patch entries.
     """
     requirements = "\n".join(
-        f'{name} = "={version}"' for name in LIBRARY_CRATES
+        _requirement(name, version) for name in LIBRARY_CRATES
     )
     rust_version = f'rust-version = "{floor.rust_version}"\n' if floor else ""
     resolver = f'resolver = "{floor.resolver}"\n' if floor else ""
@@ -118,6 +133,7 @@ def consumer_manifest(version: str, floor: ConsumerFloor | None = None) -> str:
         f"{requirements}\n"
         f'arrow-array = "{ARROW_VERSION}"\n'
         f'arrow-schema = "{ARROW_VERSION}"\n'
+        f'rayon = "{RAYON_VERSION}"\n'
         "\n"
         "[workspace]\n"
         f"{resolver}"
@@ -148,6 +164,22 @@ def _cli_words(command: str) -> tuple[str, ...]:
     return tuple(words[1:])
 
 
+def _require_declared_crates(examples: dict[str, Example], manifest: str) -> None:
+    """Refuse an example that names a crate the manifest does not declare."""
+    declared = {
+        name.replace("-", "_") for name in tomllib.loads(manifest)["dependencies"]
+    }
+    for identifier in RUST_EXAMPLES:
+        body = documented_example(examples, identifier, "rust").body
+        missing = sorted(external_crate_roots(body) - declared)
+        if missing:
+            message = (
+                f"{identifier} names crates the consumer manifest does not "
+                f"declare: {', '.join(missing)}"
+            )
+            raise ConsumerError(message)
+
+
 def materialize(
     version: str,
     repository_root: pathlib.Path,
@@ -173,7 +205,7 @@ def materialize(
     ------
     ConsumerError
         If a documented example the consumer relies on is missing or changed,
-        or a floor consumer is asked for and no floor is declared.
+        names a crate the consumer does not declare, or a floor consumer is asked for and no floor is declared.
     """
     floor = (
         ConsumerFloor(declared_floor(repository_root), floor_resolver)
@@ -182,10 +214,10 @@ def materialize(
     )
     examples = load_examples(repository_root)
     _check_install_commands(examples, version)
+    manifest = consumer_manifest(version, floor)
+    _require_declared_crates(examples, manifest)
     (destination / "src" / "bin").mkdir(parents=True, exist_ok=True)
-    (destination / "Cargo.toml").write_text(
-        consumer_manifest(version, floor), encoding="utf-8"
-    )
+    (destination / "Cargo.toml").write_text(manifest, encoding="utf-8")
     (destination / "bins.txt").write_text(
         "".join(f"{identifier}\n" for identifier in RUST_EXAMPLES), encoding="utf-8"
     )

@@ -235,7 +235,7 @@ ______________________________________________________________________
   property-testing-design §2.2)
   - [x] Add a base-layer-only reachability check to the invariant oracle and
     the `sequential_insertions_preserve_base_layer_invariants` property test
-    for sequential public insertion in a well-connected regime.
+    for sequential public insertion over small uniform fixtures.
   - [x] Enforce base-layer reachability in production reconciliation. The
     insertion commit now runs a bounded level-0 cut check and repair (design
     §6.5.1, ADR 0012). The public checker rejects base-layer splits (issue

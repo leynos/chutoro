@@ -188,13 +188,13 @@ composition contract. See `Composition with roadmap 11.2.4`.
 
 ## Tolerances (exception triggers)
 
-Comparison base: `main` at `9630dfff`, merged before approval. The older
-planning base `682f4444` includes unrelated upstream work in the diff. If the
-branch is rebased before delivery, restate the base here and recount. Counting
-command, run from the repository root:
+Comparison base: `main` at `dd9f7307`, merged after EP-M4. The older planning
+base `682f4444` includes unrelated upstream work in the diff. If the branch is
+rebased before delivery, restate the base here and recount. Counting command,
+run from the repository root:
 
 ```bash
-git diff --numstat 9630dfff -- . ':(exclude)docs/execplans/*'
+git diff --numstat dd9f7307 -- . ':(exclude)docs/execplans/*'
 ```
 
 Classification is whole-file:
@@ -373,6 +373,14 @@ test.
   contents, layout and roadmap item 11.2.3. Opened
   [issue #597](https://github.com/leynos/chutoro/issues/597) for D7. Final
   validation and delivery evidence belong to PR #558.
+
+- [x] (2026-12-28) Published EP-M4 at `3bf82612` after the local gates
+  passed and the CLI review returned no findings. Merged main under D16,
+  retaining the unreleased entry above the new alpha2 release.
+
+- [x] (2026-12-28) The post-merge CLI review identified stale delivery
+  status in ADR 0023. Added a dated implementation update while preserving the
+  original decision and its context.
 
 ## Surprises & discoveries
 
@@ -586,8 +594,8 @@ generated histories connect the implementation to the abstract publication
 bound. The proof covers successful publications, leaving actual refresh cost
 and failure frequency unbounded. Mode selection remains with 11.2.4.
 
-Against `9630dfff`, excluding ExecPlans, the delivery changes 27 files, +1,389
-net code lines, +4 configuration lines and +267 documentation lines. The only
+Against `dd9f7307`, excluding ExecPlans, the delivery changes 27 files, +1,389
+net code lines, +4 configuration lines and +271 documentation lines. The only
 configuration change registers the CPU behavioural suite. There is no
 dependency or public signature change. The first local timeout required no gate
 exception. The original command completed under lighter contention.

@@ -127,6 +127,10 @@ open each document.
 - [ADR 0020: snapshot noise labels](adrs/adr-0020-snapshot-noise-labels.md)
   keeps noise apart from clusters in snapshots.
 
+- [ADR 0022: a chutoro facade crate](adrs/adr-0022-chutoro-facade-crate.md):
+  accepted decision to publish a `chutoro` facade over the core and provider
+  crates instead of renaming `chutoro-core`.
+
 ## Requests for comments
 
 - [RFC 0001: bounded Fearless SIMD query-to-points

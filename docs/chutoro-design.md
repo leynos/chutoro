@@ -714,13 +714,17 @@ by the dense provider and early algorithm sketches. Both functions share a
 report dimension mismatches, non-finite inputs, or zero-length vectors with
 targeted messages. Internal accumulations use `f64` to reduce precision loss
 when working with larger coordinates while still returning the `f32` distances
-required by the public `DataSource` API. The explicit `num-traits` conversion
-boundary preserves Rust's narrowing semantics at that API boundary. Cosine
-distance accepts an optional `CosineNorms` handle, allowing HNSW search loops
-to pre-compute norms once per point and reuse them across many comparisons
-without re-computing square roots. Norms are validated eagerly (finite and
-strictly positive) so cached values cannot carry invalid state into later
-kernels.
+required by the public `DataSource` API. One `num-traits` conversion narrows
+each result with Rust's rounding, so a value too large for `f32` rounds to
+infinity. `euclidean_distance` never returns that infinity: it returns
+`DistanceError::DistanceOverflow` instead. A computed value slightly above
+`f32::MAX` can still round down to `f32::MAX` and succeed. A cosine norm that
+rounds to infinity returns `DistanceError::InvalidNorm`. `DistanceError` is
+`#[non_exhaustive]`, so later releases can add errors. Cosine distance accepts
+an optional `CosineNorms` handle, allowing HNSW search loops to pre-compute
+norms once per point and reuse them across many comparisons without
+re-computing square roots. Norms are validated eagerly (finite and strictly
+positive) so cached values cannot carry invalid state into later kernels.
 
 A subsequent refactor eliminated primitive obsession in these helpers. We now
 introduce domain newtypes for vectors, norms, and distances, shifting
@@ -822,6 +826,11 @@ nesting, and the evidence that checks the rule are recorded in
 [ADR-006](adrs/adr-0006-sequential-trim-scoring.md) records the decision, the
 rejected alternatives, and the limit that a `DataSource` callback which itself
 waits on the same pool remains outside the fix's guarantee.
+
+Insertion finalization consumes each staged candidate vector in staging order.
+The executor uses the matching trim result when present and otherwise moves the
+original vector. Both paths pass the same `TrimResult` layout to fallback
+selection and commit. Only the new node retains separate fallback candidates.
 
 [scheduling-contract]: ./developers-guide.md#hnsw-lock-and-scheduling-contract
 
@@ -1920,7 +1929,7 @@ insertion. A companion discoverability test queries the first node with a full
 search width and requires the exact indexed identifier set. The fixed uniform
 bootstrap test covers its own fixture.
 `sequential_insertions_preserve_base_layer_invariants` extends that to small
-uniform fixtures with generous fan-out, and its generator bounds its scope.
+uniform fixtures with fan-out from 3 to 16, and its generator bounds its scope.
 Focused unit and commit-level tests cover the bounded cut check, the full
 component repair, the spare-degree and non-bridge eviction paths, saturated
 degree-two cycles, the upper-layer exclusion, and the minimum-width public
@@ -2432,6 +2441,11 @@ manage complexity and ensure a robust final product.
 
 The public API should be ergonomic, safe, and idiomatic Rust, abstracting away
 the internal complexity of the CPU/GPU execution paths from the end-user.
+
+Users depend on the `chutoro` facade crate, which re-exports `chutoro-core`
+and, behind the `dense` and `text` features, the data-source providers. The
+facade adds no behaviour of its own;
+[ADR 0022](adrs/adr-0022-chutoro-facade-crate.md) records the decision.
 
 #### 10.1. Core Chutoro struct and builder
 

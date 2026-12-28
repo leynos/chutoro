@@ -45,7 +45,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/setup-rust@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
         with:
           install-mold: 'true'
           use-sccache: 'false'
@@ -54,7 +54,7 @@ jobs:
       # repository needs no Python project environment, pinned to a full commit
       # rather than a moving branch.
       - name: Setup uv for the prover tooling
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: '3.14'
           # Setup Rust already invoked setup-uv with caching enabled, so it
@@ -62,7 +62,7 @@ jobs:
           # path a second owner with a competing key.
           enable-cache: false
       - name: Install Kani
-        uses: leynos/shared-actions/.github/actions/install-prover-tools@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/install-prover-tools@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
         with:
           tools: kani
           # Pin the installer to the revision that carries the republished

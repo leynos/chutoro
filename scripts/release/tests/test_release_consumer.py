@@ -4,26 +4,27 @@ import pathlib
 import tomllib
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_consumer import (
     CLI_CASES,
     LIBRARY_CRATES,
-    PUBLISHED_CRATES,
     RUST_EXAMPLES,
     ConsumerError,
     ConsumerFloor,
     assert_registry,
     consumer_manifest,
     declared_floor,
+    external_crate_roots,
     load_examples,
     main,
     materialize,
     parse_document,
 )
+from release_consumer_crate import RAYON_VERSION
 
 REPOSITORY_ROOT = pathlib.Path(__file__).resolve().parents[3]
-VERSION = "0.1.0-alpha1"
+VERSION = "0.1.0-alpha2"
 SOURCE = "registry+https://github.com/rust-lang/crates.io-index"
 
 
@@ -115,8 +116,13 @@ def test_materialize_pins_the_libraries_exactly_and_detaches_the_workspace(
     assert "path =" not in manifest
     assert "[patch" not in manifest
     assert "[workspace]" in manifest
-    for name in PUBLISHED_CRATES[:3]:
-        assert f'{name} = "={VERSION}"' in manifest
+    dependencies = tomllib.loads(manifest)["dependencies"]
+    for name in LIBRARY_CRATES:
+        requirement = dependencies[name]
+        if isinstance(requirement, dict):
+            requirement = requirement["version"]
+        assert requirement == f"={VERSION}"
+    assert dependencies["chutoro"]["features"] == ["dense"]
     assert "chutoro-cli" not in manifest, "the CLI is installed, not linked"
 
 
@@ -314,3 +320,52 @@ def test_an_unusable_floor_is_refused(
 
     with pytest.raises(ConsumerError, match=reason):
         declared_floor(tmp_path)
+
+
+def test_every_example_names_only_crates_the_consumer_declares() -> None:
+    """An undeclared crate would fail only when the consumer is compiled."""
+    examples = load_examples(REPOSITORY_ROOT)
+    manifest = tomllib.loads(consumer_manifest(VERSION))
+    declared = {name.replace("-", "_") for name in manifest["dependencies"]}
+
+    for identifier in RUST_EXAMPLES:
+        roots = external_crate_roots(examples[identifier].body)
+        assert roots <= declared, f"{identifier}: {sorted(roots - declared)}"
+
+
+def test_the_consumer_requires_rayon_as_the_core_crate_does() -> None:
+    """The guide passes Rayon's pool width to core, so both must agree on it.
+
+    The rendered manifest is parsed, so a template that stops using
+    ``RAYON_VERSION`` fails here as well as a stale constant.
+    """
+    core = tomllib.loads(
+        (REPOSITORY_ROOT / "chutoro-core" / "Cargo.toml").read_text(encoding="utf-8")
+    )
+    required = core["dependencies"]["rayon"]["version"]
+    consumer = tomllib.loads(consumer_manifest(VERSION))
+
+    assert RAYON_VERSION == required, (
+        f"the consumer pins rayon {RAYON_VERSION}, but chutoro-core requires {required}"
+    )
+    assert consumer["dependencies"]["rayon"] == required, (
+        f"the rendered manifest requires rayon {consumer['dependencies']['rayon']!r}, "
+        f"but chutoro-core requires {required}"
+    )
+
+
+def test_materialize_refuses_an_undeclared_crate(tmp_path: pathlib.Path) -> None:
+    """The refusal names the example and the crate, before Cargo runs."""
+    (tmp_path / "docs").mkdir()
+    for document in ("README.md", "docs/users-guide.md"):
+        text = (REPOSITORY_ROOT / document).read_text(encoding="utf-8")
+        (tmp_path / document).write_text(
+            text.replace("rayon::current_num_threads()", "num_cpus::get()"),
+            encoding="utf-8",
+        )
+    destination = tmp_path / "consumer"
+
+    with pytest.raises(ConsumerError, match=r"guide-memory-limit .*: num_cpus"):
+        materialize(VERSION, tmp_path, destination)
+
+    assert not destination.exists(), "a refused consumer must not be written"

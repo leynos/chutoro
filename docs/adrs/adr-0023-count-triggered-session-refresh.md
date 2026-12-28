@@ -10,9 +10,13 @@ failed automatic refresh returns its error from `append` and loses no inserted
 point. None of this is implemented yet; roadmap items 11.2.3 and 11.2.4 track
 that work.
 
+**Implementation update (2026-12-28).** [Roadmap](../roadmap.md) item 11.2.3
+now implements count-triggered refresh. Full refresh remains pending under item
+11.2.4. The accepted decision is unchanged.
+
 ## Date
 
-2026-12-26
+2026-12-28
 
 ## Context and problem statement
 

@@ -15,7 +15,10 @@ use std::{
 use super::*;
 use crate::hnsw::{
     CpuHnsw,
-    insert::{executor::InsertionExecutor, types::PreparedInsertion},
+    insert::{
+        executor::InsertionExecutor,
+        types::{PreparedInsertion, StagedUpdate},
+    },
     tests::base_layer_reachability::unreachable_base_layer_nodes,
 };
 use proptest::{
@@ -143,7 +146,14 @@ fn staged_insertion(case: BatchCase) -> PreparedInsertion {
         let position = if case.entry_first { 0 } else { staged.len() };
         staged.insert(position, build_update(ENTRY, 0, neighbours, 1));
     }
-    let updates: Vec<_> = staged.into_iter().map(|(update, _)| update).collect();
+    let updates: Vec<_> = staged
+        .into_iter()
+        .map(|update| StagedUpdate {
+            node: update.node,
+            ctx: update.ctx,
+            candidates: update.neighbours,
+        })
+        .collect();
     let mut new_node_neighbours = vec![Vec::new(); case.new_level + 1];
     if let Some(base) = new_node_neighbours.first_mut() {
         base.extend(

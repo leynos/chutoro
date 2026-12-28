@@ -1,13 +1,31 @@
 # Migrating to v0.1.0
 
-This guide covers the changes in the v0.1.0 release series, up to and including
-v0.1.0-alpha1, the first release published to crates.io.
+This guide covers the changes in the v0.1.0 release series. v0.1.0-alpha1 was
+the first release published to crates.io, and v0.1.0-alpha2 is the latest. A
+section that begins "From v0.1.0-alpha3" describes a change that v0.1.0-alpha2
+does not contain.
 
 New users can skip it and start with the [users' guide](users-guide.md)
 instead. The guide applies to applications that depended on Chutoro through a
-Git or path dependency before v0.1.0-alpha1. Most applications need only the
-dependency change below; the remaining sections apply only when the API or
-behaviour they name is used.
+Git or path dependency before v0.1.0-alpha1, and to applications that upgrade
+from v0.1.0-alpha1 to v0.1.0-alpha2. Most applications need only the dependency
+change below; the remaining sections apply only when the API or behaviour they
+name is used.
+
+Applications that already depend on v0.1.0-alpha1 need only the sections that
+alpha2 changed:
+
+- [Depend on the published prerelease][alpha2-dependency];
+- [Optionally depend on the `chutoro` facade][alpha2-facade];
+- [Opt in to a single cluster][alpha2-single-cluster], which changes default
+  labels; and
+- [Expect edge equality to follow distance bits][alpha2-edge-equality], which
+  changes `==` on edges.
+
+[alpha2-dependency]: #depend-on-the-published-prerelease
+[alpha2-facade]: #optionally-depend-on-the-chutoro-facade
+[alpha2-single-cluster]: #opt-in-to-a-single-cluster
+[alpha2-edge-equality]: #expect-edge-equality-to-follow-distance-bits
 
 ## Depend on the published prerelease
 
@@ -18,11 +36,20 @@ requirement does not match a prerelease, so name the alpha explicitly:
 
 ```toml
 [dependencies]
-chutoro-core = "0.1.0-alpha1"
+chutoro-core = "0.1.0-alpha2"
 ```
 
 The data-source crates and the command-line tool follow the same version:
 `chutoro-providers-dense`, `chutoro-providers-text`, and `chutoro-cli`.
+
+## Optionally depend on the `chutoro` facade
+
+This change is additive. From v0.1.0-alpha2, the `chutoro` crate re-exports the
+public API of `chutoro-core` at its root, and offers the providers as
+`chutoro::dense` and `chutoro::text` behind features of the same names. Its
+`cpu`, `metrics`, and `gpu` features match those of `chutoro-core`. Existing
+`chutoro_core::` imports keep working, so nothing needs to change. See
+[Choose the crates](users-guide.md#choose-the-crates).
 
 ## Build batch distances from `PointPair`
 
@@ -179,6 +206,19 @@ fn main() {
 `parallel_kruskal` now validates edges in a fixed order, so when several edges
 are invalid it always reports the first. The users' guide lists
 [every subsystem code](users-guide.md#subsystem-error-codes).
+
+## Handle Euclidean distance overflow
+
+From v0.1.0-alpha3, `euclidean_distance` returns
+`DistanceError::DistanceOverflow` when finite inputs are so far apart that the
+computed `f64` distance rounds to infinity as `f32`. Earlier releases returned
+an infinite distance in that case. Code that checked the result for infinity
+should handle the error instead.
+
+`DistanceError` is also `#[non_exhaustive]` from that release, so a `match` on
+it outside `chutoro-core` needs a wildcard arm. See the
+[users' guide](users-guide.md#compute-distances-directly) for the errors each
+helper returns.
 
 ## Expect HNSW parameters to apply to batch runs
 

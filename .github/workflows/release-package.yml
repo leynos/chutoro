@@ -45,14 +45,14 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@ca8551858ad49a5c974eba543d11ca154061d4c0
+        uses: leynos/shared-actions/.github/actions/setup-rust@56b5ee0bdce16f04c9dab3a401be5a5fdedacd11
         with:
           # Stable on purpose: published artefacts are built on a released
           # compiler, and stable rejects the nightly-only `-Z` flags.
           toolchain: "1.100.1"
           use-sccache: "false"
       - name: Setup uv
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           python-version: "3.14"
           enable-cache: false
@@ -105,6 +105,14 @@ jobs:
             scripts/release/release_workspace_cli.py check-rehearsal \
             --candidate "$RUNNER_TEMP/release-candidate/candidate.json" \
             --report "$RUNNER_TEMP/release-candidate/lading-rehearsal.txt"
+      # Builds and runs the documented examples against the recorded archives,
+      # so a consumer defect fails before anything is uploaded.
+      - name: Exercise the candidate as a consumer
+        env:
+          RELEASE_VERSION: ${{ steps.survey.outputs.version }}
+        run: >-
+          scripts/release/consumer-smoke.sh "$RELEASE_VERSION"
+          "$RUNNER_TEMP/release-candidate"
       - name: Retain the candidate
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

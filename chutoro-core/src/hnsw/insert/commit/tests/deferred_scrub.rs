@@ -249,7 +249,7 @@ impl HealingTestContext {
     /// Applies the given updates and returns the graph for assertions.
     fn apply_updates(
         mut self,
-        updates: Vec<(StagedUpdate, Vec<usize>)>,
+        updates: Vec<FinalizedUpdate>,
         new_node: NewNodeContext,
     ) -> Result<Graph, HnswError> {
         let mut applicator = CommitApplicator::new(&mut self.graph);

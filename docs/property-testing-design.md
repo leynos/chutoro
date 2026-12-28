@@ -284,15 +284,15 @@ The sequential-insertion property
 `sequential_insertions_preserve_base_layer_invariants` generates small uniform
 fixtures and asserts, after every public insert, that the base-layer oracle
 reports no unreachable node, that every populated node beyond the first has a
-non-empty level-0 list, and that level-0 edges are reciprocal. It deliberately
-does not assert anything about upper-layer lists. The generator stays inside a
-well-connected regime (up to 20 points, at most four dimensions, fan-out of at
-least 8, and construction width of at least twice the fan-out), so its scope is
-sequential public insertion in that regime. The commit-level repair covers the
-global split outside that regime; focused tests exercise its cut-check,
-spare-degree, and non-bridge eviction paths. The fixed-fixture bootstrap and
-isolation tests remain in place alongside it, including the exact issue #269
-manifold counterexample.
+non-empty level-0 list, and that level-0 edges are reciprocal. It also runs the
+complete invariant suite before any test-side repair, including neighbour
+integrity, maximum entry level and upper-layer degree and symmetry. Upper
+layers may contain isolated nodes. Fixtures cover up to 20 points, one to four
+dimensions and fan-out from 3 to 16 with construction width twice the fan-out.
+The commit-level repair covers global splits. Focused tests exercise its
+cut-check, spare-degree, and non-bridge eviction paths. The fixed-fixture
+bootstrap and isolation tests remain in place alongside it, including the exact
+issue #269 manifold counterexample.
 
 The stateful mutation harness asserts the oracle after bootstrap before its
 cross-layer test healing, and runs the complete suite after bootstrap. After
