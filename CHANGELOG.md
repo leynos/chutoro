@@ -4,10 +4,12 @@
 
 ### Changed
 
-- Sessions configured with `refresh_every_n` now refresh once at the end of
+- **Behaviour change.** Sessions with `refresh_every_n` refresh once after
   a batch when enough unpublished points have accumulated. A triggering
   `append` can return a refresh error after inserting the whole batch. The
-  default policy remains manual ([#558])
+  default policy remains manual. See the [migration guide][sessions] ([#558])
+
+[sessions]: docs/v0-1-0-migration-guide.md#from-v010-alpha3-check-refresh-errors
 
 ## [0.1.0-alpha2] - 2026-12-26
 

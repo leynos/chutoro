@@ -1174,6 +1174,11 @@ and run by the `chutoro-core` test suite.
 
 #### Refresh automatically
 
+For applications upgrading from alpha2 with a threshold already set, see
+[the migration guide][session-migration].
+
+[session-migration]: v0-1-0-migration-guide.md#from-v010-alpha3-check-refresh-errors
+
 The default policy requires an explicit refresh. To refresh after four
 unpublished points accumulate, pass
 `SessionRefreshPolicy::manual().with_refresh_every_n(NonZeroUsize::new(4))` to

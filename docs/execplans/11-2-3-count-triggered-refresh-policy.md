@@ -389,6 +389,10 @@ test.
   behavioural scenarios failed. The other two exercised existing behaviour. No
   test was weakened. Clarified when a structural error requires rebuilding.
 
+- [x] (2026-12-28) Formal review clarified the limits of the length witness.
+  Added alpha3 migration guidance for existing threshold users and linked it
+  from the changelog and users' guide.
+
 ## Surprises & discoveries
 
 - (2026-12-27) Failing every distance query prevented even the first
@@ -602,8 +606,8 @@ generated histories connect the implementation to the abstract publication
 bound. The proof covers successful publications, leaving actual refresh cost
 and failure frequency unbounded. Mode selection remains with 11.2.4.
 
-Against `dd9f7307`, excluding ExecPlans, the delivery changes 27 files, +1,392
-net code lines, +4 configuration lines and +281 documentation lines. The only
+Against `dd9f7307`, excluding ExecPlans, the delivery changes 28 files, +1,392
+net code lines, +4 configuration lines and +305 documentation lines. The only
 configuration change registers the CPU behavioural suite. There is no
 dependency or public signature change. The first local timeout required no gate
 exception. The original command completed under lighter contention.
@@ -1064,8 +1068,9 @@ show that a supporting lemma is needed.
 - `AXIOM-LEN`: `CpuHnsw::len()` grows by one per successful insertion and not
   at all on a failed one. Source: `chutoro-core/src/hnsw/cpu/mod.rs`; exercised
   by `append_failure_preserves_prior_successes`. `INV-WITNESS` depends on it.
-  The review could not rule out a partial-commit state inside the HNSW insert
-  executor; `EP-M1` adds no code there, and the witness test would expose it.
+  The test rejects an out-of-bounds index before `insert_harvesting` runs. It
+  checks the error, point count, snapshot version and pending edges. It cannot
+  detect a partial commit inside the HNSW insertion executor.
 - `AXIOM-DETERMINISM`: with a fixed HNSW seed and the same operations, two
   sessions produce identical labels. Source:
   `refresh_is_deterministic_for_identical_inputs`. `INV-PARITY`'s test depends
