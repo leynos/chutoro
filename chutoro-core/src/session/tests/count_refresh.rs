@@ -9,7 +9,9 @@ use std::{num::NonZeroUsize, sync::Arc};
 use pretty_assertions::assert_eq;
 use rstest::{fixture, rstest};
 
-use super::common::{make_session, session_builder};
+use super::common::{
+    harvest_expected_edges, make_session, session_builder, session_test_source_with_len,
+};
 use super::failable_source::{FailableSource, FailureMode};
 use super::refresh_errors::{build_failable_session, mst_failure_code};
 use crate::{ChutoroBuilder, ChutoroError, DataSource};
@@ -284,4 +286,107 @@ fn reader_observes_automatic_publication(threshold_session_builder: ChutoroBuild
     let snapshot = reader.snapshot();
     assert_eq!(snapshot.version(), 1);
     assert_eq!(snapshot.label_slice().len(), 4);
+}
+
+#[rstest]
+fn automatic_refresh_matches_manual_refresh(session_builder: ChutoroBuilder) {
+    let hnsw_params = crate::HnswParams::new(4, 16)
+        .expect("HNSW parameters must be valid")
+        .with_rng_seed(41);
+    let source = Arc::new(session_test_source_with_len(32));
+    let indices: Vec<_> = (0..9).collect();
+    let automatic_policy =
+        crate::SessionRefreshPolicy::manual().with_refresh_every_n(NonZeroUsize::new(4));
+    let mut automatic = session_builder
+        .clone()
+        .with_min_cluster_size(2)
+        .with_hnsw_params(hnsw_params.clone())
+        .with_session_refresh_policy(automatic_policy)
+        .build_session(Arc::clone(&source))
+        .expect("automatic session must build");
+    let mut manual = session_builder
+        .with_min_cluster_size(2)
+        .with_hnsw_params(hnsw_params)
+        .with_session_refresh_policy(crate::SessionRefreshPolicy::manual())
+        .build_session(source)
+        .expect("manual session must build");
+    automatic
+        .append(&indices)
+        .expect("automatic append must refresh");
+    manual.append(&indices).expect("manual append must succeed");
+    manual.refresh().expect("manual refresh must succeed");
+    assert_eq!(automatic.labels(), manual.labels());
+    assert_eq!(automatic.snapshot_version(), manual.snapshot_version());
+    assert_eq!(automatic.mst_backbone, manual.mst_backbone);
+    let automatic_core_bits = automatic
+        .core_distances
+        .iter()
+        .map(|distance| distance.to_bits())
+        .collect::<Vec<_>>();
+    let manual_core_bits = manual
+        .core_distances
+        .iter()
+        .map(|distance| distance.to_bits())
+        .collect::<Vec<_>>();
+    assert_eq!(automatic_core_bits, manual_core_bits);
+}
+
+#[rstest]
+#[case::manual(None)]
+#[case::automatic(Some(8))]
+fn manual_policy_adds_no_distance_calls(
+    session_builder: ChutoroBuilder,
+    #[case] threshold: Option<usize>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use crate::test_utils::CountingSource;
+
+    let hnsw_params = crate::HnswParams::new(4, 16)
+        .expect("HNSW parameters must be valid")
+        .with_rng_seed(41);
+    let values = (0u16..32).map(f32::from).collect::<Vec<_>>();
+    let indices: Vec<_> = (0..32).collect();
+    let direct_calls = Arc::new(AtomicUsize::new(0));
+    let direct_source = CountingSource::new(values.clone(), Arc::clone(&direct_calls));
+    harvest_expected_edges(hnsw_params.clone(), &direct_source, &indices)
+        .expect("direct HNSW harvest must succeed");
+    let direct_call_count = direct_calls.load(Ordering::Relaxed);
+    let manual_calls = Arc::new(AtomicUsize::new(0));
+    let manual_source = Arc::new(CountingSource::new(
+        values.clone(),
+        Arc::clone(&manual_calls),
+    ));
+    let mut manual = session_builder
+        .clone()
+        .with_min_cluster_size(2)
+        .with_hnsw_params(hnsw_params.clone())
+        .with_session_refresh_policy(crate::SessionRefreshPolicy::manual())
+        .build_session(manual_source)
+        .expect("manual session must build");
+    manual.append(&indices).expect("manual append must succeed");
+    let manual_append_call_count = manual_calls.load(Ordering::Relaxed);
+    manual.refresh().expect("manual refresh must succeed");
+    let manual_refresh_call_count = manual_calls.load(Ordering::Relaxed);
+    assert_eq!(manual_append_call_count, direct_call_count);
+    let observed_calls = Arc::new(AtomicUsize::new(0));
+    let observed_source = Arc::new(CountingSource::new(values, Arc::clone(&observed_calls)));
+    let policy = crate::SessionRefreshPolicy::manual()
+        .with_refresh_every_n(threshold.and_then(NonZeroUsize::new));
+    let mut observed = session_builder
+        .with_min_cluster_size(2)
+        .with_hnsw_params(hnsw_params)
+        .with_session_refresh_policy(policy)
+        .build_session(observed_source)
+        .expect("observed session must build");
+    observed
+        .append(&indices)
+        .expect("complete batch must succeed");
+    let expected_calls = if threshold.is_some() {
+        manual_refresh_call_count
+    } else {
+        direct_call_count
+    };
+    assert_eq!(observed_calls.load(Ordering::Relaxed), expected_calls);
+    assert_eq!(observed.snapshot_version(), u64::from(threshold.is_some()));
 }

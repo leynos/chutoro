@@ -191,12 +191,13 @@ composition contract. See `Composition with roadmap 11.2.4`.
 
 ## Tolerances (exception triggers)
 
-Comparison base: `main` at `682f4444` (the planning base). If the branch is
-rebased before delivery, restate the base here and recount. Counting command,
-run from the repository root:
+Comparison base: `main` at `9630dfff`, merged before approval. The older
+planning base `682f4444` includes unrelated upstream work in the diff. If the
+branch is rebased before delivery, restate the base here and recount. Counting
+command, run from the repository root:
 
 ```bash
-git diff --numstat 682f4444 -- . ':(exclude)docs/execplans/*'
+git diff --numstat 9630dfff -- . ':(exclude)docs/execplans/*'
 ```
 
 Classification is whole-file:
@@ -352,7 +353,12 @@ test.
       behavioural
   tests. All 125 focused tests and 2,699 workspace tests passed. Nextest
   reported one skip and a leak in the unrelated benchmark overflow test.
-- [ ] `EP-M2` Model test, negative controls and parity evidence.
+- [x] (2026-12-28) EP-M1 final checks passed, including 2,699 workspace tests,
+  125 focused tests and doctests. Fresh CLI review covered 16 files with no
+  findings. Pushed `5c5a1ac1`.
+- [x] (2026-12-28) EP-M2 model test, negative controls and parity evidence.
+  The three restored runs passed in 0.652, 0.742 and 1.014 seconds. Both
+  distance comparisons and the exact snapshot comparison passed.
 - [ ] `EP-M3` Verus model proof of the amortization bound.
 - [ ] `EP-M4` Documentation, ADR 0023, changelog, roadmap tick and
       final gates.
@@ -1634,6 +1640,21 @@ threshold, so reverting `EP-M1` restores the base behaviour exactly. If `/tmp`
 or the disk fills, stop and tell the user.
 
 ## Artefacts and notes
+
+On 2026-12-28, `count_triggered_refresh_matches_the_operation_model` rejected
+three temporary production faults. Each counterexample had threshold one and
+observed zero published labels where the model expected one.
+
+- Strict comparison (`>`) failed on `Append(1)`.
+- Batch length in place of backlog failed on `AppendWithInvalidTail(1)`
+  followed by `FailingEmptyAppend`. The insertion error left one point due.
+- Checking before insertion failed on `Append(1)`.
+
+Each run exited 100 at the assertion. Restored production and removed only the
+mutation seed before each passing rerun. The model checks eight coverage
+classes over generated sequences and deterministic witnesses. The manual policy
+matched direct harvest call counts. Automatic publication matched manual append
+plus refresh in calls, labels, version, backbone and core distance bits.
 
 Reconnaissance observations at `682f4444` (obtained, not expected):
 

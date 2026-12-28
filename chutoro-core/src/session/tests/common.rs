@@ -64,9 +64,9 @@ pub(super) fn make_session(
 ///
 /// Propagates any [`HnswError`] from [`CpuHnsw::with_capacity`] or from an
 /// `insert_harvesting` call, short-circuiting on the first failure.
-pub(super) fn harvest_expected_edges(
+pub(super) fn harvest_expected_edges<D: DataSource + Sync>(
     hnsw_params: HnswParams,
-    source: &NumericTestSource,
+    source: &D,
     indices: &[usize],
 ) -> Result<Vec<CandidateEdge>, HnswError> {
     let direct_index = CpuHnsw::with_capacity(hnsw_params, source.len().max(1))?;
