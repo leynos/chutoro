@@ -196,3 +196,9 @@ session:
   clone into worker threads.
 - `snapshot_impl.rs` owns the session's `snapshot` and `snapshot_reader`
   accessors and their threaded example.
+- `tests/count_refresh.rs` checks trigger boundaries and parity.
+  `tests/count_refresh_model/` checks generated histories and coverage.
+- Under `chutoro-core/tests/`, `session_refresh_policy_bdd.rs` binds
+  `features/session_refresh_policy.feature` to public session operations.
+- `verus/session_refresh_policy.rs` proves the abstract bound on successful
+  automatic publications.

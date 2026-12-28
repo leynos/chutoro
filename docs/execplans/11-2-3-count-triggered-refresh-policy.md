@@ -6,8 +6,8 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: APPROVED (2026-12-27). The maintainer authorized implementation under
-D16 and ADR 0023.
+Status: IMPLEMENTED (2026-12-28), approved on 2026-12-27. The maintainer
+authorized implementation under D16 and ADR 0023.
 
 Branch: `11-2-3-count-triggered-refresh-policy`
 
@@ -35,14 +35,11 @@ let mut session = ChutoroBuilder::new()
     .build_session(source)?;
 
 session.append(&[0, 1, 2, 3])?;
-assert_eq!(session.snapshot_version(), 0); // today: nothing happened
+assert_eq!(session.snapshot_version(), 0); // before 11.2.3
 ```
 
-Today that threshold is stored and returned by an accessor, but no code reads
-it. `append` never refreshes, the labels stay empty, and the buffer of
-candidate edges awaiting refresh grows until the caller remembers to call
-`refresh()`. The users' guide says so in as many words ("nothing triggers a
-refresh from it yet").
+Before 11.2.3 the threshold was stored but inert. Only an explicit refresh
+published labels and drained the accumulated candidates.
 
 After this change the same program observes an automatic refresh:
 
@@ -350,9 +347,8 @@ test.
   All 119 focused tests passed after narrowing the injected fault. The
   insertion refactor follows the gated functional commit.
 - [x] (2026-12-28) `EP-M1` Count-triggered refresh in `append`, with unit and
-      behavioural
-  tests. All 125 focused tests and 2,699 workspace tests passed. Nextest
-  reported one skip and a leak in the unrelated benchmark overflow test.
+  behavioural tests. All 125 focused tests and 2,699 workspace tests passed.
+  Nextest reported one skip and a leak in the unrelated benchmark overflow test.
 - [x] (2026-12-28) EP-M1 final checks passed, including 2,699 workspace tests,
   125 focused tests and doctests. Fresh CLI review covered 16 files with no
   findings. Pushed `5c5a1ac1`.
@@ -367,8 +363,16 @@ test.
   including with `--extra-arg=--no-cheating`. Weakening the guard to one point
   failed the `preserve_bound` postcondition. Restored the guard for the final
   gate.
-- [ ] `EP-M4` Documentation, ADR 0023, changelog, roadmap tick and
-      final gates.
+- [x] (2026-12-28) EP-M3 passed all six proof roots, workflow contracts,
+  Makefile validation and repository gates. Fresh review found no issues. Pushed
+  `beec9176`.
+- [x] (2026-12-28) Combined the two reset examples into a parameterized test
+  and split transition coverage by outcome. Local CodeScene rated each file
+  10.0. All gates and review passed on the repair, pushed as `119cf2c3`.
+- [x] (2026-12-28) EP-M4 updated the guides, design, changelog, ADR link,
+  contents, layout and roadmap item 11.2.3. Opened
+  [issue #597](https://github.com/leynos/chutoro/issues/597) for D7. Final
+  validation and delivery evidence belong to PR #558.
 
 ## Surprises & discoveries
 
@@ -443,7 +447,7 @@ test.
   reader staleness and `pending_edges` growth within a single large call.
   Date/Author: 2026-12-24, planning agent; owner decision 1.
 - D3. Decision: the decision kernel is a boolean predicate on the policy value,
-  `SessionRefreshPolicy::is_refresh_due(&self, backlog: usize) -> bool`, with
+  `SessionRefreshPolicy::is_refresh_due(self, backlog: usize) -> bool`, with
   `pub(super)` visibility in `session/config.rs`. No decision enum is added.
   Rationale: `RefreshDecision` is specified in design §12.5, is introduced by
   roadmap 11.2.4 and is proved by roadmap 11.2.6; an enum here would occupy
@@ -575,9 +579,18 @@ test.
 
 ## Outcomes & retrospective
 
-Not yet started. At completion, compare the delivered behaviour with
-`Purpose / big picture`, record the final counts against `Tolerances`, and
-reconcile every discovery with the artefacts in `Conformance basis`.
+A configured threshold now triggers at most one refresh at the end of each
+successfully inserted batch. Manual sessions retain their insertion cost.
+Failure tests demonstrate how to resume without duplicating points, and
+generated histories connect the implementation to the abstract publication
+bound. The proof covers successful publications, leaving actual refresh cost
+and failure frequency unbounded. Mode selection remains with 11.2.4.
+
+Against `9630dfff`, excluding ExecPlans, the delivery changes 27 files, +1,389
+net code lines, +4 configuration lines and +267 documentation lines. The only
+configuration change registers the CPU behavioural suite. There is no
+dependency or public signature change. The first local timeout required no gate
+exception. The original command completed under lighter contention.
 
 ## Context and orientation
 
@@ -585,7 +598,7 @@ Inspected base revision: `main` at `682f4444`. Line numbers below are for that
 revision; relocate symbols with the CodeGraph tools (`codegraph_symbol_search`)
 or by name if the branch has moved.
 
-### How the session works today
+### How the session worked at the planning base
 
 All session code is in `chutoro-core/src/session/`.
 
@@ -1326,7 +1339,7 @@ Green. In `config.rs` add:
 ```rust,ignore
 /// Returns whether `backlog` unrefreshed points call for a refresh.
 #[must_use]
-pub(super) const fn is_refresh_due(&self, backlog: usize) -> bool {
+pub(super) const fn is_refresh_due(self, backlog: usize) -> bool {
     match self.refresh_every_n {
         Some(threshold) => backlog >= threshold.get(),
         None => false,
@@ -1692,7 +1705,7 @@ Prior art consulted: `std::io::BufWriter` (an implicit flush failure surfaces
 from `write` and buffered data is kept); `googletest` 0.14 documentation on
 combining its test attribute with `rstest`.
 
-Implementation transcripts are added here as milestones complete.
+The Progress entries identify the gated commits and their review evidence.
 
 ## Interfaces and dependencies
 
@@ -1703,7 +1716,7 @@ At the end of `EP-M1` these must exist:
 ```rust,ignore
 // chutoro-core/src/session/config.rs
 impl SessionRefreshPolicy {
-    pub(super) const fn is_refresh_due(&self, backlog: usize) -> bool;
+    pub(super) const fn is_refresh_due(self, backlog: usize) -> bool;
 }
 
 // chutoro-core/src/session/session_impl.rs
@@ -1776,3 +1789,5 @@ two-call form and records the limitation.
   pull request; removed the conditional code budget for landing second.
 
 2026-12-27. Recorded explicit implementation approval before starting EP-M1.
+
+2026-12-28. Recorded implementation, validation and the D7 follow-up.

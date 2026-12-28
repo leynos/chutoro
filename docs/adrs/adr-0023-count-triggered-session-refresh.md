@@ -158,6 +158,10 @@ _Table 1: Options considered for the count trigger and its composition._
   abstract trigger model. A model-based test will sample the connection between
   that model and production code.
 
+[Issue #597](https://github.com/leynos/chutoro/issues/597) tracks whether to
+check index contiguity before recomputing core distances and how that would
+affect error precedence.
+
 ## Architectural rationale
 
 The policy value and its predicate are pure domain logic with no knowledge of

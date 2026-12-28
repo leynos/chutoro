@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Sessions configured with `refresh_every_n` now refresh once at the end of
+  a batch when enough unpublished points have accumulated. A triggering
+  `append` can return a refresh error after inserting the whole batch. The
+  default policy remains manual ([#558])
+
 ## [0.1.0-alpha1] - 2026-12-24
 
 _Initial release. If you depended on Chutoro through a Git or path dependency,
@@ -72,3 +81,4 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#507]: https://github.com/leynos/chutoro/pull/507
 [#509]: https://github.com/leynos/chutoro/pull/509
 [#518]: https://github.com/leynos/chutoro/pull/518
+[#558]: https://github.com/leynos/chutoro/pull/558

@@ -179,6 +179,9 @@ open each document.
     labels](execplans/11-2-2-clustering-session-labels.md): publish versioned
     `ClusteringSnapshot` values to detached readers without blocking the
     writer.
+  - [11-2-3 Count-triggered
+    refresh](execplans/11-2-3-count-triggered-refresh-policy.md)
+    covers batch boundaries, retries and the publication bound.
   - [2-1-1 Benchmark suite](execplans/2-1-1-benchmark-suite.md)
   - [2-1-2 Extend synthetic source generators](
     execplans/2-1-2-extend-synthetic-source-generators.md)

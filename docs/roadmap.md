@@ -994,10 +994,11 @@ ______________________________________________________________________
     computation, but may briefly wait while the writer replaces the published
     pointer; a `ClusteringSnapshot` pairs the version with the labels. See
     [ADR-0017](adrs/adr-0017-session-snapshot-publication.md).
-- [ ] 11.2.3. Add count-triggered refresh policy: configure
+- [x] 11.2.3. Add count-triggered refresh policy: configure
   `SessionConfig` with an optional `refresh_every_n` threshold so that `append`
-  automatically triggers `refresh` after every N accumulated points. Requires
-  11.1.3 (`append`), 11.2.1 (`refresh`). (See `docs/chutoro-design.md` §12.6)
+  calls `refresh` once when at least N unpublished points have accumulated.
+  Requires 11.1.3 (`append`), 11.2.1 (`refresh`). (See `docs/chutoro-design.md`
+  §12.6)
 - [ ] 11.2.4. Implement `ClusteringSession::refresh_full`: perform a
   complete core-distance recomputation for all points before running the
   standard refresh path. Expose `SessionConfig` options for automatic

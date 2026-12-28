@@ -1158,14 +1158,14 @@ pub fn build_session<D: DataSource + Send + Sync>(self, source: Arc<D>)
 ```rust
 // SessionRefreshPolicy
 pub fn manual() -> Self;
-pub fn with_refresh_every_n(self, refresh_every_n: Option<NonZeroUsize>) -> Self;
-pub fn refresh_every_n(&self) -> Option<NonZeroUsize>;
+pub const fn with_refresh_every_n(self, refresh_every_n: Option<NonZeroUsize>) -> Self;
+pub const fn refresh_every_n(&self) -> Option<NonZeroUsize>;
 
 // SessionConfig
-pub fn min_cluster_size(&self) -> NonZeroUsize;
+pub const fn min_cluster_size(&self) -> NonZeroUsize;
 pub const fn allow_single_cluster(&self) -> bool;
-pub fn hnsw_params(&self) -> &HnswParams;
-pub fn refresh_policy(&self) -> &SessionRefreshPolicy;
+pub const fn hnsw_params(&self) -> &HnswParams;
+pub const fn refresh_policy(&self) -> &SessionRefreshPolicy;
 
 // ClusteringSession<D: DataSource + Send + Sync>
 pub fn config(&self) -> &SessionConfig;
@@ -1222,6 +1222,11 @@ future refresh work. The method is fail-fast and preserves partial progress:
 insertions completed before the first error remain in the index, and their
 harvested edges remain pending.
 
+With a threshold of `n`, a successful `append` leaves fewer than `n` points
+unpublished. Insertion errors skip refresh. Refresh errors propagate unchanged
+after all insertions, so the change in `point_count()` identifies the retry
+suffix. An empty append can retry an outstanding refresh.
+
 `recompute_core_distances` computes core distances for dirty newly inserted
 source indices and for existing points that appear in those new points'
 non-self HNSW neighbour lists. `recompute_core_distances_full` searches every
@@ -1249,8 +1254,8 @@ need a distance query for the first inserted node.
 output. It publishes through the session's single private `SnapshotPublisher`,
 which the constructor creates once and no code replaces. The re-use policy is:
 
-- New publication triggers (count-triggered refresh in 11.2.3, `refresh_full`
-  in 11.2.4) must publish through `publish_refresh`, which is the only caller of
+- Count-triggered refresh calls `refresh()`. Future triggers, including
+  `refresh_full`, must also use `publish_refresh`, the only caller of
   `SnapshotPublisher::publish_next`.
 - A session that starts from a non-empty state (11.3.1 seeding, 12.2.3
   restore, 14.3.1 compaction) must add a
@@ -1356,6 +1361,14 @@ outside that helper. Once every insertion succeeds, `append` calls
 `refresh_if_due` once, even for an empty batch. Its private `refresh_backlog`
 query subtracts the published label count from the point count. A due batch
 uses the same `refresh()` path as a manual request.
+
+Only `refresh_if_due` calls `SessionRefreshPolicy::is_refresh_due` in
+production. Keep the comparison pure. The default manual policy returns before
+reading the snapshot. Count successful automatic publications in
+`chutoro.session.append.auto_refreshes_total`. A failure adds the
+`auto_refresh` reason to append errors alongside the refresh error. Roadmap
+11.2.4 owns mode selection inside refresh and the separate count since the last
+full pass. The append trigger never selects a mode.
 
 Core-distance storage is indexed by source index, not by dense insertion
 ordinal. `core_distances: Vec<f32>` stores finite values after recompute and
@@ -5493,6 +5506,10 @@ Continuous integration verifies a new proof only if it is in that default list
 or is a module of a selected root.
 
 ### Choosing a verification tool
+
+The count-trigger comparison has no Kani harness. Checking that single
+comparison would repeat the predicate. Verus covers arbitrary trace lengths and
+the generated session test exercises the production transitions.
 
 Verus, Kani and `proptest` answer different questions, and they cost the
 repository different amounts at review time. The distinction that matters is
