@@ -1350,6 +1350,13 @@ with session configuration; append construction work belongs with the append
 implementation; and core-distance work should stay in the core-distance
 subsystem until it grows a clearer sub-boundary.
 
+Only `append` calls the private `insert_point` helper. It inserts one index,
+buffers harvested edges and marks the core distance dirty. Keep refresh policy
+outside that helper. Once every insertion succeeds, `append` calls
+`refresh_if_due` once, even for an empty batch. Its private `refresh_backlog`
+query subtracts the published label count from the point count. A due batch
+uses the same `refresh()` path as a manual request.
+
 Core-distance storage is indexed by source index, not by dense insertion
 ordinal. `core_distances: Vec<f32>` stores finite values after recompute and
 uses `f32::INFINITY` only as an internal unset sentinel.

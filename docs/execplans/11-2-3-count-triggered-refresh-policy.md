@@ -319,11 +319,15 @@ test.
 
 ## Progress
 
-- [ ] (2026-12-28) EP-M1 gate pending. After the Clippy repairs, 120 focused
+- [x] (2026-12-28) EP-M1 functional checkpoint. After the Clippy repairs, 120
+      focused
   tests passed. Formatting, lint, Markdown, Mermaid and spelling passed. The
   80-minute nextest global timeout stopped `dataset_recipe_phase_order` after
-  1,228 passes, leaving 1,465 unrun. The full gate and doctests remain
-  outstanding. Escalated elapsed time and hosted gate options before commit.
+  1,228 passes, leaving 1,465 unrun. After escalation the maintainer directed
+  continuation. The unchanged local gate passed 2,694 tests with one skipped
+  and passed workspace doctests. Pushed `7d67d4f1` with no gate exception.
+- [x] (2026-12-28) Extracted `insert_point` after the functional checkpoint.
+  Validation and milestone review remain pending.
 
 - [x] (2026-12-24 03:48Z) Reconnaissance, draft design, expert design review
   and initial draft completed.

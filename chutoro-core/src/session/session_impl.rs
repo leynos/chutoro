@@ -293,59 +293,65 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     #[instrument(skip(self, indices), fields(count = indices.len()), level = "debug")]
     pub fn append(&mut self, indices: &[usize]) -> Result<()> {
         for &index in indices {
-            if index >= self.source.len() {
+            self.insert_point(index)?;
+        }
+        self.refresh_if_due()
+    }
+
+    /// Retain the edges and dirty state for one successful insertion.
+    fn insert_point(&mut self, index: usize) -> Result<()> {
+        if index >= self.source.len() {
+            warn!(
+                index,
+                source_len = self.source.len(),
+                "append rejected: index out of bounds"
+            );
+            #[cfg(feature = "metrics")]
+            metrics::counter!(
+                "chutoro.session.append.errors_total",
+                "reason" => "out_of_bounds"
+            )
+            .increment(1);
+            return Err(self.append_index_error(index));
+        }
+
+        #[cfg(feature = "metrics")]
+        let t0 = self.clock.now();
+
+        let edges = self
+            .index
+            .insert_harvesting(index, self.source.as_ref())
+            .map_err(|error| {
+                let chutoro_error = self.map_hnsw_error(error);
                 warn!(
                     index,
-                    source_len = self.source.len(),
-                    "append rejected: index out of bounds"
+                    error = ?chutoro_error,
+                    "append rejected: HNSW insertion failed"
                 );
                 #[cfg(feature = "metrics")]
                 metrics::counter!(
                     "chutoro.session.append.errors_total",
-                    "reason" => "out_of_bounds"
+                    "reason" => "hnsw_failure"
                 )
                 .increment(1);
-                return Err(self.append_index_error(index));
-            }
+                chutoro_error
+            })?;
 
-            #[cfg(feature = "metrics")]
-            let t0 = self.clock.now();
+        #[cfg(feature = "metrics")]
+        metrics::histogram!("chutoro.session.append.point_seconds")
+            .record(self.clock.now().duration_since(t0).as_secs_f64());
 
-            let edges = self
-                .index
-                .insert_harvesting(index, self.source.as_ref())
-                .map_err(|error| {
-                    let chutoro_error = self.map_hnsw_error(error);
-                    warn!(
-                        index,
-                        error = ?chutoro_error,
-                        "append rejected: HNSW insertion failed"
-                    );
-                    #[cfg(feature = "metrics")]
-                    metrics::counter!(
-                        "chutoro.session.append.errors_total",
-                        "reason" => "hnsw_failure"
-                    )
-                    .increment(1);
-                    chutoro_error
-                })?;
+        let harvested = edges.len();
+        self.pending_edges.extend(edges);
+        self.mark_core_distance_dirty(index);
 
-            #[cfg(feature = "metrics")]
-            metrics::histogram!("chutoro.session.append.point_seconds")
-                .record(self.clock.now().duration_since(t0).as_secs_f64());
+        #[cfg(feature = "metrics")]
+        metrics::counter!("chutoro.session.harvested_edges").increment(harvested as u64);
 
-            let harvested = edges.len();
-            self.pending_edges.extend(edges);
-            self.mark_core_distance_dirty(index);
-
-            #[cfg(feature = "metrics")]
-            metrics::counter!("chutoro.session.harvested_edges").increment(harvested as u64);
-
-            debug!(
-                index,
-                harvested, "append: point inserted and edges buffered"
-            );
-        }
-        self.refresh_if_due()
+        debug!(
+            index,
+            harvested, "append: point inserted and edges buffered"
+        );
+        Ok(())
     }
 }
