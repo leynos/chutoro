@@ -6,8 +6,7 @@ This ExecPlan (execution plan) is a living document. The sections `Constraints`,
 `Conformance basis`, and `Verification plan` must be kept up to date as work
 proceeds.
 
-Status: APPROVED (2026-12-27). Implementation awaits the 11.2.3 code on the
-parent branch under D16.
+Status: APPROVED (2026-12-27). EP-M0 stopped at the acceptance tolerance.
 
 Branch: `11-2-4-full-refresh-triggers-and-gating`
 
@@ -352,8 +351,9 @@ another.
   ADR 0023 (D17).
 - [x] (2026-12-27) User approved the plan. Follow the recommended defaults
   and O7 option A. O5 remains a separate product decision.
-- [ ] D16 prerequisite. Parent #558 at `cba14ddb` still has
-  `last_refresh_len` and lacks `refresh_if_due`.
+- [x] (2026-12-28) D16 satisfied. Parent #558 at `7d67d4f1` calls
+  `refresh_if_due` and removes `last_refresh_len`. All nine planning commits
+  replayed unchanged onto this comparison base.
 - [ ] `EP-M0` acceptance fixture characterized and benchmark target added.
 - [ ] `EP-M1` explicit `refresh_full()` delivered and accepted.
 - [ ] `EP-M2` appended-fraction policy and trigger delivered.
@@ -361,6 +361,12 @@ another.
 - [ ] `EP-M4` hardening evidence, documentation, ADR, and delivery closure.
 
 ## Surprises & discoveries
+
+- 2026-12-28. Two independently built sessions on the same jittered G4 input
+  produced different partitions after the existing two-call full path. The
+  first test draft compared cores across graphs (168 differences). The
+  corrected test measures drift against a fresh pass on the same graph and uses
+  the twin only for label equality. The cause remains unknown.
 
 - Observation: the roadmap sentence about issue #430 is already satisfied.
   Evidence: issue #430 closed on 2026-12-07; both `recompute_core_distances` and
@@ -634,9 +640,10 @@ another.
 
 ## Outcomes & retrospective
 
-Nothing has been implemented. This section is completed at each milestone and
-at the end, including reconciliation of discoveries with
-`docs/chutoro-design.md`, the new ADR, and the roadmap.
+The parent now owns the count trigger. The restacked planning head `14cfbc6f`
+passed formatting, spelling, Markdown and Mermaid checks. The baseline passed
+115 session tests. EP-M0 stopped before the benchmark and library changes
+because the twin label assertion failed.
 
 ## Context and orientation
 
@@ -1794,6 +1801,16 @@ format is introduced, so no data migration exists in either direction.
 
 ## Artefacts and notes
 
+On 2026-12-28 the focused nextest run at the EP-M0 working tree on `14cfbc6f`
+exited 100 (local log `/tmp/559-m0-2.log`). Over 60 cycles the 300-point
+fixture recovered the generating partition and matched batch after the full
+pass (ARI and NMI both 1.0 in both comparisons, 4.75 seconds). Both minimum
+prefix scores were 0.0. The 450-point drift fixture used centres 0, 500 and
+1000 with fill starting at each centre. Drift was positive before and zero
+after the full path. The trial published seven clusters and the twin six, with
+442 differing label positions (1.57 seconds). No fixture or acceptance
+threshold was changed in response.
+
 Reconnaissance facts (2026-12-24, base `682f4444`):
 
 ```plaintext
@@ -2119,3 +2136,7 @@ Actions only the owner can take:
 
 - 2026-12-27. Recorded user approval and checked the D16 dependency before
   starting EP-M0.
+
+- 2026-12-28. Recorded the implementation base and D16 verification.
+
+- 2026-12-28. Recorded the EP-M0 acceptance stop and twin results.
