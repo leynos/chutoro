@@ -3,7 +3,10 @@
 //! These scenarios drive the public session API through `rstest-bdd` and
 //! assert the published snapshot after appends and explicit refreshes.
 
-use std::{error::Error, num::NonZeroUsize, sync::Arc};
+use std::{
+    num::{NonZeroUsize, TryFromIntError},
+    sync::Arc,
+};
 
 use rstest::fixture;
 use rstest_bdd::StepResult;
@@ -43,7 +46,16 @@ impl DataSource for RefreshSource {
     }
 }
 
-type BddStepError = Box<dyn Error>;
+/// Distinguish invalid scenario inputs from failed session operations.
+#[derive(Debug, thiserror::Error)]
+enum BddStepError {
+    #[error("session operation failed: {0}")]
+    Session(#[from] ChutoroError),
+    #[error("scenario source length exceeds the fixture range: {0}")]
+    SourceLength(#[from] TryFromIntError),
+    #[error("refresh threshold must be non-zero")]
+    ZeroThreshold,
+}
 
 struct RefreshWorld {
     session: ClusteringSession<RefreshSource>,
@@ -74,8 +86,7 @@ fn threshold_session(
     count: usize,
     threshold: usize,
 ) -> StepResult<(), BddStepError> {
-    let interval = NonZeroUsize::new(threshold)
-        .ok_or_else(|| std::io::Error::other("refresh threshold must be non-zero"))?;
+    let interval = NonZeroUsize::new(threshold).ok_or(BddStepError::ZeroThreshold)?;
     *world = build_world(
         count,
         SessionRefreshPolicy::manual().with_refresh_every_n(Some(interval)),

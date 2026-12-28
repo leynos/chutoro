@@ -154,8 +154,9 @@ _Table 1: Options considered for the count trigger and its composition._
   11.2.4, so does a stored row that can no longer be read once a full pass is
   due. The failure is loud and loses nothing, and the first refresh after the
   cause is removed succeeds.
-- The amortization bound is proved for an abstract model of the trigger, not
-  for the production code; a model-based test connects the two by sampling.
+- The verification plan calls for a proof of the amortization bound over an
+  abstract trigger model. A model-based test will sample the connection between
+  that model and production code.
 
 ## Architectural rationale
 

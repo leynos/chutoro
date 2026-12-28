@@ -327,7 +327,12 @@ test.
   continuation. The unchanged local gate passed 2,694 tests with one skipped
   and passed workspace doctests. Pushed `7d67d4f1` with no gate exception.
 - [x] (2026-12-28) Extracted `insert_point` after the functional checkpoint.
-  Validation and milestone review remain pending.
+  All 120 focused tests and 2,694 workspace tests passed with one workspace
+  skip. Doctests and the remaining gates passed. Pushed `d5a56913`.
+- [x] (2026-12-28) Reviewed all 16 changed files. Completed the threshold
+  table, typed the scenario errors and reconciled C3 with ADR 0023. The
+  generated partition and manual reset checks belong to the sequence model in
+  EP-M2.
 
 - [x] (2026-12-24 03:48Z) Reconnaissance, draft design, expert design review
   and initial draft completed.
@@ -343,8 +348,10 @@ test.
 - [x] (2026-12-27) Wired the post-batch check to the existing refresh path.
   All 119 focused tests passed after narrowing the injected fault. The
   insertion refactor follows the gated functional commit.
-- [ ] `EP-M1` Count-triggered refresh in `append`, with unit and behavioural
-  tests.
+- [x] (2026-12-28) `EP-M1` Count-triggered refresh in `append`, with unit and
+      behavioural
+  tests. All 125 focused tests and 2,699 workspace tests passed. Nextest
+  reported one skip and a leak in the unrelated benchmark overflow test.
 - [ ] `EP-M2` Model test, negative controls and parity evidence.
 - [ ] `EP-M3` Verus model proof of the amortization bound.
 - [ ] `EP-M4` Documentation, ADR 0023, changelog, roadmap tick and
@@ -757,21 +764,14 @@ so.
 
 ### C3. Failure semantics
 
-- The 11.2.4 plan withdrew its earlier fallback (a failed automatic full pass
-  publishing the incremental result). Its proposal is now that a full pass is
-  staged and commits all of its values or none, and that any failed refresh, of
-  either mode, automatic or manual, returns its error, publishes nothing, and
-  leaves the version, labels, backbone, pending edges, `af` and the baseline
-  unchanged. The fallback remains an owner decision in that plan.
-- With that rule `D4` holds for both modes without change: `append` returns
-  the refresh error, every index of the call stays inserted, `point_count()` is
-  the witness, and `append(&indices[inserted..])` or `refresh()` retries
-  without re-inserting anything. Precision added to `D4`: core distances
-  committed by the incremental stage before a later step fails are kept, as
-  they are today; a failed full pass writes none.
-- This item is compatible with either answer to the fallback question. With
-  the fallback, `append` would return `Ok` after a failed full pass and
-  `INV-BOUND` would still hold, because a snapshot is published.
+- ADR 0023 and `D16` settle the failure rule for every session policy.
+  A failed manual or automatic refresh in either mode returns its error and
+  publishes nothing. The version, labels, backbone, pending edges, `af` and
+  baseline remain unchanged. A full pass commits all its core distances or
+  none. Earlier incremental updates survive a later failure.
+- Under `D4`, `append` keeps every index inserted before the refresh.
+  `point_count()` witnesses that progress. Retry with
+  `append(&indices[inserted..])` or `refresh()` without reinserting points.
 - The retry mode is not sticky. No "full refresh owed" flag exists; the mode
   is a function of current state.
   - Retry with no intervening append (empty `append`, or `refresh()`): the
@@ -790,14 +790,10 @@ so.
     through `af`.
   - No published points: a failure leaves the empty snapshot at version zero
     and the same rules apply.
-- A consequence both plans record (here, and in the 11.2.4 plan's `Risks`
-  and owner decision O8): without the fallback, a full pass that fails
-  persistently (for example on a stored row that can no longer be read) makes
-  every later `append` on a count-triggered session return `Err` while still
-  inserting its points, because the trigger stays due and the policy cannot be
-  changed after construction. The incremental mode has the same exposure today
-  only for dirty rows. The maintainer's fallback decision should weigh this;
-  this plan's documentation states the behaviour either way.
+- A persistent full-pass failure, such as an unreadable stored row, makes
+  each subsequent append that finishes insertion return the refresh error. The
+  points remain inserted, the trigger stays due and the policy is fixed at
+  construction. Incremental recomputation has this exposure for dirty rows.
 
 ### C4. Latency and predictability
 
@@ -812,8 +808,9 @@ so.
   `full_refresh_due()` equal to `full_refresh_due_after(0)`. It predicts phase
   1 only. Drift escalation cannot be predicted cheaply and is bounded at one
   per accepted baseline. This item adds no public API.
-- A caller that needs bounded `append` latency uses the manual policy and
-  schedules `refresh()` itself, or disables the fraction trigger.
+- To keep refresh work out of `append`, use the manual policy and schedule
+  `refresh()` separately. Disabling the fraction trigger still allows the count
+  trigger to fire.
 - Documentation wording. If this item lands first, its Rustdoc and users'
   guide say that a triggering `append` "may take as long as a `refresh()`", and
   11.2.4 updates that text when it adds the full mode. If 11.2.4 has landed,

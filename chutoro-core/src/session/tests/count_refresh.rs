@@ -27,10 +27,15 @@ fn with_threshold(builder: ChutoroBuilder, threshold: usize) -> ChutoroBuilder {
 
 #[rstest]
 #[case::manual(None, 0, false)]
-#[case::manual_with_backlog(None, 9, false)]
+#[case::manual_with_backlog(None, 1, false)]
+#[case::manual_at_max(None, usize::MAX, false)]
+#[case::empty(Some(1), 0, false)]
+#[case::single_point(Some(1), 1, true)]
+#[case::below_max(Some(usize::MAX), usize::MAX - 1, false)]
+#[case::at_max(Some(usize::MAX), usize::MAX, true)]
 #[case::below_threshold(Some(4), 3, false)]
 #[case::at_threshold(Some(4), 4, true)]
-#[case::above_threshold(Some(4), 9, true)]
+#[case::above_threshold(Some(4), 5, true)]
 fn refresh_is_due_only_at_or_above_the_threshold(
     #[case] threshold: Option<usize>,
     #[case] backlog: usize,
