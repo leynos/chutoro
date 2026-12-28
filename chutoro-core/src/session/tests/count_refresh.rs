@@ -101,38 +101,34 @@ fn one_large_batch_refreshes_once(threshold_session_builder: ChutoroBuilder) {
 }
 
 #[rstest]
-fn count_restarts_after_automatic_refresh(threshold_session_builder: ChutoroBuilder) {
+#[case::automatic(4, false)]
+#[case::manual(2, true)]
+fn count_restarts_after_refresh(
+    threshold_session_builder: ChutoroBuilder,
+    #[case] initial: usize,
+    #[case] manual: bool,
+) {
     let (mut session, _) =
         make_session(with_threshold(threshold_session_builder, 4), 8).expect("session must build");
-
-    session
-        .append(&[0, 1, 2, 3])
-        .expect("first refresh must succeed");
-    session
-        .append(&[4, 5, 6])
-        .expect("sub-threshold append must succeed");
+    let prefix = (0..initial).collect::<Vec<_>>();
+    session.append(&prefix).expect("first batch must succeed");
+    if manual {
+        session.refresh().expect("manual refresh must succeed");
+    }
     assert_eq!(session.snapshot_version(), 1);
-    session.append(&[7]).expect("next threshold must refresh");
+    assert_eq!(session.labels().len(), initial);
 
-    assert_eq!(session.snapshot_version(), 2);
-    assert_eq!(session.labels().len(), 8);
-}
-
-#[rstest]
-fn count_restarts_after_manual_refresh(threshold_session_builder: ChutoroBuilder) {
-    let (mut session, _) =
-        make_session(with_threshold(threshold_session_builder, 4), 8).expect("session must build");
-
-    session.append(&[0, 1]).expect("first append must succeed");
-    session.refresh().expect("manual refresh must succeed");
+    let last = initial + 3;
+    let below = (initial..last).collect::<Vec<_>>();
     session
-        .append(&[2, 3])
-        .expect("two points stay below threshold");
+        .append(&below)
+        .expect("three points stay below threshold");
     assert_eq!(session.snapshot_version(), 1);
-    session.append(&[4, 5]).expect("new threshold must refresh");
-
+    session
+        .append(&[last])
+        .expect("next threshold must refresh");
     assert_eq!(session.snapshot_version(), 2);
-    assert_eq!(session.labels().len(), 6);
+    assert_eq!(session.labels().len(), initial + 4);
 }
 
 #[rstest]

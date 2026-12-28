@@ -138,23 +138,34 @@ impl Coverage {
             return;
         };
         if event.automatic_delta == 1 {
-            self.seen.insert(Class::Automatic);
-            if self.awaiting_retry {
-                self.seen.insert(Class::SuccessfulRetry);
-                self.awaiting_retry = false;
+            self.automatic_publication(event.inserted, n);
+        } else if event.succeeded {
+            if (1..n).contains(&after.backlog()) {
+                self.seen.insert(Class::BelowThreshold);
             }
-            if event.inserted >= n.saturating_mul(2) {
-                self.seen.insert(Class::LargeBatch);
-            }
+        } else {
+            self.failed_append(event, after.backlog() >= n);
         }
-        if event.succeeded && (1..n).contains(&after.backlog()) {
-            self.seen.insert(Class::BelowThreshold);
+    }
+
+    /// Attribute a publication to the batch and any earlier failed retry.
+    fn automatic_publication(&mut self, inserted: usize, threshold: usize) {
+        self.seen.insert(Class::Automatic);
+        if self.awaiting_retry {
+            self.seen.insert(Class::SuccessfulRetry);
+            self.awaiting_retry = false;
         }
-        if event.inserted < event.requested && after.backlog() >= n {
+        if inserted >= threshold.saturating_mul(2) {
+            self.seen.insert(Class::LargeBatch);
+        }
+    }
+
+    /// Distinguish insertion failures from failed empty refresh attempts.
+    fn failed_append(&mut self, event: AppendTransition, due: bool) {
+        if event.inserted < event.requested && due {
             self.seen.insert(Class::DeferredByInsertion);
         }
-        let failed_refresh = event.attempted_refresh && !event.succeeded;
-        if event.requested == 0 && failed_refresh {
+        if event.requested == 0 && event.attempted_refresh {
             self.seen.insert(Class::FailedEmptyRetry);
             self.awaiting_retry = true;
         }

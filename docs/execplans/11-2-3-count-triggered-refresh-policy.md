@@ -1284,8 +1284,8 @@ the nextest case count must confirm each case runs once. Use
   point, `pending_edges` empty).
 - `appends_accumulate_across_calls`.
 - `one_large_batch_refreshes_once` (`2N + 1` points, version 1).
-- `count_restarts_after_automatic_refresh`.
-- `count_restarts_after_manual_refresh`.
+- `count_restarts_after_refresh::automatic`.
+- `count_restarts_after_refresh::manual`.
 - `manual_policy_never_refreshes_from_append` (batch larger than any
   threshold); rename the existing `append_does_not_publish_label_snapshot` to
   `append_does_not_publish_label_snapshot_under_manual_policy`.
