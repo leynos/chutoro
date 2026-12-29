@@ -1,32 +1,29 @@
 {
   "schema_version": 1,
-  "run_id": 52334386840,
+  "run_id": 52560777248,
   "run_attempt": 1,
   "workflow": "ci.yml",
   "workflow_name": "CI",
   "structural_ok": true,
   "ok": true,
   "expected": 2,
-  "recorded": 2,
+  "recorded": 1,
   "missing": 0,
   "invalid": 0,
-  "skipped": 0,
+  "skipped": 1,
   "lanes": [
     {
       "workflow": "ci.yml",
       "job": "build-test",
       "matrix_axis": "none",
       "matrix_value": "none",
-      "state": "completed-with-record",
-      "conclusion": "success",
+      "state": "skipped",
+      "conclusion": "cancelled",
       "queue_wait_seconds": 7,
-      "duration_seconds": 1349,
-      "cache_restore": "miss",
-      "sccache_hit_rate": 0.0524815958204702,
-      "disk_available_bytes": {
-        "end": 77859676160,
-        "start": 92078563328
-      },
+      "duration_seconds": 90,
+      "cache_restore": null,
+      "sccache_hit_rate": null,
+      "disk_available_bytes": {},
       "problems": []
     },
     {
@@ -37,8 +34,8 @@
       "state": "completed-with-record",
       "conclusion": "success",
       "queue_wait_seconds": 6,
-      "duration_seconds": 42,
-      "cache_restore": "miss",
+      "duration_seconds": 38,
+      "cache_restore": "exact-hit",
       "sccache_hit_rate": null,
       "disk_available_bytes": {},
       "problems": []
