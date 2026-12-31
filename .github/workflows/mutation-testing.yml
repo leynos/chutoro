@@ -26,7 +26,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # OIDC workflow-source resolution
-    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@e4193921e37f79a246609f55f0c8eff17a81c23f
+    uses: leynos/shared-actions/.github/workflows/mutation-cargo.yml@20f4777cfc7619634408ce15b3761ec1f244d7ef
     with:
       # .cargo/config.toml links with mold on Linux; the reusable workflow installs it.
       install-mold: 'true'
@@ -61,7 +61,7 @@ jobs:
       group: report-failure-mutation-testing
       cancel-in-progress: false
     steps:
-      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@e4193921e37f79a246609f55f0c8eff17a81c23f
+      - uses: leynos/shared-actions/.github/actions/report-scheduled-failure@20f4777cfc7619634408ce15b3761ec1f244d7ef
         with:
           lane: mutation-testing
           needs: ${{ toJSON(needs) }}
