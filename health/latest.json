@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "run_id": 53180679891,
+  "run_id": 53183851230,
   "run_attempt": 1,
   "workflow": "ci.yml",
   "workflow_name": "CI",
@@ -18,14 +18,14 @@
       "matrix_axis": "none",
       "matrix_value": "none",
       "state": "completed-with-record",
-      "conclusion": "failure",
-      "queue_wait_seconds": 15,
-      "duration_seconds": 904,
+      "conclusion": "success",
+      "queue_wait_seconds": 14,
+      "duration_seconds": 1035,
       "cache_restore": "prefix-hit",
-      "sccache_hit_rate": 0.18626506024096384,
+      "sccache_hit_rate": 0.18380432201377345,
       "disk_available_bytes": {
-        "end": 74961104896,
-        "start": 89393565696
+        "end": 74166808576,
+        "start": 89393524736
       },
       "problems": []
     },
@@ -38,7 +38,7 @@
       "conclusion": "success",
       "queue_wait_seconds": 16,
       "duration_seconds": 48,
-      "cache_restore": "miss",
+      "cache_restore": "exact-hit",
       "sccache_hit_rate": null,
       "disk_available_bytes": {},
       "problems": []
