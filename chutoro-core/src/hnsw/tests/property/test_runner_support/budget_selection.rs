@@ -55,7 +55,7 @@ const MAX_IDEMPOTENCY_CASES: u32 = DEFAULT_IDEMPOTENCY_CASES;
 /// Coverage jobs use fewer mutation cases to stay within CI time budgets.
 /// Mutation tests build full HNSW indices per case, making each iteration
 /// expensive under coverage instrumentation.
-const COVERAGE_MUTATION_CASES: u32 = 4;
+pub(crate) const COVERAGE_MUTATION_CASES: u32 = 4;
 /// Coverage jobs cap mutation shrink iterations to prevent long minimization
 /// tails under instrumentation overhead.
 const COVERAGE_MUTATION_MAX_SHRINK_ITERS: u32 = 64;

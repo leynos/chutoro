@@ -3,6 +3,7 @@
 //! Provides enums and fixtures consumed by the HNSW property strategies and
 //! generators.
 
+use serde::{Deserialize, Serialize};
 use test_strategy::Arbitrary;
 
 use crate::{
@@ -104,10 +105,12 @@ impl HnswFixture {
 }
 
 /// Test parameter configuration derived from property generators.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct HnswParamsSeed {
     pub max_connections: usize,
     pub ef_construction: usize,
+    /// Recorded as its bit pattern, so that a replayed case is exact.
+    #[serde(with = "f64_bits")]
     pub level_multiplier: f64,
     pub max_level: usize,
     pub rng_seed: u64,
@@ -125,8 +128,27 @@ impl HnswParamsSeed {
     }
 }
 
+mod f64_bits {
+    //! Serde adapter storing an `f64` as its bit pattern, so a recorded
+    //! parameter replays exactly.
+
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    #[expect(
+        clippy::trivially_copy_pass_by_ref,
+        reason = "serde's `with` adapter passes the field by reference"
+    )]
+    pub(super) fn serialize<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_u64(value.to_bits())
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(de: D) -> Result<f64, D::Error> {
+        u64::deserialize(de).map(f64::from_bits)
+    }
+}
+
 /// Sequence of HNSW mutation operations applied during the property test.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct MutationPlan {
     /// Hint controlling the number of nodes inserted before applying
     /// operations.
@@ -136,7 +158,8 @@ pub(super) struct MutationPlan {
 }
 
 /// Mutation operation sampled by the strategy.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "lowercase")]
 pub(super) enum MutationOperationSeed {
     /// Inserts a node selected from the not-yet-inserted pool.
     Add { slot_hint: u16 },

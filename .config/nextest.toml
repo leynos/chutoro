@@ -237,6 +237,15 @@ filter = "test(/hnsw_search_matches_brute_force_proptest/)"
 slow-timeout = { period = "1500s", terminate-after = 1, grace-period = "5s" }
 
 [[profile.ci.overrides]]
+# Weekly runs killed this property at the 60s base on 6, 13 and 20 December
+# 2026, so its 25,000 forked cases never completed there. The same workload
+# took 164s on a busy 32-core host. Three times that is 491s, rounded up to
+# 600s, and stays below the global timeout. Unlike the entries above, this is
+# not yet sized from a hosted run (#332).
+filter = "test(/sequential_insertions_preserve_base_layer_invariants/)"
+slow-timeout = { period = "600s", terminate-after = 1, grace-period = "5s" }
+
+[[profile.ci.overrides]]
 # The pull-request lane runs the dense SIMD parity suite at 250 cases, which
 # finishes well inside this allowance, but both the base 60s and the profile
 # were sized for other suites. Bounded here so a stuck case fails the lane

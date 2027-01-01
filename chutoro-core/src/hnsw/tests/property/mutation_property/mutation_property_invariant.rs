@@ -190,7 +190,7 @@ fn steps_report_a_base_split_until_a_deletion_is_applied(
     };
 
     let result = apply_mutation_steps(
-        &mut MutationContext::new(&mut index, &mut pools, &source),
+        &mut MutationContext::new(&mut index, &mut pools, &source, &phase::Unobserved),
         &mut params,
         &plan,
     );

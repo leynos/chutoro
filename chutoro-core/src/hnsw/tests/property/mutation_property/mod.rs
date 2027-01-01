@@ -19,28 +19,54 @@ use proptest::{
 };
 use tracing::debug;
 
+mod case_input;
+mod case_log;
+pub(super) mod case_record;
+mod case_recovery;
+mod case_replay;
+mod case_store;
 mod checks;
 mod mutation_pools;
 #[cfg(test)]
 mod mutation_property_invariant;
+mod phase;
+mod probes;
 
 use super::{
     support::DenseVectorSource,
     types::{HnswFixture, HnswParamsSeed, MutationOperationSeed, MutationPlan},
 };
 use crate::{CpuHnsw, DataSource, HnswError, HnswParams};
+use case_record::CaseRecorder;
 use checks::{assert_base_layer_result, record_base_layer_result, step_invariants};
 use mutation_pools::MutationPools;
+use phase::{Phase, PhaseObserver};
 
 const MIN_MUTATION_FIXTURE_LEN: usize = 2;
 const MAX_MUTATION_FIXTURE_LEN: usize = 48;
 
-pub(super) fn run_mutation_property(fixture: &HnswFixture, plan: &MutationPlan) -> TestCaseResult {
+/// Evaluates one case and records it when `recorder` has a directory.
+pub(super) fn run_recorded_mutation_property(
+    fixture: &HnswFixture,
+    plan: &MutationPlan,
+    recorder: &CaseRecorder,
+) -> TestCaseResult {
+    recorder.evaluate(fixture, plan, || {
+        run_mutation_property(fixture, plan, recorder)
+    })
+}
+
+fn run_mutation_property(
+    fixture: &HnswFixture,
+    plan: &MutationPlan,
+    observer: &dyn PhaseObserver,
+) -> TestCaseResult {
+    observer.enter(Phase::Build)?;
     let (mut active_params, source, len) = setup_mutation_index(fixture)?;
     let mut index = CpuHnsw::with_capacity(active_params.clone(), len)
         .map_err(|err| TestCaseError::fail(format!("with_capacity(len={len}) failed: {err}")))?;
     let mut pools = MutationPools::new(len);
-    let mut ctx = MutationContext::new(&mut index, &mut pools, &source);
+    let mut ctx = MutationContext::new(&mut index, &mut pools, &source, observer);
 
     bootstrap_and_validate(&mut ctx, plan.initial_population_hint, len)?;
 
@@ -54,6 +80,7 @@ struct MutationContext<'a> {
     index: &'a mut CpuHnsw,
     pools: &'a mut MutationPools,
     source: &'a DenseVectorSource,
+    observer: &'a dyn PhaseObserver,
 }
 
 impl<'a> MutationContext<'a> {
@@ -61,11 +88,13 @@ impl<'a> MutationContext<'a> {
         index: &'a mut CpuHnsw,
         pools: &'a mut MutationPools,
         source: &'a DenseVectorSource,
+        observer: &'a dyn PhaseObserver,
     ) -> Self {
         Self {
             index,
             pools,
             source,
+            observer,
         }
     }
 }
@@ -100,6 +129,7 @@ fn bootstrap_and_validate(
         })?;
     }
 
+    ctx.observer.enter(Phase::BootstrapInvariants)?;
     assert_base_layer_result(ctx.index, "bootstrap before healing")?;
     record_base_layer_result(ctx.index, "bootstrap before healing")?;
 
@@ -125,6 +155,7 @@ fn apply_mutation_steps(
     let mut applied = 0_usize;
     let mut has_deleted = false;
     for (step, operation) in plan.operations.iter().enumerate() {
+        ctx.observer.enter(Phase::Operation(step))?;
         let outcome = {
             let mut runner = MutationRunner {
                 index: ctx.index,
@@ -144,6 +175,7 @@ fn apply_mutation_steps(
             summary = %outcome.summary,
             "hnsw mutation step"
         );
+        ctx.observer.enter(Phase::Invariants(step))?;
         record_base_layer_result(
             ctx.index,
             &format!("step {step} ({operation:?}) before healing"),
@@ -309,46 +341,4 @@ impl OperationOutcome {
 }
 
 #[cfg(test)]
-mod tests {
-    //! Property tests for graph mutations.
-
-    use super::*;
-    use rstest::rstest;
-
-    #[rstest]
-    fn derive_initial_population_respects_bounds() {
-        assert_eq!(derive_initial_population(0, 4), 1);
-        assert_eq!(derive_initial_population(5, 4), 1);
-        assert_eq!(derive_initial_population(6, 7), 3);
-    }
-
-    #[rstest]
-    fn derive_initial_population_edge_cases() {
-        assert_eq!(derive_initial_population(0, 0), 0);
-        assert_eq!(derive_initial_population(1, 0), 0);
-        assert_eq!(derive_initial_population(10, 0), 0);
-
-        for hint in [0_u16, 1, 4, 10, u16::MAX] {
-            assert_eq!(
-                derive_initial_population(hint, 1),
-                1,
-                "expected 1 initial element for len=1 and hint={hint}",
-            );
-        }
-    }
-
-    #[rstest]
-    fn reconfigure_never_decreases_max_connections() {
-        let current = HnswParams::new(8, 32).expect("params");
-        let seed = HnswParamsSeed {
-            max_connections: 2,
-            ef_construction: 4,
-            level_multiplier: 0.5,
-            max_level: 6,
-            rng_seed: 11,
-        };
-        let params = next_reconfigure_params(&current, &seed).expect("reconfigure");
-        assert_eq!(params.max_connections(), 8);
-        assert!(params.ef_construction() >= params.max_connections());
-    }
-}
+mod unit_tests;
