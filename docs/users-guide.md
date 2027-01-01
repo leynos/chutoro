@@ -32,7 +32,7 @@ before v0.1.0. Anyone upgrading from a pre-release snapshot should also read the
 
 Chutoro is published as five crates. Every crate in the series shares the
 version `0.1.0-alpha2`. The workspace is built and tested on the pinned nightly
-`nightly-2026-12-03`. All five published crates declare a minimum supported
+`nightly-2026-12-31`. All five published crates declare a minimum supported
 Rust version of 1.89.0 (`chutoro-cli` needs it for its OrthoConfig dependency,
 and the AVX-512 kernels need Rust 1.89 or later), and a dedicated workflow
 checks them on stable Rust 1.89.0.
