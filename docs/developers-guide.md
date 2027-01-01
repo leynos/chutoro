@@ -6,7 +6,7 @@ keeps operational guidance in one place.
 
 ## Rust toolchain and build routing
 
-The workspace pins the dated nightly `nightly-2026-12-03` in
+The workspace pins the dated nightly `nightly-2026-12-31` in
 `rust-toolchain.toml`, so local builds and CI share one compiler. The five
 published crates inherit `rust-version = "1.89.0"` from `[workspace.package]`:
 the OrthoConfig v0.12.0 floor, as recorded in
