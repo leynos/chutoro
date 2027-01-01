@@ -41,7 +41,7 @@ pub(super) fn build_blob_centroids(
         .map(|cluster_index| {
             let angle = (cluster_index as f32 / config.cluster_count as f32) * (2.0 * PI);
             let mut centroid = vec![0.0_f32; config.dimensions];
-            if let Some(value) = centroid.get_mut(0) {
+            if let Some(value) = centroid.first_mut() {
                 *value = config.separation * angle.cos();
             }
             if let Some(value) = centroid.get_mut(1) {
@@ -168,7 +168,7 @@ fn generate_ring_point(
     let theta = rng.gen_range(0.0_f32..(2.0 * PI));
     let radial_noise = standard_normal_sample(rng)? * config.thickness;
     let radius = config.major_radius + radial_noise;
-    if let Some(value) = point.get_mut(0) {
+    if let Some(value) = point.first_mut() {
         *value = radius * theta.cos();
     }
     if let Some(value) = point.get_mut(1) {
@@ -201,7 +201,7 @@ fn generate_swiss_roll_point(
     let x_noise = standard_normal_sample(rng)? * config.noise;
     let y_noise = standard_normal_sample(rng)? * config.noise;
     let z_noise = standard_normal_sample(rng)? * config.noise;
-    if let Some(value) = point.get_mut(0) {
+    if let Some(value) = point.first_mut() {
         *value = radial * t.cos() + x_noise;
     }
     if let Some(value) = point.get_mut(1) {
