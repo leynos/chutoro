@@ -81,7 +81,7 @@ jobs:
         timeout-minutes: 2
         run: scripts/ci-telemetry.sh disk start
       - name: Setup Rust
-        uses: leynos/shared-actions/.github/actions/setup-rust@20f4777cfc7619634408ce15b3761ec1f244d7ef
+        uses: leynos/shared-actions/.github/actions/setup-rust@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           install-mold: 'true'
           # mozilla-actions/sccache-action writes GitHub's cache endpoint
@@ -224,17 +224,17 @@ jobs:
       # installed. The shared action owns the installer binary and the
       # ~/.local/share/whitaker cache for this job.
       - name: Install Whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@20f4777cfc7619634408ce15b3761ec1f244d7ef # action default whitaker-installer 0.2.12
+        uses: leynos/shared-actions/.github/actions/install-whitaker@2db760517e882ca44cf8fdaafd9c1eaff528e7f2 # action default whitaker-installer 0.2.12
       - name: Set up uv for the YAML lint tools
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           enable-cache: false
       - name: Install the YAML lint tools
-        uses: leynos/shared-actions/.github/actions/install-yaml-lint@20f4777cfc7619634408ce15b3761ec1f244d7ef
+        uses: leynos/shared-actions/.github/actions/install-yaml-lint@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
       - name: Lint
         run: make lint
       - name: Test and Measure Coverage
-        uses: leynos/shared-actions/.github/actions/generate-coverage@20f4777cfc7619634408ce15b3761ec1f244d7ef
+        uses: leynos/shared-actions/.github/actions/generate-coverage@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         env:
           # The cargo watchdog, one of four tiers that can end a run. It must
           # stay above the 80 m nextest global-timeout in .config/nextest.toml
@@ -308,7 +308,7 @@ jobs:
         # trigger above can be started from any branch, and CodeScene would
         # take that branch's report as the project's.
         if: steps.codescene-credential.outputs.available == 'true' && github.ref == 'refs/heads/main'
-        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@20f4777cfc7619634408ce15b3761ec1f244d7ef
+        uses: leynos/shared-actions/.github/actions/upload-codescene-coverage@2db760517e882ca44cf8fdaafd9c1eaff528e7f2
         with:
           format: lcov
           project-url: https://api.codescene.io/v2/projects/71838
