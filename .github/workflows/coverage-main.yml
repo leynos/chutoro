@@ -28,7 +28,13 @@ concurrency:
 
 jobs:
   coverage-upload:
-    runs-on: ubicloud-standard-4
+    # Setting the repository variable UBICLOUD_RUNNERS to 'off' sends this
+    # job to the hosted arm too.
+    runs-on: >-
+      ${{ (github.event.pull_request.head.repo.fork
+      || github.event.pull_request.user.login == 'dependabot[bot]'
+      || vars.UBICLOUD_RUNNERS == 'off')
+      && 'ubuntu-latest' || 'ubicloud-standard-4' }}
     # The CodeScene token lives in this environment, whose deployment policy
     # admits `main` alone; the codescene environment contract holds it to
     # this job.
@@ -224,7 +230,7 @@ jobs:
       # installed. The shared action owns the installer binary and the
       # ~/.local/share/whitaker cache for this job.
       - name: Install Whitaker
-        uses: leynos/shared-actions/.github/actions/install-whitaker@2db760517e882ca44cf8fdaafd9c1eaff528e7f2 # action default whitaker-installer 0.2.12
+        uses: leynos/shared-actions/.github/actions/install-whitaker@66f936f1cafbddc24cb19587aebdc7f4c8dbd555 # action default whitaker-installer 0.4.1
       - name: Set up uv for the YAML lint tools
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
