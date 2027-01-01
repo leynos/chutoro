@@ -691,7 +691,7 @@ version and digest are pinned.
 
 | Tool          | Installer                                                  | Pin                                                                                                                 |
 | ------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.4.1                                                                                        |
+| Whitaker      | `leynos/shared-actions/.github/actions/install-whitaker`   | Action input, default 0.4.1                                                                                         |
 | `mold`        | `leynos/shared-actions/.github/actions/setup-rust`         | Action input, currently 2.41.0                                                                                      |
 | mdtablefix    | `leynos/shared-actions/.github/actions/install-mdtablefix` | Action input, currently 0.6.1                                                                                       |
 | cargo-nextest | `scripts/install-nextest.sh`                               | `tools/nextest/VERSION` and `SHA256SUMS`                                                                            |
