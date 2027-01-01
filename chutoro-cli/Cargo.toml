@@ -9,6 +9,14 @@ description = "Command-line FISHDBC clustering of Parquet feature vectors and te
 keywords = ["clustering", "fishdbc", "hdbscan", "cli", "parquet"]
 categories = ["command-line-utilities", "science"]
 
+[features]
+default = ["simd_avx2", "simd_avx512", "simd_neon"]
+# Native SIMD kernels of the dense provider. They hold its only unsafe Rust, so
+# a build with all three off contains none of Chutoro's own.
+simd_avx2 = ["chutoro-providers-dense/simd_avx2"]
+simd_avx512 = ["chutoro-providers-dense/simd_avx512"]
+simd_neon = ["chutoro-providers-dense/simd_neon"]
+
 # What a fresh consumer of the published crate is checked with: see
 # "Consumer check" in docs/developers-guide.md.
 [package.metadata.df12.consumer]
@@ -33,6 +41,7 @@ path = "../chutoro-core"
 [dependencies.chutoro-providers-dense]
 version = "0.1.0-alpha2"
 path = "../chutoro-providers/dense"
+default-features = false
 
 [dependencies.chutoro-providers-text]
 version = "0.1.0-alpha2"
@@ -53,6 +62,7 @@ path = "../chutoro-test-support"
 
 [dev-dependencies.chutoro-providers-dense]
 path = "../chutoro-providers/dense"
+default-features = false
 features = ["testing"]
 
 [lints]

@@ -17,10 +17,7 @@ mod kernels;
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512"),
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64"),
-    ),
+    all(feature = "simd_neon", target_arch = "aarch64",),
     test,
     kani,
 ))]
@@ -51,10 +48,7 @@ pub(crate) const SIMD_ALIGNMENT_BYTES: usize = 64;
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512"),
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64"),
-    ),
+    all(feature = "simd_neon", target_arch = "aarch64",),
     feature = "testing",
     test,
     kani,
@@ -72,10 +66,7 @@ pub(crate) const fn require_aligned_lane_width<const N: usize>() {
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512"),
     ),
-    all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64"),
-    ),
+    all(feature = "simd_neon", target_arch = "aarch64",),
     test,
     kani,
 ))]

@@ -16,10 +16,15 @@
         any(target_arch = "x86", target_arch = "x86_64"),
         any(feature = "simd_avx2", feature = "simd_avx512")
     ),
+    all(feature = "simd_neon", target_arch = "aarch64")
+))]
+use super::dispatch;
+#[cfg(any(
     all(
-        feature = "simd_neon",
-        any(target_arch = "arm", target_arch = "aarch64")
+        any(target_arch = "x86", target_arch = "x86_64"),
+        any(feature = "simd_avx2", feature = "simd_avx512")
     ),
+    all(feature = "simd_neon", target_arch = "aarch64"),
     all(feature = "nightly_portable_simd", nightly)
 ))]
 use super::kernels;
@@ -54,7 +59,7 @@ use rstest::rstest;
     ),
     case::avx2(
         "avx2",
-        kernels::euclidean_distance_avx2_entry,
+        dispatch::EuclideanBackend::Avx2,
         (35_u32, 0.5_f32, 0.25_f32)
     )
 )]
@@ -65,18 +70,22 @@ use rstest::rstest;
     ),
     case::avx512(
         "avx512f",
-        kernels::euclidean_distance_avx512_entry,
+        dispatch::EuclideanBackend::Avx512,
         (67_u32, 0.125_f32, 0.375_f32)
     )
 )]
 fn x86_entrypoint_matches_scalar_when_available(
     #[case] runtime_feature: &str,
-    #[case] entry: fn(&[f32], &[f32]) -> f32,
+    #[case] backend: dispatch::EuclideanBackend,
     #[case] input: (u32, f32, f32),
 ) {
-    if !x86_feature_detected(runtime_feature) {
+    let Some(entry) = kernels::pairwise_entry(backend) else {
+        assert!(
+            !x86_feature_detected(runtime_feature),
+            "{backend:?} was refused on a host that supports it",
+        );
         return;
-    }
+    };
 
     let (len, left_scale, right_scale) = input;
     let (left, right) = scaled_pair_fixture(len, left_scale, right_scale);
@@ -96,22 +105,26 @@ fn x86_entrypoint_matches_scalar_when_available(
         feature = "simd_avx2",
         any(target_arch = "x86", target_arch = "x86_64")
     ),
-    case::avx2("avx2", kernels::euclidean_distance_avx2_entry)
+    case::avx2("avx2", dispatch::EuclideanBackend::Avx2)
 )]
 #[cfg_attr(
     all(
         feature = "simd_avx512",
         any(target_arch = "x86", target_arch = "x86_64")
     ),
-    case::avx512("avx512f", kernels::euclidean_distance_avx512_entry)
+    case::avx512("avx512f", dispatch::EuclideanBackend::Avx512)
 )]
 fn x86_entrypoint_canonicalizes_non_finite_to_nan_when_available(
     #[case] runtime_feature: &str,
-    #[case] entry: fn(&[f32], &[f32]) -> f32,
+    #[case] backend: dispatch::EuclideanBackend,
 ) {
-    if !x86_feature_detected(runtime_feature) {
+    let Some(entry) = kernels::pairwise_entry(backend) else {
+        assert!(
+            !x86_feature_detected(runtime_feature),
+            "{backend:?} was refused on a host that supports it",
+        );
         return;
-    }
+    };
 
     let left = [f32::INFINITY, 1.0_f32];
     let right = [0.0_f32, 0.0_f32];
@@ -230,22 +243,27 @@ fn portable_simd_canonicalizes_non_finite_to_nan() {
     assert!(kernels::euclidean_distance_portable_simd_entry(&left, &right).is_nan());
 }
 
-#[cfg(all(
-    feature = "simd_neon",
-    any(target_arch = "arm", target_arch = "aarch64")
-))]
+#[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
 #[test]
 fn neon_entrypoint_canonicalizes_non_finite_to_nan() {
-    #[cfg(target_arch = "arm")]
-    if !std::arch::is_arm_feature_detected!("neon") {
+    let Some(entry) = kernels::pairwise_entry(dispatch::EuclideanBackend::Neon) else {
+        assert!(
+            !neon_detected(),
+            "NEON was refused on a host that supports it"
+        );
         return;
-    }
+    };
 
     let left = [f32::INFINITY, 1.0_f32];
     let right = [0.0_f32, 0.0_f32];
-    let actual = kernels::euclidean_distance_neon_entry(&left, &right);
 
-    assert!(actual.is_nan());
+    assert!(entry(&left, &right).is_nan());
+}
+
+/// Advanced SIMD is part of the `AArch64` base architecture.
+#[cfg(all(feature = "simd_neon", target_arch = "aarch64"))]
+const fn neon_detected() -> bool {
+    true
 }
 
 #[cfg(all(

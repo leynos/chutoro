@@ -93,15 +93,15 @@ pub(super) fn euclidean_backend() -> EuclideanBackend {
 ///
 /// The returned mask reports which backend implementations were compiled into
 /// the binary by Cargo features and target architecture:
-/// `simd_avx2`/`simd_avx512` for x86 or `x86_64`, and `simd_neon` for arm or
-/// aarch64. The optional `nightly_portable_simd` backend additionally requires
+/// `simd_avx2`/`simd_avx512` for x86 or `x86_64`, and `simd_neon` for
+/// `AArch64`. The optional `nightly_portable_simd` backend additionally requires
 /// a nightly compiler so stable `--all-features` builds remain valid.
 pub(super) const fn compiled_simd_support() -> CompiledSimdSupport {
     CompiledSimdSupport::new(
         CpuSimdSupport::new(
             cfg!(feature = "simd_avx2") && cfg!(any(target_arch = "x86", target_arch = "x86_64")),
             cfg!(feature = "simd_avx512") && cfg!(any(target_arch = "x86", target_arch = "x86_64")),
-            cfg!(feature = "simd_neon") && cfg!(any(target_arch = "arm", target_arch = "aarch64")),
+            cfg!(feature = "simd_neon") && cfg!(target_arch = "aarch64"),
         ),
         cfg!(all(feature = "nightly_portable_simd", nightly)),
     )
@@ -109,12 +109,12 @@ pub(super) const fn compiled_simd_support() -> CompiledSimdSupport {
 
 /// Returns runtime SIMD support flags detected on the current machine.
 ///
-/// This checks AVX2 and AVX-512F with x86 CPUID helpers, checks NEON at
-/// runtime on 32-bit ARM, and treats `AArch64` as NEON-capable because Advanced
-/// SIMD is part of the base architecture. Portable SIMD has no separate
-/// runtime probe beyond the compile-time nightly feature gate.
+/// This checks AVX2 and AVX-512F with x86 CPUID helpers, and treats `AArch64`
+/// as NEON-capable because Advanced SIMD is part of the base architecture.
+/// Portable SIMD has no separate runtime probe beyond the compile-time nightly
+/// feature gate.
 #[cfg_attr(
-    target_arch = "aarch64",
+    not(any(target_arch = "x86", target_arch = "x86_64")),
     expect(
         clippy::missing_const_for_fn,
         reason = "one selector serves targets whose runtime probes are not const; making this const would mean duplicating it per architecture"
@@ -219,12 +219,6 @@ const fn runtime_avx512_support() -> bool {
     false
 }
 
-/// Detect runtime NEON support on 32-bit ARM targets.
-#[cfg(target_arch = "arm")]
-fn runtime_neon_support() -> bool {
-    std::arch::is_arm_feature_detected!("neon")
-}
-
 /// Report baseline NEON support on `AArch64` targets.
 #[cfg(target_arch = "aarch64")]
 const fn runtime_neon_support() -> bool {
@@ -232,8 +226,11 @@ const fn runtime_neon_support() -> bool {
     true
 }
 
-/// Report that NEON is unavailable on non-ARM targets.
-#[cfg(not(any(target_arch = "arm", target_arch = "aarch64")))]
+/// Report that NEON kernels are unavailable on other targets.
+///
+/// This includes 32-bit ARM, where the intrinsics are unstable, so that target
+/// always uses a safe kernel.
+#[cfg(not(target_arch = "aarch64"))]
 const fn runtime_neon_support() -> bool {
     false
 }

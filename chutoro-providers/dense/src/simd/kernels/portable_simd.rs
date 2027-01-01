@@ -37,19 +37,17 @@ pub(super) fn euclidean_distance_query_points_portable_simd_entry(
     debug_assert_eq!(out.len(), points.point_count());
 
     for (chunk_index, outputs) in out.chunks_mut(PORTABLE_SIMD_LANES).enumerate() {
-        let offset = chunk_index * PORTABLE_SIMD_LANES;
         let mut acc = PortableF32x16::splat(0.0);
         for (dimension_index, query_value) in query.iter().copied().enumerate() {
             let query_lane = PortableF32x16::splat(query_value);
-            let values = points.coordinate_block(dimension_index);
-            let Some(values_lane) = values.get(offset..offset + PORTABLE_SIMD_LANES) else {
+            let Some(block) = points.coordinate_blocks(dimension_index).get(chunk_index) else {
                 debug_assert!(
                     false,
                     "packed point block must contain every padded SIMD lane"
                 );
                 return;
             };
-            let point_lane = PortableF32x16::from_slice(values_lane);
+            let point_lane = PortableF32x16::from_array(*block.values());
             let delta = query_lane - point_lane;
             acc += delta * delta;
         }
