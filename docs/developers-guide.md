@@ -2932,6 +2932,14 @@ nextest without `make test` still pays for the delegated warm-up inside the 80 m
 `global-timeout`: that is the remaining limit, and `make test` is not exposed
 to it.
 
+A test that asserts a benchmark verdict must not depend on how fast or busy the
+host is. The benchmark baseline end-to-end fixture therefore gives Criterion a
+custom `Measurement` that counts the work units its loop completed, not wall
+time. Sampling, saved baselines and change estimates are all real, but the
+relative change is exactly the change in requested work, so the tests apply the
+production default threshold. Keep new verdict cases on that measurement; do
+not reintroduce timed assertions or widen the threshold.
+
 ### The cargo watchdog is the tier nobody expects
 
 The first two tiers are nextest's. The watchdog belongs to the shared
