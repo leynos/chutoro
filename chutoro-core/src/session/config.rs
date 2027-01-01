@@ -12,9 +12,10 @@ use crate::{HierarchyConfig, HnswParams, execution_config::ExecutionConfig};
 
 /// Refresh behaviour for a [`super::ClusteringSession`].
 ///
-/// The initial session API supports only manual refresh or a simple
-/// item-count threshold for later roadmap work. Drift triggers and baseline
-/// policies remain deferred to later milestones.
+/// By default only an explicit refresh publishes labels. With a threshold,
+/// [`super::ClusteringSession::append`] refreshes once after inserting the
+/// whole batch if at least that many points await publication. A successful
+/// manual or automatic refresh restarts the count.
 ///
 /// # Examples
 /// ```
@@ -28,25 +29,34 @@ use crate::{HierarchyConfig, HnswParams, execution_config::ExecutionConfig};
 /// ```
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct SessionRefreshPolicy {
-    /// Optional append count that requests an automatic refresh.
+    /// Minimum number of unpublished points that triggers a refresh.
     refresh_every_n: Option<NonZeroUsize>,
 }
 
 impl SessionRefreshPolicy {
+    /// Returns whether the number of unpublished points calls for a refresh.
+    #[must_use]
+    pub(super) const fn is_refresh_due(self, backlog: usize) -> bool {
+        match self.refresh_every_n {
+            Some(threshold) => backlog >= threshold.get(),
+            None => false,
+        }
+    }
+
     /// Creates a policy that leaves refreshes under explicit caller control.
     #[must_use]
     pub fn manual() -> Self {
         Self::default()
     }
 
-    /// Sets the optional append threshold that should trigger a refresh later.
+    /// Sets the unpublished point threshold. Pass `None` for manual refresh.
     #[must_use]
     pub const fn with_refresh_every_n(mut self, refresh_every_n: Option<NonZeroUsize>) -> Self {
         self.refresh_every_n = refresh_every_n;
         self
     }
 
-    /// Returns the configured append threshold for automatic refresh.
+    /// Returns the unpublished point threshold, or `None` for manual refresh.
     #[must_use]
     pub const fn refresh_every_n(&self) -> Option<NonZeroUsize> {
         self.refresh_every_n

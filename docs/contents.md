@@ -116,6 +116,10 @@ open each document.
 - [ADR 0021: dense SIMD safety boundary](adrs/adr-0021-dense-unsafe-boundary.md):
   accepted exception for audited unsafe operations in the dense provider, with
   seven conditions.
+- [ADR 0023: count-triggered session
+  refresh](adrs/adr-0023-count-triggered-session-refresh.md): accepted
+  once-per-call count trigger in `append`, its failure contract, and how it
+  composes with refresh-mode selection.
 
 - [ADR 0019: root selection](adrs/adr-0019-root-selection.md) records the
   accepted policy that the whole dataset is one cluster only on request.
@@ -179,6 +183,9 @@ open each document.
     labels](execplans/11-2-2-clustering-session-labels.md): publish versioned
     `ClusteringSnapshot` values to detached readers without blocking the
     writer.
+  - [11-2-3 Count-triggered
+    refresh](execplans/11-2-3-count-triggered-refresh-policy.md)
+    covers batch boundaries, retries and the publication bound.
   - [2-1-1 Benchmark suite](execplans/2-1-1-benchmark-suite.md)
   - [2-1-2 Extend synthetic source generators](
     execplans/2-1-2-extend-synthetic-source-generators.md)

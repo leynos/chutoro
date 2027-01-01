@@ -17,22 +17,23 @@ use super::failable_source::{FailableSource, FailureMode};
 use crate::{ChutoroBuilder, ChutoroError, ClusteringSession, DistanceCacheConfig, HnswParams};
 
 /// Builds a session whose HNSW configuration makes injected failures visible.
-fn build_failable_session(
+pub(super) fn build_failable_session(
     source: Arc<FailableSource>,
+    builder: ChutoroBuilder,
 ) -> Result<ClusteringSession<FailableSource>, Box<dyn Error>> {
     let cache_entries = NonZeroUsize::new(1).ok_or("cache size must be non-zero")?;
     let hnsw_params = HnswParams::new(2, 4)?.with_distance_cache_config(
         DistanceCacheConfig::new(cache_entries).with_ttl(Some(Duration::ZERO)),
     );
 
-    Ok(ChutoroBuilder::new()
+    Ok(builder
         .with_min_cluster_size(1)
         .with_hnsw_params(hnsw_params)
         .build_session(source)?)
 }
 
 /// Returns the error code carried by a CPU MST failure.
-fn mst_failure_code(error: &ChutoroError) -> Option<&str> {
+pub(super) fn mst_failure_code(error: &ChutoroError) -> Option<&str> {
     match error {
         ChutoroError::CpuMstFailure { code, .. } => Some(code.as_ref()),
         _ => None,
@@ -99,7 +100,8 @@ impl SnapshotState {
 #[rstest]
 fn failed_refresh_preserves_snapshot_and_pending() {
     let source = Arc::new(FailableSource::new(FailureMode::DataSource));
-    let mut session = build_failable_session(Arc::clone(&source)).expect("session must build");
+    let mut session = build_failable_session(Arc::clone(&source), ChutoroBuilder::new())
+        .expect("session must build");
 
     session.append(&[0, 1]).expect("first append must succeed");
     session.refresh().expect("initial refresh must publish");
@@ -166,7 +168,8 @@ fn contiguity_violation_reports_cpu_mst_failure_and_preserves_state(
 #[rstest]
 fn failed_refresh_leaves_reader_snapshot_unchanged() {
     let source = Arc::new(FailableSource::new(FailureMode::DataSource));
-    let mut session = build_failable_session(Arc::clone(&source)).expect("session must build");
+    let mut session = build_failable_session(Arc::clone(&source), ChutoroBuilder::new())
+        .expect("session must build");
 
     session.append(&[0, 1]).expect("first append must succeed");
     session.refresh().expect("initial refresh must publish");

@@ -139,13 +139,14 @@ PROVER_TOOLS ?= $(UV_ENV) $(UV) tool run --python $(PROVER_TOOLS_PYTHON) \
 
 KANI_INSTALL_FLAGS ?=
 VERUS_INSTALL_FLAGS ?=
-# The legacy single-file override still names one proof; otherwise both edge
-# harvest proofs run, in this order. Verus accepts one input filename per
+# The legacy single-file override still names one proof; otherwise all
+# registered proofs run, in this order. Verus accepts one input filename per
 # invocation, so the package verifies them one at a time and stops at the
 # first failure.
 VERUS_PROOF_FILES ?= $(if $(VERUS_PROOF_FILE),$(VERUS_PROOF_FILE),\
 	verus/edge_harvest_proofs.rs verus/session_core_distance.rs \
-	verus/session_refresh.rs verus/insertion_commit.rs \
+	verus/session_refresh.rs verus/session_refresh_policy.rs \
+	verus/insertion_commit.rs \
 	verus/cluster_selection.rs)
 VERUS_PROOF_ARGS = $(foreach proof,$(VERUS_PROOF_FILES),--proof-file "$(proof)")
 
@@ -357,7 +358,7 @@ kani-check: ## Check the installed Kani verifier against its pin
 		{ status=$$?; printf 'kani-check failed (exit %s)\n' "$$status" >&2; exit "$$status"; }
 
 
-verus: ## Run Verus proofs for edge harvest primitives
+verus: ## Run all registered Verus proofs
 	@$(PROVER_TOOLS) verus run $(VERUS_PROOF_ARGS) || \
 		{ status=$$?; printf 'verus proofs failed (exit %s)\n' "$$status" >&2; exit "$$status"; }
 

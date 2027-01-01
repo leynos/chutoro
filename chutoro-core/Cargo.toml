@@ -79,5 +79,9 @@ required-features = ["cpu"]
 name = "session_snapshot_bdd"
 required-features = ["cpu"]
 
+[[test]]
+name = "session_refresh_policy_bdd"
+required-features = ["cpu"]
+
 [lints]
 workspace = true

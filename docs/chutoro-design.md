@@ -3558,9 +3558,6 @@ pub struct ClusteringSession<D: DataSource + Send + Sync> {
 
     /// Reference to the data source backing the session.
     source: Arc<D>,
-
-    /// Number of points present at the last completed refresh.
-    last_refresh_len: usize,
 }
 ```
 
@@ -3610,7 +3607,8 @@ The session lifecycle follows four phases:
 2. **Appending.** Insert new points via `session.append(indices)`. Each
    insertion calls the edge-harvesting HNSW insertion path (currently
    `insert_harvesting`) and accumulates delta candidate edges in
-   `pending_edges`.
+   `pending_edges`. After every insertion succeeds, check the count policy once
+   and call `refresh()` if due.
 3. **Refreshing.** Call `session.refresh()` to recompute dirty core distances,
    merge `pending_edges` with the raw `mst_backbone` and `historical_edges`,
    apply mutual-reachability weighting to the merged edge set, rerun
@@ -4062,7 +4060,12 @@ The `ClusteringSession` uses a single-writer, multiple-reader concurrency model:
     that sequence; and versions never decrease because the increment
     saturates. Readers therefore observe non-decreasing versions.
 - **Refresh scheduling.** The session supports two refresh policies:
-  - **Count-triggered:** Refresh after every N appended points.
+  - **Count-triggered.** After a successful insertion loop, including an empty
+    one, refresh once if the point count exceeds the published label count by
+    at least N. A successful publication resets that difference. Insertion
+    errors defer the check. Refresh errors leave inserted points pending and
+    preserve the snapshot. See
+    [ADR 0023](adrs/adr-0023-count-triggered-session-refresh.md).
   - **Manual:** The caller explicitly invokes `refresh()`.
     A future extension could add time-triggered refresh (every T seconds) via an
     async task, but this is out of scope for v1.

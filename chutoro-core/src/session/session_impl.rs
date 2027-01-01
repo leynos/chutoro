@@ -43,6 +43,10 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             "chutoro.session.append.errors_total",
             "Total number of append failures, labelled by reason."
         );
+        metrics::describe_counter!(
+            "chutoro.session.append.auto_refreshes_total",
+            "Successful automatic snapshot publications from append."
+        );
         metrics::describe_histogram!(
             "chutoro.session.append.point_seconds",
             metrics::Unit::Seconds,
@@ -128,7 +132,6 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
             #[cfg(test)]
             refresh_pause: None,
             source,
-            last_refresh_len: 0,
             #[cfg(feature = "metrics")]
             clock: std::sync::Arc::new(super::clock::StdMonotonicClock),
         })
@@ -170,13 +173,56 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
         self
     }
 
-    /// Appends new point indices to the live HNSW index.
+    /// Derive the backlog from the same snapshot that readers observe.
+    fn refresh_backlog(&self) -> usize {
+        self.point_count()
+            .saturating_sub(self.published.latest().label_slice().len())
+    }
+
+    /// Check once at the batch boundary, including on an empty retry.
+    fn refresh_if_due(&mut self) -> Result<()> {
+        let policy = self.config.refresh_policy();
+        let Some(threshold) = policy.refresh_every_n() else {
+            return Ok(());
+        };
+        let backlog = self.refresh_backlog();
+        if !policy.is_refresh_due(backlog) {
+            return Ok(());
+        }
+
+        debug!(backlog, %threshold, "automatic session refresh due");
+        if let Err(error) = self.refresh() {
+            warn!(backlog, %threshold, ?error, "automatic session refresh failed");
+            #[cfg(feature = "metrics")]
+            metrics::counter!(
+                "chutoro.session.append.errors_total",
+                "reason" => "auto_refresh"
+            )
+            .increment(1);
+            return Err(error);
+        }
+        #[cfg(feature = "metrics")]
+        metrics::counter!("chutoro.session.append.auto_refreshes_total").increment(1);
+        Ok(())
+    }
+
+    /// Inserts a batch and refreshes once if the configured threshold is due.
     ///
-    /// Each index is inserted with [`CpuHnsw::insert_harvesting`], and every
-    /// harvested [`crate::CandidateEdge`] is retained in the session's pending
-    /// edge buffer for later refresh work. The method is fail-fast: if an
-    /// insertion fails, earlier successful insertions and their pending edges
-    /// remain in the session.
+    /// ## Automatic refresh
+    ///
+    /// The default policy leaves publication to the caller. With a threshold
+    /// of `n`, a successful call leaves fewer than `n` points unpublished.
+    /// After all insertions succeed, even an empty batch triggers one
+    /// [`Self::refresh`] if at least `n` points await publication. Such a
+    /// backlog on entry is possible only after an earlier error. A successful
+    /// manual or automatic refresh restarts the count. To publish at each
+    /// boundary, start with no backlog and append `indices.chunks(n)` one
+    /// chunk at a time.
+    ///
+    /// A triggering append may take as long as a `refresh()`. It runs searches
+    /// on the Rayon pool and reprocesses the whole edge set. Each automatic
+    /// publication requires at least `n` new points since the last publication.
+    /// This bounds frequency only. Small thresholds can be expensive.
     ///
     /// ## Contiguity requirement
     ///
@@ -196,7 +242,22 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// the HNSW adapter reports a structural failure — including duplicate
     /// indices (detected by [`CpuHnsw::insert_harvesting`] and mapped from
     /// `HnswError::DuplicateNode`), non-finite distances, lock poisoning, or
-    /// graph invariant violations.
+    /// graph invariant violations. A poisoned lock requires a new session.
+    ///
+    /// An insertion failure skips refresh. An automatic refresh propagates
+    /// any [`Self::refresh`] error and leaves the previous snapshot visible.
+    /// Both failures retain successful insertions and buffered edges. A gap
+    /// causes repeated refresh failures until you append the missing index
+    /// or rebuild the session.
+    ///
+    /// Save `before = session.point_count()` before calling this method. On
+    /// error, `inserted = session.point_count() - before` equals `indices.len()`
+    /// for a refresh failure and is smaller for an insertion failure.
+    /// Correct an input rejected before graph mutation and resume with
+    /// `session.append(&indices[inserted..])`. An empty suffix retries a due
+    /// refresh without reinserting points. The count cannot prove rollback.
+    /// Rebuild after lock poisoning, a graph invariant violation, or any
+    /// insertion error that may have left the graph partially updated.
     ///
     /// # Examples
     ///
@@ -219,69 +280,81 @@ impl<D: DataSource + Send + Sync> ClusteringSession<D> {
     /// # }
     /// # fn main() -> Result<(), ChutoroError> {
     /// let source = Arc::new(Dummy(vec![0.0, 1.0]));
-    /// let mut session = ChutoroBuilder::new().build_session(source)?;
+    /// let policy = chutoro_core::SessionRefreshPolicy::manual()
+    ///     .with_refresh_every_n(std::num::NonZeroUsize::new(2));
+    /// let mut session = ChutoroBuilder::new()
+    ///     .with_min_cluster_size(2)
+    ///     .with_session_refresh_policy(policy)
+    ///     .build_session(source)?;
     ///
     /// session.append(&[0, 1])?;
-    /// assert_eq!(session.point_count(), 2);
+    /// assert_eq!(session.snapshot_version(), 1);
+    /// assert_eq!(session.labels().len(), 2);
     /// # Ok(())
     /// # }
     /// ```
     #[instrument(skip(self, indices), fields(count = indices.len()), level = "debug")]
     pub fn append(&mut self, indices: &[usize]) -> Result<()> {
         for &index in indices {
-            if index >= self.source.len() {
+            self.insert_point(index)?;
+        }
+        self.refresh_if_due()
+    }
+
+    /// Retain the edges and dirty state for one successful insertion.
+    fn insert_point(&mut self, index: usize) -> Result<()> {
+        if index >= self.source.len() {
+            warn!(
+                index,
+                source_len = self.source.len(),
+                "append rejected: index out of bounds"
+            );
+            #[cfg(feature = "metrics")]
+            metrics::counter!(
+                "chutoro.session.append.errors_total",
+                "reason" => "out_of_bounds"
+            )
+            .increment(1);
+            return Err(self.append_index_error(index));
+        }
+
+        #[cfg(feature = "metrics")]
+        let t0 = self.clock.now();
+
+        let edges = self
+            .index
+            .insert_harvesting(index, self.source.as_ref())
+            .map_err(|error| {
+                let chutoro_error = self.map_hnsw_error(error);
                 warn!(
                     index,
-                    source_len = self.source.len(),
-                    "append rejected: index out of bounds"
+                    error = ?chutoro_error,
+                    "append rejected: HNSW insertion failed"
                 );
                 #[cfg(feature = "metrics")]
                 metrics::counter!(
                     "chutoro.session.append.errors_total",
-                    "reason" => "out_of_bounds"
+                    "reason" => "hnsw_failure"
                 )
                 .increment(1);
-                return Err(self.append_index_error(index));
-            }
+                chutoro_error
+            })?;
 
-            #[cfg(feature = "metrics")]
-            let t0 = self.clock.now();
+        #[cfg(feature = "metrics")]
+        metrics::histogram!("chutoro.session.append.point_seconds")
+            .record(self.clock.now().duration_since(t0).as_secs_f64());
 
-            let edges = self
-                .index
-                .insert_harvesting(index, self.source.as_ref())
-                .map_err(|error| {
-                    let chutoro_error = self.map_hnsw_error(error);
-                    warn!(
-                        index,
-                        error = ?chutoro_error,
-                        "append rejected: HNSW insertion failed"
-                    );
-                    #[cfg(feature = "metrics")]
-                    metrics::counter!(
-                        "chutoro.session.append.errors_total",
-                        "reason" => "hnsw_failure"
-                    )
-                    .increment(1);
-                    chutoro_error
-                })?;
+        let harvested = edges.len();
+        self.pending_edges.extend(edges);
+        self.mark_core_distance_dirty(index);
 
-            #[cfg(feature = "metrics")]
-            metrics::histogram!("chutoro.session.append.point_seconds")
-                .record(self.clock.now().duration_since(t0).as_secs_f64());
+        #[cfg(feature = "metrics")]
+        metrics::counter!("chutoro.session.harvested_edges").increment(harvested as u64);
 
-            let harvested = edges.len();
-            self.pending_edges.extend(edges);
-            self.mark_core_distance_dirty(index);
-
-            #[cfg(feature = "metrics")]
-            metrics::counter!("chutoro.session.harvested_edges").increment(harvested as u64);
-
-            debug!(
-                index,
-                harvested, "append: point inserted and edges buffered"
-            );
-        }
+        debug!(
+            index,
+            harvested, "append: point inserted and edges buffered"
+        );
         Ok(())
     }
 }

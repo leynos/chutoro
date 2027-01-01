@@ -56,8 +56,8 @@ pub use snapshot_reader::SnapshotReader;
 /// parameter (default 16). For 10 000 points with `M = 16`, the
 /// 10 000 × 16 × 32-byte buffer is ~5.12 MB — modest for a transient buffer,
 /// but callers must be aware that
-/// `pending_edges` grows without bound until a future `refresh()` call
-/// (roadmap item 11.1.4) drains it. Long-lived sessions inserting very many
+/// `pending_edges` grows without bound until a successful manual or
+/// automatic refresh drains it. Long-lived sessions inserting very many
 /// points should plan for a periodic refresh cadence or monitor the per-point
 /// harvest volume via the `chutoro.session.harvested_edges` counter (enabled
 /// with the `metrics` Cargo feature).
@@ -135,8 +135,6 @@ pub struct ClusteringSession<D: DataSource + Send + Sync> {
     refresh_pause: Option<refresh_impl::RefreshPause>,
     /// Backing data source used by HNSW and clustering computations.
     source: Arc<D>,
-    /// Input length at the most recent refresh snapshot.
-    last_refresh_len: usize,
     /// Monotonic clock used to measure optional session metrics.
     #[cfg(feature = "metrics")]
     clock: std::sync::Arc<dyn clock::MonotonicClock>,

@@ -1123,16 +1123,19 @@ or one that was not yet in the source when the session was built, returns
 `ChutoroError::CpuHnswFailure`, because the session sizes its index from
 `source.len()` at construction. Size the source before building the session.
 
-After `append`, the new items' core distances read as `None` until
-`recompute_core_distances()` runs. That call also refreshes existing items that
-the new ones landed near. Treat the values as provisional until each item has
-at least `min_cluster_size` other items in the session.
-`recompute_core_distances_full()` recomputes every item from the session's
-current index. Its values match a fresh batch run only when both build
-equivalent indexes: the session's index follows its append history, while the
-batch build dispatches insertions to Rayon workers, so different construction
-can produce different results. It costs more than the incremental path. Calling
-either method searches on the calling thread's Rayon pool; see
+With automatic refresh enabled, `append` can also return any refresh error
+listed below, including `CpuMstFailure` and `CpuHierarchyFailure`.
+
+After insertion, the new items' core distances read as `None` until
+`recompute_core_distances()` runs, either directly or during refresh. It also
+updates existing items that the new ones landed near. Treat the values as
+provisional until each item has at least `min_cluster_size` other items in the
+session. `recompute_core_distances_full()` recomputes every item from the
+session's current index. Its values match a fresh batch run only when both
+build equivalent indexes: the session's index follows its append history, while
+the batch build dispatches insertions to Rayon workers, so different
+construction can produce different results. It costs more than the incremental
+path. Calling either method searches on the calling thread's Rayon pool; see
 [Control parallelism](#control-parallelism) for the failure rules.
 
 #### Refresh labels
@@ -1151,9 +1154,10 @@ change signal. It starts at 0, before the first refresh.
 
 A refresh either publishes completely or not at all. On failure, the previous
 labels, version, and gathered candidate edges are kept; correct the cause and
-call `refresh()` again. Errors use the same `ChutoroError` wrappers as `run`:
-the core-distance step can return `DataSource` or `CpuHnswFailure`, and the
-rebuild can return `CpuMstFailure` or `CpuHierarchyFailure`.
+call `refresh()` again. If enough points are waiting, the next `append` that
+completes insertion also retries. Errors use the same `ChutoroError` wrappers as
+`run`: the core-distance step can return `DataSource` or `CpuHnswFailure`, and
+the rebuild can return `CpuMstFailure` or `CpuHierarchyFailure`.
 
 Small sessions still make progress. With no items appended, `refresh()`
 publishes an empty snapshot. With fewer items than `min_cluster_size`, it
@@ -1168,12 +1172,52 @@ highest appended index. A further
 [worked example](../chutoro-core/docs/session-refresh-example.md) is compiled
 and run by the `chutoro-core` test suite.
 
+#### Refresh automatically
+
+For applications upgrading from alpha2 with a threshold already set, see
+[the migration guide][session-migration].
+
+[session-migration]: v0-1-0-migration-guide.md#from-v010-alpha3-check-refresh-errors
+
+The default policy requires an explicit refresh. To refresh after four
+unpublished points accumulate, pass
+`SessionRefreshPolicy::manual().with_refresh_every_n(NonZeroUsize::new(4))` to
+the builder's `with_session_refresh_policy` method. Import
+`SessionRefreshPolicy` from `chutoro_core` and `NonZeroUsize` from `std::num`.
+
+The session checks once after inserting the entire batch. Appending three
+points and then one publishes four labels. Appending nine at once publishes
+nine labels once. Either a manual or automatic publication restarts the count.
+For a threshold of `n`, a successful append leaves fewer than `n` points
+waiting. To publish at each boundary, start with no points waiting and append
+one slice from `indices.chunks(n)` at a time.
+
+A triggering `append` may take as long as a `refresh()`. It runs searches on
+the calling thread's Rayon pool and reprocesses the whole edge set. Small
+thresholds can be expensive. Every automatic publication requires at least `n`
+new points since the previous publication. This limits frequency only.
+
+Save `before = session.point_count()` before calling `session.append(indices)`.
+On error, compute `inserted = session.point_count() - before`. If this equals
+`indices.len()`, insertion completed and refresh failed. Otherwise insertion
+stopped at the first rejected index and skipped refresh. For an input rejected
+before graph mutation, such as an out-of-range index, correct the input and
+resume with `session.append(&indices[inserted..])`. An empty suffix retries a
+due refresh without duplicating any points.
+
+The count records completed insertions. It cannot establish that the graph
+rolled back a failed insertion. Rebuild the session after lock poisoning, a
+graph invariant violation, or any suspected partial graph update.
+
+A gap can make `append` return `INVALID_NODE_ID` on every automatic refresh
+while it keeps inserting points. Append the missing index or rebuild the
+session.
+
+#### Session limits and metrics
+
 Further limits apply to this preview:
 
 - Sessions grow by appending; items cannot be removed or changed in place.
-- Refresh runs only when `refresh()` is called.
-  `SessionRefreshPolicy::with_refresh_every_n` stores an append threshold, but
-  nothing triggers a refresh from it yet.
 - A refresh can relabel existing items as well as new ones, and cluster
   numbers are not stable across refreshes until roadmap item 12.3.1 lands.
 - Sessions cannot yet be seeded from a batch run.
@@ -1183,7 +1227,8 @@ With the `metrics` feature, sessions record the metrics in Table 12.
 
 | Metric                                                         | Kind      | Records                                                                                                              |
 | -------------------------------------------------------------- | --------- | -------------------------------------------------------------------------------------------------------------------- |
-| `chutoro.session.append.errors_total`                          | Counter   | Append failures, labelled `reason` = `out_of_bounds` or `hnsw_failure`.                                              |
+| `chutoro.session.append.errors_total`                          | Counter   | Append failures by `reason` (`out_of_bounds`, `hnsw_failure`, or `auto_refresh`).                                    |
+| `chutoro.session.append.auto_refreshes_total`                  | Counter   | Successful automatic publications. A failed attempt increments both append and refresh error counters.               |
 | `chutoro.session.append.point_seconds`                         | Histogram | Seconds to insert one item. Recorded only after a successful insert.                                                 |
 | `chutoro.session.harvested_edges`                              | Counter   | Candidate edges gathered by `append` for the next refresh. Recorded only after a successful insert.                  |
 | `chutoro.session.core_distance.queries_total`                  | Counter   | Index searches made while recomputing core distances.                                                                |
@@ -1272,10 +1317,10 @@ publication alive. Holding it never delays the writer, and later refreshes
 cannot change it.
 
 Labels cover `[0, snapshot.label_slice().len())`, the point count when the
-snapshot was published. After `append` without `refresh`, `point_count()` is
-larger, so index labels by the snapshot length, not by `point_count()`. Core
-distances are not part of the snapshot; read them from the session with
-`core_distance()`.
+snapshot was published. After an append that leaves points unpublished,
+`point_count()` is larger, so index labels by the snapshot length, not by
+`point_count()`. Core distances are not part of the snapshot; read them from
+the session with `core_distance()`.
 
 Publication is all-or-nothing, so after a failed `refresh` every reader still
 returns the previous snapshot. A reader that outlives its session keeps

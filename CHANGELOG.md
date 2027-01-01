@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- **Behaviour change.** Sessions with `refresh_every_n` refresh once after
+  a batch when enough unpublished points have accumulated. A triggering
+  `append` can return a refresh error after inserting the whole batch. The
+  default policy remains manual. See the [migration guide][sessions] ([#558])
+
+[sessions]: docs/v0-1-0-migration-guide.md#from-v010-alpha3-check-refresh-errors
+
 ## [0.1.0-alpha2] - 2026-12-26
 
 _The `0.1.0-alpha1` crates remain on crates.io, but that release failed its
@@ -123,6 +134,7 @@ see the [v0.1.0 migration guide](docs/v0-1-0-migration-guide.md)._
 [#537]: https://github.com/leynos/chutoro/pull/537
 [#540]: https://github.com/leynos/chutoro/pull/540
 [#544]: https://github.com/leynos/chutoro/pull/544
+[#558]: https://github.com/leynos/chutoro/pull/558
 [#571]: https://github.com/leynos/chutoro/issues/571
 [#572]: https://github.com/leynos/chutoro/pull/572
 [#573]: https://github.com/leynos/chutoro/pull/573

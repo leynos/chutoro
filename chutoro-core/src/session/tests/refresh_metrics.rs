@@ -243,3 +243,62 @@ fn refresh_error_is_labelled_by_reason() {
         assert_eq!(labelled.2, 1, "each reason must be counted once");
     }
 }
+
+#[rstest]
+fn automatic_refresh_increments_its_counter_once(session_builder: ChutoroBuilder) {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let policy =
+        crate::SessionRefreshPolicy::manual().with_refresh_every_n(std::num::NonZeroUsize::new(3));
+    let builder = session_builder
+        .with_min_cluster_size(2)
+        .with_session_refresh_policy(policy);
+    let (mut session, _) = make_session(builder, 7).expect("session must build");
+
+    metrics::with_local_recorder(&recorder, || {
+        session
+            .append(&[0, 1, 2, 3, 4, 5, 6])
+            .expect("batch refresh");
+        session.append(&[]).expect("empty append");
+        session.refresh().expect("manual refresh");
+    });
+    let records = recorded_counts(snapshotter.snapshot());
+    assert_eq!(
+        count_for(&records, "chutoro.session.append.auto_refreshes_total"),
+        1
+    );
+}
+
+#[rstest]
+fn failed_automatic_refresh_is_counted_under_append_and_refresh_errors(
+    session_builder: ChutoroBuilder,
+) {
+    let recorder = DebuggingRecorder::new();
+    let snapshotter = recorder.snapshotter();
+    let policy =
+        crate::SessionRefreshPolicy::manual().with_refresh_every_n(std::num::NonZeroUsize::new(3));
+    let builder = session_builder
+        .with_min_cluster_size(2)
+        .with_session_refresh_policy(policy);
+    let (mut session, _) = make_session(builder, 4).expect("session must build");
+
+    metrics::with_local_recorder(&recorder, || {
+        session
+            .append(&[0, 1, 3])
+            .expect_err("missing index must fail refresh");
+    });
+    let records = recorded_counts(snapshotter.snapshot());
+    assert_eq!(
+        count_for(&records, "chutoro.session.append.auto_refreshes_total"),
+        0
+    );
+    for (name, reason) in [
+        ("chutoro.session.append.errors_total", "reason=auto_refresh"),
+        ("chutoro.session.refresh.errors_total", "reason=mst_failure"),
+    ] {
+        assert!(
+            records.contains(&(name.to_owned(), reason.to_owned(), 1)),
+            "{records:?}"
+        );
+    }
+}

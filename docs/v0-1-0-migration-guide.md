@@ -443,6 +443,23 @@ These changes are additive and need no migration:
 
 The users' guide describes each one in context.
 
+## From v0.1.0-alpha3, check refresh errors
+
+In alpha2, configuring `SessionRefreshPolicy::with_refresh_every_n` had no
+effect. With a threshold set, `append` now calls `refresh()` once at the end of
+a batch when enough unpublished points have accumulated. The default manual
+policy is unchanged.
+
+A refresh error can reach the caller after `append` has inserted the entire
+batch. Compare `point_count()` before and after the call. If the count grew by
+the batch length, correct the refresh failure and retry with `append(&[])`
+instead of resubmitting the batch. To keep explicit control over publication,
+remove the threshold.
+
+See [Refresh automatically](users-guide.md#refresh-automatically) for recovery
+steps and [ADR 0023](adrs/adr-0023-count-triggered-session-refresh.md) for the
+decision.
+
 ## Update benchmark dataset recipes
 
 `chutoro-bench-datasets` is contributor tooling and is not published, but
