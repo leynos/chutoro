@@ -80,3 +80,9 @@ crates describe the set at acceptance. The facade is a library only:
 `make test-msrv` checks it in the combined `--lib --bins` run, then again on
 its own with `cargo check --locked --lib -p chutoro` under its default
 features, no default features, `dense`, `text` and all features.
+
+## Addendum — 2026-12-31
+
+The pin moved to `nightly-2026-12-31`, Dependabot's weekly Thursday proposal.
+Clippy there reports `get_mut(0)`, which the benchmark generator no longer
+uses. No other part of this decision changes.
