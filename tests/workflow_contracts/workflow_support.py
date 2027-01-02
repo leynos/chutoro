@@ -284,8 +284,17 @@ _FORK_TEST = "github.event.pull_request.head.repo.fork"
 _DEPENDABOT_TEST = "github.event.pull_request.user.login == 'dependabot[bot]'"
 _NOT_DEPENDABOT_TEST = "github.event.pull_request.user.login != 'dependabot[bot]'"
 
-#: The condition a lane that only ever runs on pull requests carries.
-_HOSTED_TEST = f"({_FORK_TEST} || {_DEPENDABOT_TEST})"
+#: The repository switch that sends a lane to GitHub's pool. It only ever
+#: moves a job off a paid runner, so it supplies no guard.
+_SWITCH_OFF = "vars.UBICLOUD_RUNNERS == 'off'"
+_SWITCH_ON = "vars.UBICLOUD_RUNNERS != 'off'"
+
+#: The conditions a lane that falls back to hosted first carries, with or
+#: without the repository switch.
+_HOSTED_TESTS = (
+    f"({_FORK_TEST} || {_DEPENDABOT_TEST})",
+    f"({_FORK_TEST} || {_DEPENDABOT_TEST} || {_SWITCH_OFF})",
+)
 
 #: Each condition atom the contracts recognize, and the guard it supplies.
 #: Exact strings, not patterns: a looser match would accept a condition
@@ -308,6 +317,7 @@ class ConditionalRunner(typ.NamedTuple):
 def _parse_guards(condition: str) -> frozenset[str] | None:
     """Return the guards a positive condition supplies, or ``None``."""
     atoms = [atom.strip() for atom in condition.split("&&")]
+    atoms = [atom for atom in atoms if atom != _SWITCH_ON]
     guards = {_GUARD_ATOMS.get(atom) for atom in atoms}
     if None in guards:
         return None
@@ -322,7 +332,7 @@ def _runner_from_arms(
     The fork-or-Dependabot condition puts the hosted label first, so the paid
     label is the falsy arm; the positive event conditions put it first.
     """
-    if condition == _HOSTED_TEST:
+    if " ".join(condition.split()) in _HOSTED_TESTS:
         return ConditionalRunner(
             when_false,
             when_true,

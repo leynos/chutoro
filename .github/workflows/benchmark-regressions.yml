@@ -35,6 +35,7 @@ jobs:
       ${{ github.event_name == 'pull_request'
       && !github.event.pull_request.head.repo.fork
       && github.event.pull_request.user.login != 'dependabot[bot]'
+      && vars.UBICLOUD_RUNNERS != 'off'
       && 'ubicloud-standard-2' || 'ubuntu-latest' }}
     # Thirty-three seconds of work on GitHub's four cores. The ceiling is a
     # runaway guard, not a budget, and is set well clear of a cold cargo

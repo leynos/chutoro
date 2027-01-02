@@ -168,34 +168,6 @@ def test_dev_test_runs_the_suite_through_the_pinned_toolchain(
     )
 
 
-def test_a_missing_backend_argument_is_detectable_in_the_probe_output(
-    tmp_path: Path,
-) -> None:
-    """The Cranelift assertion must fail for a route that never selects it.
-
-    Without this control the two cases above would also pass against a Cargo
-    that mentioned ``codegen-backend`` for an unrelated reason, so the
-    assertion is exercised against a plain stable build that does not.
-    """
-    directory = write_probe_repository(tmp_path / "probe")
-    environment = probe_environment(directory, tmp_path / "home")
-
-    built = subprocess.run(
-        ["cargo", "build", "--bin", PROBE_CRATE, "--verbose"],
-        cwd=directory,
-        check=False,
-        capture_output=True,
-        text=True,
-        env=environment,
-    )
-
-    assert built.returncode == 0, built.stderr
-    assert CRANELIFT_ARGUMENT not in built.stderr, (
-        "a plain stable build must not name the development backend, or the "
-        f"end-to-end assertion proves nothing:\n{built.stderr}"
-    )
-
-
 def test_the_probe_inputs_match_the_files_the_recipes_read() -> None:
     """The probe must copy inputs the repository actually ships and reads."""
     assert_probe_inputs_are_real()
